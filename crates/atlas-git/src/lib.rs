@@ -62,6 +62,8 @@ pub enum GitError {
     TooLarge(PathBuf, u64),
     #[error("git {0} timed out")]
     Timeout(String),
+    #[error("{0}, so the copy was left as it is")]
+    NotKept(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -441,68 +443,103 @@ impl Repo {
         Ok(())
     }
 
-    /// Checks out `commit` detached, discarding anything else in the working tree.
-    /// Only for Atlas's own copies, never a user's repo. A copy already detached at
-    /// `commit` with nothing changed, staged, untracked or ignored is left alone, so a run
-    /// with nothing new writes nothing; a copy that drifted is checked out and cleaned.
+    /// Checks out `commit` detached, discarding anything else in the working tree, and
+    /// leaves every file in the working tree read-only, so an edit made through a link
+    /// into it fails when it is made instead of being lost later. Only for Atlas's own
+    /// copies, never a user's repo.
+    ///
+    /// Before anything is discarded, `keep` gets every path (relative, `/`-separated) that
+    /// differs from HEAD: changed, staged, deleted, untracked or ignored. Nothing is reset
+    /// unless it returns Ok. Write permission is given back only for the checkout and
+    /// taken away right after. A copy already detached at `commit` with nothing changed,
+    /// staged, untracked or ignored is left alone (a file that regained its write bit
+    /// loses it again), so a run with nothing new writes nothing.
     ///
     /// # Errors
-    /// Not a full commit id, or git fails.
-    pub fn checkout_detached(&self, commit: &str) -> Result<(), GitError> {
+    /// Not a full commit id, git fails, `keep` refused ([`GitError::NotKept`]), or a
+    /// file's permissions couldn't be set.
+    pub fn checkout_detached(
+        &self,
+        commit: &str,
+        keep: impl FnOnce(&[String]) -> Result<(), String>,
+    ) -> Result<(), GitError> {
         check_oid(commit)?;
-        if self.pristine_at(commit) {
-            return Ok(());
+        let status = self.local_status()?;
+        if status.head.as_deref() == Some(commit) && status.detached && status.changes.is_empty() {
+            return read_only(&self.root, true);
         }
-        self.git(
-            &[
-                "-c",
-                "advice.detachedHead=false",
-                "checkout",
-                "--quiet",
-                "--force",
-                "--detach",
-                commit,
-            ],
-            LOCAL_TIMEOUT,
-        )?;
-        self.git(&["clean", "-ffdxq"], LOCAL_TIMEOUT)?;
-        Ok(())
+        if !status.changes.is_empty() {
+            keep(&status.changes).map_err(GitError::NotKept)?;
+        }
+        read_only(&self.root, false)?;
+        let reset = self
+            .git(
+                &[
+                    "-c",
+                    "advice.detachedHead=false",
+                    "checkout",
+                    "--quiet",
+                    "--force",
+                    "--detach",
+                    commit,
+                ],
+                LOCAL_TIMEOUT,
+            )
+            .and_then(|_| self.git(&["clean", "-ffdxq"], LOCAL_TIMEOUT));
+        let sealed = read_only(&self.root, true);
+        reset?;
+        sealed
     }
 
-    /// Whether HEAD is detached at `commit` and the index and working tree match it
-    /// exactly, which is what `checkout --force --detach` plus `clean -ffdx` would leave.
-    /// One `git status` that takes no lock and doesn't refresh the index, so it writes
-    /// nothing. Any doubt (git fails, odd output) counts as not pristine.
-    fn pristine_at(&self, commit: &str) -> bool {
-        let Ok(out) = self.run(
+    /// HEAD, whether it is detached, and every path that differs from it, from one
+    /// `git status` that takes no lock and doesn't refresh the index, so it writes nothing.
+    /// Ignored files are listed one by one, as untracked ones are.
+    fn local_status(&self) -> Result<LocalStatus, GitError> {
+        let out = self.git(
             &[
                 "--no-optional-locks",
                 "status",
                 "--porcelain=v2",
+                "-z",
                 "--branch",
                 "--untracked-files=all",
-                "--ignored=matching",
+                "--ignored=traditional",
                 "--ignore-submodules=none",
             ],
             LOCAL_TIMEOUT,
-        ) else {
-            return false;
-        };
-        if !out.status.success() {
-            return false;
-        }
-        let oid = format!("branch.oid {commit}");
-        let (mut at, mut detached) = (false, false);
-        for line in String::from_utf8_lossy(&out.stdout).lines() {
-            match line.strip_prefix("# ") {
-                Some(h) if h == oid => at = true,
-                Some("branch.head (detached)") => detached = true,
-                Some(_) => {}
-                // Any entry is a change, an untracked file or an ignored one.
-                None => return false,
+        )?;
+        let mut status = LocalStatus::default();
+        let mut fields = out.stdout.split(|b| *b == 0).filter(|f| !f.is_empty());
+        while let Some(field) = fields.next() {
+            let line = String::from_utf8_lossy(field);
+            if let Some(header) = line.strip_prefix("# ") {
+                if let Some(oid) = header.strip_prefix("branch.oid ") {
+                    status.head = Some(oid.to_owned());
+                } else if header == "branch.head (detached)" {
+                    status.detached = true;
+                }
+                continue;
+            }
+            // The path is the last of a fixed number of space-separated fields.
+            let fixed = match line.as_bytes().first() {
+                Some(b'1') => 9,
+                Some(b'2') => 10,
+                Some(b'u') => 11,
+                _ => 2,
+            };
+            if let Some(path) = line.splitn(fixed, ' ').nth(fixed - 1) {
+                status.changes.push(path.to_owned());
+            }
+            // A rename or copy names where it came from in the next field.
+            if line.starts_with('2')
+                && let Some(from) = fields.next()
+            {
+                status
+                    .changes
+                    .push(String::from_utf8_lossy(from).into_owned());
             }
         }
-        at && detached
+        Ok(status)
     }
 
     /// The tree of `commit`.
@@ -988,6 +1025,43 @@ impl Repo {
             Err(_) => Err(GitError::Timeout(describe(args))),
         }
     }
+}
+
+/// What `git status` says of a working tree.
+#[derive(Debug, Default)]
+struct LocalStatus {
+    head: Option<String>,
+    detached: bool,
+    /// Every path that differs from HEAD, relative, `/`-separated.
+    changes: Vec<String>,
+}
+
+/// Takes the write bits off every file in the working tree at `root` (`lock`), or gives
+/// the owner's back. Links aren't followed and `.git` isn't touched; a file already as
+/// wanted isn't written to.
+fn read_only(root: &Path, lock: bool) -> Result<(), GitError> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
+            if entry.file_name() == ".git" {
+                continue;
+            }
+            let path = entry.path();
+            let meta = std::fs::symlink_metadata(&path)?;
+            if meta.is_dir() {
+                dirs.push(path);
+            } else if meta.is_file() {
+                let mode = meta.permissions().mode();
+                let want = if lock { mode & !0o222 } else { mode | 0o200 };
+                if want != mode {
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(want))?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 thread_local! {
