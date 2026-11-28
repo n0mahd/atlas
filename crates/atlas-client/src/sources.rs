@@ -163,36 +163,35 @@ pub fn existing(manifest: &Manifest, sources_dir: &Path, keeper: &Keeper) -> (Co
     let mut notes = Vec::new();
     for source in &manifest.sources {
         let dir = sources_dir.join(key(&source.id));
-        if Repo::open(&dir).is_err() {
-            if !feeds_home(&source.id) || dir.join(".git").exists() {
+        if let Ok(repo) = Repo::open(&dir) {
+            if repo.head().map(|(c, _)| c).ok().as_deref() != Some(source.commit.as_str()) {
                 notes.push(format!(
-                    "{} has no local copy yet; a real run fetches it first",
+                    "the local copy of {} isn't at this update's commit yet; this plan uses it as it stands",
                     label(&source.id)
                 ));
-                continue;
             }
-            let fetched = fetch_and_check(source, &dir)
-                .and_then(|repo| check_out(source, &repo, &dir, keeper, &mut copies.kept));
-            match fetched {
-                Ok(()) => {
-                    notes.push(format!(
-                        "fetched {} to plan from; agents use it only once a real run links it",
-                        label(&source.id)
-                    ));
-                    copies.dirs.insert(source.id.clone(), dir);
-                }
-                Err(e) => copies.problems.push(e),
-            }
+            copies.dirs.insert(source.id.clone(), dir);
             continue;
         }
-        let Ok(repo) = Repo::open(&dir) else { continue };
-        if repo.head().map(|(c, _)| c).ok().as_deref() != Some(source.commit.as_str()) {
+        if !feeds_home(&source.id) || dir.join(".git").exists() {
             notes.push(format!(
-                "the local copy of {} isn't at this update's commit yet; this plan uses it as it stands",
+                "{} has no local copy yet; a real run fetches it first",
                 label(&source.id)
             ));
+            continue;
         }
-        copies.dirs.insert(source.id.clone(), dir);
+        let fetched = fetch_and_check(source, &dir)
+            .and_then(|repo| check_out(source, &repo, &dir, keeper, &mut copies.kept));
+        match fetched {
+            Ok(()) => {
+                notes.push(format!(
+                    "fetched {} to plan from; agents use it only once a real run links it",
+                    label(&source.id)
+                ));
+                copies.dirs.insert(source.id.clone(), dir);
+            }
+            Err(e) => copies.problems.push(e),
+        }
     }
     (copies, notes)
 }
