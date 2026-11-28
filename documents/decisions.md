@@ -388,7 +388,7 @@ config on the hub.
   `margin-block` instead of `margin` shorthands so banners align cleanly with the masthead on
   wide screens.
 
-## 00XX · 2026-11-27 · atlasd on each machine: projects, memory links, update format
+## 0044 · 2026-11-27 · atlasd on each machine: projects, memory links, update format
 - **Update format stays 1.** `Manifest::projects` (name and remote) is added last and left
   out when empty, so a manifest without projects keeps its exact signed bytes, and older
   clients, whose manifest type doesn't refuse unknown fields, ignore it and simply link no
@@ -461,7 +461,7 @@ Through systemd rather than running `atlasd run` directly: the run gets the same
 as every later one, its output goes to the journal, systemd never runs it twice at once,
 and `--no-block` keeps the install (and an install over SSH) from waiting for it.
 
-## 00XX · 2026-11-27 · No "missing" flags before an update reaches this machine
+## 0045 · 2026-11-27 · No "missing" flags before an update reaches this machine
 Before anything was sent, every skill row said "Not in Codex and Pi" or "No agent has it"
 and Instructions said "Not read by …": a flag on every row, which is no flag. Agents get
 skills and Global through links atlasd makes, so until it has applied an update a missing
@@ -475,7 +475,7 @@ an agent switched off, or a skill used only in some projects, isn't flagged in t
 folders. The hub can't tell "not applied yet" from "applied, then changed by hand" while a
 newer update is pending; it shows nothing then, as before the first send.
 
-## 00XX · 2026-11-27 · One count for "outside Atlas"
+## 0046 · 2026-11-27 · One count for "outside Atlas"
 Home counted importable outside skills (exact copies included), the Skills page's offer
 counted "things" (outside skills without exact copies, plus project items), the Outside
 Atlas header counted every outside row (tools' and broken links too) and the Tidy page
@@ -486,7 +486,7 @@ folded **Built in and others**. Home and the Skills page show the same sentence
 (`tidy::offer`): "N skills on this machine aren't in Atlas", and, when the projects have
 something to tidy, "; M project skills could be tidier".
 
-## 00XX · 2026-11-28 · atlasd keeps a copy of what it replaces
+## 0047 · 2026-11-28 · atlasd keeps a copy of what it replaces
 atlasd may replace a file or folder whose content is all in Atlas without being the same
 bytes: a machine's own `AGENTS.md` whose every line is in Global (but in another order,
 with repeats or other line endings) becomes the link, Claude's `CLAUDE.md` becomes just
