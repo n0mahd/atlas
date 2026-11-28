@@ -191,14 +191,19 @@ Machines without a built-in passkey sign with a phone (hybrid QR) or a hardware 
 Enrol at least two authenticators.
 
 ## Supply chain
-Built: a committed `Cargo.lock`, a pinned toolchain (`rust-toolchain.toml`), and CI
-(`.github/workflows/ci.yml`) that runs fmt, clippy and the tests on every push, with its
-actions pinned by commit. CI also runs cargo-deny (`deny.toml`): it fails on a known
-advisory or yanked crate, a licence outside the allowed list, a crate from anywhere but
-crates.io, or a second version of a crate that isn't listed with its reason. Shared
-dependencies are declared once, in the workspace `Cargo.toml`.
-Planned: release binaries built and signed by CI (today the owner builds them and the
-hub hands them out).
+Built: a committed `Cargo.lock`, a pinned toolchain (`rust-toolchain.toml`), CI
+(`.github/workflows/ci.yml`) that runs fmt, clippy and the tests on every push, and a
+release workflow (`.github/workflows/release.yml`) that builds static Linux musl and macOS
+binaries with `SHA256SUMS` and, on `v*` tags, GitHub build-provenance attestations; every
+workflow action is pinned by commit. CI also runs cargo-deny (`deny.toml`): it fails on a
+known advisory or yanked crate, a licence outside the allowed list, a crate from anywhere
+but crates.io, or a second version of a crate that isn't listed with its reason. Shared
+dependencies are declared once, in the workspace `Cargo.toml`. `deploy/get.sh` and
+`deploy/install.sh` check `SHA256SUMS` from the same release before installing anything
+(catching corrupted or mismatched files; the trust root is the release and
+`deploy/get.sh` on `main`).
+Planned: signing release binaries with a separate owner key, and verifying
+signatures/attestations automatically in the installers.
 
 ## Threats
 | Threat | Mitigation |
@@ -211,7 +216,7 @@ hub hands them out).
 | Bad client writes | Pure plans, dry runs, managed entries only, atomic writes. |
 | Replay of an old release | Release numbers must increase. |
 | Tampering in transit or at GitHub | Signature and tree-hash checks in atlasd. |
-| Supply chain | Locked dependencies, pinned toolchain, CI with pinned actions, cargo-deny on every push. Planned: signed binaries. |
+| Supply chain | Locked dependencies, pinned toolchain, CI with pinned actions, cargo-deny on every push, and release builds with `SHA256SUMS` and tag-only GitHub build-provenance attestations. Planned: a separate owner signing key checked by the installers. |
 
 ## Verification
 `e2e/` (Playwright, dev-only) runs the real hub and atlasd in throwaway worlds and drives
