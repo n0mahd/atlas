@@ -92,6 +92,112 @@ fn table(name: &str, sel: &Selector) -> Table {
     t
 }
 
+/// What [`drop_stale`] removed.
+struct Dropped {
+    /// Some table went.
+    any: bool,
+    /// The place and owner's comments of each table that went with comments above it.
+    removed: Vec<(Option<isize>, String)>,
+}
+
+/// Removes the tables marked `stale`, noting the owner's comments above each, so they can
+/// be kept above whatever follows.
+fn drop_stale(config: &mut ArrayOfTables, stale: &[bool]) -> Dropped {
+    let before = config.len();
+    let removed = config
+        .iter()
+        .zip(stale)
+        .filter(|(_, s)| **s)
+        .filter_map(|(t, _)| owners_comments(t).map(|c| (t.position(), c)))
+        .collect();
+    let mut at = 0;
+    config.retain(|_| {
+        at += 1;
+        !stale[at - 1]
+    });
+    Dropped {
+        any: config.len() != before,
+        removed,
+    }
+}
+
+/// The text above a table's header when it holds a comment line: Atlas writes none there,
+/// so any is the owner's.
+fn owners_comments(t: &Table) -> Option<String> {
+    let prefix = t.decor().prefix()?.as_str()?;
+    prefix
+        .lines()
+        .any(|l| l.trim_start().starts_with('#'))
+        .then(|| prefix.to_owned())
+}
+
+/// The places in the file of every table in `table` that has one of its own.
+fn positions(table: &Table, out: &mut Vec<isize>) {
+    for (_, item) in table {
+        match item {
+            Item::Table(t) => {
+                out.extend(t.position().filter(|_| !t.is_implicit()));
+                positions(t, out);
+            }
+            Item::ArrayOfTables(a) => {
+                for t in a {
+                    out.extend(t.position());
+                    positions(t, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Puts `text` before the header of the table at `position` in `table`. False when there
+/// is none.
+fn prefix_at(table: &mut Table, position: isize, text: &str) -> bool {
+    let prepend = |t: &mut Table| {
+        let rest = t
+            .decor()
+            .prefix()
+            .and_then(|r| r.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        t.decor_mut().set_prefix(format!("{text}{rest}"));
+    };
+    for (_, item) in table.iter_mut() {
+        let found = match item {
+            Item::Table(t) if t.position() == Some(position) && !t.is_implicit() => {
+                prepend(t);
+                true
+            }
+            Item::Table(t) => prefix_at(t, position, text),
+            Item::ArrayOfTables(a) => a.iter_mut().any(|t| {
+                if t.position() == Some(position) {
+                    prepend(t);
+                    true
+                } else {
+                    prefix_at(t, position, text)
+                }
+            }),
+            _ => false,
+        };
+        if found {
+            return true;
+        }
+    }
+    false
+}
+
+/// Puts `comments` (from above a table at `position` that went) above the next table in
+/// the file, or at its end when none follows.
+fn keep_comments(doc: &mut DocumentMut, position: Option<isize>, comments: &str) {
+    let mut places = Vec::new();
+    positions(doc.as_table(), &mut places);
+    let next = position.and_then(|p| places.into_iter().filter(|q| *q > p).min());
+    if !next.is_some_and(|q| prefix_at(doc.as_table_mut(), q, comments)) {
+        let trailing = doc.trailing().as_str().unwrap_or_default().to_owned();
+        doc.set_trailing(format!("{trailing}{comments}"));
+    }
+}
+
 pub(super) fn render(
     current: Option<&[u8]>,
     off: &BTreeSet<&SwitchOff>,
@@ -163,13 +269,8 @@ pub(super) fn render(
         }
         changed = true;
     }
-    let before = config.len();
-    let mut at = 0;
-    config.retain(|_| {
-        at += 1;
-        !stale[at - 1]
-    });
-    changed |= config.len() != before;
+    let orphans = drop_stale(&mut config, &stale);
+    changed |= orphans.any;
     for t in added {
         config.push(t);
     }
@@ -193,6 +294,9 @@ pub(super) fn render(
             skills.insert("config", Item::ArrayOfTables(config));
             doc.insert("skills", Item::Table(skills));
         }
+    }
+    for (position, comments) in orphans.removed {
+        keep_comments(&mut doc, position, &comments);
     }
     let out = doc.to_string();
     Ok(if out == text {
