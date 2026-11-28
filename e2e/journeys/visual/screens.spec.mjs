@@ -63,8 +63,8 @@ for (const scheme of SCHEMES) {
   test(`machines with a pairing command (${scheme})`, async ({ owner }) => {
     await owner.emulateMedia({ colorScheme: scheme });
     await owner.goto("/machines");
-    await owner.getByRole("button", { name: "Pair", exact: true }).first().click();
-    await expect(owner.getByRole("heading", { name: "Pair a machine" })).toBeVisible();
+    await owner.getByRole("button", { name: "Add a machine" }).click();
+    await expect(owner.getByRole("heading", { name: "Add a machine" })).toBeVisible();
     await settle(owner);
     // The command holds the hub's port and a one-time code.
     await snap(owner, `machines-pair-${scheme}.png`, [owner.locator(".code-row pre")]);

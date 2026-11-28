@@ -9,6 +9,7 @@ import path from "node:path";
 import { expect } from "@playwright/test";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { BIN, REPO, machine, rawRequest, sandboxEnv, stopHub } from "./world.mjs";
+import { pairCode } from "./distribute.mjs";
 
 /**
  * Runs atlasd for machine `m` without blocking the event loop. `m.atlasd()` is
@@ -61,12 +62,10 @@ export async function sendNow(page) {
   return Number(/Update (\d+)/.exec(top)[1]);
 }
 
-/** Clicks Pair on the Machines page and returns the one-time code from the command shown. */
+/** Presses "Add a machine" on the Machines page and returns the one-time code it shows. */
 export async function pairCodeFromUi(page) {
-  await page.goto("/machines");
-  await page.locator('form[action="/machines/pair"].setting-row').getByRole("button", { name: "Pair" }).click();
-  const cmd = await page.locator("pre.ink-block").first().innerText();
-  return /sh -s -- ([0-9A-Z]{4}-[0-9A-Z]{6})/.exec(cmd)[1];
+  const { command } = await pairCode(page);
+  return /sh -s -- ([0-9A-Z]{4}-[0-9A-Z]{6})/.exec(command)[1];
 }
 
 /** A fresh machine with Claude Code installed (its `~/.claude` folder), paired with `code`. */
