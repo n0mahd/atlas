@@ -28,7 +28,7 @@ zeroize = "1"
 tempfile.workspace = true
 tower.workspace = true
 # Only to check the gateway against the official SDK at both protocol versions (tests/sdk.rs).
-rmcp = { version = "=3.12.0", features = ["client", "server", "macros", "reqwest", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
+rmcp = { version = "=3.12.0", default-features = false, features = ["base64", "client", "server", "macros", "reqwest", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
 
 [lints]
 workspace = true

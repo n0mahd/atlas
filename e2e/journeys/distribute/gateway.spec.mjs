@@ -9,8 +9,9 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 
 import { test, expect, shot } from "../../lib/owner.mjs";
-import { BIN, machine, sandboxEnv } from "../../lib/world.mjs";
-import { atlasd, commitFiles, pairMachine, sendNow } from "../../lib/distribute.mjs";
+import { BIN, machine, publishDebugBuild, sandboxEnv } from "../../lib/world.mjs";
+import { atlasd, commitFiles, hubCommand, sendNow } from "../../lib/distribute.mjs";
+import { pairCodeFrom } from "../../lib/screens.mjs";
 
 test.use({ worldOptions: { tag: "gateway" } });
 
@@ -81,8 +82,13 @@ test("An agent reaches a keyed server through the gateway; the owner sees it and
   await sendNow(owner);
 
   // A paired machine's atlasd gets its gateway token with its own client token.
+  // Paired with a code from `atlas-hub pair-code`, as the owner can on the hub.
+  publishDebugBuild(world);
+  const issuedCode = await hubCommand(world, "pair-code");
+  expect(issuedCode.code, issuedCode.out).toBe(0);
   const laptop = machine(world, "laptop");
-  await pairMachine(owner, world, laptop);
+  const paired = await atlasd(laptop, ["pair", world.url, pairCodeFrom(issuedCode.out), "--machine", "laptop"]);
+  expect(paired.code, paired.out).toBe(0);
   const client = fs.readFileSync(path.join(laptop.home, ".config/atlas/client.toml"), "utf8");
   const clientToken = client.match(/token = "([0-9a-f]{64})"/)[1];
   const issued = await fetch(`${world.url}/api/gateway/token`, { method: "POST", headers: { authorization: `Bearer ${clientToken}` } });
@@ -143,5 +149,4 @@ test("An agent reaches a keyed server through the gateway; the owner sees it and
   walk(world.root);
   expect(hits).toEqual([]);
   up.server.close();
-  void atlasd;
 });
