@@ -112,6 +112,9 @@ Then the standing items:
 - The check before sending (decision 0040) covers hooks and trusted passkeys. Phase 4's
   local MCP servers (`mcp.toml`) run by themselves too and must join the "runs by itself"
   group in `atlas-web::review` when they land.
+- Frontmatter is parsed with `serde_yaml_ng`, which sits on `unsafe-libyaml`, now
+  unmaintained (RUSTSEC-2024-0449, ignored in `deny.toml` with its reason). A YAML parser
+  in safe Rust would remove the ignore.
 - `atlas-web::change` checks each touched path with its own `git status`; a bulk change of
   hundreds of skills would want one batched status call. Fine for tens.
 - Per-agent skill switches rely on marks in each agent's file (`atlas:` keys in Claude

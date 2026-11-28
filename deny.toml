@@ -17,7 +17,11 @@ targets = [
 [advisories]
 version = 2
 yanked = "deny"
-ignore = []
+# Unmaintained notices (not vulnerabilities) with no drop-in replacement yet:
+ignore = [
+  { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml, under serde_yaml_ng: parses only frontmatter from the owner's own repos; moving to a safe-Rust YAML parser is in the debt register" },
+  { id = "RUSTSEC-2026-0374", reason = "basic-toml, used by askama_derive at build time to read askama.toml; goes when askama moves off it" },
+]
 
 [licenses]
 version = 2

@@ -684,7 +684,9 @@ Node is a dev-only dependency for `e2e/` and is never part of the hub or atlasd.
 
 ## 00XX · 2026-11-28 · cargo-deny in CI
 CI runs cargo-deny on every push with `deny.toml`. Advisories and yanked crates fail the
-run; nothing is ignored. Licences: only those the tree needs (MIT, Apache-2.0,
+run. Two "unmaintained" notices are ignored, each with its reason in `deny.toml`:
+`unsafe-libyaml` (under `serde_yaml_ng`, see the debt register) and `basic-toml` (read by
+askama's derive at build time). Licences: only those the tree needs (MIT, Apache-2.0,
 BSD-3-Clause, ISC, MPL-2.0, Unicode-3.0, Zlib); MPL-2.0 is file-level copyleft and comes
 in only through webauthn-rs and cssparser, used unmodified, so Atlas stays MIT. Sources:
 crates.io only, no git dependencies. A second version of a crate fails the run unless
