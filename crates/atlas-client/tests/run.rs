@@ -1255,7 +1255,7 @@ fn a_dry_run_shows_mcp_changes() {
     let dry = w.run(&release, true);
     assert!(
         dry.lines.iter().any(|l| l
-            == "would write ~/.claude/skills/atlas-mcp/.mcp.json (Atlas's MCP plugin for Claude Code)"),
+            == "would write ~/.claude/skills/atlas-mcp/.mcp.json (Atlas's MCP plugin for Claude Code: adds cua)"),
         "{:?}",
         dry.lines
     );
@@ -1528,4 +1528,112 @@ fn the_report_names_servers_per_agent_for_the_grid() {
     // An older hub reading this report still parses it.
     let json = serde_json::to_value(&pass.report).unwrap();
     assert!(json["harnesses"][0]["mcp_servers"].is_array());
+}
+
+#[test]
+fn a_file_changed_after_planning_is_not_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = tmp.path().join("knowledge");
+    write(
+        &k.join("mcp.toml"),
+        "version = 1\n[servers.notes]\nkind = \"local\"\ncommand = \"notes-mcp\"\n",
+    );
+    let home = tmp.path().join("home");
+    fs::create_dir_all(home.join(".codex")).unwrap();
+    let config = home.join(".codex/config.toml");
+    write(&config, "model = \"a\"\n");
+    let desired = atlas_client::desired::read(Some(&k), None);
+    let plan = atlas_client::plan::plan(&home, &desired, &[]);
+    assert!(
+        plan.actions
+            .iter()
+            .any(|a| a.describe(&home).starts_with("write ~/.codex/config.toml")),
+        "{:?}",
+        plan.actions
+    );
+    // The owner (or Codex) changes the file between planning and applying.
+    write(&config, "model = \"b\"\n");
+    let (_, failed) = atlas_client::apply::apply(&plan, &home);
+    assert!(
+        failed.iter().any(|f| f.contains(
+            "it changed since the plan was made, so nothing was written; the next run plans again"
+        )),
+        "{failed:?}"
+    );
+    assert_eq!(fs::read_to_string(&config).unwrap(), "model = \"b\"\n");
+}
+
+#[test]
+fn the_first_edit_of_an_agents_file_keeps_a_copy_once() {
+    let key = Key::new(1, "Laptop");
+    let mut w = mcp_world(&key, MCP);
+    let h = w.home().to_path_buf();
+    let mine = "# mine\nmodel = \"m\"\n";
+    write(&h.join(".codex/config.toml"), mine);
+    write(&h.join(".pi/agent/mcp.json"), "{\"settings\": {}}\n");
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    let backup = h.join(".codex/config.toml.atlas-backup");
+    assert_eq!(fs::read_to_string(&backup).unwrap(), mine);
+    assert_eq!(
+        fs::read_to_string(h.join(".pi/agent/mcp.json.atlas-backup")).unwrap(),
+        "{\"settings\": {}}\n"
+    );
+    assert!(
+        pass.lines.iter().any(|l| l
+            == "keep a copy of ~/.codex/config.toml at ~/.codex/config.toml.atlas-backup before Atlas first changes it"),
+        "{:?}",
+        pass.lines
+    );
+    // The empty file Antigravity leaves gets its (empty) copy too.
+    assert!(
+        h.join(".gemini/config/mcp_config.json.atlas-backup")
+            .is_file()
+    );
+    // Never a second copy, never overwritten.
+    set_mcp(&mut w, "version = 1\n");
+    let pass = w.run(&signed(&w.manifest(2, &[&key]), &key), false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), mine);
+    assert!(!pass.lines.iter().any(|l| l.starts_with("keep a copy")));
+}
+
+#[test]
+fn a_dry_run_names_every_destructive_step() {
+    let key = Key::new(1, "Laptop");
+    let mut w = mcp_world(&key, MCP);
+    let h = w.home().to_path_buf();
+    write(&h.join(".codex/config.toml"), "# mine\n");
+    assert!(!w.run(&signed(&w.manifest(1, &[&key]), &key), false).failed);
+    // Drop cua, keep codex-only: entries go, a file goes, the plugin folder goes.
+    set_mcp(
+        &mut w,
+        "version = 1\n[servers.codex-only]\nkind = \"local\"\ncommand = \"codex-tool\"\nharnesses = { only = [\"codex\"] }\n",
+    );
+    // A dry run plans from the local copy; bring it to the new commit first.
+    let next = signed(&w.manifest(2, &[&key]), &key);
+    let copies = w.paths.sources.join("knowledge");
+    git(&copies, &["fetch", "-q", "origin"]);
+    git(
+        &copies,
+        &["checkout", "-q", "--detach", w.sources[0].commit.as_str()],
+    );
+    let dry = w.run(&next, true);
+    for line in [
+        "would write ~/.codex/config.toml (update Atlas's MCP servers: edits the file in place; removes cua)",
+        "would remove ~/.config/opencode/opencode.jsonc (Atlas made it for its MCP servers and nothing else is in it)",
+        "would write ~/.pi/agent/mcp.json (update Atlas's MCP servers: edits the file in place; removes cua)",
+        "would remove ~/.claude/skills/atlas-mcp/.mcp.json (no MCP server is meant for Claude Code)",
+        "would remove folder ~/.claude/skills/atlas-mcp (no MCP server is meant for Claude Code)",
+    ] {
+        assert!(
+            dry.lines.iter().any(|l| l == line),
+            "{line}: {:?}",
+            dry.lines
+        );
+    }
+    assert!(
+        h.join(".claude/skills/atlas-mcp/.mcp.json").is_file(),
+        "a dry run changes nothing"
+    );
 }

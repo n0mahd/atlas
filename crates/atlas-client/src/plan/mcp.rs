@@ -10,11 +10,38 @@ use atlas_core::catalog::mcp::{LocalServer, expand_home};
 use atlas_core::kernel::HarnessKind;
 use atlas_harness::mcp::{
     CLAUDE_PLUGIN_DIR, ClaudePlugin, McpEntry, PLUGIN_FILES, claude_plugin, claude_user_servers,
-    is_atlas_plugin, mcp_config, opencode_servers, render_mcp,
+    is_atlas_plugin, managed_servers, mcp_config, opencode_servers, render_mcp,
 };
 use atlas_harness::{Change, Layout};
 
-use super::{Action, ConfigError, Plan, read_config};
+use super::{Action, Before, ConfigError, Plan, read_config};
+
+/// The name of the copy kept beside an agent's config before Atlas first edits it.
+pub(crate) const BACKUP_SUFFIX: &str = ".atlas-backup";
+
+/// "adds notes; removes cua", from the names Atlas had in a file and will have after.
+fn detail(before: &[String], after: &[String], edits_in_place: bool) -> String {
+    let list = |names: Vec<&String>| {
+        names
+            .iter()
+            .map(|n| n.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let added: Vec<&String> = after.iter().filter(|n| !before.contains(n)).collect();
+    let removed: Vec<&String> = before.iter().filter(|n| !after.contains(n)).collect();
+    let mut parts = Vec::new();
+    if edits_in_place {
+        parts.push("edits the file in place".to_owned());
+    }
+    if !added.is_empty() {
+        parts.push(format!("adds {}", list(added)));
+    }
+    if !removed.is_empty() {
+        parts.push(format!("removes {}", list(removed)));
+    }
+    parts.join("; ")
+}
 use crate::desired::McpDesired;
 use crate::display;
 
@@ -169,16 +196,36 @@ fn harness_file(
             match out.change {
                 Change::Unchanged => {}
                 Change::Write(bytes) => {
+                    let had = current
+                        .as_deref()
+                        .map_or_else(Vec::new, |b| managed_servers(kind, b));
+                    let detail = detail(&had, &managed_servers(kind, &bytes), current.is_some());
                     plan.ensure_dir(config.parent().unwrap_or(home));
+                    // The owner's file as it was, once, before Atlas's first edit of it.
+                    let mut backup = config.as_os_str().to_owned();
+                    backup.push(BACKUP_SUFFIX);
+                    let backup = PathBuf::from(backup);
+                    if let Some(now) = &current
+                        && fs::symlink_metadata(&backup).is_err()
+                    {
+                        plan.actions.push(Action::KeepCopy {
+                            of: config.to_path_buf(),
+                            to: backup,
+                            bytes: now.clone(),
+                        });
+                    }
                     plan.actions.push(Action::WriteFile {
                         path: config.to_path_buf(),
                         bytes,
                         why: "update Atlas's MCP servers",
+                        before: Before::of(current.as_deref()),
+                        detail,
                     });
                 }
                 Change::Remove => plan.actions.push(Action::RemoveFile {
                     path: config.to_path_buf(),
                     why: "Atlas made it for its MCP servers and nothing else is in it",
+                    before: Before::of(current.as_deref()),
                 }),
             }
         }
@@ -274,14 +321,36 @@ fn claude(plan: &mut Plan, home: &Path, entries: &[McpEntry]) {
     let why = "Atlas's MCP plugin for Claude Code";
     match claude_plugin(manifest.as_deref(), servers.as_deref(), entries) {
         Ok(ClaudePlugin::Unchanged) => {}
-        Ok(ClaudePlugin::Write { manifest, servers }) => {
+        Ok(ClaudePlugin::Write {
+            manifest: new_manifest,
+            servers: new_servers,
+        }) => {
             plan.ensure_dir(&dir.join(".claude-plugin"));
-            for (rel, bytes) in PLUGIN_FILES.iter().zip([manifest, servers]) {
+            let had = servers
+                .as_deref()
+                .map_or_else(Vec::new, |b| managed_servers(HarnessKind::ClaudeCode, b));
+            let now = new_servers.as_deref().map_or_else(
+                || had.clone(),
+                |b| managed_servers(HarnessKind::ClaudeCode, b),
+            );
+            let olds = [manifest.clone(), servers.clone()];
+            for ((rel, bytes), old) in PLUGIN_FILES
+                .iter()
+                .zip([new_manifest, new_servers])
+                .zip(olds)
+            {
                 if let Some(bytes) = bytes {
+                    let detail = if *rel == PLUGIN_FILES[1] {
+                        detail(&had, &now, false)
+                    } else {
+                        String::new()
+                    };
                     plan.actions.push(Action::WriteFile {
                         path: dir.join(rel),
                         bytes,
                         why,
+                        before: Before::of(old.as_deref()),
+                        detail,
                     });
                 }
             }
@@ -295,11 +364,13 @@ fn claude(plan: &mut Plan, home: &Path, entries: &[McpEntry]) {
                 plan.actions.push(Action::RemoveFile {
                     path: dir.join(PLUGIN_FILES[1]),
                     why,
+                    before: Before::of(servers.as_deref()),
                 });
             }
             plan.actions.push(Action::RemoveFile {
                 path: dir.join(PLUGIN_FILES[0]),
                 why,
+                before: Before::of(manifest.as_deref()),
             });
             plan.actions.push(Action::RemoveDir {
                 path: dir.join(".claude-plugin"),

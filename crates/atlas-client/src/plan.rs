@@ -42,10 +42,23 @@ pub enum Action {
         path: PathBuf,
         bytes: Vec<u8>,
         why: &'static str,
+        /// What the file must still hold when the step runs.
+        before: Before,
+        /// What the write does to entries, named for a dry run ("adds notes; removes
+        /// cua"). Empty when there is nothing to name.
+        detail: String,
     },
     RemoveFile {
         path: PathBuf,
         why: &'static str,
+        before: Before,
+    },
+    /// Before Atlas first edits an agent's own config file, a copy of it as it was,
+    /// written once next to it and never overwritten.
+    KeepCopy {
+        of: PathBuf,
+        to: PathBuf,
+        bytes: Vec<u8>,
     },
     /// Removes an empty folder Atlas made.
     RemoveDir {
@@ -68,10 +81,45 @@ impl Action {
             Self::RemoveLink { path, target } => {
                 format!("remove link {} (it pointed at {})", d(path), d(target))
             }
-            Self::WriteFile { path, why, .. } => format!("write {} ({why})", d(path)),
-            Self::RemoveFile { path, why } => format!("remove {} ({why})", d(path)),
+            Self::WriteFile {
+                path, why, detail, ..
+            } => {
+                if detail.is_empty() {
+                    format!("write {} ({why})", d(path))
+                } else {
+                    format!("write {} ({why}: {detail})", d(path))
+                }
+            }
+            Self::RemoveFile { path, why, .. } => format!("remove {} ({why})", d(path)),
+            Self::KeepCopy { of, to, .. } => {
+                format!(
+                    "keep a copy of {} at {} before Atlas first changes it",
+                    d(of),
+                    d(to)
+                )
+            }
             Self::RemoveDir { path, why } => format!("remove folder {} ({why})", d(path)),
         }
+    }
+}
+
+/// What a file must still hold when a step runs, so a change made after planning is
+/// never written over: the step fails, and the next run plans again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Before {
+    /// Not checked (links, instruction imports and hooks).
+    Unchecked,
+    /// The file must not exist.
+    Missing,
+    /// The file must hold exactly these bytes.
+    Bytes(Vec<u8>),
+}
+
+impl Before {
+    /// What the plan read: the file's bytes, or that there was none.
+    #[must_use]
+    pub fn of(current: Option<&[u8]>) -> Self {
+        current.map_or(Self::Missing, |b| Self::Bytes(b.to_vec()))
     }
 }
 
@@ -390,6 +438,8 @@ fn instruction(
                 path: file.to_path_buf(),
                 bytes,
                 why: "add the import of the global instructions",
+                before: Before::Unchecked,
+                detail: String::new(),
             });
         }
         InstructionAction::Conflict(c) => plan.conflicts.push(match c {
@@ -440,11 +490,14 @@ fn hooks(plan: &mut Plan, home: &Path, kind: HarnessKind, config: &Path, wanted:
                 path: config.to_path_buf(),
                 bytes,
                 why: "update Atlas's hooks",
+                before: Before::Unchecked,
+                detail: String::new(),
             });
         }
         Ok(Change::Remove) => plan.actions.push(Action::RemoveFile {
             path: config.to_path_buf(),
             why: "Atlas's hooks were all it held",
+            before: Before::Unchecked,
         }),
         Err(e) => plan.conflicts.push(format!("{shown} was left alone: {e}")),
     }

@@ -296,6 +296,7 @@ fn summarise(
     let mut imports = Vec::new();
     let mut replaced = Vec::new();
     let mut removed = Vec::new();
+    let mut copies: Vec<String> = Vec::new();
     for action in done {
         match action {
             Action::CreateLink { path, .. } | Action::ReplaceLink { path, .. } => {
@@ -331,6 +332,7 @@ fn summarise(
                 mcp = true;
             }
             Action::WriteFile { .. } | Action::RemoveFile { .. } => hooks = true,
+            Action::KeepCopy { to, .. } => copies.push(display(home, to)),
             Action::RemoveLink { .. } | Action::CreateDir(_) | Action::RemoveDir { .. } => {}
         }
     }
@@ -354,6 +356,9 @@ fn summarise(
     )];
 
     lines.extend(yours_lines(&replaced, &removed, &imports, left_alone));
+    lines.extend(copies.iter().map(|c| {
+        format!("Kept a copy of your file as it was at {c}, before Atlas first changed it.")
+    }));
     lines
 }
 
