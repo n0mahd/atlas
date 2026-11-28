@@ -154,7 +154,8 @@ only by the sanitiser and by templates that escape it) and atlasd's `Plan`
 written and shown by `atlasd run --dry-run`), and `VerifiedRelease`
 (`crates/atlas-verify/src/lib.rs`; an update whose passkey signature was checked, made
 only by `atlas_verify::verify_release`). The hub's store (`atlas_web::release::Store::save`)
-and atlasd's apply path (`atlas_client::sources::sync`, then the plan) take only that type,
+and atlasd's apply path (`atlas_client::sources::sync` and `existing`, then
+`pass::apply_release`) take only that type,
 so skipping the check doesn't compile; doctests marked `compile_fail` prove it.
 Owner keys have one type, `atlas_core::release::OwnerKey`, which the signer makes,
 manifests and atlasd's state carry, and `atlas-verify` checks with.

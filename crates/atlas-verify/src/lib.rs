@@ -326,8 +326,11 @@ pub struct Applied<'a> {
 /// manifest read from exactly the bytes that were signed.
 ///
 /// Only [`verify_release`] makes one; the fields are private and there is no other
-/// constructor, so holding one is proof the check ran. The hub stores only these and
-/// atlasd applies only these.
+/// constructor. Holding one proves that function ran: the signature was checked against
+/// the keys its caller passed, or the caller named this exact update (number and digest)
+/// as one it applied before. Which keys to trust, and that `applied` comes from what was
+/// really applied, stay the caller's job. The hub stores only these and atlasd applies
+/// only these.
 ///
 /// ```compile_fail
 /// # use atlas_core::release::{Manifest, SignedRelease};
