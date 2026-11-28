@@ -3,12 +3,13 @@
 #
 #   deploy/install.sh [--download | --build] https://<this-machine>.<tailnet>.ts.net:<port>
 #
-# Linux only. Downloads prebuilt binaries from the latest GitHub release by default (when
-# one is available for this CPU), falling back to building from source with cargo. Pass
-# --download to require a release (no Rust toolchain needed) or --build to compile from
-# this checkout. Needs git, systemd user services, and Tailscale signed in with HTTPS
-# certificates turned on. Checks all of that before downloading or building, lists what
-# it will create, and never changes an existing hub.toml or knowledge repo.
+# Linux only. From a git clone (Cargo.toml present), builds from source by default and
+# downloads prebuilt binaries only with --download or when the checkout sits on the exact
+# tag of the latest GitHub release. Without a source checkout (such as via deploy/get.sh),
+# always downloads prebuilt binaries (no Rust toolchain needed). Needs git, systemd user
+# services, and Tailscale signed in with HTTPS certificates turned on. Checks all of that
+# before downloading or building, lists what it will create, and never changes an existing
+# hub.toml or knowledge repo.
 set -euo pipefail
 
 say() { printf '%s\n' "$*"; }
@@ -22,7 +23,20 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
 target="${CARGO_TARGET_DIR:-$repo/target}"
 user="${USER:-$(id -un)}"
-release_url="${ATLAS_RELEASE_URL:-https://github.com/n0mahd/atlas/releases/latest/download}"
+releases_latest="https://github.com/n0mahd/atlas/releases/latest"
+release_url=""
+release_tag=""
+if [[ -n "${ATLAS_RELEASE_URL:-}" ]]; then
+  [[ "$ATLAS_RELEASE_URL" == https://?* ]] ||
+    die "ATLAS_RELEASE_URL must start with https://. Nothing was installed."
+  release_url="${ATLAS_RELEASE_URL%/}"
+  case "$release_url" in
+    */releases/download/*)
+      release_tag="${release_url##*/releases/download/}"
+      release_tag="${release_tag%%/*}"
+      ;;
+  esac
+fi
 
 tmp=""
 cleanup() {
@@ -140,13 +154,38 @@ have_sha256() {
   command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1
 }
 
+# Resolves the latest GitHub release tag once so SHA256SUMS and every binary come from
+# the same tag. Returns 0 on success, 2 when no release is published yet, 1 on network error.
+resolve_release() {
+  if [[ -n "$release_url" ]]; then
+    return 0
+  fi
+  local effective tag=""
+  effective="$(curl --proto '=https' --tlsv1.2 -fsSLI --connect-timeout 10 --max-time 30 \
+    -o /dev/null -w '%{url_effective}' "$releases_latest" 2>/dev/null)" || return 1
+  case "$effective" in
+    https://github.com/n0mahd/atlas/releases/tag/*)
+      tag="${effective#https://github.com/n0mahd/atlas/releases/tag/}"
+      tag="${tag%%\?*}"
+      tag="${tag%%/*}"
+      ;;
+  esac
+  if [[ -z "$tag" || "$tag" == "." || "$tag" == ".." ]]; then
+    return 2
+  fi
+  release_tag="$tag"
+  release_url="https://github.com/n0mahd/atlas/releases/download/$tag"
+  return 0
+}
+
 fetch_sums() {
   [[ -n "$tmp" ]] || tmp="$(mktemp -d)"
-  curl -fsSL --connect-timeout 10 --max-time 30 -o "$tmp/SHA256SUMS" "$release_url/SHA256SUMS" 2>/dev/null
+  curl --proto '=https' --tlsv1.2 -fsSL --connect-timeout 10 --max-time 30 \
+    -o "$tmp/SHA256SUMS" "$release_url/SHA256SUMS" 2>/dev/null
 }
 
 expected_sum() {
-  awk -v f="$1" '$2 == f && $1 ~ /^[0-9a-fA-F]{64}$/ { print $1; exit }' "$tmp/SHA256SUMS"
+  awk -v f="$1" '$2 == f && length($1) == 64 && $1 ~ /^[0-9a-fA-F]+$/ { print $1; exit }' "$tmp/SHA256SUMS"
 }
 
 verify_sha256() {
@@ -167,39 +206,61 @@ if [[ "$mode" == build ]]; then
     die "This folder isn't a source checkout (no Cargo.toml), so --build can't run here."
   command -v cargo >/dev/null ||
     die "cargo isn't installed. Install the Rust toolchain from https://rustup.rs and run this again."
-elif [[ "$mode" == download ]]; then
+elif [[ "$mode" == download || ! -f "$repo/Cargo.toml" ]]; then
   [[ "$arch" == x86_64 || "$arch" == aarch64 ]] ||
     die "Prebuilt hub builds are available for x86_64 and aarch64 only, not $arch. Run with --build on a checkout instead."
   command -v curl >/dev/null ||
     die "curl isn't installed. Install curl or run with --build to compile from source."
   have_sha256 ||
     die "Neither sha256sum nor shasum is installed, so downloaded builds can't be verified."
+  rc=0
+  resolve_release || rc=$?
+  if ((rc == 2)); then
+    die "No Atlas release has been published yet; clone https://github.com/n0mahd/atlas and run deploy/install.sh --build <hub-url> to build from source. Nothing was installed."
+  elif ((rc != 0)); then
+    die "Couldn't reach GitHub to check for a release. Nothing was installed."
+  fi
   fetch_sums ||
     die "Couldn't download SHA256SUMS from $release_url. Nothing was installed."
   [[ -n "$(expected_sum "$hub_asset")" ]] ||
-    die "The release has no $hub_asset entry in SHA256SUMS. Nothing was installed."
+    die "SHA256SUMS has no entry for $hub_asset. Nothing was installed."
   use_download=1
 else
-  fallback_reason=""
-  if [[ "$arch" != x86_64 && "$arch" != aarch64 ]]; then
-    fallback_reason="Prebuilt hub builds are available for x86_64 and aarch64 only, not $arch; building from source instead."
-  elif ! command -v curl >/dev/null; then
-    fallback_reason="curl isn't installed, so a release can't be downloaded; building from source instead."
-  elif ! have_sha256; then
-    fallback_reason="sha256sum isn't installed, so a release can't be verified; building from source instead."
-  elif ! fetch_sums; then
-    fallback_reason="No published release is available at $release_url; building from source instead."
-  elif [[ -z "$(expected_sum "$hub_asset")" ]]; then
-    fallback_reason="The latest release has no $hub_asset build; building from source instead."
+  # From a source clone, build by default so a newer checkout never downgrades the hub or
+  # writes config keys an older binary rejects; download automatically only when HEAD sits
+  # on the exact tag of the latest published release.
+  checkout_tag="$(git -C "$repo" describe --tags --exact-match 2>/dev/null || true)"
+  if [[ -n "$checkout_tag" ]]; then
+    fallback_reason=""
+    if [[ "$arch" != x86_64 && "$arch" != aarch64 ]]; then
+      fallback_reason="Prebuilt hub builds are available for x86_64 and aarch64 only, not $arch; building from source instead."
+    elif ! command -v curl >/dev/null; then
+      fallback_reason="curl isn't installed, so release $checkout_tag can't be downloaded; building from source instead."
+    elif ! have_sha256; then
+      fallback_reason="sha256sum isn't installed, so release $checkout_tag can't be verified; building from source instead."
+    else
+      rc=0
+      resolve_release || rc=$?
+      if ((rc != 0)); then
+        fallback_reason="No published release matches tag $checkout_tag; building from source instead."
+      elif [[ -n "$release_tag" && "$release_tag" != "$checkout_tag" ]]; then
+        fallback_reason="Latest release ($release_tag) differs from checkout tag $checkout_tag; building from source instead."
+      elif ! fetch_sums; then
+        fallback_reason="Couldn't download SHA256SUMS for $checkout_tag; building from source instead."
+      elif [[ -z "$(expected_sum "$hub_asset")" ]]; then
+        fallback_reason="Release $checkout_tag has no $hub_asset build; building from source instead."
+      else
+        use_download=1
+      fi
+    fi
+    if ((!use_download)); then
+      command -v cargo >/dev/null ||
+        die "No published release matches tag $checkout_tag and cargo isn't installed. Install the Rust toolchain from https://rustup.rs, or pass --download to install the latest GitHub release."
+      say "$fallback_reason"
+    fi
   else
-    use_download=1
-  fi
-  if ((!use_download)); then
-    [[ -f "$repo/Cargo.toml" ]] ||
-      die "No published release is available and this folder isn't a source checkout. Nothing was installed."
     command -v cargo >/dev/null ||
-      die "No published release is available and cargo isn't installed. Install the Rust toolchain from https://rustup.rs or run again once a release is published."
-    say "$fallback_reason"
+      die "cargo isn't installed. Install the Rust toolchain from https://rustup.rs, or pass --download to install the latest GitHub release."
   fi
 fi
 
@@ -213,7 +274,7 @@ fi
 
 say "This will:"
 if ((use_download)); then
-  say "  - download the hub ($arch) from the latest GitHub release, verify its SHA-256, and install it as $bin"
+  say "  - download the hub ($arch) from GitHub release ${release_tag:-$release_url}, verify its SHA-256, and install it as $bin"
 else
   say "  - build the hub and install it as $bin"
 fi
@@ -251,7 +312,8 @@ if ((use_download)); then
     sum="$(expected_sum "$name")"
     [[ -n "$sum" ]] || die "SHA256SUMS has no entry for $name. Nothing was installed."
     say "Downloading $name…"
-    curl -fsSL --connect-timeout 10 --max-time 120 -o "$tmp/$name" "$release_url/$name" ||
+    curl --proto '=https' --tlsv1.2 -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
+      -o "$tmp/$name" "$release_url/$name" ||
       die "Couldn't download $name from $release_url. Nothing was installed."
     verify_sha256 "$tmp/$name" "$sum" >/dev/null 2>&1 ||
       die "Checksum mismatch for $name. Nothing was installed."

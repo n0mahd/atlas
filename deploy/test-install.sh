@@ -51,18 +51,30 @@ world() {
   local t
   for t in "${host_tools[@]}"; do ln -s "$(command -v "$t")" "$bin/$t"; done
   stub uname '[[ "$1" == -s && -n "${STUB_OS:-}" ]] && { echo "$STUB_OS"; exit; }; exec '"$(command -v uname)"' "$@"'
-  # Stand-in curl: serves files from STUB_RELEASE_DIR by basename, or 404s when unset.
+  # Stand-in curl: simulates GitHub's /releases/latest redirect and serves files from
+  # STUB_RELEASE_DIR by basename.
   stub curl 'echo "curl $*" >>"$STUB_LOG"
-out=""; url=""
+out=""; url=""; write_out=""
 while (($#)); do
   case "$1" in
     -o) out="$2"; shift ;;
-    --connect-timeout|--max-time) shift ;;
+    -w) write_out="$2"; shift ;;
+    --proto|--connect-timeout|--max-time|--speed-limit|--speed-time) shift ;;
     -*) ;;
     *) url="$1" ;;
   esac
   shift
 done
+[[ -z "${STUB_CURL_FAIL:-}" ]] || { echo "curl: (7) Failed to connect" >&2; exit 7; }
+if [[ "$url" == */releases/latest ]]; then
+  if [[ -n "${STUB_RELEASE_DIR:-}" ]]; then
+    eff="https://github.com/n0mahd/atlas/releases/tag/${STUB_RELEASE_TAG:-v0.1.0}"
+  else
+    eff="https://github.com/n0mahd/atlas/releases"
+  fi
+  [[ -n "$write_out" ]] && printf "%s" "$eff"
+  exit 0
+fi
 [[ -n "${STUB_RELEASE_DIR:-}" ]] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
 file="$STUB_RELEASE_DIR/${url##*/}"
 [[ -f "$file" ]] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
@@ -244,21 +256,102 @@ check "suggests this machine's address" says "https://hub.example.ts.net:7443"
 
 # --- Prebuilt release download paths -------------------------------------------------
 
-run_get() {
+run_install() { # extra_env... -- extra_install_args...
+  local env_args=() install_args=()
+  while (($#)) && [[ "$1" != -- ]]; do env_args+=("$1"); shift; done
+  (($#)) && shift
+  install_args=("$@")
+  status=0
+  out="$(env -i HOME="$home" PATH="$bin" USER=tester STUB_LOG="$log" \
+    XDG_STATE_HOME="$w/state" XDG_RUNTIME_DIR="$w/run" XDG_CONFIG_HOME="$home/.config" \
+    GIT_CONFIG_NOSYSTEM=1 CARGO_TARGET_DIR="$w/target" "${env_args[@]}" \
+    bash "$repo/deploy/install.sh" "${install_args[@]}" https://hub.example.ts.net:7443 </dev/null 2>&1)" || status=$?
+}
+
+run_get() { # [shell_cmd] env_args...
+  local sh_bin="sh"
+  if [[ "${1:-}" == --sh ]]; then
+    sh_bin="$2"
+    shift 2
+  fi
   status=0
   out="$(env -i HOME="$home" PATH="$bin" USER=tester STUB_LOG="$log" \
     XDG_STATE_HOME="$w/state" XDG_RUNTIME_DIR="$w/run" XDG_CONFIG_HOME="$home/.config" \
     GIT_CONFIG_NOSYSTEM=1 "$@" \
-    sh "$repo/deploy/get.sh" https://hub.example.ts.net:7443 </dev/null 2>&1)" || status=$?
+    $sh_bin "$repo/deploy/get.sh" https://hub.example.ts.net:7443 </dev/null 2>&1)" || status=$?
 }
+
+all_curl_https() {
+  local total https
+  total="$(grep -c '^curl ' "$log" || true)"
+  https="$(grep -c '^curl --proto =https --tlsv1.2 ' "$log" || true)"
+  ((total > 0 && total == https))
+}
+
+# Build a throwaway git checkout tagged at $2 so we can test tag-matched auto-download.
+make_tagged_clone() {
+  local dir="$1" tag="$2"
+  mkdir -p "$dir/deploy"
+  touch "$dir/Cargo.toml"
+  cp "$repo/deploy/install.sh" "$repo/deploy/atlas-hub.service" "$repo/deploy/hub.example.toml" "$dir/deploy/"
+  "$real_git" -C "$dir" init -q -b main
+  "$real_git" -C "$dir" add -A
+  HOME="$home" "$real_git" -C "$dir" commit -q -m "release $tag"
+  "$real_git" -C "$dir" tag "$tag"
+}
+
+case_name=clone-defaults-to-build
+world "$case_name"
+rel="$w/release"
+make_release "$rel"
+run STUB_RELEASE_DIR="$rel"
+check "succeeds" test "$status" -eq 0
+check "builds from source by default in a clone" grep -q '^cargo' "$log"
+check "did not curl" bash -c "! grep -q '^curl' '$log'"
+
+case_name=clone-matching-tag-downloads
+world "$case_name" cargo
+rel="$w/release"
+make_release "$rel"
+clone="$w/clone"
+make_tagged_clone "$clone" v0.1.0
+status=0
+out="$(env -i HOME="$home" PATH="$bin" USER=tester STUB_LOG="$log" \
+  XDG_STATE_HOME="$w/state" XDG_RUNTIME_DIR="$w/run" XDG_CONFIG_HOME="$home/.config" \
+  GIT_CONFIG_NOSYSTEM=1 CARGO_TARGET_DIR="$w/target" STUB_RELEASE_DIR="$rel" STUB_RELEASE_TAG=v0.1.0 \
+  bash "$clone/deploy/install.sh" https://hub.example.ts.net:7443 </dev/null 2>&1)" || status=$?
+check "succeeds on matching tag without cargo" test "$status" -eq 0
+check "did not build" no_build
+check "hub binary installed" test -x "$home/.local/bin/atlas-hub"
+check "all four atlasd builds installed" test \
+  -x "$w/state/atlas-hub/dist/atlasd-linux-x86_64" \
+  -a -x "$w/state/atlas-hub/dist/atlasd-linux-aarch64" \
+  -a -x "$w/state/atlas-hub/dist/atlasd-macos-x86_64" \
+  -a -x "$w/state/atlas-hub/dist/atlasd-macos-aarch64"
+
+case_name=clone-matching-tag-falls-back
+world "$case_name"
+clone="$w/clone"
+make_tagged_clone "$clone" v0.1.0
+status=0
+out="$(env -i HOME="$home" PATH="$bin" USER=tester STUB_LOG="$log" \
+  XDG_STATE_HOME="$w/state" XDG_RUNTIME_DIR="$w/run" XDG_CONFIG_HOME="$home/.config" \
+  GIT_CONFIG_NOSYSTEM=1 CARGO_TARGET_DIR="$w/target" \
+  bash "$clone/deploy/install.sh" https://hub.example.ts.net:7443 </dev/null 2>&1)" || status=$?
+check "falls back to build when tag has no release" test "$status" -eq 0
+check "explains why it fell back" says "No published release matches tag v0.1.0"
+check "ran cargo" grep -q '^cargo' "$log"
 
 case_name=download-without-cargo
 world "$case_name" cargo
 rel="$w/release"
 make_release "$rel"
-run STUB_RELEASE_DIR="$rel"
+run_install STUB_RELEASE_DIR="$rel" STUB_RELEASE_TAG=v0.1.0 -- --download
 check "succeeds without cargo" test "$status" -eq 0
 check "did not build" no_build
+check "resolves latest tag once" test "$(grep -c '/releases/latest' "$log")" -eq 1
+check "uses resolved tag URL for downloads" grep -q '/releases/download/v0.1.0/SHA256SUMS' "$log"
+check "all curl calls enforce https/tls1.2" all_curl_https
 check "hub binary installed" test -x "$home/.local/bin/atlas-hub"
 check "all four atlasd builds installed" test \
   -x "$w/state/atlas-hub/dist/atlasd-linux-x86_64" \
@@ -267,45 +360,21 @@ check "all four atlasd builds installed" test \
   -a -x "$w/state/atlas-hub/dist/atlasd-macos-aarch64"
 check "prints the setup link" says "/setup/0123abcd"
 
-case_name=download-flag-skips-cargo
-world "$case_name"
-rel="$w/release"
-make_release "$rel"
-status=0
-out="$(env -i HOME="$home" PATH="$bin" USER=tester STUB_LOG="$log" \
-  XDG_STATE_HOME="$w/state" XDG_RUNTIME_DIR="$w/run" XDG_CONFIG_HOME="$home/.config" \
-  GIT_CONFIG_NOSYSTEM=1 CARGO_TARGET_DIR="$w/target" STUB_RELEASE_DIR="$rel" \
-  bash "$repo/deploy/install.sh" --download https://hub.example.ts.net:7443 </dev/null 2>&1)" || status=$?
-check "succeeds" test "$status" -eq 0
-check "did not build" no_build
-check "mentions downloading the hub" says "download the hub"
-
 case_name=build-flag-ignores-release
 world "$case_name"
 rel="$w/release"
 make_release "$rel"
-status=0
-out="$(env -i HOME="$home" PATH="$bin" USER=tester STUB_LOG="$log" \
-  XDG_STATE_HOME="$w/state" XDG_RUNTIME_DIR="$w/run" XDG_CONFIG_HOME="$home/.config" \
-  GIT_CONFIG_NOSYSTEM=1 CARGO_TARGET_DIR="$w/target" STUB_RELEASE_DIR="$rel" \
-  bash "$repo/deploy/install.sh" --build https://hub.example.ts.net:7443 </dev/null 2>&1)" || status=$?
+run_install STUB_RELEASE_DIR="$rel" -- --build
 check "succeeds" test "$status" -eq 0
 check "ran cargo" grep -q '^cargo' "$log"
 check "did not curl" bash -c "! grep -q '^curl' '$log'"
-
-case_name=fallback-no-release
-world "$case_name"
-run
-check "succeeds by falling back to build" test "$status" -eq 0
-check "explains why it fell back" says "No published release is available"
-check "ran cargo" grep -q '^cargo' "$log"
 
 case_name=download-bad-hub-checksum
 world "$case_name" cargo
 rel="$w/release"
 make_release "$rel"
 printf 'tampered\n' >>"$rel/atlas-hub-linux-$(uname -m)"
-run STUB_RELEASE_DIR="$rel"
+run_install STUB_RELEASE_DIR="$rel" -- --download
 check "exits non-zero" failed
 check "reports checksum mismatch" says "Checksum mismatch"
 check "hub not installed" test ! -e "$home/.local/bin/atlas-hub"
@@ -319,19 +388,50 @@ world "$case_name" cargo
 rel="$w/release"
 make_release "$rel"
 printf 'tampered\n' >>"$rel/atlasd-macos-aarch64"
-run STUB_RELEASE_DIR="$rel"
+run_install STUB_RELEASE_DIR="$rel" -- --download
 check "exits non-zero" failed
 check "reports checksum mismatch" says "Checksum mismatch"
 check "hub not installed when atlasd fails" test ! -e "$home/.local/bin/atlas-hub"
 check "dist not populated" test ! -e "$w/state/atlas-hub/dist"
 check "service not written" test ! -e "$home/.config/systemd/user/atlas-hub.service"
 
+case_name=empty-sha256sums-install
+world "$case_name" cargo
+rel="$w/release"
+make_release "$rel"
+: >"$rel/SHA256SUMS"
+run_install STUB_RELEASE_DIR="$rel" -- --download
+check "exits non-zero" failed
+check "says SHA256SUMS has no entry" says "SHA256SUMS has no entry"
+check "hub not installed" test ! -e "$home/.local/bin/atlas-hub"
+
+case_name=missing-hub-line-sha256sums
+world "$case_name" cargo
+rel="$w/release"
+make_release "$rel"
+grep -v "atlas-hub-linux-$(uname -m)" "$rel/SHA256SUMS" >"$rel/SHA256SUMS.new"
+mv "$rel/SHA256SUMS.new" "$rel/SHA256SUMS"
+run_install STUB_RELEASE_DIR="$rel" -- --download
+check "exits non-zero" failed
+check "says SHA256SUMS has no entry for hub" says "SHA256SUMS has no entry for atlas-hub-linux-$(uname -m)"
+check "hub not installed" test ! -e "$home/.local/bin/atlas-hub"
+
+case_name=non-https-release-url-install
+world "$case_name" cargo
+run_install ATLAS_RELEASE_URL="http://example.com/rel" -- --download
+check "exits non-zero" failed
+check "refuses non-https URL" says "must start with https://"
+check "did not curl" bash -c "! grep -q '^curl' '$log'"
+
 case_name=get-sh-install
 world "$case_name" cargo
 rel="$w/release"
 make_release "$rel"
-run_get STUB_RELEASE_DIR="$rel"
+run_get STUB_RELEASE_DIR="$rel" STUB_RELEASE_TAG=v0.1.0
 check "succeeds without a clone or cargo" test "$status" -eq 0
+check "resolves latest release only once across get.sh and install.sh" test "$(grep -c '/releases/latest' "$log")" -eq 1
+check "uses resolved tag URL for archive and binaries" grep -q '/releases/download/v0.1.0/atlas-deploy.tar.gz' "$log"
+check "all curl calls enforce https/tls1.2" all_curl_https
 check "hub binary installed" test -x "$home/.local/bin/atlas-hub"
 check "all four atlasd builds installed" test \
   -x "$w/state/atlas-hub/dist/atlasd-linux-x86_64" \
@@ -340,6 +440,14 @@ check "all four atlasd builds installed" test \
   -a -x "$w/state/atlas-hub/dist/atlasd-macos-aarch64"
 check "unit installed" test -f "$home/.config/systemd/user/atlas-hub.service"
 check "prints the setup link" says "/setup/0123abcd"
+
+case_name=get-sh-no-release-yet
+world "$case_name" cargo
+run_get
+check "exits non-zero" failed
+check "says no release published yet" says "No Atlas release has been published yet"
+check "tells user to run deploy/install.sh --build" says "deploy/install.sh --build"
+check "hub not installed" test ! -e "$home/.local/bin/atlas-hub"
 
 case_name=get-sh-bad-checksum
 world "$case_name" cargo
@@ -352,7 +460,93 @@ check "reports checksum mismatch" says "Checksum mismatch"
 check "hub not installed" test ! -e "$home/.local/bin/atlas-hub"
 check "config not written" test ! -e "$home/.config/atlas/hub.toml"
 
+case_name=get-sh-empty-sha256sums
+world "$case_name" cargo
+rel="$w/release"
+make_release "$rel"
+: >"$rel/SHA256SUMS"
+run_get STUB_RELEASE_DIR="$rel"
+check "exits non-zero" failed
+check "says SHA256SUMS has no entry" says "SHA256SUMS has no entry for atlas-deploy.tar.gz"
+check "hub not installed" test ! -e "$home/.local/bin/atlas-hub"
+
+case_name=get-sh-missing-archive-line
+world "$case_name" cargo
+rel="$w/release"
+make_release "$rel"
+grep -v 'atlas-deploy.tar.gz' "$rel/SHA256SUMS" >"$rel/SHA256SUMS.new"
+mv "$rel/SHA256SUMS.new" "$rel/SHA256SUMS"
+run_get STUB_RELEASE_DIR="$rel"
+check "exits non-zero" failed
+check "says SHA256SUMS has no entry" says "SHA256SUMS has no entry for atlas-deploy.tar.gz"
+check "hub not installed" test ! -e "$home/.local/bin/atlas-hub"
+
+case_name=non-https-release-url-get
+world "$case_name" cargo
+run_get ATLAS_RELEASE_URL="http://example.com/rel"
+check "exits non-zero" failed
+check "refuses non-https URL" says "must start with https://"
+check "did not curl" bash -c "! grep -q '^curl' '$log'"
+
+# --- Alternate awk / POSIX sh interpreters (when installed on this machine) ----------
+
+tested_interpreters=("awk=$(command -v awk)" "sh=$(command -v sh)")
+
+if mawk_path="$(command -v mawk 2>/dev/null)"; then
+  tested_interpreters+=("mawk=$mawk_path")
+  case_name=mawk-get-and-install
+  world "$case_name" cargo
+  ln -sf "$mawk_path" "$bin/awk"
+  rel="$w/release"
+  make_release "$rel"
+  run_get STUB_RELEASE_DIR="$rel" STUB_RELEASE_TAG=v0.1.0
+  check "get.sh + install.sh succeed under mawk" test "$status" -eq 0
+  check "hub installed under mawk" test -x "$home/.local/bin/atlas-hub"
+  check "all four atlasd builds installed under mawk" test \
+    -x "$w/state/atlas-hub/dist/atlasd-linux-x86_64" \
+    -a -x "$w/state/atlas-hub/dist/atlasd-linux-aarch64" \
+    -a -x "$w/state/atlas-hub/dist/atlasd-macos-x86_64" \
+    -a -x "$w/state/atlas-hub/dist/atlasd-macos-aarch64"
+fi
+
+if dash_path="$(command -v dash 2>/dev/null)"; then
+  tested_interpreters+=("dash=$dash_path")
+  case_name=dash-get-sh
+  world "$case_name" cargo
+  ln -sf "$dash_path" "$bin/sh"
+  rel="$w/release"
+  make_release "$rel"
+  run_get --sh "$dash_path" STUB_RELEASE_DIR="$rel" STUB_RELEASE_TAG=v0.1.0
+  check "get.sh succeeds under dash" test "$status" -eq 0
+  check "hub installed under dash" test -x "$home/.local/bin/atlas-hub"
+fi
+
+if busybox_path="$(command -v busybox 2>/dev/null)"; then
+  if "$busybox_path" awk 'BEGIN { exit 0 }' 2>/dev/null; then
+    tested_interpreters+=("busybox-awk=$busybox_path")
+    case_name=busybox-awk-get-and-install
+    world "$case_name" cargo
+    stub awk "exec '$busybox_path' awk \"\$@\""
+    rel="$w/release"
+    make_release "$rel"
+    run_get STUB_RELEASE_DIR="$rel" STUB_RELEASE_TAG=v0.1.0
+    check "get.sh + install.sh succeed under busybox awk" test "$status" -eq 0
+    check "hub installed under busybox awk" test -x "$home/.local/bin/atlas-hub"
+  fi
+  if "$busybox_path" sh -c 'exit 0' 2>/dev/null; then
+    tested_interpreters+=("busybox-sh=$busybox_path")
+    case_name=busybox-sh-get
+    world "$case_name" cargo
+    rel="$w/release"
+    make_release "$rel"
+    run_get --sh "$busybox_path sh" STUB_RELEASE_DIR="$rel" STUB_RELEASE_TAG=v0.1.0
+    check "get.sh succeeds under busybox sh" test "$status" -eq 0
+    check "hub installed under busybox sh" test -x "$home/.local/bin/atlas-hub"
+  fi
+fi
+
 echo
+echo "Interpreters exercised: ${tested_interpreters[*]}"
 if ((failures)); then
   echo "$failures checks failed"
   exit 1
