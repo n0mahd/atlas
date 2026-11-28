@@ -94,8 +94,11 @@ test("pairing refuses a made-up code, and a wrong hub address doesn't spend a re
 test("a machine the owner unpairs loses access at once", async ({ owner, world }) => {
   await owner.goto("/machines");
   const ledger = owner.locator("section.ledger", { has: owner.getByRole("heading", { name: "laptop" }) });
-  await ledger.getByRole("button", { name: /^Unpair / }).click();
-  await expect(owner.locator("section.ledger", { has: owner.getByRole("heading", { name: "laptop" }) }).getByRole("button", { name: /^Unpair / })).toHaveCount(0);
+  // Unpair asks first: the × opens a confirmation whose own Unpair button posts.
+  const confirm = ledger.locator(".client-row details.confirm-remove");
+  await confirm.locator("summary[aria-label^='Unpair ']").click();
+  await confirm.getByRole("button", { name: "Unpair", exact: true }).click();
+  await expect(ledger.locator(".client-row")).toHaveCount(0);
   await shot(owner, "laptop unpaired");
   for (const route of routes.client) expect((await call(world, route, `Bearer ${t.client}`)).status, route[1]).toBe(401);
   const run = await atlasd(t.laptop, "run");
