@@ -519,6 +519,8 @@ struct MachinesPage {
     pair_command: Option<String>,
     pair_target: String,
     ssh_result: Option<SshResult>,
+    /// The machine whose inline forget confirmation is open (empty when none).
+    confirm_forget: String,
     /// The hub has atlasd builds to hand out; without them there is no install command.
     builds: bool,
 }
@@ -529,7 +531,16 @@ struct MachinesPage {
 struct MachinesList {
     page: Page,
     machines: Vec<views::Machine>,
-    builds: bool,
+    confirm_forget: String,
+}
+
+/// Extra state rendered on `/machines` after a form post.
+#[derive(Default)]
+pub(crate) struct MachinesView {
+    pub pair_command: Option<String>,
+    pub pair_target: Option<String>,
+    pub ssh_result: Option<SshResult>,
+    pub confirm_forget: Option<String>,
 }
 
 /// Whether this hub has atlasd builds to hand out.
@@ -823,7 +834,7 @@ async fn mcp(State(s): State<AppState>, headers: HeaderMap) -> PageResult {
 }
 
 async fn machines(State(s): State<AppState>, headers: HeaderMap) -> Result<Response, AppError> {
-    machines_page(&s, &headers, None, None, None).await
+    machines_page(&s, &headers, MachinesView::default()).await
 }
 
 /// The machine list, polled every 10 seconds so a newly paired machine appears.
@@ -832,12 +843,11 @@ async fn machines_list(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let (page, machines) = machines_data(&s, &headers).await?;
-    let builds = has_builds(&s);
     Ok(Html(
         MachinesList {
             page,
             machines,
-            builds,
+            confirm_forget: String::new(),
         }
         .render()?,
     )
@@ -869,28 +879,32 @@ async fn machines_data(
         .iter()
         .filter(|m| m.hub || m.clients.iter().any(|c| c.reporting))
         .count();
-    page.totals = format!("{} machines · {reporting} reporting", machines.len());
+    let count = match machines.len() {
+        1 => "1 machine".to_owned(),
+        n => format!("{n} machines"),
+    };
+    page.totals = format!("{count} · {reporting} reporting");
     Ok((page, machines))
 }
 
-/// The Machines page; `pair_command` shows a fresh pairing command once, `pair_target`
-/// optionally names the machine for the SSH variant, `ssh_result` how an install over SSH went.
+/// The Machines page; `view` carries any one-time pairing command, SSH result, or
+/// machine awaiting confirmation to be forgotten.
 pub(crate) async fn machines_page(
     s: &AppState,
     headers: &HeaderMap,
-    pair_command: Option<String>,
-    pair_target: Option<String>,
-    ssh_result: Option<SshResult>,
+    view: MachinesView,
 ) -> Result<Response, AppError> {
     let (page, machines) = machines_data(s, headers).await?;
-    let pair_target = pair_target.unwrap_or_else(|| "you@machine".to_owned());
+    let pair_target = view.pair_target.unwrap_or_else(|| "you@machine".to_owned());
+    let confirm_forget = view.confirm_forget.unwrap_or_default();
     Ok(Html(
         MachinesPage {
             page,
             machines,
-            pair_command,
+            pair_command: view.pair_command,
             pair_target,
-            ssh_result,
+            ssh_result: view.ssh_result,
+            confirm_forget,
             builds: has_builds(s),
         }
         .render()?,

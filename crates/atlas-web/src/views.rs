@@ -1575,12 +1575,22 @@ pub struct HarnessLine {
     pub name: &'static str,
     /// Skills from Atlas, in ink.
     pub skills: String,
-    /// Outside or broken skills, in oxblood; empty when there are none.
-    pub skills_warn: String,
+    /// Outside or broken skills; empty when there are none.
+    pub skills_extra: String,
+    /// `"warn"` once the machine has applied an update; normal ink before.
+    pub skills_extra_class: &'static str,
     pub instructions: String,
     pub instructions_class: &'static str,
     pub hooks: String,
     pub dirs: Vec<String>,
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
 }
 
 #[derive(Debug)]
@@ -1608,7 +1618,7 @@ pub struct PairedClient {
 }
 
 /// The hub itself, from a live look at its own harness folders.
-fn hub_machine(snap: &Snapshot, hub: &str) -> Machine {
+fn hub_machine(snap: &Snapshot, hub: &str, applied: bool) -> Machine {
     let mut lines = Vec::new();
     let mut absent = Vec::new();
     let outside_total = snap.outside.skills.iter().filter(|s| !s.kept).count();
@@ -1640,18 +1650,26 @@ fn hub_machine(snap: &Snapshot, hub: &str) -> Machine {
         if broken > 0 {
             parts.push(format!("{broken} broken"));
         }
-        let skills_warn = parts.join(", ");
+        let skills_extra = parts.join(", ");
+        let skills_extra_class = if applied { "warn" } else { "" };
         let (instructions, instructions_class) = match h.instructions.first().map(|i| &i.link) {
             Some(InstructionLink::Linked) => ("Global AGENTS.md linked".to_owned(), "ok"),
             Some(InstructionLink::Imports) => ("Global AGENTS.md imported".to_owned(), "ok"),
-            Some(InstructionLink::Separate) => ("Own instructions file".to_owned(), "warn"),
-            Some(InstructionLink::Missing) | None => ("No global instructions".to_owned(), "warn"),
+            Some(InstructionLink::Separate) => (
+                "Own instructions file".to_owned(),
+                if applied { "warn" } else { "" },
+            ),
+            Some(InstructionLink::Missing) | None => (
+                "No global instructions".to_owned(),
+                if applied { "warn" } else { "" },
+            ),
         };
         lines.push(HarnessLine {
             icon: icons::icon(k),
             name: short(k),
-            skills: format!("{} skills from Atlas", from.len()),
-            skills_warn,
+            skills: plural(from.len(), "skill from Atlas", "skills from Atlas"),
+            skills_extra,
+            skills_extra_class,
             instructions,
             instructions_class,
             hooks: match h.hooks.len() {
@@ -1673,10 +1691,13 @@ fn hub_machine(snap: &Snapshot, hub: &str) -> Machine {
         name: hub.to_owned(),
         hub: true,
         summary: format!(
-            "{} agents{}",
-            lines.len(),
+            "{}{}",
+            plural(lines.len(), "agent", "agents"),
             if outside_total > 0 {
-                format!(" · {outside_total} skills outside Atlas")
+                format!(
+                    " · {}",
+                    plural(outside_total, "skill outside Atlas", "skills outside Atlas")
+                )
             } else {
                 String::new()
             }
@@ -1695,7 +1716,11 @@ pub fn machines(
     clients: &[crate::clients::Client],
     latest: Option<u64>,
 ) -> Vec<Machine> {
-    let mut out = vec![hub_machine(snap, hub)];
+    let hub_applied = clients
+        .iter()
+        .filter(|c| c.machine.eq_ignore_ascii_case(hub))
+        .any(|c| c.report.as_ref().and_then(|r| r.release).is_some());
+    let mut out = vec![hub_machine(snap, hub, hub_applied)];
     // Other machines: the tracked names plus any machine a client paired from.
     let mut names: Vec<String> = others
         .iter()
@@ -1729,11 +1754,12 @@ pub fn machines(
                 .filter(|c| c.machine.eq_ignore_ascii_case(&m.name))
                 .find_map(|c| c.report.as_ref())
             {
+                let applied = report.release.is_some();
                 m.harnesses = report
                     .harnesses
                     .iter()
                     .filter(|h| h.present)
-                    .map(report_line)
+                    .map(|h| report_line(h, applied))
                     .collect();
             }
             m.summary = if m.clients.is_empty() {
@@ -1791,7 +1817,7 @@ fn paired(c: &crate::clients::Client, latest: Option<u64>) -> PairedClient {
     }
 }
 
-fn report_line(h: &atlas_core::distribution::HarnessReport) -> HarnessLine {
+fn report_line(h: &atlas_core::distribution::HarnessReport, applied: bool) -> HarnessLine {
     let mut parts = Vec::new();
     if h.skills_outside > 0 {
         parts.push(format!("{} outside", h.skills_outside));
@@ -1802,14 +1828,24 @@ fn report_line(h: &atlas_core::distribution::HarnessReport) -> HarnessLine {
     let (instructions, instructions_class) = match h.instructions.as_str() {
         "linked" => ("Global AGENTS.md linked".to_owned(), "ok"),
         "imports" => ("Global AGENTS.md imported".to_owned(), "ok"),
-        "separate" => ("Own instructions file".to_owned(), "warn"),
-        _ => ("No global instructions".to_owned(), "warn"),
+        "separate" => (
+            "Own instructions file".to_owned(),
+            if applied { "warn" } else { "" },
+        ),
+        _ => (
+            "No global instructions".to_owned(),
+            if applied { "warn" } else { "" },
+        ),
     };
     HarnessLine {
         icon: icons::icon(h.kind),
         name: short(h.kind),
-        skills: format!("{} skills from Atlas", h.skills_from_atlas),
-        skills_warn: parts.join(", "),
+        skills: match h.skills_from_atlas {
+            1 => "1 skill from Atlas".to_owned(),
+            n => format!("{n} skills from Atlas"),
+        },
+        skills_extra: parts.join(", "),
+        skills_extra_class: if applied { "warn" } else { "" },
         instructions,
         instructions_class,
         hooks: [
@@ -1908,11 +1944,11 @@ mod tests {
         // A report from an older client has no `agents_from_atlas`.
         let old = r#"{"kind":"claude-code","present":true,"skills_from_atlas":1,"skills_outside":0,"broken":0,"instructions":"imports","hooks_managed":1}"#;
         let mut h: atlas_core::distribution::HarnessReport = serde_json::from_str(old).unwrap();
-        assert_eq!(report_line(&h).hooks, "1 hook");
+        assert_eq!(report_line(&h, true).hooks, "1 hook");
         h.agents_from_atlas = 2;
-        assert_eq!(report_line(&h).hooks, "1 hook · 2 subagents");
+        assert_eq!(report_line(&h, true).hooks, "1 hook · 2 subagents");
         h.hooks_managed = 0;
-        assert_eq!(report_line(&h).hooks, "2 subagents");
+        assert_eq!(report_line(&h, true).hooks, "2 subagents");
     }
 
     #[test]
