@@ -9,7 +9,9 @@ short answer is only you, with your passkey, as long as the hub's own machine is
 1. **Your Tailscale login.** The hub isn't on the public internet. It answers only
    devices on your Tailscale network (your tailnet) signed in as a login in
    `allowed_logins`. Other people's logins and tagged devices get a 403. That's enough
-   to read.
+   to read. The hub takes the login only from Tailscale itself: on a connection to its
+   socket from any other process, even one running as your account, the login doesn't
+   count.
 2. **Your passkey.** Every change (saving, sending, pairing a machine) also needs a
    passkey session. Adding or removing a passkey, and creating a CLI token, each ask for
    a fresh tap from a passkey you already have, even when you're signed in. A passkey is
@@ -79,8 +81,13 @@ its token stops working.
 
 ## What to keep in mind
 
-- Anything running as your account on the hub machine can reach the hub's local socket.
-  Keep that machine's account to yourself.
+- Anything running as your account on the hub machine can reach the hub's local socket,
+  but it can't sign in there as you: the hub believes the Tailscale login only on
+  connections from tailscaled (root), or from the user id in `serve_uid`. That account can
+  still change the hub's config or program and restart it, and can edit your repos
+  directly, so keep that machine's account to yourself. If you set `serve_uid` to your
+  own user id (tailscaled running as you), the check does nothing; the hub warns about
+  that when it starts.
 - The atlasd builds the hub hands out are checked by SHA-256 against the hub's own
   checksum, but not yet signed. Signed builds are planned.
 - Nothing yet scans skills, memory or hooks for risky instructions. Atlas shows them

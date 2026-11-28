@@ -681,3 +681,41 @@ fails when a route isn't in it. Update acceptance gets a bounded model check
 small and the real `release::check` can be explored exhaustively. Real harness binaries are
 checked only through offline commands, never with the owner's logins copied into a sandbox.
 Node is a dev-only dependency for `e2e/` and is never part of the hub or atlasd.
+
+## 00XX · 2026-11-28 · The login header counts only on tailscaled's connections
+Reading trusted `Tailscale-User-Login` (0012), and any process running as the hub's user
+could open the socket and send that header itself. Planned for this was `atlas-tailscale`
+with Tailscale WhoIs. Checked against Tailscale 1.104 (source of `ipn/ipnlocal/serve.go`
+and `ipn/localapi/localapi.go`, the serve headers page
+https://tailscale.com/kb/1312/serve, and a real daemon, read-only):
+- For a `unix:` backend, `tailscale serve` deletes any `Tailscale-User-*`,
+  `Tailscale-Headers-Info` and `Tailscale-Funnel-Request` header the client sent. It then
+  runs WhoIs on the real connection itself and sets `Tailscale-User-Login`,
+  `-User-Name` and `-User-Profile-Pic`, plus `Tailscale-Headers-Info`. Tagged devices
+  and Funnel requests get no login. It also sets `X-Forwarded-For` (the peer's tailnet
+  address, no port), `X-Forwarded-Host` and `X-Forwarded-Proto`, and `Host: localhost`.
+- Over a Unix socket the backend gets no peer address except that header.
+- Any local user can call the LocalAPI WhoIs: the socket is mode 0666 and reads need no
+  operator rights. WhoIs answers for any tailnet address it is given, and every local
+  user can list those addresses with `tailscale status`.
+- So WhoIs can't bind a request to a peer here. A forger would send an allowed device's
+  address in `X-Forwarded-For`, and WhoIs would confirm it. tailscaled has already run
+  WhoIs on the real connection, so a second call adds nothing.
+- `tailscale serve` can't add a custom header, and a `unix:` target takes no path. Its
+  config is readable by every local user through the LocalAPI, so a secret placed there
+  would be no secret.
+
+What does tell tailscaled apart is the kernel. A Unix socket reports the user id of the
+process that connected (`SO_PEERCRED`), and a process can't fake it. tailscaled runs as
+root, the hub as its own user. `atlas-tailscale` therefore reads the peer's user id for
+every connection (`Peer`, axum connect info) and believes the login only when that id is
+`serve_uid` (hub config, default 0). Other connections get a 403 that says to come
+through `tailscale serve`, and the hub logs the refused id. No WhoIs, no secret, nothing
+for the installer to set up.
+
+What it doesn't stop: root, and a process of the hub's user that edits `hub.toml` or the
+hub binary and restarts the hub, or writes to the repos directly. The account still has
+to be the owner's alone. Where tailscaled runs as the hub's own user (userspace mode),
+`serve_uid` must be that id and the check can't tell them apart; the hub warns at start.
+The e2e proxy runs as the test's user, so worlds set `serve_uid` to it. The security
+journey shows the default refusing a forged login sent straight to the socket.

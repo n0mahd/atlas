@@ -22,7 +22,9 @@ Each spec file gets its own **world** (`e2e/lib/world.mjs`), built from scratch 
 - A real `atlas-hub` on its own Unix socket, with `HOME`, `XDG_*` and `GIT_CONFIG_GLOBAL`
   inside the world. It never sees the real home folder, Knowledge or harness configs.
 - A proxy on `http://localhost:<port>` that adds `Tailscale-User-Login`, as
-  `tailscale serve` does (and strips one a client sends).
+  `tailscale serve` does (and strips one a client sends). It runs as this user, so each
+  world's `hub.toml` names this user's id as `serve_uid` (tailscaled's user, root on a
+  real hub); `tailscaledUid: null` keeps the hub's default.
 - The owner: Chromium with a CDP virtual authenticator, so first-run enrolment, sign-in
   and signing an update are the real WebAuthn ceremonies (`e2e/lib/owner.mjs`).
 - Client machines (`machine(world, name)`): fake homes where the real `atlasd` pairs,
