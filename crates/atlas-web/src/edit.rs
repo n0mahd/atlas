@@ -486,10 +486,11 @@ pub(crate) async fn confirm_finish(
     .into_response())
 }
 
-/// The Tailscale login `tailscale serve` put on this request.
+/// The Tailscale login `tailscale serve` put on this request. Handlers run only after
+/// `require_login` has checked that tailscaled made the connection.
 fn login(headers: &HeaderMap) -> String {
     headers
-        .get("tailscale-user-login")
+        .get(atlas_tailscale::LOGIN_HEADER)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("unknown login")
         .chars()
@@ -1510,7 +1511,7 @@ mod tests {
             .unwrap()
             .csrf;
         let state = AppState::new(sources, "test-hub", Vec::new(), Some(writer));
-        let app = router(state, Access::new(vec![LOGIN.to_owned()]));
+        let app = crate::test_router(state, &[LOGIN]);
         Hub {
             state: home.join("state"),
             _tmp: tmp,

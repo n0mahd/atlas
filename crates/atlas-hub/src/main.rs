@@ -2,12 +2,14 @@
 //!
 //! Reads its config (default `~/.config/atlas/hub.toml`, or the path in `ATLAS_HUB_CONFIG`),
 //! then serves the UI on a Unix socket readable only by this user. `tailscale serve`
-//! puts HTTPS and the tailnet identity in front of it.
+//! puts HTTPS and the tailnet identity in front of it; the identity counts only on
+//! connections from tailscaled's user (`serve_uid`).
 
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use atlas_fs::{Sources, discover_projects};
+use atlas_tailscale::{Peer, Serve};
 use atlas_web::{Access, AppState};
 use serde::Deserialize;
 use tokio::net::UnixListener;
@@ -21,6 +23,9 @@ struct Config {
     hub_name: Option<String>,
     /// Tailscale logins allowed in, such as `user@github`.
     allowed_logins: Vec<String>,
+    /// The user id tailscaled runs as. The hub believes the login `tailscale serve` sends
+    /// only on connections from it, so other processes can't claim one. Default 0 (root).
+    serve_uid: Option<u32>,
     knowledge: String,
     public_skills: Option<String>,
     /// Folder whose git repos with agent files count as projects.
@@ -273,7 +278,8 @@ async fn main() {
         Some(_) => {}
     }
     let state = AppState::new(sources, &hub_name, config.machines, writer);
-    let app = atlas_web::router(state, Access::new(config.allowed_logins));
+    let serve = Serve::new(config.serve_uid.unwrap_or(Serve::DEFAULT_UID));
+    let app = atlas_web::router(state, Access::new(config.allowed_logins, serve));
 
     let socket = config.socket.map_or_else(
         || {
@@ -299,10 +305,14 @@ async fn main() {
         .unwrap_or_else(|e| fail(format!("can't listen on {}: {e}", socket.display())));
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))
         .unwrap_or_else(|e| fail(format!("can't restrict {}: {e}", socket.display())));
-    check_private(&socket);
+    if check_private(&socket) == serve.uid() {
+        tracing::warn!(
+            "serve_uid is this hub's own user id, so any process running as this user can claim a Tailscale login"
+        );
+    }
     tracing::info!("listening on {}", socket.display());
 
-    axum::serve(listener, app)
+    axum::serve(listener, app.into_make_service_with_connect_info::<Peer>())
         .with_graceful_shutdown(async {
             // systemd stops services with SIGTERM; Ctrl-C covers running by hand.
             let mut term =
@@ -318,10 +328,12 @@ async fn main() {
 }
 
 /// Refuses to serve if the socket's folder could let another user in: it must belong to
-/// the same user as the socket and allow nobody else.
-fn check_private(socket: &Path) {
+/// the same user as the socket and allow nobody else. Returns the hub's user id.
+fn check_private(socket: &Path) -> u32 {
     use std::os::unix::fs::MetadataExt;
-    let Some(dir) = socket.parent() else { return };
+    let Some(dir) = socket.parent() else {
+        fail(format!("{} has no folder", socket.display()));
+    };
     let (Ok(sock), Ok(folder)) = (std::fs::metadata(socket), std::fs::metadata(dir)) else {
         fail(format!("can't inspect {}", dir.display()));
     };
@@ -331,6 +343,7 @@ fn check_private(socket: &Path) {
             dir.display()
         ));
     }
+    sock.uid()
 }
 
 #[cfg(test)]

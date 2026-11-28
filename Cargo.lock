@@ -256,6 +256,7 @@ version = "0.1.0"
 dependencies = [
  "atlas-fs",
  "atlas-signer",
+ "atlas-tailscale",
  "atlas-web",
  "axum",
  "qrcode",
@@ -277,6 +278,14 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "webauthn-rs",
+]
+
+[[package]]
+name = "atlas-tailscale"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "tokio",
 ]
 
 [[package]]
@@ -303,6 +312,7 @@ dependencies = [
  "atlas-fs",
  "atlas-git",
  "atlas-signer",
+ "atlas-tailscale",
  "atlas-verify",
  "axum",
  "p256",

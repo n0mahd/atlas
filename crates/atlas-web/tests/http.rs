@@ -2,8 +2,10 @@ use std::fs;
 use std::path::Path;
 
 use atlas_fs::Sources;
+use atlas_tailscale::{Peer, Serve};
 use atlas_web::{Access, AppState, router};
 use axum::body::{Body, to_bytes};
+use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{Request, StatusCode};
 use tower::ServiceExt;
 
@@ -33,10 +35,13 @@ fn app() -> (tempfile::TempDir, axum::Router) {
         public_skills: None,
         projects: Vec::new(),
     };
+    // Every request arrives as if tailscaled (a stand-in user id) made the connection.
+    let tailscaled = 4242;
     let app = router(
         AppState::new(sources, "test-hub", vec!["other-box".to_owned()], None),
-        Access::new(vec![OWNER.to_owned()]),
-    );
+        Access::new(vec![OWNER.to_owned()], Serve::new(tailscaled)),
+    )
+    .layer(MockConnectInfo(Peer::with_uid(tailscaled)));
     (tmp, app)
 }
 

@@ -2,7 +2,8 @@
 //!
 //! Every request reads a fresh snapshot of the store, so the pages always match git.
 //! Access: the hub sits behind `tailscale serve`, which sets `Tailscale-User-Login`;
-//! only logins in [`Access`] get in. Changes also need a passkey session ([`edit`]).
+//! only logins in [`Access`] get in, and only on connections tailscaled made
+//! ([`atlas_tailscale::Serve`]). Changes also need a passkey session ([`edit`]).
 
 mod auth;
 // Used by the skills, instructions and import pages as they land (decision 0027).
@@ -32,7 +33,8 @@ use std::sync::Arc;
 use askama::Template;
 use atlas_fs::Sources;
 use axum::Router;
-use axum::extract::{Path, Query, Request, State};
+use atlas_tailscale::{Peer, Refused, Serve};
+use axum::extract::{ConnectInfo, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
@@ -44,23 +46,25 @@ use atlas_core::kernel::Scope;
 pub use crate::edit::Writer;
 use crate::views::{Page, Snapshot};
 
-/// Who may use the hub: Tailscale logins such as `user@github`.
+/// Who may use the hub: Tailscale logins such as `user@github`, as `tailscale serve`
+/// reports them.
 #[derive(Clone, Debug)]
 pub struct Access {
     allowed: Vec<String>,
+    serve: Serve,
 }
 
 impl Access {
     #[must_use]
-    pub fn new(allowed: Vec<String>) -> Self {
-        Self { allowed }
+    pub fn new(allowed: Vec<String>, serve: Serve) -> Self {
+        Self { allowed, serve }
     }
 
-    fn allows(&self, headers: &HeaderMap) -> bool {
-        headers
-            .get("tailscale-user-login")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|login| self.allowed.iter().any(|a| a == login))
+    /// Whether the request's login, which tailscaled must have set, is an allowed one.
+    fn allows(&self, req: &Request) -> Result<bool, Refused> {
+        let peer = req.extensions().get::<ConnectInfo<Peer>>().map(|c| &c.0);
+        let login = self.serve.login(peer, req.headers())?;
+        Ok(self.allowed.iter().any(|a| a == login))
     }
 }
 
@@ -234,15 +238,36 @@ pub fn router(state: AppState, access: Access) -> Router {
         .layer(middleware::from_fn(security_headers))
 }
 
+/// The router as tests use it: every request arrives as if `tailscale serve` (a stand-in
+/// user id) made the connection, the way `atlas-hub` serves it with `Peer` connect info.
+#[cfg(test)]
+pub(crate) fn test_router(state: AppState, logins: &[&str]) -> Router {
+    const PROXY_UID: u32 = 4242;
+    let logins = logins.iter().map(|l| (*l).to_owned()).collect();
+    router(state, Access::new(logins, Serve::new(PROXY_UID))).layer(
+        axum::extract::connect_info::MockConnectInfo(Peer::with_uid(PROXY_UID)),
+    )
+}
+
 async fn require_login(State(access): State<Arc<Access>>, req: Request, next: Next) -> Response {
-    if access.allows(req.headers()) {
-        next.run(req).await
-    } else {
-        (
+    match access.allows(&req) {
+        Ok(true) => next.run(req).await,
+        Err(Refused::NotTailscaled { uid }) => {
+            tracing::warn!(
+                "refused a request from user id {uid:?}: only tailscaled (user id {}) can say who a request is from",
+                access.serve.uid()
+            );
+            (
+                StatusCode::FORBIDDEN,
+                "Atlas answers only requests that come through tailscale serve.\n",
+            )
+                .into_response()
+        }
+        Ok(false) | Err(Refused::NoLogin) => (
             StatusCode::FORBIDDEN,
             "Atlas is open only to its owner's Tailscale login.\n",
         )
-            .into_response()
+            .into_response(),
     }
 }
 

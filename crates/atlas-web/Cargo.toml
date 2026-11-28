@@ -13,6 +13,7 @@ atlas-core = { path = "../atlas-core" }
 atlas-fs = { path = "../atlas-fs" }
 atlas-git = { path = "../atlas-git" }
 atlas-signer = { path = "../atlas-signer" }
+atlas-tailscale = { path = "../atlas-tailscale" }
 atlas-verify = { path = "../atlas-verify" }
 toml.workspace = true
 sha2 = "0.10"
