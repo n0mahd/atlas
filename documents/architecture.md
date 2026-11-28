@@ -43,12 +43,12 @@ Built:
 | `atlas-web` | The hub's UI and API (axum + askama + htmx). It also holds the write logic (saving, sending, pairing, tokens, sessions), which the target design puts behind ports in the core. |
 | `atlas-client` | `atlasd`: fetch, verify, plan, apply, report; and the `atlasd machines` workstation commands. |
 | `atlas-hub` | The hub binary: configuration, the Unix socket, first run. |
+| `atlas-keystore` | MCP keys on the hub: one age file per key (X25519, to the hub's own identity), read only into `Secret<T>`; export and restore of an encrypted backup. No serde, no web types. |
 
 Planned (none of these exists, and nothing below may assume they do):
 
 | Crate | Role |
 |---|---|
-| `atlas-keystore` | MCP secrets, encrypted with age. |
 | `atlas-tailscale` | Identifies peers through Tailscale WhoIs, replacing trust in the header `tailscale serve` sets. |
 | `atlas-gateway` | The MCP gateway (phase 4). |
 | `atlas-testkit` | Fakes for every port plus a contract suite each adapter must pass. Waits on the ports. |
