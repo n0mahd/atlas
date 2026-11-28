@@ -655,7 +655,6 @@ pub(crate) async fn review_page(
         false,
     );
     page.totals = format!("Update {}", p.number);
-    const NUMS: [&str; 3] = ["I", "II", "III"];
     let mut page = crate::SendReviewPage {
         page,
         id,
@@ -671,10 +670,10 @@ pub(crate) async fn review_page(
     };
     let mut n = usize::from(!page.keys.is_empty() || !page.trusted.is_empty());
     if page.show_hooks() {
-        page.hooks_num = NUMS[n];
+        page.hooks_num = ["I", "II", "III"][n];
         n += 1;
     }
-    page.mcp_num = NUMS[n];
+    page.mcp_num = ["I", "II", "III"][n];
     let html = page.render()?;
     Ok(axum::response::Html(html).into_response())
 }
