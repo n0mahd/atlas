@@ -695,7 +695,7 @@ cap-std or proc-macro crates. Only Linux and macOS targets are checked, the plat
 Atlas runs on. Shared dependencies are declared once in `[workspace.dependencies]`, which
 also unified `sha2` on 0.11.
 
-## 00XX · 2026-11-28 · Prebuilt release binaries and download-first hub install
+## 0050 · 2026-11-28 · Prebuilt release binaries and download-first hub install
 Requiring a Rust toolchain and a multi-minute compile to try Atlas adds friction for new
 hubs and leaves `dist/` with only the hub's own architecture until the owner cross-builds
 the rest by hand.
