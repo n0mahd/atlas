@@ -1,15 +1,16 @@
 //! Deciding whether a release from the hub may be applied.
 
 use atlas_core::release::SignedRelease;
-use atlas_verify::{Applied, Hub, ReleaseRefused, VerifiedRelease};
+use atlas_verify::{ApplicableRelease, Hub};
 
 use crate::config::State;
 
 /// A release that passed every check.
 #[derive(Clone, Debug)]
 pub struct Checked {
-    /// The release, with its signature checked: the only thing the apply path takes.
-    pub release: VerifiedRelease,
+    /// The release, with its signature checked now or when it was first applied: the
+    /// only thing the apply path takes.
+    pub release: ApplicableRelease,
     /// False when this is the release already applied, being applied again.
     pub newer: bool,
 }
@@ -52,32 +53,28 @@ pub fn origin_and_rp(hub: &str) -> Result<(String, String), String> {
 /// # Errors
 /// Why the release is refused, in words.
 pub fn check(signed: &SignedRelease, state: &State, hub: &str) -> Result<Checked, String> {
-    // A hub address that isn't one only matters once a signature has to be checked
-    // against it; nothing can verify for an empty origin.
-    let (origin, rp_id, bad_hub) = match origin_and_rp(hub) {
-        Ok((origin, rp_id)) => (origin, rp_id, None),
-        Err(e) => (String::new(), String::new(), Some(e)),
-    };
-    let applied = state
+    let (origin, rp_id) = origin_and_rp(hub)?;
+    let reapplied = state
         .last_applied
         .zip(state.last_digest.as_deref())
-        .map(|(number, digest)| Applied { number, digest });
-    let release = atlas_verify::verify_release(
-        signed.clone(),
-        &state.owner_keys,
-        &Hub {
-            origin: &origin,
-            rp_id: &rp_id,
-        },
-        applied,
-    )
-    .map_err(|e| match (e, bad_hub) {
-        (ReleaseRefused::Signature(_), Some(bad)) => bad,
-        (e, _) => e.to_string(),
-    })?;
+        .and_then(|(number, digest)| {
+            atlas_verify::already_applied(signed.clone(), number, digest).ok()
+        });
+    let same_as_applied = reapplied.is_some();
+    let release = match reapplied {
+        Some(release) => release,
+        None => atlas_verify::verify_release(
+            signed.clone(),
+            &state.owner_keys,
+            &Hub {
+                origin: &origin,
+                rp_id: &rp_id,
+            },
+        )
+        .map_err(|e| e.to_string())?
+        .into(),
+    };
     let number = release.number();
-    let same_as_applied = state.last_applied == Some(number)
-        && state.last_digest.as_deref() == Some(release.digest_hex().as_str());
 
     let newer = match state.last_applied {
         Some(applied) if number < applied => {
@@ -106,6 +103,48 @@ pub fn check(signed: &SignedRelease, state: &State, hub: &str) -> Result<Checked
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The update applied before, offered again with a hub address that isn't one: refused
+    /// before anything else, even though its bytes match what was applied.
+    #[test]
+    fn a_malformed_hub_address_is_refused_at_once() {
+        use atlas_core::release::{FORMAT, Manifest, Signature};
+        use sha2::{Digest as _, Sha256};
+        let hub = "atlas.example";
+        let manifest = Manifest {
+            format: FORMAT,
+            number: 3,
+            created: 0,
+            hub: hub.to_owned(),
+            sources: Vec::new(),
+            owner_keys: Vec::new(),
+            projects: Vec::new(),
+        };
+        let bytes = serde_json::to_vec(&manifest).unwrap();
+        let digest = Sha256::digest(&bytes);
+        let signed = SignedRelease {
+            number: 3,
+            manifest: atlas_verify::encode(&bytes),
+            signature: Signature {
+                credential_id: String::new(),
+                authenticator_data: String::new(),
+                client_data_json: String::new(),
+                signature: String::new(),
+            },
+        };
+        let state = State {
+            owner_keys: Vec::new(),
+            last_applied: Some(3),
+            last_digest: Some(digest.iter().fold(String::new(), |mut s, b| {
+                use std::fmt::Write as _;
+                let _ = write!(s, "{b:02x}");
+                s
+            })),
+        };
+        let err = check(&signed, &state, hub).unwrap_err();
+        assert!(err.contains("isn't a hub address"), "{err}");
+        assert!(check(&signed, &state, "https://atlas.example").is_err());
+    }
 
     #[test]
     fn origins() {

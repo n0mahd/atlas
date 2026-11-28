@@ -602,7 +602,7 @@ pub(crate) async fn send_finish(
         origin: w.origin(),
         rp_id: &rp_id,
     };
-    let release = match atlas_verify::verify_release(signed, &w.signer.owner_keys(), &hub, None) {
+    let release = match atlas_verify::verify_release(signed, &w.signer.owner_keys(), &hub) {
         Ok(release) => release,
         Err(e) => {
             tracing::warn!("update {} signature refused: {e:?}", p.number);

@@ -732,18 +732,21 @@ the rest by hand.
   the installers remains planned debt.
 
 ## 00XX · 2026-11-28 · A checked update is a type
-`atlas_verify::verify_release` is the only way to make a `VerifiedRelease`: it decodes the
-manifest bytes, checks the label matches the manifest's number, and checks the passkey
-signature over SHA-256 of those exact bytes. Its fields are private. The hub's release
-store and atlasd's apply path (`sources::sync`, `sources::existing` and
-`pass::apply_release`) take only that type, so code that skips the check doesn't compile; `compile_fail` doctests in
-`atlas-verify`, `atlas-client` and `atlas-web` keep that true. atlasd may apply the update
-it already applied without checking the signature again (the key may since have been
-rotated away); that case is decided inside `verify_release`, from the number and digest
-atlasd stored when it first applied it, so the exception has one home too. The numbering
-rules (`Manifest::check`) stay in the core and run after. The type proves the check ran,
-not which keys it ran against: the caller still passes the trusted keys, and atlasd's
-"already applied" number and digest come from its own state file.
+`atlas_verify::verify_release` is the only way to make a `VerifiedRelease`, and it always
+checks the passkey signature over SHA-256 of the exact manifest bytes first; only then
+does it parse them and check the label against the manifest's number, so nothing unsigned
+is read as a manifest. An empty origin or relying party verifies nothing, and atlasd
+refuses a malformed hub address before anything else. Its fields are private. The hub's
+release store takes only a `VerifiedRelease`. atlasd may apply again the update it
+already applied without checking its signature again (the key that signed it may since
+have been rotated away), so its apply path (`sources::sync`, `sources::existing` and
+`pass::apply_release`) takes an `ApplicableRelease`: a `VerifiedRelease`, or what
+`atlas_verify::already_applied` returns for those exact bytes, matched by the number and
+digest atlasd stored after verifying them. The store doesn't take that type. Code that
+skips the check doesn't compile; `compile_fail` doctests in `atlas-verify`,
+`atlas-client` and `atlas-web` keep that true. The numbering rules (`Manifest::check`)
+stay in the core and run after. A `VerifiedRelease` proves the check ran, not which keys
+it ran against: the caller still passes the trusted keys.
 Owner keys have one type, `atlas_core::release::OwnerKey`, with the algorithm kept as text
 so a key of an unknown kind is ignored instead of refusing the update; `atlas-verify`
 uses it directly, so the two converters that copied it into a second type are gone, and

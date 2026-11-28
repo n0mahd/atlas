@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use atlas_core::release::{Source, SourceId};
 use atlas_git::Repo;
-use atlas_verify::VerifiedRelease;
+use atlas_verify::ApplicableRelease;
 
 /// The folder name of a source's local copy.
 #[must_use]
@@ -62,7 +62,7 @@ fn fetch_and_check(source: &Source, dir: &Path) -> Result<Repo, String> {
 /// The knowledge or public skills source couldn't be fetched or doesn't match: the
 /// whole release is refused. A project source that fails is only a problem.
 ///
-/// It takes only a [`VerifiedRelease`], so nothing fetches or checks out an update whose
+/// It takes only an [`ApplicableRelease`], so nothing fetches or checks out an update whose
 /// signature wasn't checked. A plain [`SignedRelease`](atlas_core::release::SignedRelease)
 /// doesn't compile here:
 ///
@@ -92,7 +92,7 @@ fn fetch_and_check(source: &Source, dir: &Path) -> Result<Repo, String> {
 ///     }
 /// }
 /// ```
-pub fn sync(release: &VerifiedRelease, sources_dir: &Path) -> Result<Copies, String> {
+pub fn sync(release: &ApplicableRelease, sources_dir: &Path) -> Result<Copies, String> {
     let manifest = release.manifest();
     let mut copies = Copies::default();
     let mut ready = Vec::new();
@@ -124,7 +124,7 @@ pub fn sync(release: &VerifiedRelease, sources_dir: &Path) -> Result<Copies, Str
 /// For a dry run: the copies as they stand, without fetching. Notes each copy that
 /// isn't at the release's commit yet.
 #[must_use]
-pub fn existing(release: &VerifiedRelease, sources_dir: &Path) -> (Copies, Vec<String>) {
+pub fn existing(release: &ApplicableRelease, sources_dir: &Path) -> (Copies, Vec<String>) {
     let manifest = release.manifest();
     let mut copies = Copies::default();
     let mut notes = Vec::new();

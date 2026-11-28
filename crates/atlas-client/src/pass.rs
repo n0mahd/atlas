@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use atlas_core::distribution::{KeptCopy, Report};
 use atlas_core::release::{Manifest, SignedRelease, SourceId};
-use atlas_verify::VerifiedRelease;
+use atlas_verify::ApplicableRelease;
 
 use crate::config::{Config, HOW_TO_PAIR, Paths, State};
 use crate::keep::Keeper;
@@ -175,7 +175,7 @@ fn apply_release(
     paths: &Paths,
     config: &Config,
     copies: &Copies,
-    release: &VerifiedRelease,
+    release: &ApplicableRelease,
     (dry_run, now): (bool, u64),
     out: &mut Outcome,
 ) -> bool {

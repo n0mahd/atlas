@@ -182,6 +182,14 @@ impl Store {
     /// }
     /// ```
     ///
+    /// Nor can it store what atlasd may re-apply without a fresh check:
+    ///
+    /// ```compile_fail
+    /// fn store_reapplied(store: &atlas_web::release::Store, release: &atlas_verify::ApplicableRelease) {
+    ///     let _ = store.save(release);
+    /// }
+    /// ```
+    ///
     /// ```no_run
     /// fn store(store: &atlas_web::release::Store, release: &atlas_verify::VerifiedRelease) {
     ///     let _ = store.save(release);

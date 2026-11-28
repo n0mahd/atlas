@@ -29,7 +29,8 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
 - An update is applied only if the owner's passkey signed it, its number is higher than
   the last one applied and its content matches the signed tree hash. Enforced by the
   tests in `crates/atlas-verify/tests/` and `crates/atlas-client/tests/`, and by the
-  type system: the apply path and the hub's store take only a `VerifiedRelease`.
+  type system: the hub's store takes only a `VerifiedRelease`, and the apply path only
+  one of those or the update already applied.
 - Secrets never enter git or the client's rendered files except where a harness needs a
   token to reach the hub's MCP gateway. Convention: there is no secrets code yet.
 - Project skills belong to their project repo; Atlas commits edits there (to `main`).

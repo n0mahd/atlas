@@ -1,8 +1,9 @@
 //! Offline check that a release was approved by the owner's passkey.
 //!
-//! [`verify_release`] is the only way to get a [`VerifiedRelease`], and the hub's store and
-//! atlasd's apply path take only that type, so an update whose signature wasn't checked
-//! can't reach either of them.
+//! [`verify_release`] is the only way to get a [`VerifiedRelease`], and it always checks
+//! the signature; the hub's store takes only that type. atlasd's apply path takes an
+//! [`ApplicableRelease`]: a `VerifiedRelease`, or the exact update atlasd applied before
+//! ([`already_applied`]). So an update whose signature was never checked reaches neither.
 //!
 //! The owner signs a release by doing an ordinary WebAuthn assertion
 //! (`navigator.credentials.get`) whose challenge is the release digest. Every
@@ -48,6 +49,9 @@ pub struct Expected<'a> {
 /// Why an assertion was rejected.
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum VerifyError {
+    /// The origin or relying party to check against is empty.
+    #[error("there is no hub address to check the assertion against")]
+    NoHub,
     /// No owner key has the assertion's credential id.
     #[error("the assertion was made by a key that isn't an owner key")]
     UnknownKey,
@@ -187,6 +191,9 @@ pub fn verify(
     keys: &[OwnerKey],
     expected: &Expected,
 ) -> Result<(), VerifyError> {
+    if expected.origin.is_empty() || expected.rp_id.is_empty() {
+        return Err(VerifyError::NoHub);
+    }
     let credential_id = decode(&assertion.credential_id, "credential id")?;
     let (alg, owner) = keys
         .iter()
@@ -314,23 +321,12 @@ pub struct Hub<'a> {
     pub rp_id: &'a str,
 }
 
-/// An update applied earlier, whose signature was checked then: its number and the
-/// SHA-256 of its manifest bytes, lowercase hex.
-#[derive(Clone, Copy, Debug)]
-pub struct Applied<'a> {
-    pub number: u64,
-    pub digest: &'a str,
-}
-
-/// An update whose passkey signature has been checked against the owner keys, with its
-/// manifest read from exactly the bytes that were signed.
+/// An update whose passkey signature was checked, in the call that made it, against the
+/// owner keys its caller passed, with its manifest read from exactly the bytes that were
+/// signed.
 ///
-/// Only [`verify_release`] makes one; the fields are private and there is no other
-/// constructor. Holding one proves that function ran: the signature was checked against
-/// the keys its caller passed, or the caller named this exact update (number and digest)
-/// as one it applied before. Which keys to trust, and that `applied` comes from what was
-/// really applied, stay the caller's job. The hub stores only these and atlasd applies
-/// only these.
+/// Only [`verify_release`] makes one, and it always checks the signature: the fields are
+/// private and there is no other constructor. The hub stores only these.
 ///
 /// ```compile_fail
 /// # use atlas_core::release::{Manifest, SignedRelease};
@@ -372,11 +368,59 @@ impl VerifiedRelease {
     /// [`Self::digest`] as lowercase hex.
     #[must_use]
     pub fn digest_hex(&self) -> String {
-        use std::fmt::Write as _;
-        self.digest.iter().fold(String::new(), |mut s, b| {
-            let _ = write!(s, "{b:02x}");
-            s
-        })
+        hex(&self.digest)
+    }
+}
+
+/// An update atlasd may apply: one whose signature was checked now ([`VerifiedRelease`],
+/// via `From`), or the very update atlasd applied before ([`already_applied`]), whose
+/// signature was checked then. atlasd's apply path takes this; the hub's store doesn't.
+///
+/// ```compile_fail
+/// # use atlas_core::release::{Manifest, SignedRelease};
+/// fn forge(signed: SignedRelease, manifest: Manifest) -> atlas_verify::ApplicableRelease {
+///     atlas_verify::ApplicableRelease { signed, manifest, digest: [0; 32] }
+/// }
+/// ```
+#[derive(Clone, Debug)]
+pub struct ApplicableRelease {
+    signed: SignedRelease,
+    manifest: Manifest,
+    digest: [u8; 32],
+}
+
+impl From<VerifiedRelease> for ApplicableRelease {
+    fn from(v: VerifiedRelease) -> Self {
+        Self {
+            signed: v.signed,
+            manifest: v.manifest,
+            digest: v.digest,
+        }
+    }
+}
+
+impl ApplicableRelease {
+    /// The manifest, parsed from the signed bytes.
+    #[must_use]
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    #[must_use]
+    pub fn number(&self) -> u64 {
+        self.manifest.number
+    }
+
+    /// SHA-256 of the manifest bytes, lowercase hex.
+    #[must_use]
+    pub fn digest_hex(&self) -> String {
+        hex(&self.digest)
+    }
+
+    /// The release as stored and shipped.
+    #[must_use]
+    pub fn signed(&self) -> &SignedRelease {
+        &self.signed
     }
 
     /// The manifest, for a caller that no longer needs the rest.
@@ -386,28 +430,58 @@ impl VerifiedRelease {
     }
 }
 
-/// Why an update was refused before it could become a [`VerifiedRelease`].
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+/// Why an update was refused.
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ReleaseRefused {
     #[error("its manifest isn't base64url")]
     Encoding,
+    #[error("its signature was refused: {0}")]
+    Signature(VerifyError),
     #[error("its manifest isn't valid: {0}")]
     Manifest(String),
     #[error("it is labelled {label} but its manifest says {manifest}")]
     Label { label: u64, manifest: u64 },
-    #[error("its signature was refused: {0}")]
-    Signature(VerifyError),
+    /// For [`already_applied`]: these aren't the bytes applied before.
+    #[error("it isn't the update applied before")]
+    NotApplied,
 }
 
-/// Checks a signed update: its manifest bytes decode and parse, its label matches the
-/// manifest's number, and its passkey signature over SHA-256 of those exact bytes was
-/// made by one of `keys` for `hub`.
+/// Decodes the manifest bytes; the digest is SHA-256 of them.
+fn manifest_bytes(signed: &SignedRelease) -> Result<(Vec<u8>, [u8; 32]), ReleaseRefused> {
+    let bytes = B64
+        .decode(&signed.manifest)
+        .map_err(|_| ReleaseRefused::Encoding)?;
+    let digest: [u8; 32] = Sha256::digest(&bytes).into();
+    Ok((bytes, digest))
+}
+
+/// Parses checked bytes and compares the label with the manifest's number.
+fn parse(signed: &SignedRelease, bytes: &[u8]) -> Result<Manifest, ReleaseRefused> {
+    let manifest: Manifest =
+        serde_json::from_slice(bytes).map_err(|e| ReleaseRefused::Manifest(e.to_string()))?;
+    if manifest.number != signed.number {
+        return Err(ReleaseRefused::Label {
+            label: signed.number,
+            manifest: manifest.number,
+        });
+    }
+    Ok(manifest)
+}
+
+/// Checks a signed update: the passkey signature over SHA-256 of its exact manifest
+/// bytes was made by one of `keys` for `hub`. Only then are the bytes parsed and the label
+/// compared with the manifest's number, so nothing unsigned is ever read as a manifest.
 ///
-/// When `applied` names this same update (same number and digest), the signature isn't
-/// checked again: it was checked when it was first applied, and the key that signed it
-/// may since have been rotated away. Nothing else about the update's rules (numbers only
-/// going up, the hub named in the manifest) is checked here; see
-/// `atlas_core::release::Manifest::check`.
+/// Nothing about the update's rules (numbers only going up, the hub named in the
+/// manifest) is checked here; see `atlas_core::release::Manifest::check`.
 ///
 /// # Errors
 /// The first check that fails.
@@ -415,34 +489,42 @@ pub fn verify_release(
     signed: SignedRelease,
     keys: &[OwnerKey],
     hub: &Hub,
-    applied: Option<Applied>,
 ) -> Result<VerifiedRelease, ReleaseRefused> {
-    let bytes = B64
-        .decode(&signed.manifest)
-        .map_err(|_| ReleaseRefused::Encoding)?;
-    let digest: [u8; 32] = Sha256::digest(&bytes).into();
-    let manifest: Manifest =
-        serde_json::from_slice(&bytes).map_err(|e| ReleaseRefused::Manifest(e.to_string()))?;
-    if manifest.number != signed.number {
-        return Err(ReleaseRefused::Label {
-            label: signed.number,
-            manifest: manifest.number,
-        });
-    }
-    let release = VerifiedRelease {
+    let (bytes, digest) = manifest_bytes(&signed)?;
+    let expected = Expected {
+        rp_id: hub.rp_id,
+        origin: hub.origin,
+        challenge: &digest,
+    };
+    verify(&signed.signature, keys, &expected).map_err(ReleaseRefused::Signature)?;
+    let manifest = parse(&signed, &bytes)?;
+    Ok(VerifiedRelease {
         signed,
         manifest,
         digest,
-    };
-    let already =
-        applied.is_some_and(|a| a.number == release.number() && a.digest == release.digest_hex());
-    if !already {
-        let expected = Expected {
-            rp_id: hub.rp_id,
-            origin: hub.origin,
-            challenge: &digest,
-        };
-        verify(&release.signed.signature, keys, &expected).map_err(ReleaseRefused::Signature)?;
+    })
+}
+
+/// The update atlasd applied before, recognised by its number and the SHA-256 of its
+/// manifest bytes (lowercase hex) as atlasd stored them after checking its signature.
+/// Its signature isn't checked again, because the key that signed it may since have been
+/// rotated away. The result can be applied, but it isn't a [`VerifiedRelease`].
+///
+/// # Errors
+/// [`ReleaseRefused::NotApplied`] unless the bytes are exactly the ones applied before.
+pub fn already_applied(
+    signed: SignedRelease,
+    number: u64,
+    digest_hex: &str,
+) -> Result<ApplicableRelease, ReleaseRefused> {
+    let (bytes, digest) = manifest_bytes(&signed)?;
+    if signed.number != number || hex(&digest) != digest_hex {
+        return Err(ReleaseRefused::NotApplied);
     }
-    Ok(release)
+    let manifest = parse(&signed, &bytes)?;
+    Ok(ApplicableRelease {
+        signed,
+        manifest,
+        digest,
+    })
 }

@@ -218,7 +218,7 @@ impl Authenticator {
             origin: &self.origin,
             rp_id: &rp_id,
         };
-        atlas_verify::verify_release(signed, &[self.owner_key()], &hub, None).unwrap()
+        atlas_verify::verify_release(signed, &[self.owner_key()], &hub).unwrap()
     }
 
     /// The credential id as the hub shows it.
