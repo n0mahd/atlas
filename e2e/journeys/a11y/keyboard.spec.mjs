@@ -8,7 +8,7 @@ import { SCREENS, settle, strangerPage } from "../../lib/screens.mjs";
 
 test.use({ worldOptions: { purpose: "a11y" } });
 
-const SECTIONS = ["Skills", "Instructions", "Memory", "Hooks", "Machines", "MCP"];
+const SECTIONS = ["Skills", "Instructions", "Memory", "Hooks", "Machines"];
 
 /** What has focus now: its name, where it is, and whether a focus ring shows. */
 const focused = (page) =>
@@ -51,7 +51,7 @@ test("Tab reaches the skip link, the nav and the page, with a visible focus ring
   await shot(owner, "skip link focused");
 
   // Every section's link takes focus in order, each with a ring.
-  const stops = await tabTo(owner, (f) => f.inNav && f.href === "/mcp");
+  const stops = await tabTo(owner, (f) => f.inNav && f.href === "/machines");
   for (const name of SECTIONS) {
     const stop = stops.find((s) => s.inNav && s.text.toLowerCase().includes(name.toLowerCase()));
     expect(stop, `${name} is reachable by Tab`).toBeTruthy();
@@ -135,15 +135,7 @@ test("every nav item and icon button has an accessible name", async ({ owner }) 
   }
 });
 
-test("Settings and sign-out can be reached from every page", async ({ owner }, info) => {
-  if (info.project.name === "phone") {
-    info.annotations.push({
-      type: "bug",
-      description:
-        "On phones the rail footer (Settings, sign out) is display:none (atlas.css @media max-width 720px .rail-foot), and nothing else links to /settings or signs out, so a phone owner can't reach Settings, passkeys, CLI tokens or sign out.",
-    });
-    test.fail();
-  }
+test("Settings and sign-out can be reached from every page", async ({ owner }) => {
   await owner.goto("/skills");
   await shot(owner, "skills");
   await expect(owner.getByRole("link", { name: /Settings/ })).toBeVisible();

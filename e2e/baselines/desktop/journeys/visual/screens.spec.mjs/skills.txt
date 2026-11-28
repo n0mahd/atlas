@@ -8,19 +8,54 @@ Machine
 verify-hublaptop (not paired)
 <button type="submit">Go</button>
 Filter skills
+Needs attention 0
+Select
+New skill
 IGlobal3
+All on
+All off
 review
-No agent has it
 Review code for correctness
+No agent set up on this machine reads skill folders.
+Use in…
+Use review
+One project only
+Which project
+shop
+Globally
+Only these projects
+shop
+Apply
 ~/Skills/review/SKILL.md
 Read the skill
 deploy
-No agent has it
 Ship the app to production
-~/Knowledge/skills/deploy/SKILL.md · 1 more files
+No agent set up on this machine reads skill folders.
+Use in…
+Use deploy
+One project only
+Which project
+shop
+Globally
+Only these projects
+shop
+Apply
+~/Knowledge/skills/deploy/SKILL.md · 1 more file
 Read the skill
+Delete…
 pdf-tools
-No agent has it
 Read and merge PDF files
+No agent set up on this machine reads skill folders.
+Use in…
+Use pdf-tools
+One project only
+Which project
+shop
+Globally
+Only these projects
+shop
+Apply
 ~/Knowledge/skills/pdf-tools/SKILL.md
 Read the skill
+Delete…
+Checking asks GitHub once per source, without signing in.

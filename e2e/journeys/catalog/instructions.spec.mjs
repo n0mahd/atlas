@@ -15,7 +15,6 @@ test("the list shows the global file, and Showing adds the project's", async ({ 
   await expect(title(owner)).toHaveText("Instructions");
   const global = owner.locator("section.section", { has: owner.locator("h2", { hasText: "Global" }) });
   await expect(global.locator(".row-name")).toHaveText(["AGENTS.md"]);
-  await expect(global.locator(".row-meta")).toHaveText(/\d+ lines/);
   await shot(owner, "instructions global");
 
   await owner.getByLabel("Scope").selectOption("shop");
@@ -87,7 +86,7 @@ test("saving a project's file commits it to the project's main", async ({ owner,
   expect(atHead(world, shop, "AGENTS.md")).toContain("Never touch the payments table.");
 });
 
-test("the list says which agents don't use the global file", async ({ owner, world }) => {
+test("the file's page says how each agent reads the global file, and the list marks them", async ({ owner, world }) => {
   // On the hub machine, Claude Code reads the store's AGENTS.md through a link; Codex is
   // installed but has no instructions of its own.
   const claude = path.join(world.home, ".claude");
@@ -98,20 +97,25 @@ test("the list says which agents don't use the global file", async ({ owner, wor
   try {
     await owner.waitForTimeout(SNAPSHOT_TTL_MS);
     await owner.goto("/instructions/global/AGENTS.md");
-    await expect(owner.getByRole("img", { name: /^Claude: linked from ~\/\.claude\/CLAUDE\.md$/ })).toBeVisible();
+    const readers = owner.locator(".instr-readers li");
+    await expect(readers.filter({ hasText: "Claude" })).toHaveText(/^\s*Claude reads it through ~\/\.claude\/CLAUDE\.md, a link to it\s*$/);
+    await expect(readers.filter({ hasText: "Codex" })).toHaveText(/^\s*Codex no ~\/\.codex\/AGENTS\.md yet; atlasd links it\s*$/);
     await shot(owner, "agents reading the global file");
 
+    // The hub's machine hasn't applied an update, so a missing reader is "not sent yet",
+    // not a flag; the row's marks show who reads it.
     await owner.goto("/instructions");
     const row = owner.locator('a.row[href="/instructions/global/AGENTS.md"]');
-    await shot(owner, "Codex doesn't read it");
-    await expect(row.locator(".row-desc")).toHaveText("Not used by Codex");
+    await shot(owner, "only Claude reads it");
+    await expect(row.locator(".row-flag")).toHaveCount(0);
+    await expect(row.getByRole("img", { name: "Every agent has it" })).toHaveCount(0);
 
-    // With Codex reading it too, nothing needs flagging.
+    // With Codex reading it too, every agent has it.
     fs.symlinkSync(path.join(world.knowledge, "AGENTS.md"), path.join(codex, "AGENTS.md"));
     await owner.waitForTimeout(SNAPSHOT_TTL_MS);
     await owner.reload();
     await shot(owner, "every agent reads it");
-    await expect(row.locator(".row-desc")).toHaveCount(0);
+    await expect(row.getByRole("img", { name: "Every agent has it" })).toHaveCount(1);
   } finally {
     fs.rmSync(claude, { recursive: true, force: true });
     fs.rmSync(codex, { recursive: true, force: true });

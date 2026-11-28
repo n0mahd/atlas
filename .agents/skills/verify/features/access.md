@@ -44,15 +44,15 @@
   name is refused with a reason.
 
 ## How to get to it (owner's view)
-Rail foot: **Sign in to edit** / **Signed in** (Settings) / sign-out button. On a phone
-the rail foot is hidden (see Gaps). Setup link from `atlas-hub setup` on the hub.
+Rail foot: **Sign in to edit** / **Settings** / **Sign out**; on a phone the same three
+as icons in the top bar (named by their titles). Setup link from `atlas-hub setup` on the hub.
 
 ## Journeys
 `e2e/journeys/access/access.spec.mjs` (serial, one hub with no passkey at start):
 - Sign out everywhere ends every session, this one too (a second browser with the synced passkey is signed out as well)
 - adding a passkey, removing one and creating a CLI token each go through the confirm tap (`/auth/confirm/*`) first; `swapAuthenticator` brings in the new device only once the enrolment starts
 - first run: the owner creates the first passkey
-- the rail offers Settings and Sign out, then Sign in (expected to fail on phone: bug)
+- the rail offers Settings and Sign out, then Sign in
 - signed out, the owner reads everything but saves nothing
 - a cancelled passkey prompt says so, and trying again works
 - a setup link adds a passkey from another device, once
@@ -70,9 +70,6 @@ Screenshots of each state (first run, closed, setup link, cancelled prompt, sett
 credential counts; HTTP status of the CLI token before and after revoking; 403 bodies.
 
 ## Gaps
-- Bug: on phone widths the rail foot (Sign in, Settings, Sign out) is hidden by CSS, so
-  Settings and Sign out are unreachable; sign-in only via an edit pencil. The journeys
-  submit the real sign-out form directly on phone to continue.
 - Removing the last passkey through the UI is impossible by design (no button); the
   server's "That's your only passkey" refusal isn't driven.
 - Sessions ending on hub restart (debt register) isn't driven here.
