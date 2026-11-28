@@ -92,7 +92,14 @@ test("links to hidden files or out of the repo are not followed, and are flagged
     const res = await request(world, { path: p });
     expect(res.status, p).toBe(404);
   }
-  // A link to a plain file inside the repo is followed (the debt register's rule).
+  // A link to a plain file inside the repo is followed (the debt register's rule), so the
+  // hub lists and shows it, but machines won't install a SKILL.md that links out of its
+  // own folder: its row is flagged and Needs attention gives atlasd's reason.
+  const kept = owner.locator("details.row", { has: owner.locator(".row-name", { hasText: /^kept$/ }) });
+  await expect(kept.locator(".row-flag")).toHaveText("Machines skip it");
+  await owner.goto("/skills?attention=1");
+  await expect(kept.locator(".reasons")).toContainText("Machines skip this skill:");
+  await shot(owner, "kept is flagged: machines skip it");
   await owner.goto("/skills/private/kept");
   await expect(owner.locator("main")).toContainText("Kept in docs.");
   await owner.goto("/");

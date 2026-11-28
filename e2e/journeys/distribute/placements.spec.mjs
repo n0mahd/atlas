@@ -1,13 +1,14 @@
 // Where skills go (documents/skills.md, decision 0027): per-agent switches and
 // "only these projects" in <knowledge>/atlas/placements.toml, carried by Send and applied
 // by atlasd, and project checkouts on a machine getting their project skills linked.
-// The hub has no UI for switches yet, so the owner edits the plain file (a supported way
-// to change Atlas) and commits it.
+// Here the owner edits the plain file (a supported way to change Atlas) and commits it,
+// so the journey is about what atlasd does with it; the hub's switches and Use in… that
+// write the same file are driven in catalog/switches.spec.mjs.
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { test, expect, shot } from "../../lib/owner.mjs";
+import { test, expect } from "../../lib/owner.mjs";
 import { machine, sandboxEnv } from "../../lib/world.mjs";
 import { atlasd, commitFiles, copy, installHarnesses, pairMachine, put, sendNow } from "../../lib/distribute.mjs";
 
@@ -45,26 +46,7 @@ function switchedOff(m, agent, name) {
 /** Whether `agent` would load skill `name` from its home folders on machine `m`. */
 const sees = (m, agent, name) => READS[agent].some((d) => m.exists(`${d}/${name}/SKILL.md`)) && !switchedOff(m, agent, name);
 
-test("the skill page has no per-agent switches yet", async ({ owner }) => {
-  await owner.goto("/skills");
-  const row = owner.locator("details.row", { has: owner.locator(".row-name", { hasText: /^pdf-tools$/ }) }).first();
-  await row.locator("summary").click();
-  await row.getByRole("link", { name: "Read the skill" }).click();
-  await expect(owner.locator("header").getByRole("heading", { name: "pdf-tools" })).toBeVisible();
-  // Agents show as read-only states; nothing turns one off.
-  await expect(owner.locator(".agent-states").first()).toBeVisible();
-  await shot(owner, "skill page without switches");
-  await expect(owner.getByRole("switch")).toHaveCount(0);
-  await expect(owner.locator("main input[type=checkbox]")).toHaveCount(0);
-});
-
 test("switches in placements.toml reach each agent's own setting; the owner's entries stay", async ({ owner, world }) => {
-  test.info().annotations.push({
-    type: "bug",
-    description:
-      "atlasd ignores atlas/placements.toml: it links every skill for every agent and writes no switches (skillOverrides, [[skills.config]], permission.skill, Pi skills), although documents/skills.md and decision 0027 say Send carries placements and atlasd applies them (crates/atlas-client has no placement code; skills_place::set_agents is a stub).",
-  });
-  test.fail();
   const m = machine(world, "laptop");
   installHarnesses(m, ["claude", "codex", "opencode", "pi"]);
   put(m, ".config/opencode/opencode.jsonc", opencodeText);
@@ -82,9 +64,14 @@ test("switches in placements.toml reach each agent's own setting; the owner's en
   expect(fs.readFileSync(copy(m, "knowledge/atlas/placements.toml"), "utf8"), "the update carried the file").toContain("open-code");
   expect(head).toBeTruthy();
 
-  // Every format keeps what the owner wrote.
-  for (const line of opencodeText.split("\n").filter(Boolean).filter((l) => !/^\s*}\s*$/.test(l)))
-    expect(m.read(".config/opencode/opencode.jsonc"), "OpenCode keeps the owner's lines and comments").toContain(line);
+  // Every format keeps what the owner wrote. A new key after the owner's last one needs a
+  // comma after it (before its comment), which is the only change allowed to their lines.
+  const opencodeNow = m.read(".config/opencode/opencode.jsonc").split("\n");
+  for (const line of opencodeText.split("\n").filter(Boolean).filter((l) => !/^\s*}\s*$/.test(l))) {
+    const [, code, comment] = line.match(/^(.*?)(\s*\/\/.*)?$/);
+    const kept = opencodeNow.some((l) => l === line || (comment !== undefined && code.trim() !== "" && l === `${code},${comment}`));
+    expect(kept, `OpenCode keeps the owner's line ${JSON.stringify(line)}`).toBe(true);
+  }
   expect(m.read(".codex/config.toml").startsWith(codexText)).toBe(true);
   expect(JSON.parse(m.read(".pi/agent/settings.json")).defaultModel).toBe("sonnet");
 
@@ -95,12 +82,6 @@ test("switches in placements.toml reach each agent's own setting; the owner's en
 });
 
 test("a checkout of shop gets its project skill linked, kept out of git", async ({ owner, world }) => {
-  test.info().annotations.push({
-    type: "bug",
-    description:
-      "Project checkouts get nothing: the update leaves projects out of the manifest (atlas-web release::build, 'projects never go in') and atlasd has no project_roots scan, although documents/skills.md ('Projects on each machine') and decision 0027 say an update names each project and its remote and atlasd links project skills into .claude/skills with .git/info/exclude.",
-  });
-  test.fail();
   const m = machine(world, "box");
   installHarnesses(m, ["claude", "codex"]);
   const checkout = path.join(m.home, "Projects/shop");

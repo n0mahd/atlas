@@ -25,8 +25,9 @@ Screenshots of both sections and the open drawers; the running head counts
 ("1 in Atlas · 1 outside").
 
 ## Gaps
-- Editing hooks, project hooks (`.agents/hooks`), the "Script missing" flag, and
-  **Bring into Atlas** aren't driven (no UI for the last; no seeded broken hook).
+- Editing hooks, project hooks (`.agents/hooks`) and the "Script missing" flag aren't
+  driven (no seeded broken hook). **Bring into Atlas** and **Bring all in** are driven in
+  `import.md`.
 - What atlasd installs from a hook is the client area's journey.
 
 ## Gotchas

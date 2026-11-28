@@ -50,12 +50,6 @@ for (const zoom of ["200%", "320px"]) {
 
 test("the top bar shows every section at 320px", async ({ owner }, info) => {
   const full = info.project.use.viewport;
-  info.annotations.push({
-    type: "bug",
-    description:
-      "At 320px the top bar overflows: the last section (MCP) is cut off at the right edge (299-327 of 320), with no sign the bar scrolls. atlas.css @media max-width 720px .rail overflow-x: auto. (At 412px it fits.)",
-  });
-  test.fail();
   await owner.setViewportSize({ width: 320, height: 640 });
   try {
     await owner.goto("/skills");

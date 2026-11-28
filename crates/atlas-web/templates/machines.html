@@ -2,51 +2,57 @@
 {% block content %}
 <div class="sections">
   {% if !page.signed_in && page.can_sign_in %}
-  <p class="marginalia">Sign in with your passkey to add, pair, or remove machines. <a class="link-cap" href="/signin?next=/machines">Sign in</a></p>
+  <p class="marginalia">Sign in with your passkey to add or remove machines. <a class="link-cap" href="/signin?next=/machines">Sign in</a></p>
   {% endif %}
   {% if let Some(r) = ssh_result %}
   <p class="marginalia{% if !r.ok %} warn-note{% endif %}" role="status">{{ r.message }}</p>
   {% if !r.output.is_empty() %}<pre class="ink-block wrap">{{ r.output }}</pre>{% endif %}
   {% endif %}
+  {% if page.signed_in %}
+  {% if !builds %}
+  <p class="marginalia warn-note" role="status">No atlasd builds to hand out yet, so there is no install command. Add one with “Give the hub atlasd builds to hand out” in the hub guide, <span class="mono">documents/guide/install-hub.md</span>.</p>
+  {% else %}
   {% if let Some(cmd) = pair_command %}
   <section class="section">
-    <div class="section-head"><span class="num" aria-hidden="true">§</span><h2>Pair a machine</h2></div>
-    <p>On the machine, in a terminal, as the account whose agents Atlas should manage:</p>
+    <div class="section-head"><span class="num" aria-hidden="true">§</span><h2>Add a machine</h2></div>
+    <p>On the machine, in a terminal, as the account whose agents Atlas should manage, paste:</p>
     <div class="code-row">
       <pre class="ink-block wrap">{{ cmd }}</pre>
       <button class="button-plain button-sm copy-btn" type="button" data-copy="{{ cmd }}">Copy</button>
     </div>
-    <p>Or from another computer (such as your workstation):</p>
-    <div class="code-row">
-      <pre class="ink-block wrap">ssh {{ pair_target }} '{{ cmd }}'</pre>
-      <button class="button-plain button-sm copy-btn" type="button" data-copy="ssh {{ pair_target }} '{{ cmd }}'">Copy</button>
-    </div>
-    <p class="editor-note">It installs atlasd and pairs it. The code works once, for 15 minutes.</p>
+    <p class="editor-note">The code works once, for 15 minutes. The machine shows up below a few seconds after the command finishes.</p>
   </section>
-  {% else if page.signed_in && !builds %}
-  <p class="marginalia warn-note" role="status">No atlasd builds to hand out yet, so there is no install command. Add one with “Give the hub atlasd builds to hand out” in the hub guide, <span class="mono">documents/guide/install-hub.md</span>.</p>
-  {% else if page.signed_in %}
+  {% else %}
   <form method="post" action="/machines/pair" class="setting-row">
     <input type="hidden" name="csrf" value="{{ page.csrf }}">
-    <span class="row-main"><span class="row-name">Pair a machine</span><span class="row-desc">Get a one-time command for atlasd on another machine or account.</span></span>
-    <button class="button-plain" type="submit">Pair</button>
+    <span class="row-main"><span class="row-name">Add a machine</span><span class="row-desc">Gives you one command to paste on it. It installs atlasd and pairs it.</span></span>
+    <button class="button-plain" type="submit">Add a machine</button>
   </form>
   {% endif %}
-  {% if page.signed_in %}
-  {% if builds %}
-  <form method="post" action="/machines/pair/ssh" class="setting-row" data-busy="Installing…">
-    <input type="hidden" name="csrf" value="{{ page.csrf }}">
-    <span class="row-main"><span class="row-name">Or install it from the hub over SSH</span><span class="row-desc">Needs Tailscale SSH on the machine, or the hub's SSH key.</span></span>
-    <label class="field grow"><span class="sr">The machine's SSH address</span><input class="search" name="target" placeholder="you@laptop"{% if let Some(r) = ssh_result %}{% if !r.ok %} value="{{ r.target }}"{% endif %}{% endif %} required maxlength="253" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-    <button class="button-plain" type="submit">Install</button>
-  </form>
+  {% if pair_command.is_some() || ssh_result.is_some() %}
+  <details class="row other-ways"{% if let Some(r) = ssh_result %}{% if !r.ok %} open{% endif %}{% endif %}>
+    <summary>
+      <span class="row-main"><span class="row-name">Other ways</span><span class="row-desc">From another computer, or from the hub over SSH.</span></span>
+      <span class="chev" aria-hidden="true"></span>
+    </summary>
+    <div class="drawer">
+      {% if let Some(cmd) = pair_command %}
+      <p class="editor-note">From another computer that can reach the machine over SSH:</p>
+      <div class="code-row">
+        <pre class="ink-block wrap">ssh {{ pair_target }} '{{ cmd }}'</pre>
+        <button class="button-plain button-sm copy-btn" type="button" data-copy="ssh {{ pair_target }} '{{ cmd }}'">Copy</button>
+      </div>
+      {% endif %}
+      <form method="post" action="/machines/pair/ssh" class="setting-row" data-busy="Installing…">
+        <input type="hidden" name="csrf" value="{{ page.csrf }}">
+        <span class="row-main"><span class="row-name">Install from the hub over SSH</span><span class="row-desc">Needs Tailscale SSH on the machine, or the hub's SSH key.</span></span>
+        <label class="field grow"><span class="sr">The machine's SSH address</span><input class="search" name="target" placeholder="you@laptop"{% if let Some(r) = ssh_result %}{% if !r.ok %} value="{{ r.target }}"{% endif %}{% endif %} required maxlength="253" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <button class="button-plain" type="submit">Install</button>
+      </form>
+    </div>
+  </details>
   {% endif %}
-  <form method="post" action="/machines/add" class="setting-row">
-    <input type="hidden" name="csrf" value="{{ page.csrf }}">
-    <span class="row-main"><span class="row-name">Track a machine</span><span class="row-desc">Add a machine name to this list before pairing it.</span></span>
-    <label class="field grow"><span class="sr">Machine name</span><input class="search" name="name" placeholder="laptop" required maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-    <button class="button-plain" type="submit">Add</button>
-  </form>
+  {% endif %}
   {% endif %}
   {% include "machines_list.html" %}
 </div>
