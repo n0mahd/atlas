@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use atlas_core::distribution::{KeptCopy, Report};
 use atlas_core::release::{Manifest, SignedRelease, SourceId};
+use atlas_verify::VerifiedRelease;
 
 use crate::config::{Config, HOW_TO_PAIR, Paths, State};
 use crate::keep::Keeper;
@@ -94,13 +95,13 @@ pub fn run(
                     .push(format!("refused update {}: {e}", signed.number));
             }
             Ok(checked) => {
-                let n = checked.manifest.number;
+                let n = checked.release.number();
                 let copies = if dry_run {
-                    let (copies, notes) = sources::existing(&checked.manifest, &paths.sources);
+                    let (copies, notes) = sources::existing(&checked.release, &paths.sources);
                     out.lines.extend(notes);
                     Ok(copies)
                 } else {
-                    sources::sync(&checked.manifest, &paths.sources)
+                    sources::sync(&checked.release, &paths.sources)
                 };
                 match copies {
                     Err(e) => {
@@ -113,7 +114,7 @@ pub fn run(
                             paths,
                             config,
                             &copies,
-                            &checked.manifest,
+                            &checked.release,
                             (dry_run, now),
                             &mut out,
                         );
@@ -124,9 +125,9 @@ pub fn run(
                             failed = true;
                         } else if !dry_run {
                             next.last_applied = Some(n);
-                            next.last_digest = Some(checked.digest);
+                            next.last_digest = Some(checked.release.digest_hex());
                             if checked.newer {
-                                next.owner_keys = checked.manifest.owner_keys;
+                                next.owner_keys = checked.release.into_manifest().owner_keys;
                             }
                             if changed {
                                 out.lines.push(format!("Update {n} is applied."));
@@ -174,10 +175,11 @@ fn apply_release(
     paths: &Paths,
     config: &Config,
     copies: &Copies,
-    manifest: &Manifest,
+    release: &VerifiedRelease,
     (dry_run, now): (bool, u64),
     out: &mut Outcome,
 ) -> bool {
+    let manifest = release.manifest();
     let number = manifest.number;
     out.problems.extend(copies.problems.iter().cloned());
     let knowledge = copies.dirs.get(&SourceId::Knowledge);

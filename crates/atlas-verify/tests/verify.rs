@@ -1,9 +1,8 @@
 //! Real cryptography end to end: keys are generated, assertions built and
 //! signed here exactly as an authenticator and browser would.
 
-use atlas_verify::{
-    Assertion, Expected, KeyAlg, OwnerKey, VerifyError, encode, owner_key_from_cose, verify,
-};
+use atlas_core::release::{KeyAlg, OwnerKey, Signature as Assertion};
+use atlas_verify::{Expected, VerifyError, encode, owner_key, owner_key_from_cose, verify};
 use ciborium::Value;
 use sha2::{Digest, Sha256};
 
@@ -52,7 +51,7 @@ impl Owner {
             ),
             Signer::EdDsa(k) => (KeyAlg::EdDsa, k.verifying_key().to_bytes().to_vec()),
         };
-        OwnerKey::from_raw(&self.id, alg, &raw).unwrap()
+        owner_key(&self.id, alg, &raw, "").unwrap()
     }
 
     fn sign(&self, message: &[u8]) -> Vec<u8> {
@@ -416,10 +415,10 @@ fn malformed_input_never_panics() {
     let mut off_curve = vec![0x04];
     off_curve.extend_from_slice(&[1u8; 64]);
     assert_eq!(
-        OwnerKey::from_raw(&es.id, KeyAlg::Es256, &off_curve),
+        owner_key(&es.id, KeyAlg::Es256, &off_curve, ""),
         Err(VerifyError::Malformed("public key"))
     );
-    assert!(OwnerKey::from_raw(&es.id, KeyAlg::EdDsa, &[0u8; 31]).is_err());
+    assert!(owner_key(&es.id, KeyAlg::EdDsa, &[0u8; 31], "").is_err());
 }
 
 fn cose_map(entries: Vec<(i64, Value)>) -> Vec<u8> {
@@ -449,7 +448,7 @@ fn cose_keys_round_trip() {
     for owner in &owners() {
         let key = owner.key();
         let raw = b64(&key.public_key);
-        let cose = match key.alg {
+        let cose = match key.key_alg().unwrap() {
             KeyAlg::Es256 => es256_cose(&raw),
             KeyAlg::EdDsa => cose_map(vec![
                 (1, Value::Integer(1.into())),
@@ -458,7 +457,7 @@ fn cose_keys_round_trip() {
                 (-2, Value::Bytes(raw.clone())),
             ]),
         };
-        let parsed = owner_key_from_cose(&key.credential_id, &cose).unwrap();
+        let parsed = owner_key_from_cose(&key.credential_id, &cose, "").unwrap();
         assert_eq!(parsed, key);
         assert_eq!(verify(&owner.assertion(), &[parsed], &EXPECTED), Ok(()));
     }
@@ -475,11 +474,11 @@ fn cose_keys_that_are_not_es256_or_eddsa_are_rejected() {
         (-1, Value::Bytes(vec![0xab; 256])),
         (-2, Value::Bytes(vec![1, 0, 1])),
     ]);
-    assert_eq!(owner_key_from_cose(&id, &rs256), Err(bad.clone()));
+    assert_eq!(owner_key_from_cose(&id, &rs256, ""), Err(bad.clone()));
 
     let raw = b64(&Owner::es256(1).key().public_key);
     let good = es256_cose(&raw);
-    assert!(owner_key_from_cose(&id, &good).is_ok());
+    assert!(owner_key_from_cose(&id, &good, "").is_ok());
     // P-384 curve, wrong alg, short coordinate, trailing bytes, duplicate label, not a map.
     let p384 = cose_map(vec![
         (1, Value::Integer(2.into())),
@@ -525,10 +524,10 @@ fn cose_keys_that_are_not_es256_or_eddsa_are_rejected() {
         vec![0xff],
         good[..10].to_vec(),
     ] {
-        assert_eq!(owner_key_from_cose(&id, &cose), Err(bad.clone()));
+        assert_eq!(owner_key_from_cose(&id, &cose, ""), Err(bad.clone()));
     }
     assert_eq!(
-        owner_key_from_cose("!!", &good),
+        owner_key_from_cose("!!", &good, ""),
         Err(VerifyError::Malformed("credential id"))
     );
 }
@@ -557,7 +556,7 @@ fn real_yubikey_assertion() {
     let mut raw = vec![0x04];
     raw.extend_from_slice(&x);
     raw.extend_from_slice(&y);
-    let key = owner_key_from_cose(id, &es256_cose(&raw)).unwrap();
+    let key = owner_key_from_cose(id, &es256_cose(&raw), "").unwrap();
     let assertion = Assertion {
         credential_id: id.to_string(),
         authenticator_data: "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MBAAAAFA".to_string(),

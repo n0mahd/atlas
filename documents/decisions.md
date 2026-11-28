@@ -681,3 +681,19 @@ fails when a route isn't in it. Update acceptance gets a bounded model check
 small and the real `release::check` can be explored exhaustively. Real harness binaries are
 checked only through offline commands, never with the owner's logins copied into a sandbox.
 Node is a dev-only dependency for `e2e/` and is never part of the hub or atlasd.
+
+## 00XX · 2026-11-28 · A checked update is a type
+`atlas_verify::verify_release` is the only way to make a `VerifiedRelease`: it decodes the
+manifest bytes, checks the label matches the manifest's number, and checks the passkey
+signature over SHA-256 of those exact bytes. Its fields are private. The hub's release
+store and atlasd's apply path (`sources::sync`, `sources::existing` and the plan) take
+only that type, so code that skips the check doesn't compile; `compile_fail` doctests in
+`atlas-verify`, `atlas-client` and `atlas-web` keep that true. atlasd may apply the update
+it already applied without checking the signature again (the key may since have been
+rotated away); that case is decided inside `verify_release`, from the number and digest
+atlasd stored when it first applied it, so the exception has one home too. The numbering
+rules (`Manifest::check`) stay in the core and run after.
+Owner keys have one type, `atlas_core::release::OwnerKey`, with the algorithm kept as text
+so a key of an unknown kind is ignored instead of refusing the update; `atlas-verify`
+uses it directly, so the two converters that copied it into a second type are gone, and
+so is `atlas_verify::Assertion` (the core's `Signature` is the same thing).

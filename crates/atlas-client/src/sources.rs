@@ -5,8 +5,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use atlas_core::release::{Manifest, Source, SourceId};
+use atlas_core::release::{Source, SourceId};
 use atlas_git::Repo;
+use atlas_verify::VerifiedRelease;
 
 /// The folder name of a source's local copy.
 #[must_use]
@@ -60,7 +61,39 @@ fn fetch_and_check(source: &Source, dir: &Path) -> Result<Repo, String> {
 /// # Errors
 /// The knowledge or public skills source couldn't be fetched or doesn't match: the
 /// whole release is refused. A project source that fails is only a problem.
-pub fn sync(manifest: &Manifest, sources_dir: &Path) -> Result<Copies, String> {
+///
+/// It takes only a [`VerifiedRelease`], so nothing fetches or checks out an update whose
+/// signature wasn't checked. A plain [`SignedRelease`](atlas_core::release::SignedRelease)
+/// doesn't compile here:
+///
+/// ```compile_fail
+/// # use atlas_core::release::SignedRelease;
+/// fn apply_unchecked(signed: &SignedRelease, dir: &std::path::Path) {
+///     let _ = atlas_client::sources::sync(signed, dir);
+/// }
+/// ```
+///
+/// and nor does a bare [`Manifest`]:
+///
+/// ```compile_fail
+/// # use atlas_core::release::Manifest;
+/// fn apply_unchecked(manifest: &Manifest, dir: &std::path::Path) {
+///     let _ = atlas_client::sources::sync(manifest, dir);
+/// }
+/// ```
+///
+/// What compiles is the output of the check:
+///
+/// ```no_run
+/// # use atlas_core::release::SignedRelease;
+/// fn apply(signed: &SignedRelease, state: &atlas_client::config::State, dir: &std::path::Path) {
+///     if let Ok(checked) = atlas_client::release::check(signed, state, "https://hub.example") {
+///         let _ = atlas_client::sources::sync(&checked.release, dir);
+///     }
+/// }
+/// ```
+pub fn sync(release: &VerifiedRelease, sources_dir: &Path) -> Result<Copies, String> {
+    let manifest = release.manifest();
     let mut copies = Copies::default();
     let mut ready = Vec::new();
     for source in &manifest.sources {
@@ -91,7 +124,8 @@ pub fn sync(manifest: &Manifest, sources_dir: &Path) -> Result<Copies, String> {
 /// For a dry run: the copies as they stand, without fetching. Notes each copy that
 /// isn't at the release's commit yet.
 #[must_use]
-pub fn existing(manifest: &Manifest, sources_dir: &Path) -> (Copies, Vec<String>) {
+pub fn existing(release: &VerifiedRelease, sources_dir: &Path) -> (Copies, Vec<String>) {
+    let manifest = release.manifest();
     let mut copies = Copies::default();
     let mut notes = Vec::new();
     for source in &manifest.sources {

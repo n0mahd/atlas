@@ -10,6 +10,7 @@ use atlas_core::release::{
     without_credentials,
 };
 use atlas_fs::Sources;
+use atlas_verify::VerifiedRelease;
 
 /// A repo left out of an update, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,13 +172,28 @@ impl Store {
         serde_json::from_slice(&bytes).ok()
     }
 
-    /// Saves a signed release. Refuses to replace one: a number is used once.
+    /// Saves a signed release. Refuses to replace one: a number is used once. It takes only
+    /// a [`VerifiedRelease`], so the hub can't store an update whose signature it didn't
+    /// check:
+    ///
+    /// ```compile_fail
+    /// fn store_unchecked(store: &atlas_web::release::Store, signed: &atlas_core::release::SignedRelease) {
+    ///     let _ = store.save(signed);
+    /// }
+    /// ```
+    ///
+    /// ```no_run
+    /// fn store(store: &atlas_web::release::Store, release: &atlas_verify::VerifiedRelease) {
+    ///     let _ = store.save(release);
+    /// }
+    /// ```
     ///
     /// # Errors
     /// If the number is taken or the file can't be written.
-    pub fn save(&self, release: &SignedRelease) -> Result<(), String> {
+    pub fn save(&self, release: &VerifiedRelease) -> Result<(), String> {
         use std::io::Write as _;
         use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+        let release = release.signed();
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -199,21 +215,24 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_core::release::Signature;
 
     #[test]
     fn a_release_number_is_used_once() {
         let tmp = tempfile::tempdir().unwrap();
         let store = Store::new(tmp.path());
-        let release = |n| SignedRelease {
-            number: n,
-            manifest: "e30".into(),
-            signature: Signature {
-                credential_id: "c".into(),
-                authenticator_data: "a".into(),
-                client_data_json: "j".into(),
-                signature: "s".into(),
-            },
+        let origin = "https://hub.example";
+        let mut passkey =
+            crate::test_passkey::Authenticator::new(7, crate::test_passkey::Kind::Es256, origin);
+        let mut release = |n| {
+            passkey.verified_release(&Manifest {
+                format: FORMAT,
+                number: n,
+                created: 0,
+                hub: origin.to_owned(),
+                sources: Vec::new(),
+                owner_keys: Vec::new(),
+                projects: Vec::new(),
+            })
         };
         assert!(store.latest().is_none());
         store.save(&release(1)).unwrap();

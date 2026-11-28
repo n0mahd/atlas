@@ -47,7 +47,7 @@ Built:
 | `atlas-fs` | Reads the store, each harness's folders and each project's agent folders; writes edits atomically. Writes into a repo go through a cap-std directory handle; the read-only scans of agent folders use plain `std::fs`. |
 | `atlas-git` | Git through the `git` CLI: commit, push, clone, fetch and checkout of a pinned commit. |
 | `atlas-signer` | WebAuthn passkeys: enrolment, sign-in and signing an update. |
-| `atlas-verify` | Checks an update's passkey signature. Used by the hub before storing and by atlasd before applying. |
+| `atlas-verify` | Checks an update's passkey signature and returns a `VerifiedRelease`, the only form the hub stores and atlasd applies. Pure, like the core. |
 | `atlas-web` | The hub's UI and API (axum + askama + htmx). It also holds the write logic (saving, sending, pairing, tokens, sessions), which the target design puts behind ports in the core. |
 | `atlas-client` | `atlasd`: fetch, verify, plan, apply, report; and the `atlasd machines` workstation commands. |
 | `atlas-hub` | The hub binary: configuration, the Unix socket, first run. |
@@ -151,11 +151,16 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
 Built: `Untrusted<Markdown>` (`crates/atlas-core/src/untrusted.rs`; raw text is reached
 only by the sanitiser and by templates that escape it) and atlasd's `Plan`
 (`crates/atlas-client/src/plan.rs`; what a run will write, computed before anything is
-written and shown by `atlasd run --dry-run`).
+written and shown by `atlasd run --dry-run`), and `VerifiedRelease`
+(`crates/atlas-verify/src/lib.rs`; an update whose passkey signature was checked, made
+only by `atlas_verify::verify_release`). The hub's store (`atlas_web::release::Store::save`)
+and atlasd's apply path (`atlas_client::sources::sync`, then the plan) take only that type,
+so skipping the check doesn't compile; doctests marked `compile_fail` prove it.
+Owner keys have one type, `atlas_core::release::OwnerKey`, which the signer makes,
+manifests and atlasd's state carry, and `atlas-verify` checks with.
 
-Planned: `VerifiedRelease` (only constructible by checking a signature; today
-`atlas_verify::verify` returns a plain result that callers must not ignore), `Secret<T>`
-(no Debug, Display or Serialize; zeroed on drop), `ScopedPath`, `Actor`.
+Planned: `Secret<T>` (no Debug, Display or Serialize; zeroed on drop), `ScopedPath`,
+`Actor`.
 
 ## Web UI (from phase 1)
 - Reachable only on the hub's Tailscale address, over HTTPS with a ts.net certificate

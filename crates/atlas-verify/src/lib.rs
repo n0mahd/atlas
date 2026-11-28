@@ -1,5 +1,9 @@
 //! Offline check that a release was approved by the owner's passkey.
 //!
+//! [`verify_release`] is the only way to get a [`VerifiedRelease`], and the hub's store and
+//! atlasd's apply path take only that type, so an update whose signature wasn't checked
+//! can't reach either of them.
+//!
 //! The owner signs a release by doing an ordinary WebAuthn assertion
 //! (`navigator.credentials.get`) whose challenge is the release digest. Every
 //! machine checks that assertion here against the owner keys it received at
@@ -9,9 +13,10 @@
 //! The crate is pure: no I/O, networking or async. Inputs are public, so
 //! comparisons need not be constant-time, but malformed input never panics.
 
+use atlas_core::release::{KeyAlg, Manifest, OwnerKey, Signature, SignedRelease};
 use base64::Engine as _;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 /// Base64url without padding on encode; padding is tolerated on decode.
@@ -28,41 +33,6 @@ const FLAG_UP: u8 = 0x01;
 const FLAG_UV: u8 = 0x04;
 /// rpIdHash (32) + flags (1) + signCount (4).
 const AUTH_DATA_MIN_LEN: usize = 37;
-
-/// An owner passkey's public key, as distributed to clients at pairing.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OwnerKey {
-    /// The credential id, base64url without padding.
-    pub credential_id: String,
-    /// The signature algorithm.
-    pub alg: KeyAlg,
-    /// Base64url of the raw key: P-256 uncompressed SEC1 (65 bytes) for
-    /// [`KeyAlg::Es256`], 32 bytes for [`KeyAlg::EdDsa`].
-    pub public_key: String,
-}
-
-/// The signature algorithms an owner key may use.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum KeyAlg {
-    /// ECDSA over P-256 with SHA-256 (COSE -7).
-    Es256,
-    /// Ed25519 (COSE -8).
-    EdDsa,
-}
-
-/// What the browser returned for `navigator.credentials.get`, base64url fields.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Assertion {
-    /// `rawId`.
-    pub credential_id: String,
-    /// `response.authenticatorData`.
-    pub authenticator_data: String,
-    /// `response.clientDataJSON`.
-    pub client_data_json: String,
-    /// `response.signature`.
-    pub signature: String,
-}
 
 /// What the assertion must have been made for.
 #[derive(Clone, Copy, Debug)]
@@ -167,28 +137,28 @@ impl Key {
     }
 }
 
-impl OwnerKey {
-    /// Builds an owner key from a raw credential id and raw public key bytes
-    /// (65-byte uncompressed SEC1 for ES256, 32 bytes for Ed25519), checking
-    /// that the key is a valid point.
-    ///
-    /// # Errors
-    /// [`VerifyError::Malformed`] if the key isn't valid for `alg`.
-    pub fn from_raw(
-        credential_id: &[u8],
-        alg: KeyAlg,
-        public_key: &[u8],
-    ) -> Result<Self, VerifyError> {
-        Key::parse(alg, public_key)?;
-        Ok(OwnerKey {
-            credential_id: encode(credential_id),
-            alg,
-            public_key: encode(public_key),
-        })
-    }
+/// Builds an owner key from a raw credential id and raw public key bytes (65-byte
+/// uncompressed SEC1 for ES256, 32 bytes for Ed25519), checking that the key is a valid
+/// point.
+///
+/// # Errors
+/// [`VerifyError::Malformed`] if the key isn't valid for `alg`.
+pub fn owner_key(
+    credential_id: &[u8],
+    alg: KeyAlg,
+    public_key: &[u8],
+    name: &str,
+) -> Result<OwnerKey, VerifyError> {
+    Key::parse(alg, public_key)?;
+    Ok(OwnerKey {
+        credential_id: encode(credential_id),
+        alg: alg.name().to_owned(),
+        public_key: encode(public_key),
+        name: name.to_owned(),
+    })
 }
 
-/// Base64url-encodes bytes without padding, as [`OwnerKey`] and
+/// Base64url-encodes bytes without padding, as [`OwnerKey`], [`Signature`] and
 /// `clientData.challenge` expect.
 #[must_use]
 pub fn encode(bytes: &[u8]) -> String {
@@ -204,7 +174,8 @@ fn decode(s: &str, what: &'static str) -> Result<Vec<u8>, VerifyError> {
 }
 
 /// Checks that `assertion` was made by one of the owner `keys`, with the user
-/// present and verified, for `expected`'s relying party, origin and challenge.
+/// present and verified, for `expected`'s relying party, origin and challenge. Keys of
+/// an algorithm this build doesn't know are ignored.
 ///
 /// The signature is checked before the contents, so a forged assertion is
 /// reported as [`VerifyError::BadSignature`] whatever it claims.
@@ -212,16 +183,19 @@ fn decode(s: &str, what: &'static str) -> Result<Vec<u8>, VerifyError> {
 /// # Errors
 /// The first check that fails, as a [`VerifyError`].
 pub fn verify(
-    assertion: &Assertion,
+    assertion: &Signature,
     keys: &[OwnerKey],
     expected: &Expected,
 ) -> Result<(), VerifyError> {
     let credential_id = decode(&assertion.credential_id, "credential id")?;
-    let owner = keys
+    let (alg, owner) = keys
         .iter()
-        .find(|k| decode(&k.credential_id, "credential id").is_ok_and(|id| id == credential_id))
+        .filter_map(|k| Some((k.key_alg()?, k)))
+        .find(|(_, k)| {
+            decode(&k.credential_id, "credential id").is_ok_and(|id| id == credential_id)
+        })
         .ok_or(VerifyError::UnknownKey)?;
-    let key = Key::parse(owner.alg, &decode(&owner.public_key, "public key")?)?;
+    let key = Key::parse(alg, &decode(&owner.public_key, "public key")?)?;
 
     let auth_data = decode(&assertion.authenticator_data, "authenticator data")?;
     let client_data_json = decode(&assertion.client_data_json, "client data")?;
@@ -264,12 +238,17 @@ pub fn verify(
 /// [`OwnerKey`], for ES256 (kty 2, crv 1) and Ed25519 `EdDSA` (kty 1, crv 6). Rejects
 /// anything else, including duplicate map keys and trailing bytes.
 ///
-/// `credential_id` is base64url; it's stored without padding.
+/// `credential_id` is base64url; it's stored without padding. `name` is the owner's name
+/// for the key.
 ///
 /// # Errors
 /// [`VerifyError::Malformed`] if the id or key can't be decoded, or the key
 /// isn't a valid ES256 or Ed25519 key.
-pub fn owner_key_from_cose(credential_id: &str, cose: &[u8]) -> Result<OwnerKey, VerifyError> {
+pub fn owner_key_from_cose(
+    credential_id: &str,
+    cose: &[u8],
+    name: &str,
+) -> Result<OwnerKey, VerifyError> {
     use ciborium::Value;
     const BAD: VerifyError = VerifyError::Malformed("COSE key");
 
@@ -323,5 +302,144 @@ pub fn owner_key_from_cose(credential_id: &str, cose: &[u8]) -> Result<OwnerKey,
         (Some(1), Some(-8), Some(6)) => (KeyAlg::EdDsa, bytes(-2).ok_or(BAD)?.to_vec()),
         _ => return Err(BAD),
     };
-    OwnerKey::from_raw(&id, alg, &raw)
+    owner_key(&id, alg, &raw, name)
+}
+
+/// The hub a signature must have been made for: its exact origin and its relying-party id.
+#[derive(Clone, Copy, Debug)]
+pub struct Hub<'a> {
+    /// The exact origin, e.g. `https://atlas.example.com`.
+    pub origin: &'a str,
+    /// The relying party id, e.g. `atlas.example.com`.
+    pub rp_id: &'a str,
+}
+
+/// An update applied earlier, whose signature was checked then: its number and the
+/// SHA-256 of its manifest bytes, lowercase hex.
+#[derive(Clone, Copy, Debug)]
+pub struct Applied<'a> {
+    pub number: u64,
+    pub digest: &'a str,
+}
+
+/// An update whose passkey signature has been checked against the owner keys, with its
+/// manifest read from exactly the bytes that were signed.
+///
+/// Only [`verify_release`] makes one; the fields are private and there is no other
+/// constructor, so holding one is proof the check ran. The hub stores only these and
+/// atlasd applies only these.
+///
+/// ```compile_fail
+/// # use atlas_core::release::{Manifest, SignedRelease};
+/// fn forge(signed: SignedRelease, manifest: Manifest) -> atlas_verify::VerifiedRelease {
+///     atlas_verify::VerifiedRelease { signed, manifest, digest: [0; 32] }
+/// }
+/// ```
+#[derive(Clone, Debug)]
+pub struct VerifiedRelease {
+    signed: SignedRelease,
+    manifest: Manifest,
+    digest: [u8; 32],
+}
+
+impl VerifiedRelease {
+    /// The release as stored and shipped: the signed bytes and their signature.
+    #[must_use]
+    pub fn signed(&self) -> &SignedRelease {
+        &self.signed
+    }
+
+    /// The manifest, parsed from the signed bytes.
+    #[must_use]
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    #[must_use]
+    pub fn number(&self) -> u64 {
+        self.manifest.number
+    }
+
+    /// SHA-256 of the manifest bytes: the challenge the passkey signed.
+    #[must_use]
+    pub fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
+
+    /// [`Self::digest`] as lowercase hex.
+    #[must_use]
+    pub fn digest_hex(&self) -> String {
+        use std::fmt::Write as _;
+        self.digest.iter().fold(String::new(), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+    }
+
+    /// The manifest, for a caller that no longer needs the rest.
+    #[must_use]
+    pub fn into_manifest(self) -> Manifest {
+        self.manifest
+    }
+}
+
+/// Why an update was refused before it could become a [`VerifiedRelease`].
+#[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ReleaseRefused {
+    #[error("its manifest isn't base64url")]
+    Encoding,
+    #[error("its manifest isn't valid: {0}")]
+    Manifest(String),
+    #[error("it is labelled {label} but its manifest says {manifest}")]
+    Label { label: u64, manifest: u64 },
+    #[error("its signature was refused: {0}")]
+    Signature(VerifyError),
+}
+
+/// Checks a signed update: its manifest bytes decode and parse, its label matches the
+/// manifest's number, and its passkey signature over SHA-256 of those exact bytes was
+/// made by one of `keys` for `hub`.
+///
+/// When `applied` names this same update (same number and digest), the signature isn't
+/// checked again: it was checked when it was first applied, and the key that signed it
+/// may since have been rotated away. Nothing else about the update's rules (numbers only
+/// going up, the hub named in the manifest) is checked here; see
+/// `atlas_core::release::Manifest::check`.
+///
+/// # Errors
+/// The first check that fails.
+pub fn verify_release(
+    signed: SignedRelease,
+    keys: &[OwnerKey],
+    hub: &Hub,
+    applied: Option<Applied>,
+) -> Result<VerifiedRelease, ReleaseRefused> {
+    let bytes = B64
+        .decode(&signed.manifest)
+        .map_err(|_| ReleaseRefused::Encoding)?;
+    let digest: [u8; 32] = Sha256::digest(&bytes).into();
+    let manifest: Manifest =
+        serde_json::from_slice(&bytes).map_err(|e| ReleaseRefused::Manifest(e.to_string()))?;
+    if manifest.number != signed.number {
+        return Err(ReleaseRefused::Label {
+            label: signed.number,
+            manifest: manifest.number,
+        });
+    }
+    let release = VerifiedRelease {
+        signed,
+        manifest,
+        digest,
+    };
+    let already =
+        applied.is_some_and(|a| a.number == release.number() && a.digest == release.digest_hex());
+    if !already {
+        let expected = Expected {
+            rp_id: hub.rp_id,
+            origin: hub.origin,
+            challenge: &digest,
+        };
+        verify(&release.signed.signature, keys, &expected).map_err(ReleaseRefused::Signature)?;
+    }
+    Ok(release)
 }

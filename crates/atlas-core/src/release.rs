@@ -78,17 +78,58 @@ pub struct Source {
 
 /// An owner passkey's public key, so clients can check later releases. A release can add
 /// or drop keys; the client only trusts a new set once a release signed by a key it
-/// already trusts carries it.
+/// already trusts carries it. The one owner-key type: the hub's signer makes these,
+/// manifests and atlasd's state carry them, and `atlas-verify` checks signatures with them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnerKey {
     /// Credential id, base64url without padding.
     pub credential_id: String,
-    /// `es256` or `eddsa`.
+    /// `es256` or `eddsa` ([`KeyAlg`]). Kept as text so a key of a kind this build
+    /// doesn't know is carried along and ignored rather than refusing the whole release.
     pub alg: String,
-    /// The raw public key, base64url without padding.
+    /// The raw public key, base64url without padding: P-256 uncompressed SEC1 (65 bytes)
+    /// for ES256, 32 bytes for Ed25519.
     pub public_key: String,
     /// The owner's name for it, such as "Laptop".
     pub name: String,
+}
+
+impl OwnerKey {
+    /// The key's algorithm, if this build knows it.
+    #[must_use]
+    pub fn key_alg(&self) -> Option<KeyAlg> {
+        KeyAlg::from_name(&self.alg)
+    }
+}
+
+/// The signature algorithms an owner key may use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeyAlg {
+    /// ECDSA over P-256 with SHA-256 (COSE -7).
+    Es256,
+    /// Ed25519 (COSE -8).
+    EdDsa,
+}
+
+impl KeyAlg {
+    /// The name [`OwnerKey::alg`] holds.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            KeyAlg::Es256 => "es256",
+            KeyAlg::EdDsa => "eddsa",
+        }
+    }
+
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "es256" => Some(KeyAlg::Es256),
+            "eddsa" => Some(KeyAlg::EdDsa),
+            _ => None,
+        }
+    }
 }
 
 /// A registered project, so each machine can find its own checkouts of it (decision

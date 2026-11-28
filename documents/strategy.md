@@ -28,7 +28,8 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   Enforced by the golden tests in `crates/atlas-harness/tests/`.
 - An update is applied only if the owner's passkey signed it, its number is higher than
   the last one applied and its content matches the signed tree hash. Enforced by the
-  tests in `crates/atlas-verify/tests/` and `crates/atlas-client/tests/`.
+  tests in `crates/atlas-verify/tests/` and `crates/atlas-client/tests/`, and by the
+  type system: the apply path and the hub's store take only a `VerifiedRelease`.
 - Secrets never enter git or the client's rendered files except where a harness needs a
   token to reach the hub's MCP gateway. Convention: there is no secrets code yet.
 - Project skills belong to their project repo; Atlas commits edits there (to `main`).
@@ -57,14 +58,14 @@ skills work about to land):
 3. Two commit pipelines (`edit.rs` and `change.rs`) each lock, check the branch, commit
    and restore on failure. One should remain.
 4. One concept, several homes: the SSH target check (`atlas-web` and `atlas-client`),
-   eight temp-file-and-rename writers, the owner-key type and its converter, and the
+   eight temp-file-and-rename writers, and the
    session check (and, for sensitive actions, the grant check of decision 0038) that
    handlers call by hand instead of through an extractor.
 5. `atlas-hub` has one test (where its state folder is); configuration, the socket and
    first run have none, and the passkey
    ceremonies are tested only through the hub's pages.
 6. Planned protections the architecture page lists as not built: a content scanner,
-   `Secret<T>`, `VerifiedRelease`, Tailscale WhoIs, cargo-deny, signed binaries.
+   `Secret<T>`, Tailscale WhoIs, cargo-deny, signed binaries.
 
 Then the standing items:
 - atlasd runs every minute (decision 0042). An idle run prints nothing, but a problem it
