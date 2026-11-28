@@ -1,0 +1,448 @@
+//! The hub's MCP gateway. Agents speak MCP (Streamable HTTP) to
+//! `<hub>/gateway/<server>` with `Authorization: Bearer <their machine's gateway token>`;
+//! the gateway checks the token and its scope, applies the server's tool allowlist
+//! (filtering `tools/list`, refusing `tools/call`), adds the upstream key from the
+//! keystore and forwards. Keys never leave the hub except to the server they belong to.
+//!
+//! It is a transparent JSON-RPC forwarder rather than an MCP endpoint of its own
+//! (decision 0044): it reads only `method`, `params.name` and a `tools/list` result, so
+//! it works with protocol 2025-11-25 and 2026-07-28 without negotiating either.
+//!
+//! The use log keeps machine, server, tool, time and the verdict. Arguments and results
+//! are never logged, and nothing here logs a request or response body.
+
+pub mod config;
+pub mod log;
+pub mod rpc;
+pub mod stdio;
+pub mod tokens;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use atlas_keystore::Keystore;
+use axum::body::Body;
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use bytes::Bytes;
+use futures_util::TryStreamExt as _;
+
+pub use crate::config::Server;
+use crate::config::{KeyHeader, Kind};
+use crate::log::{Entry, UseLog};
+use crate::tokens::GatewayTokens;
+
+/// Request headers passed upstream; everything else (the agent's own `Authorization`,
+/// cookies, Tailscale headers) stays at the gateway.
+const FORWARD_UP: &[&str] = &[
+    "content-type",
+    "accept",
+    "mcp-session-id",
+    "mcp-protocol-version",
+    "last-event-id",
+    // Protocol 2026-07-28 (SEP-2243) repeats the method, name and some arguments in
+    // headers; `rpc::headers_agree` checks them against the body first.
+    "mcp-method",
+    "mcp-name",
+];
+/// Response headers passed back.
+const FORWARD_DOWN: &[&str] = &["content-type", "mcp-session-id", "mcp-protocol-version"];
+/// The largest `tools/list` answer the gateway reads to filter.
+const MAX_LIST: usize = 8 * 1024 * 1024;
+
+/// Everything the gateway needs, shared by every request.
+pub struct Gateway {
+    servers: RwLock<Arc<BTreeMap<String, Server>>>,
+    keystore: Keystore,
+    pub tokens: GatewayTokens,
+    pub log: UseLog,
+    http: reqwest::Client,
+    supervisor: stdio::Supervisor,
+}
+
+impl std::fmt::Debug for Gateway {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Gateway")
+    }
+}
+
+/// Why a gateway couldn't be set up.
+#[derive(Debug, thiserror::Error)]
+pub enum OpenError {
+    #[error("{0}")]
+    Keystore(atlas_keystore::KeystoreError),
+    #[error("can't make the gateway's HTTP client: {0}")]
+    Http(String),
+}
+
+fn plain(status: StatusCode, text: &'static str) -> Response {
+    (status, text).into_response()
+}
+
+fn json(status: StatusCode, v: &serde_json::Value) -> Response {
+    (
+        status,
+        [(header::CONTENT_TYPE, "application/json")],
+        serde_json::to_vec(v).unwrap_or_default(),
+    )
+        .into_response()
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .map(str::trim)
+}
+
+impl Gateway {
+    /// The gateway's state in `state_dir` (tokens, log, keystore); hub-run servers start
+    /// in `home`. It serves no server until [`Gateway::set_servers`].
+    ///
+    /// # Errors
+    /// If the keystore can't be opened.
+    pub fn open(state_dir: &Path, home: &Path) -> Result<Self, OpenError> {
+        let keystore = Keystore::open(state_dir).map_err(OpenError::Keystore)?;
+        let http = reqwest::Client::builder()
+            // A redirect would carry the key to wherever it points.
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|e| OpenError::Http(e.to_string()))?;
+        Ok(Self {
+            servers: RwLock::new(Arc::new(BTreeMap::new())),
+            supervisor: stdio::Supervisor::new(keystore.clone(), home.to_path_buf()),
+            keystore,
+            tokens: GatewayTokens::open(state_dir),
+            log: UseLog::open(state_dir),
+            http,
+        })
+    }
+
+    #[must_use]
+    pub fn keystore(&self) -> &Keystore {
+        &self.keystore
+    }
+
+    /// Serves exactly these servers from now on, and starts or stops hub-run children to
+    /// match. Call it only with servers from a signed update. Needs a tokio runtime.
+    pub fn set_servers(&self, servers: Vec<Server>) {
+        let map: BTreeMap<String, Server> =
+            servers.into_iter().map(|s| (s.name.clone(), s)).collect();
+        let hub: BTreeMap<_, _> = map
+            .iter()
+            .filter_map(|(n, s)| match &s.kind {
+                Kind::Hub(h) => Some((n.clone(), h.clone())),
+                Kind::Remote(_) => None,
+            })
+            .collect();
+        self.supervisor.sync(&hub);
+        if let Ok(mut slot) = self.servers.write() {
+            *slot = Arc::new(map);
+        }
+    }
+
+    #[must_use]
+    pub fn servers(&self) -> Arc<BTreeMap<String, Server>> {
+        self.servers
+            .read()
+            .map_or_else(|_| Arc::new(BTreeMap::new()), |s| Arc::clone(&s))
+    }
+
+    fn note(&self, machine: &str, server: &str, tool: &str, refused: Option<&str>) {
+        self.log.record(Entry {
+            at: tokens::now(),
+            machine: log::clean(machine, 64),
+            server: log::clean(server, 64),
+            tool: log::clean(tool, 128),
+            allowed: refused.is_none(),
+            reason: refused.unwrap_or_default().to_owned(),
+        });
+    }
+
+    /// One request to `/gateway/<server>`.
+    pub async fn handle(
+        &self,
+        server: &str,
+        method: Method,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        let Some(token) = bearer(&headers) else {
+            return plain(
+                StatusCode::UNAUTHORIZED,
+                "Send this machine's Atlas gateway token as a Bearer token.\n",
+            );
+        };
+        let Some(who) = self.tokens.authenticate(token) else {
+            self.note("unknown", server, "", Some("unknown or revoked token"));
+            return plain(
+                StatusCode::UNAUTHORIZED,
+                "That gateway token is unknown or was revoked.\n",
+            );
+        };
+        let servers = self.servers();
+        let Some(s) = servers.get(server) else {
+            self.note(&who.machine, server, "", Some("no such server"));
+            return plain(
+                StatusCode::NOT_FOUND,
+                "No server by that name in the latest signed update.\n",
+            );
+        };
+        if !s.allows_machine(&who.machine) {
+            self.note(&who.machine, server, "", Some("machine not allowed"));
+            return plain(
+                StatusCode::FORBIDDEN,
+                "This machine may not use that server.\n",
+            );
+        }
+        let mut filter = false;
+        let mut message = rpc::Message::default();
+        if method == Method::POST {
+            message = match rpc::read(&body) {
+                Ok(m) => m,
+                Err(why) => return plain(StatusCode::BAD_REQUEST, why),
+            };
+            // A server or proxy may route on these headers, so they must say what the
+            // body says, or a refused tool could be reached under an allowed name.
+            if !rpc::headers_agree(&headers, &message) {
+                self.note(
+                    &who.machine,
+                    server,
+                    message.tool.as_deref().unwrap_or(""),
+                    Some("headers disagree with the body"),
+                );
+                return plain(
+                    StatusCode::BAD_REQUEST,
+                    "Mcp-Method or Mcp-Name doesn't match the message.\n",
+                );
+            }
+            if let Some(tool) = &message.tool {
+                if !s.allows_tool(tool) {
+                    self.note(&who.machine, server, tool, Some("tool not allowed"));
+                    return json(
+                        StatusCode::OK,
+                        &rpc::error(
+                            message.id.as_ref(),
+                            rpc::INVALID_PARAMS,
+                            &format!(
+                                "The Atlas gateway doesn't allow the tool {:?} on {server}.",
+                                log::clean(tool, 128)
+                            ),
+                        ),
+                    );
+                }
+                self.note(&who.machine, server, tool, None);
+            }
+            filter = message.method.as_deref() == Some("tools/list");
+        }
+        match &s.kind {
+            Kind::Remote(r) => self.forward(s, r, method, &headers, body, filter).await,
+            Kind::Hub(_) => self.bridge(s, &method, &body, &message, filter).await,
+        }
+    }
+
+    async fn forward(
+        &self,
+        s: &Server,
+        r: &config::Remote,
+        method: Method,
+        headers: &HeaderMap,
+        body: Bytes,
+        filter: bool,
+    ) -> Response {
+        let mut up = HeaderMap::new();
+        for name in FORWARD_UP {
+            for v in headers.get_all(*name) {
+                up.append(HeaderName::from_static(name), v.clone());
+            }
+        }
+        for (name, v) in headers {
+            if name.as_str().starts_with("mcp-param-") {
+                up.append(name.clone(), v.clone());
+            }
+        }
+        if let Some(key_name) = &r.key {
+            let key = match self.keystore.get(key_name) {
+                Ok(Some(k)) => k,
+                Ok(None) => {
+                    return plain(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "The hub has no key for this server yet. Set it on the hub.\n",
+                    );
+                }
+                Err(e) => {
+                    tracing::warn!("gateway {}: {e}", s.name);
+                    return plain(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "The hub's key couldn't be read.\n",
+                    );
+                }
+            };
+            let Some((name, value)) = key_header(&r.header, &key) else {
+                return plain(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "The stored key can't be sent as a header.\n",
+                );
+            };
+            up.insert(name, value);
+        }
+        let sent = self
+            .http
+            .request(method, &r.url)
+            .headers(up)
+            .body(body)
+            .send()
+            .await;
+        let res = match sent {
+            Ok(res) => res,
+            Err(e) => {
+                // Without its URL; the key is in a header, never in the URL, either way.
+                tracing::warn!(
+                    "gateway {}: upstream unreachable: {}",
+                    s.name,
+                    e.without_url()
+                );
+                return plain(
+                    StatusCode::BAD_GATEWAY,
+                    "The server couldn't be reached from the hub.\n",
+                );
+            }
+        };
+        let status = res.status();
+        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+            tracing::warn!(
+                "gateway {}: upstream refused the hub's key ({status})",
+                s.name
+            );
+            return plain(
+                StatusCode::BAD_GATEWAY,
+                "The server refused the hub's key for it.\n",
+            );
+        }
+        if status.is_redirection() {
+            return plain(
+                StatusCode::BAD_GATEWAY,
+                "The server answered with a redirect, which the gateway doesn't follow.\n",
+            );
+        }
+        let mut down = HeaderMap::new();
+        for name in FORWARD_DOWN {
+            if let Some(v) = res.headers().get(*name) {
+                down.insert(HeaderName::from_static(name), v.clone());
+            }
+        }
+        let sse = down
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|t| t.starts_with("text/event-stream"));
+        let body = if filter && status.is_success() {
+            match read_bounded(res).await {
+                Ok(buf) => Body::from(rpc::filter_body(&buf, sse, &|t| s.allows_tool(t))),
+                Err(why) => return plain(StatusCode::BAD_GATEWAY, why),
+            }
+        } else {
+            Body::from_stream(res.bytes_stream())
+        };
+        let mut out = Response::new(body);
+        *out.status_mut() = status;
+        *out.headers_mut() = down;
+        out
+    }
+
+    async fn bridge(
+        &self,
+        s: &Server,
+        method: &Method,
+        body: &[u8],
+        message: &rpc::Message,
+        filter: bool,
+    ) -> Response {
+        if method != Method::POST {
+            return plain(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "This server sends nothing unasked; POST requests only.\n",
+            );
+        }
+        if !message.is_request() {
+            return StatusCode::ACCEPTED.into_response();
+        }
+        let Some(handle) = self.supervisor.handle(&s.name) else {
+            return plain(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "That server isn't running on the hub.\n",
+            );
+        };
+        let id = message.id.as_ref();
+        let answer = match message.method.as_deref() {
+            Some("initialize") => match handle.init(Duration::from_secs(10)).await {
+                Some(init) => serde_json::json!({"jsonrpc": "2.0", "id": id, "result": &*init}),
+                None => rpc::error(
+                    id,
+                    rpc::INTERNAL,
+                    "The server isn't running on the hub right now; try again shortly.",
+                ),
+            },
+            // The bridge speaks the initialize handshake; a 2026-07-28 client falls back.
+            Some("server/discover") => rpc::error(id, rpc::METHOD_NOT_FOUND, "Use initialize."),
+            Some("ping") => serde_json::json!({"jsonrpc": "2.0", "id": id, "result": {}}),
+            _ => {
+                let Ok(msg) = serde_json::from_slice::<serde_json::Value>(body) else {
+                    return plain(StatusCode::BAD_REQUEST, "The body isn't JSON.\n");
+                };
+                let mut answer = handle.request(msg).await.unwrap_or_else(|| {
+                    rpc::error(id, rpc::INTERNAL, "The server didn't answer in time.")
+                });
+                if filter {
+                    rpc::filter_tools(&mut answer, &|t| s.allows_tool(t));
+                }
+                answer
+            }
+        };
+        json(StatusCode::OK, &answer)
+    }
+}
+
+/// A whole answer, up to [`MAX_LIST`] bytes.
+async fn read_bounded(res: reqwest::Response) -> Result<Vec<u8>, &'static str> {
+    let mut buf = Vec::new();
+    let mut stream = res.bytes_stream();
+    while let Some(chunk) = stream
+        .try_next()
+        .await
+        .map_err(|_| "The server's answer broke off.\n")?
+    {
+        if buf.len() + chunk.len() > MAX_LIST {
+            return Err("The server's tool list is too large.\n");
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
+/// The header that carries `key` upstream, marked sensitive so `http` never prints it.
+fn key_header(
+    form: &KeyHeader,
+    key: &atlas_keystore::Secret<String>,
+) -> Option<(HeaderName, HeaderValue)> {
+    let (name, value) = match form {
+        KeyHeader::Bearer => {
+            let mut text = zeroize::Zeroizing::new(String::with_capacity(7 + key.expose().len()));
+            text.push_str("Bearer ");
+            // The one place a remote server's key leaves the keystore.
+            text.push_str(key.expose());
+            (header::AUTHORIZATION, HeaderValue::from_str(&text).ok()?)
+        }
+        KeyHeader::Named(n) => (
+            HeaderName::from_bytes(n.as_bytes()).ok()?,
+            HeaderValue::from_str(key.expose()).ok()?,
+        ),
+    };
+    let mut value = value;
+    value.set_sensitive(true);
+    Some((name, value))
+}

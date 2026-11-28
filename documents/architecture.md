@@ -44,13 +44,13 @@ Built:
 | `atlas-client` | `atlasd`: fetch, verify, plan, apply, report; and the `atlasd machines` workstation commands. |
 | `atlas-hub` | The hub binary: configuration, the Unix socket, first run. |
 | `atlas-keystore` | MCP keys on the hub: one age file per key (X25519, to the hub's own identity), read only into `Secret<T>`; export and restore of an encrypted backup. No serde, no web types. |
+| `atlas-gateway` | The MCP gateway: agents speak Streamable HTTP to it with their machine's gateway token; it checks the token and the server's scope and tool allowlist, adds the key from the keystore and forwards (remote servers) or bridges to a stdio child it runs (hub servers). It reads only `method`, the tool name and `tools/list` results, and logs machine, server, tool and verdict, never arguments or results. |
 
 Planned (none of these exists, and nothing below may assume they do):
 
 | Crate | Role |
 |---|---|
 | `atlas-tailscale` | Identifies peers through Tailscale WhoIs, replacing trust in the header `tailscale serve` sets. |
-| `atlas-gateway` | The MCP gateway (phase 4). |
 | `atlas-testkit` | Fakes for every port plus a contract suite each adapter must pass. Waits on the ports. |
 
 Phase 2 editing is live (decision 0016). Phase 3 is the client (`atlasd`, decision 0023).
