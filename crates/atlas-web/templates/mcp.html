@@ -1,4 +1,127 @@
 {% extends "base.html" %}
 {% block content %}
-<p class="marginalia">MCP servers arrive in phase IV, with the gateway and the keystore. Until then Atlas reads no MCP config, so no key can reach these pages.</p>
+<div class="toolbar mcp-bar">
+  <ul class="legend" aria-label="Key">
+    <li class="st ok">{{ v.st_ok|safe }}<span>On</span></li>
+    <li class="st skipped">{{ v.st_skipped|safe }}<span>Skipped</span></li>
+    <li class="st warn">{{ v.st_warn|safe }}<span>Problem</span></li>
+    <li class="st off">{{ v.st_off|safe }}<span>Not for this agent</span></li>
+  </ul>
+  <span class="mcp-actions">
+    <span class="keys-off" title="The keystore arrives with the gateway"><button class="button-plain button-sm" type="button" disabled aria-describedby="keys-when">{{ v.lock|safe }}Keys</button><span id="keys-when" class="keys-when">with the gateway</span></span>
+    {% if page.signed_in %}<a class="button-ink button-sm" href="/mcp/new">Add a server</a>{% endif %}
+  </span>
+</div>
+<div class="sections">
+  <section class="section" id="in-atlas">
+    <div class="section-head"><span class="num">I</span><h2>In Atlas</h2><span class="count">{{ v.servers.len() }}</span></div>
+    {% for p in v.problems %}<p class="marginalia warn-note">{{ p }}</p>{% endfor %}
+    {% if v.servers.is_empty() %}
+    <details class="row help" open>
+      <summary><span class="row-main"><span class="row-name">No MCP servers in Atlas yet</span><span class="row-desc">How to add one</span></span><span class="chev" aria-hidden="true"></span></summary>
+      <div class="drawer">
+        <p class="drawer-desc">Add one here, bring one in from below, or write it in <span class="mono">mcp.toml</span> in your knowledge repo:</p>
+        <pre class="ink-block">mcp.toml
+version = 1
+[servers.browser]
+description = "Playwright over CDP"
+kind = "local"                 # runs on each machine
+command = "npx"
+args = ["@playwright/mcp", "--cdp-endpoint", "http://127.0.0.1:9222"]
+env = { BROWSER_PROFILE = "work" }   # no keys: they stay on their machine for now
+requires = ["~/.local/bin/chromium"]
+harnesses = { except = ["antigravity"] }   # or { only = [...] }</pre>
+      </div>
+    </details>
+    {% else %}
+    <ul class="rows">
+      {% for r in v.servers %}
+      <li id="server-{{ r.name }}">
+        <details class="row" data-key="{{ r.name }}">
+          <summary>
+            <span class="row-main"><span class="row-name">{{ r.name }}</span>{% if !r.description.is_empty() %}<span class="row-desc">{{ r.description }}</span>{% endif %}</span>
+            {% if !r.meta.is_empty() %}<span class="row-meta">{{ r.meta }}</span>{% endif %}
+            {% if !r.flag.is_empty() %}<span class="row-flag">{{ r.flag }}</span>{% endif %}
+            <span class="kind" title="Local: runs on each machine">{{ v.k_local|safe }}<span>Local</span></span>
+            {% if r.mode == "only" %}<span class="marks">{% for m in r.marks %}<span class="mark" role="img" aria-label="{{ m.name }}" title="{{ m.name }}">{{ m.icon|safe }}</span>{% endfor %}</span>
+            {% else %}<span class="marks all"><span class="mark" role="img" aria-label="{% if r.mode == "except" %}Every agent but some{% else %}Every agent{% endif %}" title="{% if r.mode == "except" %}Every agent but some{% else %}Every agent{% endif %}">{{ v.all_agents|safe }}</span></span>{% endif %}
+            <span class="chev" aria-hidden="true"></span>
+          </summary>
+          <div class="drawer">
+            <dl class="facts">
+              <dt>Runs</dt><dd class="mono">{{ r.runs }}</dd>
+              {% if !r.env.is_empty() %}<dt>Env</dt><dd><ul class="chips">{% for e in r.env %}<li class="chip">{{ v.key|safe }}<span class="chip-name">{{ e.0 }} = {{ e.1 }}</span></li>{% endfor %}</ul></dd>{% endif %}
+              {% if !r.needs.is_empty() %}<dt>Needs</dt><dd class="mono">{{ r.needs }}</dd>{% endif %}
+              <dt>Agents</dt><dd>{% if r.mode == "all" %}Every agent{% else %}<span class="except">{% if r.mode == "only" %}Only{% else %}All except{% endif %} {% for m in r.marks %}<span class="mark" role="img" aria-label="{{ m.name }}" title="{{ m.name }}">{{ m.icon|safe }}</span>{% endfor %}</span>{% endif %}</dd>
+            </dl>
+            {% if !r.grid.is_empty() %}
+            <div class="grid-wrap">
+            <table class="mcp-grid"><caption class="sr">Where {{ r.name }} is set up</caption>
+              <thead><tr><td></td>{% for a in v.agents %}<th scope="col"><span class="mark" role="img" aria-label="{{ a.name }}" title="{{ a.name }}">{{ a.icon|safe }}</span></th>{% endfor %}</tr></thead>
+              <tbody>{% for g in r.grid %}<tr><th scope="row">{{ g.machine }}{% if g.hub %} <span class="badge">Hub</span>{% endif %}</th>{% for c in g.cells %}<td class="st {{ c.class }}" title="{{ c.words }}">{{ c.icon|safe }}<span class="sr">{{ c.words }}</span></td>{% endfor %}</tr>{% endfor %}</tbody>
+            </table>
+            </div>
+            {% else %}
+            <p class="marginalia">No machine has reported yet.</p>
+            {% endif %}
+            {% for n in r.notes %}<p class="marginalia warn-note">{{ n }}</p>{% endfor %}
+            <div class="drawer-foot">
+              <span class="mono muted">mcp.toml · [servers.{{ r.name }}]</span>
+              {% if page.signed_in %}<span class="ledger-actions">
+                <a class="link-cap" href="/mcp/{{ r.name }}/edit">Edit</a>
+                <form class="inline-form" method="post" action="/mcp/{{ r.name }}/remove" data-send-on-save>
+                  <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="base" value="{{ v.base }}">
+                  <button class="button-plain button-sm" type="submit">Remove</button>
+                </form>
+              </span>{% endif %}
+            </div>
+          </div>
+        </details>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+  <section class="section" id="outside-atlas">
+    <div class="section-head"><span class="num">II</span><h2>Outside Atlas</h2><span class="count">{{ v.outside.len() }}</span></div>
+    {% if v.outside.is_empty() %}
+    <p class="empty">No agent on {{ page.hub }} has servers of its own.</p>
+    {% else %}
+    <ul class="rows">
+      {% for o in v.outside %}
+      <li>
+        <details class="row" data-key="{{ o.agent.id }}/{{ o.name }}">
+          <summary>
+            <span class="mark lead" role="img" aria-label="{{ o.agent.name }}" title="{{ o.agent.name }}">{{ o.agent.icon|safe }}</span>
+            <span class="row-main"><span class="row-name mono-name">{{ o.name }}</span></span>
+            <span class="row-meta">{{ o.machine }}</span>
+            {% if o.also_in_atlas %}<span class="row-flag">Also in Atlas</span>{% else if !o.stays.is_empty() %}<span class="row-flag">Stays here</span>{% endif %}
+            <span class="chev" aria-hidden="true"></span>
+          </summary>
+          <div class="drawer">
+            <dl class="facts">
+              {% if !o.shown.is_empty() %}<dt>Runs</dt><dd class="mono">{{ o.shown }}</dd>{% endif %}
+              {% if !o.env_names.is_empty() %}<dt>Env</dt><dd><ul class="chips">{% for n in o.env_names %}<li class="chip" title="Name only">{{ v.key|safe }}<span class="chip-name">{{ n }}</span></li>{% endfor %}</ul></dd>{% endif %}
+              <dt>File</dt><dd class="mono">{{ o.file }}</dd>
+            </dl>
+            {% if !o.stays.is_empty() %}
+            <p class="marginalia">{{ o.stays }}.</p>
+            {% else if o.also_in_atlas %}
+            <p class="marginalia">A server of this name is already in Atlas. Remove this copy in {{ o.agent.name }} to avoid duplicates.</p>
+            {% else if page.signed_in %}
+            <form class="row static" method="post" action="/mcp/bring-in" data-send-on-save>
+              <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="base" value="{{ v.base }}">
+              <input type="hidden" name="agent" value="{{ o.agent.id }}"><input type="hidden" name="file" value="{{ o.file }}"><input type="hidden" name="name" value="{{ o.name }}">
+              <button class="button-plain button-sm" type="submit">Bring in</button>
+              <span class="row-desc">Adds it to mcp.toml for every agent; this copy stays until you remove it.</span>
+            </form>
+            {% endif %}
+          </div>
+        </details>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+</div>
 {% endblock %}

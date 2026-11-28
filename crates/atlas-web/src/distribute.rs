@@ -1094,7 +1094,7 @@ pub(crate) async fn api_report(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #[test]
     fn base64url_round_trips() {
         for bytes in [&b""[..], b"a", b"ab", b"abc", b"\xff\x00\x10hello"] {
@@ -1110,7 +1110,7 @@ mod tests {
     use axum::http::{Request, StatusCode, header};
     use tower::ServiceExt;
 
-    async fn call(app: &axum::Router, req: Request<Body>) -> (StatusCode, String) {
+    pub(crate) async fn call(app: &axum::Router, req: Request<Body>) -> (StatusCode, String) {
         let res = app.clone().oneshot(req).await.unwrap();
         let status = res.status();
         let body = to_bytes(res.into_body(), 1 << 20).await.unwrap();
@@ -1369,7 +1369,7 @@ mod tests {
     const ORIGIN: &str = "https://hub.test";
     const LOGIN: &str = "owner@github";
 
-    fn git(dir: &Path, args: &[&str]) -> String {
+    pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
         let out = std::process::Command::new("git")
             .args(args)
             .current_dir(dir)
@@ -1472,19 +1472,19 @@ mod tests {
         )
     }
 
-    struct SendHub {
+    pub(crate) struct SendHub {
         _tmp: tempfile::TempDir,
-        home: PathBuf,
-        knowledge: PathBuf,
+        pub(crate) home: PathBuf,
+        pub(crate) knowledge: PathBuf,
         public: PathBuf,
-        state: crate::AppState,
-        app: axum::Router,
-        cookie: String,
-        csrf: String,
+        pub(crate) state: crate::AppState,
+        pub(crate) app: axum::Router,
+        pub(crate) cookie: String,
+        pub(crate) csrf: String,
     }
 
     impl SendHub {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let home = tmp.path().to_path_buf();
             let knowledge = pushed_repo(&home, "Knowledge");
@@ -1542,7 +1542,7 @@ mod tests {
             r.body(Body::from(body.to_owned())).unwrap()
         }
 
-        fn get(&self, path: &str) -> Request<Body> {
+        pub(crate) fn get(&self, path: &str) -> Request<Body> {
             Request::get(path)
                 .header("tailscale-user-login", LOGIN)
                 .header(
@@ -1553,7 +1553,7 @@ mod tests {
                 .unwrap()
         }
 
-        fn writer(&self) -> &crate::Writer {
+        pub(crate) fn writer(&self) -> &crate::Writer {
             self.state.writer.as_deref().unwrap()
         }
 

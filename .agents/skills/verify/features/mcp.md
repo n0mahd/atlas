@@ -2,23 +2,54 @@
 
 ## Routes
 - `GET /mcp`
+- `GET /mcp/new`
+- `GET /mcp/{name}/edit`
+- `POST /mcp/save`
+- `POST /mcp/{name}/remove`
+- `POST /mcp/bring-in`
 
 ## Sub-features
-- Phase IV. The page only says "MCP servers arrive in phase IV, with the gateway and the
-  keystore. Until then Atlas reads no MCP config, so no key can reach these pages." The rail
-  item is marked `data-later`.
+- **In Atlas**: every valid server in `<knowledge>/mcp.toml`, with what it runs (secret
+  arguments shown as `••••`), its env (a value that looks like a key shown as `••••`), the
+  paths it needs, which agents get it, and a grid of machines × agents from each machine's
+  last report: on, skipped (a `requires` path is missing or it was refused), problem (also
+  set up by hand there), not for this agent, not there yet, or no such agent. Problems in
+  `mcp.toml` are listed above the rows.
+- **Add / edit / rename / remove** (signed in): one commit of `mcp.toml` ("Add the MCP server
+  x in Atlas"), through the save path; Save sends. A stale page (mcp.toml changed since it
+  opened) and a value that looks like a key are refused in place, with "This looks like a
+  key or token. Atlas doesn't hold keys yet, so it can't go in mcp.toml." The value is never
+  repeated.
+- **Outside Atlas**: servers the agents on the hub's own machine have in their own configs
+  (`~/.claude.json` user scope, read only; Codex, OpenCode `.jsonc` and `.json`, Pi,
+  Antigravity, Amp, Muse, Grok Build), without the ones Atlas wrote. One that holds a key
+  or token shows env names only and "Stays on this machine: it needs a key, and Atlas does
+  not hold keys yet"; a remote one stays too. Others get **Bring in**, which re-reads the
+  server from the agent's file (never from the form), turns home paths into `~/…`, and
+  adds it to `mcp.toml`. "Also in Atlas" marks a name already there.
+- The check before sending lists new or changed servers (see `send.md`).
+- The Keys button is shown disabled: keys arrive with the gateway.
 
 ## How to get to it (owner's view)
-Rail **MCP**.
+Rail **MCP**. Signed in: **Add a server**, or open a row for **Edit** / **Remove**, or open
+an Outside Atlas row for **Bring in**.
 
 ## Journeys
-`e2e/journeys/catalog/mcp.spec.mjs`: the MCP page says servers arrive in phase IV
+None yet in `e2e/` (see Gaps). Covered in Rust: `atlas-web` `mcp::tests` (add, edit, rename,
+remove, refusal without echo, stale page, CSRF, outside list and bring in, the grid) and
+`distribute::tests` (`first_send_lists_every_mcp_server_without_its_keys`,
+`a_changed_mcp_server_shows_its_diff`, `links_in_mcp_are_flagged`, …).
 
 ## Evidence
-Screenshot of the page; no rows and no edit control.
+Screenshots at 1280, 390 and 320 (light): the list with a grid, the add/edit form, Outside
+Atlas with a Bring-in row and a key-held row, the refusal message, and the check page with
+an MCP server change. Side effects: a commit of `mcp.toml` in Knowledge per change.
 
 ## Gaps
-- Everything real: server list, gateway, keystore, tool allowlists (phase IV).
+- No Playwright journey yet: the screens were checked on a throwaway hub by hand.
+- Outside Atlas reads only the hub's own machine; other machines' servers need Local Atlas.
+- Hub and remote servers, the gateway and the keystore (phase IV).
 
 ## Gotchas
-None.
+- The page reads outside servers on every request (not cached with the store), so a change
+  in an agent's own config shows at once.

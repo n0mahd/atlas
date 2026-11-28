@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+<form class="mcp-form" method="post" action="/mcp/save"{% if send_on_save %} data-send-on-save{% endif %}>
+  <input type="hidden" name="csrf" value="{{ page.csrf }}">
+  <input type="hidden" name="base" value="{{ f.base }}">
+  <input type="hidden" name="old" value="{{ f.old }}">
+  <p class="marginalia warn-note" data-error role="alert"{% if f.error.is_empty() %} hidden{% endif %}>{{ f.error }}</p>
+  <label class="field">Name<input class="search" name="name" value="{{ f.name }}" required maxlength="64" pattern="[a-z0-9]+(-[a-z0-9]+)*" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="browser"></label>
+  <label class="field">Description<input class="search" name="description" value="{{ f.description }}" maxlength="200" placeholder="What it lets agents do"></label>
+  <label class="field">Command<input class="search mono" name="command" value="{{ f.command }}" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="~/.local/bin/cua-driver or npx"></label>
+  <label class="field">Arguments, one per line<textarea class="search mono" name="args" rows="3" spellcheck="false" autocapitalize="off">{{ f.args }}</textarea></label>
+  <label class="field">Env, one NAME=value per line<textarea class="search mono" name="env" rows="3" spellcheck="false" autocapitalize="off">{{ f.env }}</textarea></label>
+  <p class="field-note">No keys or tokens: Atlas doesn't hold keys yet, so a server that needs one stays on its machine for now.</p>
+  <label class="field">Needs these paths, one per line<textarea class="search mono" name="requires" rows="2" spellcheck="false" autocapitalize="off" placeholder="~/.local/bin/cua-driver">{{ f.requires }}</textarea></label>
+  <p class="field-note">A machine without one of them skips the server and says so.</p>
+  <fieldset class="field agents-pick">
+    <legend>Agents</legend>
+    <span class="choice-row">
+      <label><input type="radio" name="mode" value="all"{% if f.mode == "all" %} checked{% endif %}> Every agent</label>
+      <label><input type="radio" name="mode" value="only"{% if f.mode == "only" %} checked{% endif %}> Only</label>
+      <label><input type="radio" name="mode" value="except"{% if f.mode == "except" %} checked{% endif %}> All except</label>
+    </span>
+    <span class="choice-row">
+      {% for c in f.agents %}<label class="agent-choice" title="{{ c.agent.name }}"><input type="checkbox" name="agent-{{ c.agent.id }}"{% if c.checked %} checked{% endif %}><span class="mark" aria-hidden="true">{{ c.agent.icon|safe }}</span>{{ c.agent.name }}</label>{% endfor %}
+    </span>
+  </fieldset>
+  <div class="editor-bar">
+    <span class="mono muted">mcp.toml</span>
+    <span class="editor-actions">
+      <a class="link-cap" href="/mcp">Cancel</a>
+      <button class="button-ink" type="submit">Save</button>
+    </span>
+  </div>
+</form>
+{% endblock %}

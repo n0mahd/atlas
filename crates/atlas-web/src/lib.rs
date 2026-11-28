@@ -14,6 +14,7 @@ mod edit;
 mod icons;
 pub mod install;
 mod markdown;
+mod mcp;
 pub mod release;
 pub mod remote;
 mod review;
@@ -165,7 +166,12 @@ pub fn router(state: AppState, access: Access) -> Router {
         .route("/memory", get(memory))
         .route("/memory/{name}", get(memory_detail))
         .route("/hooks", get(hooks))
-        .route("/mcp", get(mcp))
+        .route("/mcp", get(mcp::page))
+        .route("/mcp/new", get(mcp::new_form))
+        .route("/mcp/save", post(mcp::save))
+        .route("/mcp/bring-in", post(mcp::bring_in))
+        .route("/mcp/{name}/edit", get(mcp::edit_form))
+        .route("/mcp/{name}/remove", post(mcp::remove))
         .route("/machines", get(machines))
         .route("/machines/list", get(machines_list))
         .route("/signin", get(edit::signin_page))
@@ -400,12 +406,6 @@ impl SendReviewPage {
     pub(crate) fn show_hooks(&self) -> bool {
         !self.hooks.is_empty() || (self.keys.is_empty() && self.mcp.is_empty())
     }
-}
-
-#[derive(Template)]
-#[template(path = "mcp.html")]
-struct McpPage {
-    page: Page,
 }
 
 #[derive(Template)]
@@ -672,19 +672,6 @@ async fn hooks(
     page.totals = format!("{} in Atlas · {} outside", v.atlas.len(), v.found.len());
     q.apply(&mut page, &s);
     Ok(Html(HooksPage { page, v }.render()?))
-}
-
-async fn mcp(State(s): State<AppState>, headers: HeaderMap) -> PageResult {
-    let snap = s.snapshot().await?;
-    let page = s.page(
-        &headers,
-        "/mcp",
-        "MCP servers",
-        &snap,
-        &Scope::Global,
-        false,
-    );
-    Ok(Html(McpPage { page }.render()?))
 }
 
 async fn machines(State(s): State<AppState>, headers: HeaderMap) -> Result<Response, AppError> {

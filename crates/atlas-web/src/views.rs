@@ -167,7 +167,7 @@ impl Page {
             ("III", "Memory", "/memory", true, false),
             ("IV", "Hooks", "/hooks", false, false),
             ("V", "Machines", "/machines", false, false),
-            ("VI", "MCP", "/mcp", false, true),
+            ("VI", "MCP", "/mcp", false, false),
         ];
         let nav: Vec<NavItem> = items
             .into_iter()

@@ -25,6 +25,13 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
   "Saved. Not on your machines yet" with a **Send** button in the flash.
 - Public skills with unpushed commits: "Public skills reach your machines after you push
   them." Once the owner pushes by hand, Home counts the change and Send carries it.
+- Check before sending also lists every MCP server in `mcp.toml` that is new ("New server":
+  runs, env with key-like values as `••••`, agents) or changed (a diff); a removed server
+  needs no look. A linked `mcp.toml`, or a command reaching the knowledge repo through a
+  link, is flagged ("…so your machines will refuse it"). Rust: `distribute::tests`
+  `first_send_lists_every_mcp_server_without_its_keys`, `a_changed_mcp_server_shows_its_diff`,
+  `an_unchanged_mcp_toml_is_one_tap_and_a_removed_server_needs_no_look`,
+  `links_in_mcp_are_flagged`.
 - Settings → Updates lists "Update N · date · passkey name", newest first.
 - `/releases` redirects to Settings → Updates.
 
