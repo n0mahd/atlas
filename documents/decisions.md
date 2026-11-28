@@ -682,7 +682,7 @@ small and the real `release::check` can be explored exhaustively. Real harness b
 checked only through offline commands, never with the owner's logins copied into a sandbox.
 Node is a dev-only dependency for `e2e/` and is never part of the hub or atlasd.
 
-## 00XX · 2026-11-28 · cargo-deny in CI
+## 0049 · 2026-11-28 · cargo-deny in CI
 CI runs cargo-deny on every push with `deny.toml`. Advisories and yanked crates fail the
 run. Two "unmaintained" notices are ignored, each with its reason in `deny.toml`:
 `unsafe-libyaml` (under `serde_yaml_ng`, see the debt register) and `basic-toml` (read by
