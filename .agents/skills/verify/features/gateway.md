@@ -30,6 +30,7 @@ signed update's `mcp.toml`.
 Machines → a paired client's "Gateway:" line; Settings → MCP gateway use.
 
 ## Journeys
+`e2e/journeys/distribute/gateway.spec.mjs`: a key set with the CLI, a remote server sent in an update, an agent calling it with its gateway token, the use log in Settings and revoking with a tap, at 1280, 390 and 320 wide.
 Rust: `crates/atlas-gateway/tests/` (remote.rs, hub_run.rs, sdk.rs against rmcp at both
 protocol versions), `crates/atlas-web/src/gateway.rs` tests (signed-only servers,
 revocation, the log page), `crates/atlas-hub/tests/keystore_cli.rs`.

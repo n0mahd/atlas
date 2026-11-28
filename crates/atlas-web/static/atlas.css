@@ -266,6 +266,15 @@ details[open] > summary .chev::before { transform: rotate(45deg); }
 .ledger-table th { font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); text-align: left; padding: 4px 10px 5px 0; border-bottom: 1px solid var(--ink); white-space: nowrap; }
 .ledger-table td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--hair); vertical-align: baseline; white-space: nowrap; }
 .ledger-table td:last-child { white-space: normal; }
+.ledger-table th:first-child, .ledger-table td:first-child { padding-left: 8px; }
+/* On a phone each use is one small block: when, then machine, server and tool, then the verdict. */
+@media (max-width: 640px) {
+  .ledger-table thead { display: none; }
+  .ledger-table tr { display: block; padding: 7px 8px; border-bottom: 1px solid var(--hair); }
+  .ledger-table td { display: inline; padding: 0 8px 0 0; border: 0; white-space: normal; }
+  .ledger-table td:first-child { display: block; padding: 0 0 2px; color: var(--muted); }
+  .ledger-table td:last-child { display: block; padding-top: 2px; }
+}
 
 /* ------------------------------------------------------------ narrow screens */
 
@@ -361,6 +370,8 @@ details[open] > summary .chev::before { transform: rotate(45deg); }
 :root[data-rail="collapsed"] .rail-foot { align-items: center; }
 
 .client-row { border-top: 1px solid var(--hair); }
+.gateway-row { padding-top: 0; }
+.gateway-row .row-desc { white-space: normal; }
 .ledger-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; flex: none; }
 .inline-form { margin: 0; display: inline-flex; }
 .button-sm { min-height: 28px; padding: 0 10px; font-size: 11px; }

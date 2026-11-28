@@ -255,25 +255,25 @@ pub(crate) fn forget_unpaired(s: &AppState) {
 /// One client's gateway token, as the Machines page shows it.
 pub(crate) fn token_line(gw: Option<&Arc<Gateway>>, client: &str) -> (String, bool) {
     let Some(r) = gw.and_then(|g| g.tokens.list().into_iter().find(|r| r.client == client)) else {
-        return ("Gateway: no token yet".to_owned(), false);
+        return ("No MCP gateway token yet".to_owned(), false);
     };
     if let Some(at) = r.revoked {
         return (
             format!(
-                "Gateway: token revoked {}; pair again for a new one",
-                crate::edit::day(at)
+                "Gateway token revoked {} · pair again for a new one",
+                crate::edit::day_month(at)
             ),
             false,
         );
     }
     let used = r.last_used.map_or_else(
-        || "never used".to_owned(),
-        |t| format!("last used {}", crate::edit::day(t)),
+        || "not used yet".to_owned(),
+        |t| format!("used {}", crate::edit::day_month(t)),
     );
     (
         format!(
-            "Gateway: token issued {} · {used}",
-            crate::edit::day(r.issued)
+            "Gateway token · issued {} · {used}",
+            crate::edit::day_month(r.issued)
         ),
         true,
     )
@@ -470,7 +470,7 @@ mod tests {
             page.contains(&format!("data-confirm=\"revoke_gateway:{client}\"")),
             "{page}"
         );
-        assert!(page.contains("Gateway: token issued"));
+        assert!(page.contains("Gateway token · issued"));
         assert!(!page.contains(&token[4..]), "the token is never shown");
 
         let csrf = &hub.csrf;
