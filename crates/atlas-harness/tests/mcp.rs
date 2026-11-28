@@ -332,3 +332,64 @@ fn hand_made_servers_elsewhere_are_listed() {
     let opencode_json = b"{\n  // mine\n  \"mcp\": {\"github\": {\"type\": \"local\"}},\n}\n";
     assert_eq!(opencode_servers(opencode_json), ["github"]);
 }
+
+#[test]
+fn codex_rewriting_its_file_drops_the_marks_and_atlas_still_knows_its_tables() {
+    use atlas_harness::mcp::{Known, fingerprint, render_mcp_known};
+    let notes = entry(
+        "notes",
+        "notes-mcp",
+        &["--root", "/home/u/notes"],
+        &[("LEVEL", "info")],
+    );
+    // What `codex mcp add other` leaves of Atlas's file (checked on Codex 0.172.0).
+    let rewritten = "[mcp_servers.notes]\ncommand = \"notes-mcp\"\nargs = [\"--root\", \"/home/u/notes\"]\n\n[mcp_servers.notes.env]\nLEVEL = \"info\"\n\n[mcp_servers.other]\ncommand = \"/bin/true\"\n";
+    let known: Known = [("notes".to_owned(), [fingerprint(&notes)].into())].into();
+    let out = render_mcp_known(
+        Codex,
+        Some(rewritten.as_bytes()),
+        std::slice::from_ref(&notes),
+        &none(),
+        &known,
+    )
+    .unwrap();
+    assert!(out.hand_made.is_empty(), "{:?}", out.hand_made);
+    let got = written(out.change);
+    let text = text(&got);
+    assert!(
+        text.contains("[mcp_servers.notes] # atlas:notes\n"),
+        "the mark is back: {text}"
+    );
+    assert!(
+        text.contains("[mcp_servers.other]\ncommand = \"/bin/true\""),
+        "{text}"
+    );
+    assert_eq!(managed_servers(Codex, &got), ["notes"]);
+    assert_eq!(
+        render_mcp_known(
+            Codex,
+            Some(&got),
+            std::slice::from_ref(&notes),
+            &none(),
+            &known
+        )
+        .unwrap()
+        .change,
+        Change::Unchanged
+    );
+    // Without the record it reads as the owner's.
+    let out = render_mcp_known(
+        Codex,
+        Some(rewritten.as_bytes()),
+        std::slice::from_ref(&notes),
+        &none(),
+        &Known::new(),
+    )
+    .unwrap();
+    assert_eq!(out.hand_made, ["notes"]);
+    // A table the owner changed after Codex's rewrite is theirs, even if listed.
+    let changed = rewritten.replace("notes-mcp", "my-notes");
+    let out = render_mcp_known(Codex, Some(changed.as_bytes()), &[notes], &none(), &known).unwrap();
+    assert_eq!(out.hand_made, ["notes"]);
+    assert_eq!(out.change, Change::Unchanged);
+}

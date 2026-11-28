@@ -53,6 +53,16 @@ pub struct McpRender {
     pub hand_made: Vec<String>,
 }
 
+/// What atlasd remembers of the Codex servers it wrote: name → fingerprints of what it
+/// wrote ([`fingerprint`]). Codex drops Atlas's comment marks when it rewrites its file.
+pub type Known = BTreeMap<String, BTreeSet<String>>;
+
+/// The command, arguments and env of a server, as one string to compare by.
+#[must_use]
+pub fn fingerprint(s: &McpEntry) -> String {
+    serde_json::json!([s.command, s.args, s.env]).to_string()
+}
+
 /// The file (or, for Claude Code, folder) under the home where `kind`'s Atlas servers go.
 #[must_use]
 pub const fn mcp_config(kind: HarnessKind) -> Option<&'static str> {
@@ -77,8 +87,23 @@ pub fn render_mcp(
     servers: &[McpEntry],
     leave: &BTreeSet<String>,
 ) -> Result<McpRender, FormatError> {
+    render_mcp_known(kind, current, servers, leave, &Known::new())
+}
+
+/// [`render_mcp`] with what atlasd remembers of the Codex servers it wrote, for a Codex file
+/// that Codex rewrote itself.
+///
+/// # Errors
+/// As [`render_mcp`].
+pub fn render_mcp_known(
+    kind: HarnessKind,
+    current: Option<&[u8]>,
+    servers: &[McpEntry],
+    leave: &BTreeSet<String>,
+    known: &Known,
+) -> Result<McpRender, FormatError> {
     match kind {
-        HarnessKind::Codex => codex::render(current, servers, leave),
+        HarnessKind::Codex => codex::render(current, servers, leave, known),
         HarnessKind::OpenCode => opencode::render(current, servers, leave),
         HarnessKind::Pi | HarnessKind::Antigravity => json::render(current, servers, leave),
         _ => Ok(McpRender {

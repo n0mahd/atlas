@@ -1637,3 +1637,42 @@ fn a_dry_run_names_every_destructive_step() {
         "a dry run changes nothing"
     );
 }
+
+#[test]
+fn codex_rewriting_its_config_doesnt_cost_atlas_its_servers() {
+    let key = Key::new(1, "Laptop");
+    let mut w = mcp_world(&key, MCP);
+    let h = w.home().to_path_buf();
+    let release = signed(&w.manifest(1, &[&key]), &key);
+    assert!(!w.run(&release, false).failed);
+    let config = h.join(".codex/config.toml");
+    assert!(h.join(".local/state/atlas-client/codex-mcp.json").is_file());
+    // What `codex mcp add other` does to the file (checked on Codex 0.172.0): every
+    // comment on an [mcp_servers.*] header goes.
+    let text = fs::read_to_string(&config).unwrap();
+    let rewritten = text
+        .replace(" # atlas:cua", "")
+        .replace(" # atlas:codex-only", "")
+        + "\n[mcp_servers.other]\ncommand = \"/bin/true\"\n";
+    write(&config, &rewritten);
+    let pass = w.run(&release, false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert!(
+        !pass
+            .problems
+            .iter()
+            .any(|p| p.contains("set up by hand in ~/.codex/config.toml")),
+        "{:?}",
+        pass.problems
+    );
+    let now = fs::read_to_string(&config).unwrap();
+    assert!(now.contains("[mcp_servers.cua] # atlas:cua\n"), "{now}");
+    assert!(now.contains("[mcp_servers.other]"), "{now}");
+    let codex = pass
+        .report
+        .harnesses
+        .iter()
+        .find(|r| r.kind == HarnessKind::Codex)
+        .unwrap();
+    assert_eq!(codex.mcp_servers, ["codex-only", "cua"]);
+}

@@ -4,12 +4,19 @@
 //! Atlas's tables end their header line with the comment `# atlas:<name>`, as its skill
 //! switch tables in the same file do. Edited with `toml_edit`, so the owner's comments
 //! and layout stay as they are; a table without the mark is the owner's and never touched.
+//!
+//! Codex drops those comments when it rewrites `[mcp_servers]` itself (`codex mcp add`;
+//! checked on 0.172.0 with `e2e/lib/mcp-probe.mjs`), and drops any key it doesn't know, so
+//! the mark can't be the only record. atlasd also keeps a [`Known`] list: a table without
+//! the mark still counts as Atlas's when its name is listed and its command, arguments and
+//! env are exactly what Atlas wrote ([`super::fingerprint`]); its mark is then put back.
+//! A table the owner changed reads as theirs.
 
 use std::collections::BTreeSet;
 
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
-use super::{McpEntry, McpRender, shape};
+use super::{Known, McpEntry, McpRender, shape};
 use crate::{Change, FormatError};
 
 const KEY: &str = "mcp_servers";
@@ -27,6 +34,43 @@ fn is_ours(name: &str, item: &Item) -> bool {
             .and_then(|s| s.as_str())
             .is_some_and(|s| s.trim() == mark(name).trim())
     })
+}
+
+/// The fingerprint of a table as Codex holds it (see [`super::fingerprint`]).
+fn fingerprint_of(name: &str, item: &Item) -> Option<String> {
+    let t = item.as_table_like()?;
+    let command = t.get("command")?.as_str()?.to_owned();
+    let args = t
+        .get("args")
+        .and_then(Item::as_array)
+        .map_or_else(Vec::new, |a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        });
+    let env = t.get("env").and_then(Item::as_table_like).map_or_else(
+        std::collections::BTreeMap::new,
+        |e| {
+            e.iter()
+                .filter_map(|(k, v)| Some((k.to_owned(), v.as_str()?.to_owned())))
+                .collect()
+        },
+    );
+    let slug = atlas_core::kernel::Slug::new(name).ok()?;
+    Some(super::fingerprint(&McpEntry {
+        name: slug,
+        command,
+        args,
+        env,
+    }))
+}
+
+/// Atlas's by its mark, or by `known` when Codex dropped the mark.
+fn ours_in(name: &str, item: &Item, known: &Known) -> bool {
+    is_ours(name, item)
+        || known
+            .get(name)
+            .is_some_and(|fps| fingerprint_of(name, item).is_some_and(|f| fps.contains(&f)))
 }
 
 fn table(s: &McpEntry) -> Table {
@@ -104,6 +148,7 @@ pub(super) fn render(
     current: Option<&[u8]>,
     servers: &[McpEntry],
     leave: &BTreeSet<String>,
+    known: &Known,
 ) -> Result<McpRender, FormatError> {
     let text = match current {
         Some(bytes) => std::str::from_utf8(bytes)?,
@@ -127,7 +172,7 @@ pub(super) fn render(
 
     let ours: Vec<String> = mcp
         .iter()
-        .filter(|(k, item)| is_ours(k, item))
+        .filter(|(k, item)| ours_in(k, item, known))
         .map(|(k, _)| k.to_owned())
         .collect();
     let mut hand_made = Vec::new();
@@ -137,9 +182,11 @@ pub(super) fn render(
                 let Some(Item::Table(t)) = mcp.get_mut(name) else {
                     continue;
                 };
-                if !same(t, s) {
+                if !same(t, s) || !is_ours(name, &Item::Table(t.clone())) {
                     let mut fresh = table(s);
-                    *fresh.decor_mut() = t.decor().clone();
+                    fresh
+                        .decor_mut()
+                        .set_prefix(t.decor().prefix().cloned().unwrap_or_default());
                     fresh.set_position(t.position());
                     if let (Some(Item::Table(env)), Some(Item::Table(old))) =
                         (fresh.get_mut("env"), t.get("env"))

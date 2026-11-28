@@ -9,12 +9,55 @@ use std::path::{Path, PathBuf};
 use atlas_core::catalog::mcp::{LocalServer, expand_home};
 use atlas_core::kernel::HarnessKind;
 use atlas_harness::mcp::{
-    CLAUDE_PLUGIN_DIR, ClaudePlugin, McpEntry, PLUGIN_FILES, claude_plugin, claude_user_servers,
-    is_atlas_plugin, managed_servers, mcp_config, opencode_servers, render_mcp,
+    CLAUDE_PLUGIN_DIR, ClaudePlugin, Known, McpEntry, PLUGIN_FILES, claude_plugin,
+    claude_user_servers, fingerprint, is_atlas_plugin, managed_servers, mcp_config,
+    opencode_servers, render_mcp_known,
 };
 use atlas_harness::{Change, Layout};
 
 use super::{Action, Before, ConfigError, Plan, read_config};
+
+/// atlasd's record of the Codex servers it wrote, under the home: Codex drops Atlas's
+/// comment marks when it rewrites its config, so the record says which tables are Atlas's.
+pub(crate) const CODEX_RECORD: &str = ".local/state/atlas-client/codex-mcp.json";
+
+/// The record as read; a missing or unreadable one is empty.
+fn read_known(home: &Path) -> (Option<Vec<u8>>, Known) {
+    let bytes = read_config(&home.join(CODEX_RECORD)).ok().flatten();
+    let known = bytes
+        .as_deref()
+        .and_then(|b| serde_json::from_slice(b).ok())
+        .unwrap_or_default();
+    (bytes, known)
+}
+
+/// The record after this run: each server Atlas now has in the file, with what it wrote
+/// before (a few, in case a write failed) and what it writes now.
+fn next_known(
+    old: &Known,
+    entries: &[McpEntry],
+    hand_made: &[String],
+    leave: &BTreeSet<String>,
+) -> Known {
+    let mut next = Known::new();
+    for e in entries
+        .iter()
+        .filter(|e| !hand_made.iter().any(|h| h == e.name.as_str()))
+    {
+        let now = fingerprint(e);
+        let mut fps = old.get(e.name.as_str()).cloned().unwrap_or_default();
+        fps.remove(&now);
+        let mut fps: BTreeSet<String> = fps.into_iter().take(3).collect();
+        fps.insert(now);
+        next.insert(e.name.to_string(), fps);
+    }
+    for name in leave {
+        if let Some(fps) = old.get(name) {
+            next.insert(name.clone(), fps.clone());
+        }
+    }
+    next
+}
 
 /// The name of the copy kept beside an agent's config before Atlas first edits it.
 pub(crate) const BACKUP_SUFFIX: &str = ".atlas-backup";
@@ -187,8 +230,29 @@ fn harness_file(
             return;
         }
     };
-    match render_mcp(kind, current.as_deref(), &entries, leave) {
+    let (record_bytes, known) = if kind == HarnessKind::Codex {
+        read_known(home)
+    } else {
+        (None, Known::new())
+    };
+    match render_mcp_known(kind, current.as_deref(), &entries, leave, &known) {
         Ok(out) => {
+            if kind == HarnessKind::Codex {
+                let next = next_known(&known, &entries, &out.hand_made, leave);
+                if next != known {
+                    let path = home.join(CODEX_RECORD);
+                    plan.ensure_dir(path.parent().unwrap_or(home));
+                    let mut bytes = serde_json::to_vec_pretty(&next).unwrap_or_default();
+                    bytes.push(b'\n');
+                    plan.actions.push(Action::WriteFile {
+                        path,
+                        bytes,
+                        why: "remember which Codex MCP servers are Atlas's",
+                        before: Before::of(record_bytes.as_deref()),
+                        detail: String::new(),
+                    });
+                }
+            }
             for name in out.hand_made {
                 plan.conflicts.push(by_hand_message(&name, &shown));
                 plan.mcp.by_hand.entry(kind).or_default().insert(name);
