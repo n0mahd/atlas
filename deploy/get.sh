@@ -30,9 +30,9 @@ main() {
   command -v curl >/dev/null 2>&1 || die "curl isn't installed."
   command -v tar >/dev/null 2>&1 || die "tar isn't installed."
   if command -v sha256sum >/dev/null 2>&1; then
-    verify() { printf '%s  %s\n' "$1" "$2" | sha256sum -c --quiet -; }
+    verify() { printf '%s  %s\n' "$1" "$2" | sha256sum -c -; }
   elif command -v shasum >/dev/null 2>&1; then
-    verify() { printf '%s  %s\n' "$1" "$2" | shasum -a 256 -c --quiet -; }
+    verify() { printf '%s  %s\n' "$1" "$2" | shasum -a 256 -c -; }
   else
     die "Neither sha256sum nor shasum is installed, so the download can't be verified."
   fi

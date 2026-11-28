@@ -191,9 +191,9 @@ expected_sum() {
 verify_sha256() {
   local file="$1" expected="$2"
   if command -v sha256sum >/dev/null 2>&1; then
-    printf '%s  %s\n' "$expected" "$file" | sha256sum -c --quiet -
+    printf '%s  %s\n' "$expected" "$file" | sha256sum -c -
   else
-    printf '%s  %s\n' "$expected" "$file" | shasum -a 256 -c --quiet -
+    printf '%s  %s\n' "$expected" "$file" | shasum -a 256 -c -
   fi
 }
 
