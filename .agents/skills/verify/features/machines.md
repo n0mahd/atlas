@@ -23,23 +23,28 @@ watches what each machine reports, and manages machines from a workstation CLI
 - `POST /api/admin/pair-code`
 
 ## Sub-features
-- **Pair**: a one-time code (15 minutes) shown as `curl -fsSL <hub>/install | sh -s -- <code>`
-  plus `ssh <target> '<command>'` (a machine's own Pair names it), each with Copy. A code
-  works once; a wrong hub address is refused before the code is spent.
-- **Track / forget**: add a name before pairing; the hub's own name and bad names are
-  refused in words; forgetting a machine also unpairs its clients.
-- **Unpair** a client (×): its token stops working; its files stay.
-- **Status**: per machine "N paired", per client "Update N, up to date · seen just now" or
-  "Update N, 1 behind", problems it reported, and one row per harness present
-  (skills from Atlas / outside, instructions linked or imported, hooks, subagents).
+- **Add a machine**: one **Add a machine** button issues a one-time code (15 minutes) and
+  shows `curl -fsSL <hub>/install | sh -s -- <code>` with Copy, plus a closed **Other ways**
+  row holding `ssh <target> '<command>'` (with Copy) and the install-over-SSH form. A code
+  works once; a wrong hub address is refused before the code is spent. Without atlasd builds
+  in `<state>/dist/`, the page says so and offers no command.
+- **Forget / remove**: removing a machine from its row opens a plain form confirmation
+  (`confirm=1`) before forgetting the machine and unpairing its clients. Tracking a machine
+  before pairing remains available through the CLI and `POST /machines/add`.
+- **Unpair** a client (×, with confirmation): its token stops working; its files stay.
+- **Status**: running head pluralises ("1 machine" vs "N machines"); per machine "N paired",
+  per client "Update N, up to date · seen just now" or "Update N, 1 behind", problems it
+  reported, and one row per harness present (skills from Atlas / outside, instructions
+  linked or imported, hooks, subagents). Before a machine has applied its first update,
+  agent rows show outside skills and separate/missing instructions in normal ink, not warn.
 - **Install script** `GET /install`: the hub's address and each build's SHA-256 filled in;
   `/install/atlasd-linux-<arch>` (GET) serves `<state>/dist/atlasd-linux-<arch>`; no build
   yet → "This hub has no atlasd builds to hand out yet."; other names 404.
-- **Install over SSH** from the page (address field, or a tracked machine's Install) and
-  `atlas-hub add-machine`: fresh code, `ssh -o BatchMode=yes -o ConnectTimeout=10 -o
-  StrictHostKeyChecking=accept-new -- <target> "<command>"`; failures explained in plain
-  words with the output's tail and the command offered for running by hand; bad addresses
-  never reach ssh.
+- **Install over SSH** from **Other ways** on the page and `atlas-hub add-machine`: fresh
+  code, `ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new --
+  <target> "<command>"`; failures open **Other ways** automatically keeping the typed
+  address, explain themselves in plain words with the output's tail, and offer the command
+  to run by hand; bad addresses never reach ssh.
 - **CLI**: Settings → CLI tokens (shown once; revocable) or `atlas-hub token <name>`;
   `atlasd auth`, `atlasd machines [list|track|remove|add]`, `atlasd pair-code`.
 
