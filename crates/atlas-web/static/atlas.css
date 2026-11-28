@@ -421,13 +421,17 @@ form.row.static { margin: 0; }
 .mcp-grid tbody tr:last-child th, .mcp-grid tbody tr:last-child td { border-bottom: 0; }
 .mono-name { font-family: var(--mono); font-size: 14px; }
 .mcp-form { display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
-.mcp-form textarea.search { width: 100%; resize: vertical; font-family: var(--mono); font-size: 13px; line-height: 1.5; text-transform: none; letter-spacing: normal; }
+.mcp-form textarea.search { width: 100%; height: auto; min-height: 5.4em; padding-block: 8px; resize: vertical; font-family: var(--mono); font-size: 13px; line-height: 1.5; text-transform: none; letter-spacing: normal; }
 .mcp-form input.mono { font-family: var(--mono); font-size: 13px; }
 .field-note { margin: -6px 0 0; font-size: 14px; font-style: italic; color: var(--muted); }
 .agents-pick { border: 0; margin: 0; padding: 0; gap: 8px; }
 .agents-pick legend { padding: 0; margin-bottom: 6px; }
 .choice-row { display: flex; flex-wrap: wrap; gap: 8px 18px; font-family: var(--serif); font-size: 15px; letter-spacing: normal; text-transform: none; color: var(--ink); }
 .choice-row label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.choice-row input { accent-color: var(--ink); }
+a.button-ink, a.button-plain { text-decoration: none; }
+.bring-in { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 10px 0 2px; }
+.bring-in-note { font-size: 14px; font-style: italic; color: var(--muted); }
 .agent-choice .mark { color: var(--icon); }
 @media (max-width: 720px) {
   .row > summary .kind { order: 3; }

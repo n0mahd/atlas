@@ -109,11 +109,11 @@ harnesses = { except = ["antigravity"] }   # or { only = [...] }</pre>
             {% else if o.also_in_atlas %}
             <p class="marginalia">A server of this name is already in Atlas. Remove this copy in {{ o.agent.name }} to avoid duplicates.</p>
             {% else if page.signed_in %}
-            <form class="row static" method="post" action="/mcp/bring-in" data-send-on-save>
+            <form class="bring-in" method="post" action="/mcp/bring-in" data-send-on-save>
               <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="base" value="{{ v.base }}">
               <input type="hidden" name="agent" value="{{ o.agent.id }}"><input type="hidden" name="file" value="{{ o.file }}"><input type="hidden" name="name" value="{{ o.name }}">
               <button class="button-plain button-sm" type="submit">Bring in</button>
-              <span class="row-desc">Adds it to mcp.toml for every agent; this copy stays until you remove it.</span>
+              <span class="bring-in-note">Adds it to mcp.toml for every agent; this copy stays until you remove it.</span>
             </form>
             {% endif %}
           </div>

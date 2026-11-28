@@ -260,6 +260,7 @@ fn grid(server: &LocalServer, clients: &[crate::clients::Client], hub: &str) -> 
 
 /// The servers agents on the hub's own machine have outside Atlas.
 fn outside_rows(s: &AppState, hub: &str, names: &[&str]) -> Vec<OutsideRow> {
+    let home = s.sources.home.to_string_lossy().into_owned();
     atlas_fs::mcp::scan_outside(&s.sources.home)
         .into_iter()
         .map(|o: OutsideServer| OutsideRow {
@@ -275,7 +276,13 @@ fn outside_rows(s: &AppState, hub: &str, names: &[&str]) -> Vec<OutsideRow> {
             name: o.found.name,
             machine: hub.to_owned(),
             file: o.file,
-            shown: o.found.shown,
+            shown: o
+                .found
+                .shown
+                .split(' ')
+                .map(|w| home_relative(w, &home))
+                .collect::<Vec<_>>()
+                .join(" "),
             env_names: o.found.env.into_keys().collect(),
         })
         .collect()
@@ -379,7 +386,13 @@ pub(crate) async fn page(
     let snap = s.snapshot().await?;
     let mut page = s.page(&headers, "/mcp", "MCP", &snap, &Scope::Global, false);
     let v = view(&s, &snap, &page.hub);
-    page.totals = format!("{} servers · {} machines", v.servers.len(), v.machines);
+    let plural =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    page.totals = format!(
+        "{} · {}",
+        plural(v.servers.len(), "server", "servers"),
+        plural(v.machines, "machine", "machines")
+    );
     q.apply(&mut page, &s);
     Ok(Html(McpPage { page, v }.render()?))
 }
@@ -1034,7 +1047,7 @@ mod tests {
             "title=\"OpenCode on laptop: not there yet\"",
             "title=\"Antigravity on laptop: not set up here\"",
             "laptop · also set up by hand in Claude Code",
-            "1 servers · 1 machines",
+            "1 server · 1 machine",
         ] {
             assert!(body.contains(t), "{t}: {body}");
         }
