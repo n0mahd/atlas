@@ -23,7 +23,7 @@ test("the first-run window closes after 30 minutes", async ({ owner, world }) =>
   await restartHubWithClock(world);
   advanceClock(world, 29 * 60);
   await owner.goto("/signin");
-  await expect(owner.getByText("Open for 1 more minute.")).toBeVisible();
+  await expect(owner.getByText("Open for 1 min.")).toBeVisible();
   await shot(owner, "one minute left");
   advanceClock(world, 2 * 60);
   await owner.goto("/signin");
