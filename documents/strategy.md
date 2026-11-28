@@ -116,16 +116,22 @@ Then the standing items:
   hundreds of skills would want one batched status call. Fine for tens.
 - MCP slice 1 (decision 00XX, MCP slice 1) writes local servers for Claude Code, Codex, OpenCode, Pi and
   Antigravity only; Amp (`amp.mcpServers`), Muse (`mcpServers` in its `settings.json`) and
-  Grok Build (`[mcp_servers]` in `.grok/config.toml`) come later. The formats for OpenCode
-  and Pi weren't run against the harnesses, and Antigravity wasn't checked to ignore Atlas's
-  `atlas:mcpServers` key.
+  Grok Build (`[mcp_servers]` in `.grok/config.toml`) come later. OpenCode's MCP format
+  hasn't been run against OpenCode yet (Claude Code, Codex, Pi and Antigravity have, with
+  `e2e/lib/mcp-probe.mjs`).
 - In Claude Code, Atlas's servers come from a plugin, so their tools are named
   `mcp__plugin_atlas-mcp_<server>__<tool>`, not `mcp__<server>__<tool>`; permission rules
   or prompts naming the old form need updating.
 - A server the owner also set up by hand is only reported: the owner must remove their
   copy themselves (Claude Code otherwise runs both). Atlas never writes `~/.claude.json`.
-- `mcp.toml` has no editor in the hub yet; the MCP page is still a placeholder while its
-  design is prototyped. The hub's catalog already reads the servers (`Catalog::mcp_servers`).
+- Servers that need a key can't be managed by Atlas until the keystore and gateway arrive;
+  they stay in each agent's own settings. The key detector errs towards "secret", so an
+  ordinary long value can be refused; the owner renames or moves it.
+- "Outside Atlas" on the MCP page reads only the hub's own machine; servers set up by hand
+  on other machines show only as "also set up by hand" in the grid.
+- Codex drops Atlas's `# atlas:` marks when it rewrites `[mcp_servers]` itself, so atlasd
+  keeps its own record (`~/.local/state/atlas-client/codex-mcp.json`). A lost record makes
+  Atlas's tables read as the owner's (reported, never overwritten) until removed by hand.
 
 ## Open decisions (the owner's)
 - Should machines fetch each update's files from the hub instead of from a git remote?

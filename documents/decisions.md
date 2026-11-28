@@ -581,10 +581,10 @@ small and the real `release::check` can be explored exhaustively. Real harness b
 checked only through offline commands, never with the owner's logins copied into a sandbox.
 Node is a dev-only dependency for `e2e/` and is never part of the hub or atlasd.
 
-## 00XX · 2026-11-28 · MCP slice 1: local servers via mcp.toml; Claude via an Atlas-owned skills-directory plugin; hand-made duplicates are reported, not removed
+## 00XX · 2026-11-28 · MCP slice 1: local servers via mcp.toml; Claude via an Atlas-owned skills-directory plugin; hand-made duplicates are reported, not removed; no keys
 - **Source**: the owner lists MCP servers once in `<knowledge>/mcp.toml` (`version = 1`,
   `[servers.<slug>]`). Slice 1 accepts only `kind = "local"` (stdio); `hub` and `remote`
-  are reported as arriving with the gateway, and any `{secret:...}` value is refused. Each
+  are reported as arriving with the gateway. Each
   server is checked on its own (strict fields), so a bad one is reported and skipped while
   the rest apply; what Atlas wrote for a now-broken server stays as it was, and a file that
   can't be read at all leaves every MCP entry alone. Optional `requires` paths skip a
@@ -615,3 +615,43 @@ Node is a dev-only dependency for `e2e/` and is never part of the hub or atlasd.
   Atlas's.
 - The `jsonc` editor moved from `switches` to the crate root so the OpenCode MCP format
   shares it with the skill switches.
+- **No keys, anywhere**: Atlas holds no keys until the keystore arrives with the gateway, so
+  a server needing one stays on its machine. One detector,
+  `atlas_core::catalog::secret`, judges every value: known prefixes (`sk-`, `ghp_`,
+  `github_pat_`, `xox…`, `AKIA`, `AIza`, `key-`, …), `Bearer`/`Basic`, a password in a URL,
+  `{secret:…}`, a long random-looking string, an env value under a credential name
+  (`*KEY*`, `*TOKEN*`, `*SECRET*`, `*PASS*`, `*AUTH*`, …) unless it is a path, and the value
+  after a credential flag (`--api-key VALUE`, `--token=…`). It errs towards "secret". It
+  runs (1) in `LocalServer::new`, so atlasd and the hub's catalog skip such a server and
+  report it by field name; (2) on the MCP page before saving and on Bring in, which refuse
+  with "This looks like a key or token. Atlas doesn't hold keys yet, so it can't go in
+  mcp.toml."; (3) when the hub reads an agent's own config, where a key-held server keeps
+  only its env names (its values never leave the parser) and reads "Stays on this machine:
+  it needs a key, and Atlas does not hold keys yet"; (4) on the check before sending, which
+  shows such values as `••••`. Parser messages are scrubbed of every value of the server
+  before they become a problem, since the toml crate can quote a value it choked on.
+- **The page**: `/mcp` lists the servers with a machine × agent grid built from each
+  machine's report (`mcp_servers`, `mcp_by_hand` per harness and `mcp_skipped`, all names
+  only, absent from older clients) and edits `mcp.toml` in place (`toml_edit`, comments
+  kept) as one commit through `atlas-web::change`; Save sends. "Outside Atlas" lists the
+  servers the agents on the hub's own machine have (Claude Code's `~/.claude.json` user
+  scope, Codex, OpenCode `.jsonc` and `.json`, Pi, Antigravity, Amp, Muse, Grok Build), and
+  Bring in re-reads the server from the agent's file, never from the form, with home paths
+  turned into `~/…`. The copy stays in the agent until the owner removes it.
+- **The check before sending**: a new or changed server in `mcp.toml` runs by itself, so it
+  needs the owner's look before the tap, like a hook (decision 0040): what it runs, its env
+  and agents, or a diff. A removed one needs none. A linked `mcp.toml`, or a command that
+  reaches the knowledge repo through a link (on the hub, or in atlasd's copy), is flagged;
+  atlasd refuses both.
+- **atlasd's writes** (security review): each MCP write or removal carries the bytes it was
+  planned from and is refused if the file changed since (the next run plans again); before
+  Atlas first edits an agent's existing config it keeps `<file>.atlas-backup` beside it,
+  once, never overwritten; a dry run names what each write adds and removes, an in-place
+  edit, a removed file and the removed Claude plugin folder.
+- **Checked on the real agents** (`e2e/lib/mcp-probe.mjs`, throwaway HOME): Claude Code
+  2.1.332 loads the plugin at version 1.0.0; Pi 1.7.0 and Antigravity CLI 1.5.19 list
+  servers with the extra `atlas:mcpServers` key and keep it on their own writes. Codex
+  0.172.0 drops the `# atlas:` comments (and unknown keys) when it rewrites
+  `[mcp_servers]`, so atlasd also keeps a record of what it wrote
+  (`~/.local/state/atlas-client/codex-mcp.json`): a table matching it stays Atlas's and gets
+  its mark back; one the owner changed is theirs.

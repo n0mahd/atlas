@@ -16,7 +16,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | Pairing and installing on a machine | `crates/atlas-web/src/distribute.rs`, `crates/atlas-web/src/install.rs`, `crates/atlas-web/src/remote.rs` |
 | What atlasd does on a machine | `crates/atlas-client/src/pass.rs` (one run), `crates/atlas-client/src/plan.rs`, `crates/atlas-client/src/apply.rs` |
 | How one agent's config is written | `crates/atlas-harness/src/lib.rs` and that format's module; golden files in `crates/atlas-harness/tests/` |
-| MCP servers | `crates/atlas-core/src/catalog/mcp.rs` (rules), `crates/atlas-fs/src/mcp.rs` (parsing), `crates/atlas-harness/src/mcp/` (formats), `crates/atlas-client/src/plan/mcp.rs` (atlasd) |
+| MCP servers | `crates/atlas-core/src/catalog/mcp.rs` (rules), `crates/atlas-core/src/catalog/secret.rs` (the one key detector), `crates/atlas-fs/src/mcp.rs` (parsing, editing `mcp.toml`, scanning agents' own configs), `crates/atlas-harness/src/mcp/` (formats, and `outside.rs` reading agents' own servers), `crates/atlas-client/src/plan/mcp.rs` (atlasd), `crates/atlas-web/src/mcp.rs` (the page), `crates/atlas-web/src/review/mcp.rs` (the check before sending) |
 | Reading the store and agent folders | `crates/atlas-fs/src/catalog.rs`, `crates/atlas-fs/src/harness.rs` |
 
 ## Components
@@ -57,7 +57,9 @@ Planned (none of these exists, and nothing below may assume they do):
 Phase 2 editing is live (decision 0016). Phase 3 is the client (`atlasd`, decision 0023).
 Phase 4, slice 1 (decision 00XX, MCP slice 1): `atlas_core::catalog::mcp` (the `mcp.toml`
 shapes and rules), `atlas_fs::mcp` (parses it, for the hub's catalog and atlasd alike) and
-`atlas_harness::mcp` (one MCP format per harness).
+`atlas_harness::mcp` (one MCP format per harness), the MCP page (`atlas-web::mcp`) and MCP
+servers in the check before sending (`atlas-web::review::mcp`). No key is ever stored:
+`atlas_core::catalog::secret` refuses or hides one wherever a value passes.
 
 Harnesses with a layout: Claude Code, Codex, OpenCode, Pi, Antigravity, Amp, Muse and Grok
 Build. T3 Code and Herdr are hosts that run those agents, so their layouts are only a
