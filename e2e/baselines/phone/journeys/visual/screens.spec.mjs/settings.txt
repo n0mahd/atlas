@@ -17,3 +17,5 @@ IIICLI tokens0
 Create a CLI tokenLets atlasd machines on a workstation list, add (over its own SSH), and remove machines.
 Name the CLI token
 Create token
+IVMCP gateway use0
+No agent has used the hub's MCP gateway yet. Each tool call through it shows here: when, which machine, which server and tool, and whether it was let through. Never what was sent or returned.
