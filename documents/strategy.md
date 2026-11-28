@@ -26,6 +26,17 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   can still edit them directly. Convention.
 - The client writes only entries it manages in a harness's config and leaves hand edits.
   Enforced by the golden tests in `crates/atlas-harness/tests/`.
+- Nothing of the owner's is lost by a pass: whatever atlasd replaces or removes without the
+  new content holding it byte for byte is kept first (`atlas-client::keep`); a config file
+  is written only if it still holds the bytes it was planned from; and what the plan shows
+  (`atlasd run --dry-run`) names every line, hook or layout that goes. Enforced by
+  `crates/atlas-client/tests/keep.rs` and `nothing_lost.rs`.
+- Atlas's local copies are read-only between checkouts, and anything changed or added in
+  one is kept before the copy is reset; if it can't be kept, the copy isn't reset.
+  Enforced by `crates/atlas-client/tests/copies.rs`, `nothing_lost.rs` and
+  `crates/atlas-git/tests/git.rs`.
+- A pass with nothing to do writes nothing (decision 0042). Enforced by
+  `crates/atlas-client/tests/run.rs` and `nothing_lost.rs`.
 - An update is applied only if the owner's passkey signed it, its number is higher than
   the last one applied and its content matches the signed tree hash. Enforced by the
   tests in `crates/atlas-verify/tests/` and `crates/atlas-client/tests/`.
