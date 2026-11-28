@@ -76,6 +76,11 @@ pencil (**Edit <name>**) → edit → **Save**.
 - a save refuses a file that changed since the editor opened
 - markdown in a skill renders inert: no script, handler or javascript: link
 
+`e2e/journeys/catalog/skill-files.spec.mjs`:
+- a skill's other files can be added, edited, renamed and deleted (each one commit, sent
+  with the tap; the script stays executable; a path out of the skill and deleting SKILL.md
+  are refused)
+
 ## Evidence
 Screenshots per state in `results/<test>/NN-*.png`. Side effects asserted with git: the
 commit subject and that it touches exactly one file, the new text at `HEAD`, Knowledge's
