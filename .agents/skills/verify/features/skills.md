@@ -6,6 +6,11 @@
 - `GET /skills/{home}/{name}`
 - `GET /skills/{home}/{name}/edit`
 - `POST /skills/{home}/{name}/edit`
+- `GET /skills/new`
+- `POST /skills/new`
+- `GET /skills/confirm`
+- `POST /skills/bulk`
+- `GET /skills/{home}/{name}/files/{*path}`
 - `POST /send/start`
 - `POST /send/finish`
 - `GET /static/{*path}`
@@ -27,6 +32,16 @@
 - Save refusals: the file has uncommitted hand edits; the file changed since the editor
   opened (text kept in the editor); saving identical text commits nothing.
 - Markdown sanitising: `<script>`, `on*=` handlers and `javascript:` links render inert.
+- Library (decision 0027): **New skill** (name, one-line description, Global or this
+  project; a taken or invalid name is refused in place), **Delete…** with a confirmation,
+  **Select** with a bulk bar (turn on or off for one or every agent, move to Global or a
+  project, delete), each one change through `/skills/confirm`; groups "From owner/repo"
+  for skills installed with `npx skills`; a **Conflict** mark for same-named skills with
+  different text; **Needs attention** with a reason per skill; a skill no machine will
+  install (a link out of its own folder) is flagged "Machines skip it" (a project's skill
+  "Not linked for every agent") with atlasd's reason.
+- File viewer: the skill page lists its files; a text file opens read only (bounded,
+  escaped); only files the catalog listed open, so `..`, links and made-up paths are 404.
 
 ## How to get to it (owner's view)
 Front page → rail **Skills** (or the Skills tile) → expand a row → **Read the skill** →
@@ -45,17 +60,38 @@ pencil (**Edit <name>**) → edit → **Save**.
 - a save refuses a file that changed since the editor opened
 - markdown in a skill renders inert: no script, handler or javascript: link
 
+`e2e/journeys/catalog/library.spec.mjs` (Claude Code and Codex on the hub; four
+throwaway private skills):
+- New skill: the browser refuses a bad name, the hub refuses a taken one
+- New skill in Global commits it to Knowledge and sends it
+- New skill in a project commits it to the project's .agents/skills
+- the file viewer shows a skill's files read only; paths outside the folder are 404
+- Delete… asks first, then removes the folder in one commit
+- Select: turning several skills off for an agent asks first, then one commit
+- Select: moving skills into a project asks first; the project commits first
+- Select: deleting skills asks first and removes them in one commit
+- Select with nothing chosen is refused in place
+
 ## Evidence
 Screenshots per state in `results/<test>/NN-*.png`. Side effects asserted with git: the
 commit subject and that it touches exactly one file, the new text at `HEAD`, Knowledge's
 bare remote at the new commit after send, the Skills and shop remotes untouched, an
 unrelated hand edit in Knowledge left uncommitted, and no commit after a refusal.
+Library: the created `SKILL.md` at HEAD, shop clean after a project create, folders gone
+after a delete, `atlas/placements.toml` tables after bulk off and on, one commit in shop
+and one in Knowledge after a move (shop's no later), Knowledge's remote after each sent
+change, and raw-path GETs of `../`, `..%2f`, `%2e%2e/` and `scripts/../../` all 404
+without the file's text.
 
 ## Gaps
-- Not built (stubs in `skills_place.rs`, `skill_ops.rs`, with no UI): per-agent switches,
-  **Use in…** placement, create, delete, move between homes, bulk actions, **Tidy up**,
-  **Bring into Atlas** / **Bring all in**, Conflict and Needs-attention marks, Check for
-  updates. `change.rs` is only used by those stubs.
+- Library browser journeys cover new, delete, confirm, bulk (off/on, move, delete) and
+  the file viewer. Not driven in a browser (HTTP tests in
+  `crates/atlas-web/tests/library.rs` only): moves Project → Global or to the public repo,
+  carrying a `skills` CLI record between locks, the Conflict mark, groups other than
+  From owner/repo (`updates.md`), and Copy path. Needs attention is driven only for a
+  skill machines skip (`security/paths.spec.mjs`). Switches and "Use in…" are in
+  `placements.md`; Bring into Atlas and Tidy up in `import.md`; Check for updates in
+  `updates.md`.
 - The machine picker can't pick another machine: others are disabled until the hub reads
   them (needs Local Atlas).
 - Per-agent marks are only driven with no agents installed on the hub ("No agent has it");
@@ -67,6 +103,14 @@ unrelated hand edit in Knowledge left uncommitted, and no commit after a refusal
   that other files may change, and undo hand edits (`git checkout`).
 - The hub caches its store read for 3 s; after a hand edit wait `SNAPSHOT_TTL_MS` before
   loading a page. The editor itself reads the file fresh.
-- A refused save answers HTML 409, which Chrome logs as a console error: use
-  `allowConsole(owner, /409/)`. The page script then posts the form a second time.
+- A refused save answers 409, which Chrome logs as a console error: use
+  `allowConsole(owner, /409/)`. With the page script it answers JSON `{error}` and the
+  reason shows in place (posted once); a plain form post gets the HTML page.
+- The bulk bar's buttons are named `action`, which shadows `form.action`; the page script
+  posts to `getAttribute("action")`.
 - Skill pages have two `<h1>`s (masthead and the body's `# name`): use `header.masthead h1`.
+- A change that comes back to the same address (bulk on from `/skills?select=1`) can't be
+  awaited with `waitForURL`; `press()` in `e2e/lib/library.mjs` waits for the next
+  navigation.
+- The file viewer's traversal check sends raw paths through the proxy: the browser and
+  Playwright's request fold `../` and `%2e%2e` away first.

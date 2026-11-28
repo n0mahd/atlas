@@ -221,4 +221,4 @@ if [[ -n "$link" ]] && command -v xdg-open >/dev/null && [[ -n "${DISPLAY:-}${WA
   xdg-open "$link" >/dev/null 2>&1 &
   say "Opened the link in your browser."
 fi
-say "Next: in the hub, Machines → Pair, and run the command on each machine, this one too if you run agents here."
+say "Next: in the hub, Machines → Add a machine, and run the command on each machine, this one too if you run agents here."

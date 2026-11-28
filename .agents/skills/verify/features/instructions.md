@@ -5,18 +5,31 @@
 - `GET /instructions/{scope}/{file}`
 - `GET /instructions/{scope}/{file}/edit`
 - `POST /instructions/{scope}/{file}/edit`
+- `GET /instructions/{scope}/{file}/{action}`
+- `POST /instructions/{scope}/{file}/{action}`
+- `POST /instructions/claude-agents-md`
 - `POST /send/start`
 - `POST /send/finish`
 
 ## Sub-features
-- List: Global section (`~/Knowledge/AGENTS.md`, line count, marks for agents reading it, a
-  "Not used by <agents>" flag for installed agents that don't); with a project picked,
+- List: Global section (`~/Knowledge/AGENTS.md`, marks for agents reading it, and once
+  the hub's machine has applied every update a "Not read by <agents>" flag for installed
+  agents that don't); with a project picked,
   "This project" first with the repo's AGENTS.md / CLAUDE.md ("No agent reads it", "X reads
   the other file").
 - File page: rendered text, file path, per-agent state (linked from, imported by, uses its
   own, not set up here). 404 for unknown scopes or files.
 - Edit and Save: one commit (`Edit global AGENTS.md in Atlas` / `Edit shop AGENTS.md in
   Atlas`); global saves send.
+- Changes, each confirmed on its own page (`GET …/{action}`) and made as one change
+  (`POST …/{action}`): `use-global` (an agent's own home file's text goes into Global and
+  the agent reads Global), `to-agents` (a project's CLAUDE.md becomes or merges into its
+  AGENTS.md), `to-global` (move a project file's text into Global), `from-global` (copy
+  Global into this project), `create`. Unknown actions are 404; no file is read before
+  the session is checked.
+- Claude's option (`POST /instructions/claude-agents-md`): Claude Code reads AGENTS.md,
+  stored as `[instructions] claude-reads-agents-md` in placements.toml for every machine;
+  turning it on offers to send.
 
 ## How to get to it (owner's view)
 Rail **Instructions** → a row → pencil → **Save**. **Showing** → project for its files.
@@ -27,17 +40,39 @@ Rail **Instructions** → a row → pencil → **Save**. **Showing** → project
 - each file has its own page
 - saving the global file commits it to Knowledge and sends it
 - saving a project's file commits it to the project's main
-- the list says which agents don't use the global file (Claude Code linked to the store,
-  Codex installed without it, then both linked)
+- the file's page says how each agent reads the global file, and the list marks them
+  (Claude Code linked to the store, Codex installed without it, then both linked)
+
+`e2e/journeys/catalog/instructions-manage.spec.mjs` (Claude Code and Codex on the hub,
+Codex with its own AGENTS.md; shop with CLAUDE.md beside AGENTS.md; notes with only
+CLAUDE.md):
+- Use Global instead adds an agent's own file to Global, once
+- a project's CLAUDE.md merges into its AGENTS.md
+- a project's only CLAUDE.md becomes its AGENTS.md
+- Move to Global adds the project's text to Global, then deletes the project's file
+- Copy to this project puts Global's text in the project's AGENTS.md; Global stays
+- a new CLAUDE.local.md is written in the project but kept out of git
+- Claude Code's AGENTS.md option is one commit of placements.toml
 
 ## Evidence
 Screenshots; git commit subject, single file, text at HEAD, Knowledge remote after send.
+Changes: each confirmation page, commit subjects and files per repo (Global before the
+project for Move to Global), the `<!-- atlas: from … -->` marker and text at HEAD, git
+seeing CLAUDE.md → AGENTS.md as a rename, `/CLAUDE.local.md` in `.git/info/exclude` with
+nothing committed and the repo clean, the `[instructions]` table in placements.toml, and
+the hub's own Codex file left for atlasd.
 
 ## Gaps
-- "Use Global instead" and moving a project's CLAUDE.md into AGENTS.md (docs/skills.md)
-  have no UI yet.
-- A project's CLAUDE.md is not seeded, so "reads the other file" isn't driven.
+- Not driven in a browser (HTTP tests in `crates/atlas-web/tests/instructions.rs`): the
+  confirmation's "Also let Claude read AGENTS.md" box, Use Global instead for Claude Code
+  (its CLAUDE.md becomes the import), and Move to Global of a CLAUDE.local.md.
+- With a project's CLAUDE.md seeded (instructions-manage), the list's "reads the other
+  file" note still isn't asserted.
+- The "Not read by <agents>" flag shows only once the hub's own machine has applied every
+  update (`snap.delivered`); no world runs atlasd on the hub's machine, so it isn't driven.
 
 ## Gotchas
+- Containment is checked on the whole text: a file with one new line is appended in full.
+  Confirmations name an agent's file by path (`~/.codex/AGENTS.md's text …`).
 - The agents journey creates `~/.claude` and `~/.codex` in the hub's sandbox home and
   removes them afterwards; other files on the same worker see them for that test only.

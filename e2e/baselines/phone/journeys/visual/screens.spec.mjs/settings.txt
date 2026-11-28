@@ -14,7 +14,7 @@ Add a passkey
 Sign out everywhereEnds every passkey session, this one too. Each browser signs in again with a passkey.
 Sign out all
 IIICLI tokens0
-Create a CLI tokenLets atlasd machines on a workstation list, add (over its own SSH), and remove machines.
+Create a CLI tokenLets another computer add and remove machines from its terminal.
 Name the CLI token
 Create token
 IVMCP gateway use0

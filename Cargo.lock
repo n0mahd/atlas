@@ -331,7 +331,8 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml_ng",
- "sha2 0.10.9",
+ "sha1",
+ "sha2 0.11.2",
  "tempfile",
  "thiserror 2.0.21",
  "toml 1.2.3+spec-1.1.0",
@@ -350,7 +351,7 @@ dependencies = [
  "rmcp",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.2",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -416,7 +417,7 @@ dependencies = [
  "atlas-core",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.2",
  "tempfile",
  "thiserror 2.0.21",
  "webauthn-rs",
@@ -446,15 +447,21 @@ dependencies = [
  "atlas-fs",
  "atlas-gateway",
  "atlas-git",
+ "atlas-harness",
  "atlas-keystore",
  "atlas-signer",
  "atlas-verify",
+ "atlas-web",
  "axum",
+ "base64 0.23.1",
+ "diffy",
+ "form_urlencoded",
  "p256 0.14.0",
  "pulldown-cmark",
+ "reqwest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.2",
  "tempfile",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
@@ -1212,6 +1219,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "diffy"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e3dc2f773b6aaa63b1a7684b8589f670a8a0146a510b74d23a401c882364b49"
+dependencies = [
+ "hashbrown 0.17.2",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1698,6 +1714,9 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+dependencies = [
+ "foldhash",
+]
 
 [[package]]
 name = "hex"

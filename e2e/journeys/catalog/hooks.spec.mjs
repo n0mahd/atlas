@@ -15,11 +15,12 @@ test("hooks in Atlas show their manifest; none outside", async ({ owner }) => {
   await expect(owner.locator(".running")).toContainText("1 in Atlas · 0 outside");
   const atlas = section(owner, "In Atlas");
   const row = atlas.locator("details.row", { hasText: "no-rm" });
-  await expect(row.locator(".row-desc")).toHaveText("Block rm -rf");
-  await expect(row.locator(".row-meta")).toHaveText("before a tool runs");
+  // Rows show the name and one flag; the rest is in the drawer (782c185).
   await expect(row.locator(".row-flag")).toHaveCount(0);
   await row.locator("summary").click();
+  await expect(row.locator(".drawer-desc")).toHaveText("Block rm -rf");
   const facts = row.locator("dl.facts");
+  await expect(facts).toContainText("before a tool runs");
   await expect(facts).toContainText("Global");
   await expect(facts).toContainText("Bash");
   await expect(facts).toContainText("check.sh · 10s");

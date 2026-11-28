@@ -39,7 +39,8 @@ Screenshots; git commit subject and path (`memory/verify-outcomes.md`,
 ## Gaps
 - Per-repo agent notes (`~/.claude/projects/<repo>/memory`) are read-only and not seeded,
   so a project's notes list and its "<agent>'s notes" heading aren't driven.
-- **Bring into Atlas** for agent notes has no UI yet.
+- **Bring in** / **Bring all in** for Claude Code's per-repo notes are driven in
+  `import.md`.
 
 ## Gotchas
 - `memory/index.md` has no frontmatter and isn't listed as a note.

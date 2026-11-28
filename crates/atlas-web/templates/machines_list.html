@@ -9,25 +9,16 @@
       <span class="ledger-sum">{{ m.summary }}</span>
       {% if !m.hub && page.signed_in %}
       <div class="ledger-actions">
-        {% if builds %}
-        <form method="post" action="/machines/pair" class="inline-form">
-          <input type="hidden" name="csrf" value="{{ page.csrf }}">
-          <input type="hidden" name="machine" value="{{ m.name }}">
-          <button class="button-plain button-sm" type="submit">Pair</button>
-        </form>
-        {% endif %}
-        {% if builds && m.clients.is_empty() %}
-        <form method="post" action="/machines/pair/ssh" class="inline-form" data-busy="Installing…">
-          <input type="hidden" name="csrf" value="{{ page.csrf }}">
-          <input type="hidden" name="target" value="{{ m.name }}">
-          <button class="button-plain button-sm" type="submit" title="Install atlasd on {{ m.name }} from the hub over SSH">Install</button>
-        </form>
-        {% endif %}
-        <form method="post" action="/machines/forget" class="inline-form">
-          <input type="hidden" name="csrf" value="{{ page.csrf }}">
-          <input type="hidden" name="name" value="{{ m.name }}">
-          <button class="icon-button" type="submit" title="Remove {{ m.name }}" aria-label="Remove {{ m.name }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-        </form>
+        <details class="confirm-remove" data-key="forget/{{ m.name }}"{% if confirm_forget.eq_ignore_ascii_case(&m.name) %} open{% endif %}>
+          <summary class="icon-button" title="Remove {{ m.name }}" aria-label="Remove {{ m.name }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></summary>
+          <form method="post" action="/machines/forget" class="confirm-box">
+            <input type="hidden" name="csrf" value="{{ page.csrf }}">
+            <input type="hidden" name="name" value="{{ m.name }}">
+            <input type="hidden" name="confirm" value="1">
+            <span class="confirm-text">Remove <strong>{{ m.name }}</strong>?{% if !m.clients.is_empty() %} Paired accounts stop working; files on it stay.{% endif %}</span>
+            <button class="button-plain button-sm warn-btn" type="submit">Remove</button>
+          </form>
+        </details>
       </div>
       {% endif %}
     </div>
@@ -39,8 +30,8 @@
           <summary>
             <span class="mark lead" aria-hidden="true">{{ h.icon|safe }}</span>
             <span class="row-name agent-name">{{ h.name }}</span>
-            <span class="cell">{{ h.skills }}{% if !h.skills_warn.is_empty() %} · <span class="warn">{{ h.skills_warn }}</span>{% endif %}</span>
-            <span class="cell {{ h.instructions_class }}">{{ h.instructions }}</span>
+            <span class="cell">{{ h.skills }}{% if !h.skills_extra.is_empty() %} · <span{% if !h.skills_extra_class.is_empty() %} class="{{ h.skills_extra_class }}"{% endif %}>{{ h.skills_extra }}</span>{% endif %}</span>
+            <span class="cell{% if !h.instructions_class.is_empty() %} {{ h.instructions_class }}{% endif %}">{{ h.instructions }}</span>
             <span class="cell muted">{{ h.hooks }}</span>
             <span class="chev" aria-hidden="true"></span>
           </summary>
@@ -54,7 +45,16 @@
     {% for c in m.clients %}
     <div class="row static client-row">
       <span class="row-main"><span class="row-name">{{ c.user }}</span><span class="row-desc {{ c.class }}">{{ c.status }}</span>{% if !c.next.is_empty() %}<span class="row-desc muted">{{ c.next }}</span>{% endif %}{% for p in c.problems %}<span class="row-desc warn">{{ p }}</span>{% endfor %}</span>
-      {% if page.signed_in %}<form method="post" action="/machines/{{ c.id }}/remove"><input type="hidden" name="csrf" value="{{ page.csrf }}"><button class="icon-button" type="submit" title="Unpair {{ c.user }} on {{ m.name }}" aria-label="Unpair {{ c.user }} on {{ m.name }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></form>{% endif %}
+      {% if page.signed_in %}
+      <details class="confirm-remove" data-key="unpair/{{ c.id }}">
+        <summary class="icon-button" title="Unpair {{ c.user }} on {{ m.name }}" aria-label="Unpair {{ c.user }} on {{ m.name }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></summary>
+        <form method="post" action="/machines/{{ c.id }}/remove" class="confirm-box">
+          <input type="hidden" name="csrf" value="{{ page.csrf }}">
+          <span class="confirm-text">Unpair <strong>{{ c.user }}</strong>? Its token stops working; files stay.</span>
+          <button class="button-plain button-sm warn-btn" type="submit">Unpair</button>
+        </form>
+      </details>
+      {% endif %}
     </div>
     <div class="row static gateway-row">
       <span class="row-main"><span class="row-desc muted">{{ c.gateway }}</span></span>

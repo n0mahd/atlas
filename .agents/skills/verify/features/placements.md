@@ -7,44 +7,74 @@
 ## Routes
 - `GET /skills`
 - `GET /skills/{home}/{name}`
+- `POST /skills/{home}/{name}/agents`
+- `POST /skills/{home}/{name}/use`
 - `POST /send/start`
 - `POST /send/finish`
 - `GET /api/release`
 
 ## Sub-features
-- Per-agent switches: an agent a skill is off for gets no link, or, when it reads a folder
-  that must hold the skill for others, its own setting: Claude Code `skillOverrides`,
-  Codex `[[skills.config]] enabled = false`, OpenCode `permission.skill.<name> = "deny"`
-  (comments kept), Pi `-skills/<name>/SKILL.md`. The owner's entries stay.
-- `only-projects`: a global skill linked into the listed projects' checkouts, not home.
+- Per-agent switches: one switch per skill on its collapsed row (all agents) and one per
+  agent in its drawer and on its page. Turning two or more agents off at once asks first.
+  An agent that reads the same folder as another and has no setting of its own shows a
+  locked switch with the reason behind an ⓘ.
+- atlasd: an agent a skill is off for gets no link, or, when it reads a folder that must
+  hold the skill for others, its own setting: Claude Code `skillOverrides`, Codex
+  `[[skills.config]] enabled = false` (home and project skills, keyed by path), OpenCode
+  `permission.skill.<name> = "deny"` (comments kept), Pi `-skills/<name>/SKILL.md`. The
+  owner's entries stay.
+- "Use in…": this project only (moves the folder), globally, only these projects
+  (`only-projects`: a global skill linked into the listed projects' checkouts, not home).
+  A project skill limited to some projects is one change (both repos).
 - Project checkouts under `project_roots` (`~/Projects`): project skills linked into
   `.claude/skills` as relative links listed in `.git/info/exclude`.
+- Refusals (session ended, dirty file, locked index) show their reason in place; the form
+  posts once; nothing is left changed on disk.
 
 ## How to get to it (owner's view)
-Skills → a skill → Read the skill shows each agent's state (read only). Switches have no
-UI yet; the owner edits `atlas/placements.toml` in Knowledge and commits, then Send.
+Skills → open a row (or the skill's page) → the switches and "Use in…". Each change saves,
+commits `atlas/placements.toml` and, with "Send changes when I save" on, asks for the tap
+that sends it.
 
 ## Journeys
-`e2e/journeys/distribute/placements.spec.mjs`:
-- the skill page has no per-agent switches yet
+`e2e/journeys/catalog/switches.spec.mjs` (Claude Code, Codex and Pi set up on the hub; a
+second project, notes):
+- a per-agent switch turns a skill off and back on for that agent, one commit each
+- turning every agent off asks first; Cancel changes nothing
+- Use in… only these projects records them; Globally takes it back
+- Use in… one project only moves the skill's folder into that project
+
+`e2e/journeys/distribute/placements.spec.mjs` and `e2e/journeys/harnesses/harnesses.spec.mjs`:
 - switches in placements.toml reach each agent's own setting; the owner's entries stay
-  (`test.fail`, bug)
-- a checkout of shop gets its project skill linked, kept out of git (`test.fail`, bug)
+- a checkout of shop gets its project skill linked, kept out of git
+- the real harnesses: a skill switched off for Claude Code, Codex and Pi isn't loaded by
+  them and still is by the others; the shop checkout lists `stock` for every agent
 
 ## Evidence
-- Screenshot: skill page without switches.
-- Files on the machine: `~/.local/share/atlas/sources/knowledge/atlas/placements.toml`
-  (the update carried it), the harness folders and switch files checked per agent.
+- Screenshots: Skills with a row open (switches), a skill page with a locked agent's ⓘ open.
+- Commits: `atlas/placements.toml` per switch ("Turn … off for … in Atlas"), touching
+  only that file, the `[global.<skill>]` table (`off = ["codex"]`,
+  `only-projects = ["notes"]`) gone again after turning back on or Globally, and
+  Knowledge's remote at that commit (sent). This project only: a commit in Knowledge
+  (folder gone) and one in shop (`.agents/skills/pdf-tools/SKILL.md`).
+- Files on the machine: the harness folders and switch files checked per agent.
 
 ## Gaps
-- No UI to set switches or "Use in…" (`skills_place::set_agents` and `skill_ops` are stubs).
-- atlasd doesn't read placements, so no switch is written (bug journey).
-- Updates don't name projects and atlasd has no `project_roots` scan, so checkouts get
-  nothing (bug journey). Codex/Pi project-skill switches and Claude's per-repo memory link
-  can't be driven until then.
+- Browser journeys drive the skill page's switches, the all-off question and Use in…
+  (global skill). Not driven in a browser (HTTP tests in
+  `crates/atlas-web/tests/placement.rs`): locked switches (needs OpenCode on the hub),
+  Only these projects on a project's own skill, the list row's switch and the section and
+  group All on / All off, and an unreadable placements.toml.
 
 ## Gotchas
 - The solver usually needs no switch in the home folders (an off agent just gets no link);
   only OpenCode, which reads Claude's and Codex's folders, needs its `permission.skill`.
   The journey checks the outcome per agent (`sees`: a readable link and no switch) rather
   than which mechanism atlasd picked.
+- Switch names are short: "Claude uses pdf-tools", not "Claude Code". Cancel on the
+  all-off question goes back with `?scope=global`. Switches show only for agents whose
+  home folder exists on the hub's machine (`agentsOnHub` in `e2e/lib/library.mjs`).
+- Adding OpenCode's `permission.skill` after the owner's last key puts a comma before
+  their comment; the atlasd journey allows exactly that change to their lines.
+- The all-agents switch posts plainly when it turns everything off, because it may ask
+  first on a page of its own.

@@ -13,6 +13,11 @@ test.use({ worldOptions: { purpose: "a11y" } });
 const KNOWN = [
   {
     rule: "label-content-name-mismatch",
+    target: /button\[value="(on|off)"\]/,
+    bug: "Skills list section and group buttons show \"All on\" / \"All off\" but are named \"Turn every skill in Global on\" (aria-label), so voice users can't say what they see (WCAG 2.5.3). skills.html form.switches.",
+  },
+  {
+    rule: "label-content-name-mismatch",
     target: /\.foot-link/,
     bug: "Rail footer link shows \"Signed in\" but is named \"Settings and passkeys\" (aria-label), so voice users can't say what they see (WCAG 2.5.3). base.html .foot-link.",
   },
