@@ -5,7 +5,20 @@ deploy
 Run the deploy script.
 Lives inGlobal, private
 File~/Knowledge/skills/deploy/SKILL.md
-Agents
+Who gets it
+No agent set up on this machine reads skill folders.
+Use in…
+Use deploy
+One project only
+Which project
+shop
+Globally
+Only these projects
+shop
+Apply
+It has scripts (scripts/run.sh). An agent using it may run them, so read them first; Atlas never runs them.
 Files
-scripts/run.sh
+SKILL.mdscripts/run.sh script
+Copy path
+Delete…
 All skills
