@@ -2,23 +2,96 @@
 (function () {
   var root = document.documentElement;
   var KEY = "atlas.rail";
+  var THEME_KEY = "atlas.theme";
 
-  function stored() {
-    try { return localStorage.getItem(KEY); } catch (e) { return null; }
+  function stored(key) {
+    try { return localStorage.getItem(key); } catch (e) { return null; }
   }
-  function store(value) {
-    try { localStorage.setItem(KEY, value); } catch (e) { /* private mode: not remembered */ }
+  function store(key, value) {
+    try { localStorage.setItem(key, value); } catch (e) { /* private mode: not remembered */ }
+  }
+  function currentTheme() {
+    var t = stored(THEME_KEY);
+    return t === "light" || t === "dark" ? t : "system";
+  }
+  function applyTheme(mode) {
+    if (mode === "light" || mode === "dark") root.setAttribute("data-theme", mode);
+    else root.removeAttribute("data-theme");
+    document.querySelectorAll("[data-theme-pick]").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-theme-pick") === mode ? "true" : "false");
+    });
   }
 
-  // Apply the remembered rail state before first paint (this file loads in <head>).
-  if (stored() === "collapsed") root.setAttribute("data-rail", "collapsed");
+  // Apply the remembered rail and theme state before first paint (this file loads in <head>).
+  if (stored(KEY) === "collapsed") root.setAttribute("data-rail", "collapsed");
+  applyTheme(currentTheme());
+
+  function setFold(section, folded) {
+    if (folded) section.setAttribute("data-folded", "true");
+    else section.removeAttribute("data-folded");
+    section.querySelectorAll("[data-fold-toggle]").forEach(function (b) {
+      b.setAttribute("aria-expanded", folded ? "false" : "true");
+    });
+  }
+  function foldKey(id) { return "atlas.fold." + id; }
+  function restoreFolds(scope) {
+    var searching = false;
+    document.querySelectorAll(".toolbar input.search").forEach(function (i) {
+      if (i.value && i.value.trim() !== "") searching = true;
+    });
+    (scope || document).querySelectorAll("[data-fold]").forEach(function (section) {
+      var id = section.getAttribute("data-fold");
+      var saved = null;
+      try { saved = sessionStorage.getItem(foldKey(id)); } catch (e) {}
+      setFold(section, !searching && saved === "1");
+    });
+  }
+
+  function syncBulk(formId) {
+    var boxes = Array.prototype.slice.call(document.querySelectorAll('input.pick-box[form="' + formId + '"]'));
+    var checked = boxes.filter(function (b) { return b.checked; }).length;
+    document.querySelectorAll('[data-select-count="' + formId + '"]').forEach(function (el) {
+      el.textContent = checked + " selected";
+    });
+    document.querySelectorAll('[data-select-all="' + formId + '"]').forEach(function (btn) {
+      btn.textContent = boxes.length > 0 && checked === boxes.length ? "Clear" : "Select all";
+    });
+  }
 
   document.addEventListener("click", function (event) {
+    var foldBtn = event.target.closest("[data-fold-toggle]");
+    if (foldBtn) {
+      var section = foldBtn.closest("[data-fold]");
+      if (section) {
+        var folded = section.getAttribute("data-folded") !== "true";
+        setFold(section, folded);
+        try { sessionStorage.setItem(foldKey(section.getAttribute("data-fold")), folded ? "1" : "0"); } catch (e) {}
+      }
+      return;
+    }
+    var selAll = event.target.closest("[data-select-all]");
+    if (selAll) {
+      var formId = selAll.getAttribute("data-select-all");
+      var boxes = Array.prototype.slice.call(document.querySelectorAll('input.pick-box[form="' + formId + '"]'));
+      var allChecked = boxes.length > 0 && boxes.every(function (b) { return b.checked; });
+      boxes.forEach(function (b) { b.checked = !allChecked; });
+      syncBulk(formId);
+      return;
+    }
+    var themeBtn = event.target.closest("[data-theme-pick]");
+    if (themeBtn) {
+      var mode = themeBtn.getAttribute("data-theme-pick");
+      if (mode === "light" || mode === "dark" || mode === "system") {
+        store(THEME_KEY, mode);
+        applyTheme(mode);
+      }
+      return;
+    }
     var toggle = event.target.closest("[data-rail-toggle]");
     if (toggle) {
       var collapsed = root.getAttribute("data-rail") === "collapsed";
       if (collapsed) root.removeAttribute("data-rail"); else root.setAttribute("data-rail", "collapsed");
-      store(collapsed ? "open" : "collapsed");
+      store(KEY, collapsed ? "open" : "collapsed");
       toggle.setAttribute("aria-expanded", collapsed ? "true" : "false");
       return;
     }
@@ -33,10 +106,11 @@
     }
   });
 
-  // Pickers marked data-autosubmit submit their form when changed.
+  // Pickers marked data-autosubmit submit their form when changed; bulk checkboxes update counts.
   document.addEventListener("change", function (event) {
     var el = event.target;
     if (el.matches && el.matches("select[data-autosubmit]") && el.form) el.form.requestSubmit();
+    if (el.matches && el.matches("input.pick-box[form]")) syncBulk(el.getAttribute("form"));
   });
 
   // Slow forms marked data-busy disable their button while the hub works, so a second
@@ -78,9 +152,21 @@
     openRows = null;
   });
 
+  document.addEventListener("htmx:afterSwap", function (event) {
+    restoreFolds(event.detail.target || document);
+    document.querySelectorAll("[data-select-count]").forEach(function (el) {
+      syncBulk(el.getAttribute("data-select-count"));
+    });
+  });
+
   document.addEventListener("DOMContentLoaded", function () {
     var toggle = document.querySelector("[data-rail-toggle]");
     if (toggle) toggle.setAttribute("aria-expanded", root.getAttribute("data-rail") === "collapsed" ? "false" : "true");
+    applyTheme(currentTheme());
+    restoreFolds(document);
+    document.querySelectorAll("[data-select-count]").forEach(function (el) {
+      syncBulk(el.getAttribute("data-select-count"));
+    });
   });
 })();
 

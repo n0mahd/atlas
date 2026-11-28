@@ -286,14 +286,14 @@ test("Tidy up plans each change, compares copies, and runs as one commit per rep
   await expect(owner).toHaveURL(/\/skills\/tidy$/);
   const outside = owner.locator("fieldset.choice-row", { hasText: "late-skill" });
   await expect(outside.getByLabel("Bring in")).toBeChecked();
-  const drop = owner.getByRole("checkbox", { name: /Drop review here, keep Global's/ });
+  const dup = owner.locator("fieldset.choice-row", { hasText: "review" });
   const share = owner.getByRole("checkbox", { name: /Move test-data to \.agents\/skills/ });
-  await expect(drop).not.toBeChecked();
+  await expect(dup.getByLabel("Keep both")).toBeChecked();
   await expect(share).toBeChecked();
   await shot(owner, "tidy up plan");
 
   // Compare copies: Global's and the project's, side by side.
-  await owner.locator(".choice-row", { hasText: "Drop review here" }).getByRole("link", { name: "Compare" }).click();
+  await dup.getByRole("link", { name: "Compare" }).click();
   await expect(owner).toHaveURL(/\/import\/compare-copies\?/);
   await expect(owner.locator(".compare")).toContainText("Shop: check prices are in cents.");
   await shot(owner, "compare copies of review");
@@ -302,7 +302,7 @@ test("Tidy up plans each change, compares copies, and runs as one commit per rep
 
   const kBefore = lastCommit(world, world.knowledge).sha;
   const sBefore = lastCommit(world, shop(world)).sha;
-  await drop.check();
+  await owner.locator("fieldset.choice-row", { hasText: "review" }).getByLabel("Keep in Global").check();
   await press(owner, owner.getByRole("button", { name: "Tidy up", exact: true }), /./);
   await shot(owner, "tidied");
 

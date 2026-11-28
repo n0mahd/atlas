@@ -2,14 +2,17 @@
 
 ## Routes
 - `GET /hooks`
+- `POST /hooks/{scope}/{name}/delete`
 
 ## Sub-features
-- Read-only. **In Atlas**: each `hooks/<name>/hook.toml` with description, event in words,
+- **In Atlas**: each `hooks/<name>/hook.toml` with description, event in words,
   "Script missing" flag, and a drawer with scope, tools (matcher), runs (script · timeout),
-  agents and file.
+  agents, file, and inline **Delete hook** confirmation (when signed in, removes the hook's
+  folder in one commit and sends an update).
 - **Outside Atlas**: hooks found in agents' own configs on the hub machine (e.g. Claude
-  Code's `~/.claude/settings.json`), with the agent's mark, command, event · matcher, config
-  path and timeout; "No agent on this machine has hooks of its own." when none.
+  Code's `~/.claude/settings.json`) that are not yet replaced by a hook in Atlas, with the
+  agent's mark, command, event · matcher, config path and timeout; "No agent on this
+  machine has hooks of its own." when none.
 - No editor.
 
 ## How to get to it (owner's view)

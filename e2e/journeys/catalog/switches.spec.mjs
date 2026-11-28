@@ -52,19 +52,9 @@ test("a per-agent switch turns a skill off and back on for that agent, one commi
   expect(tomlTable(placements(world), "global.pdf-tools"), "no exception left").toBe("");
 });
 
-test("turning every agent off asks first; Cancel changes nothing", async ({ owner, world }) => {
-  const before = lastCommit(world, world.knowledge).sha;
+test("turning every agent off toggles directly without another page", async ({ owner, world }) => {
   await owner.goto("/skills/private/deploy");
-  await all(owner, "deploy").click();
-  await expect(owner.locator("header.masthead h1")).toHaveText("Turn deploy off?");
-  await expect(owner.locator(".place-step")).toContainText("This turns deploy off for");
-  await shot(owner, "all off asks first");
-  await owner.getByRole("link", { name: "Cancel" }).click();
-  await expect(owner).toHaveURL(/\/skills\/private\/deploy(\?scope=global)?$/);
-  expect(lastCommit(world, world.knowledge).sha, "Cancel commits nothing").toBe(before);
-
-  await all(owner, "deploy").click();
-  await press(owner, owner.getByRole("button", { name: "Turn off" }), /\/skills\/private\/deploy\?.*turned=off.*agent=all/);
+  await press(owner, all(owner, "deploy"), /\/skills\/private\/deploy\?.*turned=off.*agent=all/);
   await expect(flash(owner)).toContainText("Turned off for every agent");
   for (const agent of ["Claude", "Codex", "Pi"]) await expect(sw(owner, agent, "deploy")).toHaveAttribute("aria-checked", "false");
   await shot(owner, "deploy off for every agent");
@@ -74,7 +64,7 @@ test("turning every agent off asks first; Cancel changes nothing", async ({ owne
   const off = tomlTable(placements(world), "global.deploy");
   for (const id of ["claude-code", "codex", "pi"]) expect(off).toContain(`"${id}"`);
 
-  // Back on for every agent needs no confirmation.
+  // Back on for every agent toggles straight back.
   await press(owner, all(owner, "deploy"), /turned=on.*agent=all/);
   await expect(all(owner, "deploy")).toHaveAttribute("aria-checked", "true");
   expect(lastCommit(world, world.knowledge).subject).toBe("Turn deploy on for every agent in Atlas");

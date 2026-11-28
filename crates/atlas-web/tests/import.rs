@@ -310,7 +310,7 @@ async fn home_skills_and_tidy_count_outside_atlas_the_same_way() {
     .unwrap();
     // own can come in and diff can be compared; same is already in Atlas; the shop's
     // .claude/skills folder is the one project item.
-    let offer = "2 skills on this machine aren't in Atlas; 1 project skill could be tidier.";
+    let offer = "2 outside skills, 1 project skill";
     let home = get(&hub, "/").await;
     assert!(home.contains(offer), "{home}");
     let skills = get(&hub, "/skills").await;
@@ -488,8 +488,33 @@ async fn a_hook_becomes_a_valid_hook_toml_and_script() {
     );
     assert!(catalog.problems.is_empty(), "{:?}", catalog.problems);
 
-    // A command holding a secret never goes in git.
+    // Once brought in, the hand-made entry is no longer offered outside Atlas, so a
+    // second Bring all in commits nothing instead of creating a "-2" duplicate.
     let page = get(&hub, "/hooks").await;
+    assert!(
+        !page.contains("no-worktrees.py"),
+        "already-imported hook should leave Outside Atlas"
+    );
+    let before = commits(&hub.knowledge);
+    let (_, location, _) = post(&hub, "/import/hooks", &[]).await;
+    assert!(location.contains("unchanged=1"), "{location}");
+    assert_eq!(commits(&hub.knowledge), before);
+
+    // Deleting a hook from Atlas removes its folder in one commit.
+    let (status, location, body) = post(&hub, "/hooks/global/no-worktrees/delete", &[]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(
+        location.starts_with("/hooks?done=hook-deleted"),
+        "{location}"
+    );
+    assert!(!k.join("hooks/no-worktrees").exists());
+    let page = get(&hub, "/hooks").await;
+    assert!(
+        page.contains("no-worktrees.py"),
+        "the still-present hand-made entry reappears once deleted from Atlas"
+    );
+
+    // A command holding a secret never goes in git.
     let key = key_after(&page, "notify.sh");
     let (status, _, body) = post(&hub, "/import/hook", &[("key", &key)]).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
@@ -585,4 +610,33 @@ async fn tidy_up_commits_once_per_repo() {
     // A stale choice changes nothing.
     let (status, _, _) = post(&hub, "/skills/tidy", &[("share", "shop/claude-only")]).await;
     assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn tidy_up_can_keep_project_copy_and_remove_global() {
+    let hub = hub();
+    // Create a project copy of a skill that already exists in Global (`same`).
+    write(
+        &hub.shop.join(".agents/skills/same/SKILL.md"),
+        "---\ndescription: project copy\n---\nProject body\n",
+    );
+    git(&hub.shop, &["add", "-A"]);
+    git(&hub.shop, &["commit", "-q", "-m", "add shop copy"]);
+
+    let page = get(&hub, "/skills/tidy").await;
+    assert!(page.contains("In both Global and shop"), "{page}");
+    assert!(page.contains("Keep in shop"), "{page}");
+    assert!(page.contains("Keep in Global"), "{page}");
+    assert!(page.contains("Keep both"), "{page}");
+
+    let k_before = commits(&hub.knowledge);
+    let s_before = commits(&hub.shop);
+    let (status, location, body) =
+        post(&hub, "/skills/tidy", &[("d0", "keep-project:shop/same")]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(location.starts_with("/skills/tidy?saved="), "{location}");
+    assert_eq!(commits(&hub.knowledge), k_before + 1);
+    assert_eq!(commits(&hub.shop), s_before, "project repo untouched");
+    assert!(!hub.knowledge.join("skills/same").exists());
+    assert!(hub.shop.join(".agents/skills/same/SKILL.md").exists());
 }

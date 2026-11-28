@@ -28,9 +28,6 @@ use crate::edit::wants_json;
 use crate::views::{self, Page, Snapshot, join_names, short};
 use crate::{AppError, AppState, icons, skill_ops};
 
-/// Turning a skill off for this many agents or more at once asks first.
-pub(crate) const ASK_FROM: usize = 2;
-
 // ---------------------------------------------------------------- changing
 
 /// Turns `skills` on or off for `agent`, or for every agent when `agent` is `None`, as
@@ -615,24 +612,13 @@ pub fn did_text(turned: &str, agent: &str, used: &str) -> Option<String> {
 
 // ---------------------------------------------------------------- pages
 
-/// A step between a form and its change: "turn it off for every agent?" or why a change
-/// was refused.
+/// A step between a form and its change: why a change was refused.
 #[derive(Template)]
 #[template(path = "skill_place_step.html")]
 struct StepPage {
     page: Page,
-    ask: Option<Ask>,
     refused: String,
     back_href: String,
-}
-
-struct Ask {
-    text: String,
-    still: String,
-    action: String,
-    back: &'static str,
-    scope: String,
-    send: bool,
 }
 
 fn find<'a>(snap: &'a Snapshot, home: &str, name: &str) -> Option<&'a Skill> {
@@ -642,13 +628,23 @@ fn find<'a>(snap: &'a Snapshot, home: &str, name: &str) -> Option<&'a Skill> {
         .find(|s| s.home.key() == home && s.name.as_str() == name)
 }
 
-/// Where to go after a change: the skill's page, or the list with its row open. Built
-/// only from validated values.
-fn next_href(back: Back, home: &SkillHome, name: &Slug, scope: &Scope, did: &str) -> String {
+/// Where to go after a change: the skill's page, or the list (keeping the row open when
+/// a switch inside its drawer was used). Built only from validated values.
+fn next_href(
+    back: Back,
+    home: &SkillHome,
+    name: &Slug,
+    scope: &Scope,
+    did: &str,
+    keep_open: bool,
+) -> String {
     let scope_key = scope.project().map_or("global", Slug::as_str);
     match back {
         Back::Page => format!("/skills/{}/{name}?scope={scope_key}&{did}", home.key()),
-        Back::List => format!("/skills?scope={scope_key}&open={}/{name}&{did}", home.key()),
+        Back::List if keep_open => {
+            format!("/skills?scope={scope_key}&open={}/{name}&{did}", home.key())
+        }
+        Back::List => format!("/skills?scope={scope_key}&{did}"),
     }
 }
 
@@ -673,7 +669,6 @@ async fn step(
     headers: &HeaderMap,
     status: StatusCode,
     title: String,
-    ask: Option<Ask>,
     refused: String,
     back_href: String,
 ) -> Result<Response, AppError> {
@@ -684,7 +679,6 @@ async fn step(
         Html(
             StepPage {
                 page,
-                ask,
                 refused,
                 back_href,
             }
@@ -712,7 +706,6 @@ async fn finish(
                 headers,
                 StatusCode::CONFLICT,
                 "Nothing changed".to_owned(),
-                None,
                 msg,
                 back,
             )
@@ -729,8 +722,6 @@ pub struct AgentsForm {
     agent: String,
     #[serde(default)]
     on: String,
-    #[serde(default)]
-    confirmed: String,
     #[serde(default)]
     back: String,
     #[serde(default)]
@@ -784,58 +775,19 @@ async fn agents(
     let back = Back::parse(&f.back);
     let back_to = back_href(back, skill, &scope);
 
-    if !on && agent.is_none() && f.confirmed != "1" {
-        let placement = snap.catalog.placements.of(&skill.home, &skill.name);
-        let mode = Mode::of(&skill.home, placement);
-        let mut solver = Solver::new(&snap);
-        let turning: Vec<HarnessKind> = solver
-            .listed(mode)
-            .into_iter()
-            .filter(|&k| placement.wants(k))
-            .collect();
-        if turning.len() >= ASK_FROM {
-            let none = solver.solve(&BTreeSet::new(), mode);
-            let seeing: Vec<HarnessKind> = none.stuck_on.iter().copied().collect();
-            let ask = Ask {
-                text: format!(
-                    "This turns {} off for {}. Git keeps the change, so it can be undone.",
-                    skill.name,
-                    join_names(&turning)
-                ),
-                still: if seeing.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        "{} will still see it here: no setting of theirs can turn it off.",
-                        join_names(&seeing)
-                    )
-                },
-                action: format!("/skills/{}/{}/agents", skill.home.key(), skill.name),
-                back: back.as_str(),
-                scope: scope
-                    .project()
-                    .map_or_else(|| "global".to_owned(), ToString::to_string),
-                send: send_on_save(s),
-            };
-            return step(
-                s,
-                headers,
-                StatusCode::OK,
-                format!("Turn {} off?", skill.name),
-                Some(ask),
-                String::new(),
-                back_to,
-            )
-            .await;
-        }
-    }
-
     let did = format!(
         "turned={}&agent={}",
         if on { "on" } else { "off" },
         agent.map_or("all", HarnessKind::id)
     );
-    let next = next_href(back, &skill.home, &skill.name, &scope, &did);
+    let next = next_href(
+        back,
+        &skill.home,
+        &skill.name,
+        &scope,
+        &did,
+        agent.is_some(),
+    );
     let result = set_agents(
         s,
         headers,
@@ -989,7 +941,7 @@ async fn use_in(
         choice,
     )
     .await;
-    let next = next_href(back, &to_home, &skill.name, &to_scope, &used);
+    let next = next_href(back, &to_home, &skill.name, &to_scope, &used, true);
     finish(s, headers, result, &next, back_to).await
 }
 

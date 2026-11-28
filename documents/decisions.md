@@ -694,3 +694,12 @@ crates.io only, no git dependencies. A second version of a crate fails the run u
 cap-std or proc-macro crates. Only Linux and macOS targets are checked, the platforms
 Atlas runs on. Shared dependencies are declared once in `[workspace.dependencies]`, which
 also unified `sha2` on 0.11.
+
+## 00XX · 2026-11-28 · Subtle UI redesign (Stone & Instrument)
+The earlier maximalist broadsheet motifs (Roman numerals, Greek key border, double rules,
+inset-gold button borders, film grain, all-caps Cinzel and italic notices) created visual
+fatigue in daily use. Atlas now reserves its ornate brand character for the engraved medallion
+logo and the Home wordmark, while the working UI uses a quiet, modern sans-serif design
+system (`documents/design.md`): warm stone light mode, calm graphite dark mode with a
+System / Light / Dark switcher, 8px rounded sheets, pill switches, bordered button surfaces,
+unified segmented filters, icon-first conflict indicators, and concise copy.

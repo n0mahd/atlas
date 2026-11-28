@@ -10,7 +10,7 @@
       {% if !m.hub && page.signed_in %}
       <div class="ledger-actions">
         <details class="confirm-remove" data-key="forget/{{ m.name }}"{% if confirm_forget.eq_ignore_ascii_case(&m.name) %} open{% endif %}>
-          <summary class="icon-button" title="Remove {{ m.name }}" aria-label="Remove {{ m.name }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></summary>
+          <summary class="button-plain button-sm" title="Remove {{ m.name }}" aria-label="Remove {{ m.name }}">Remove</summary>
           <form method="post" action="/machines/forget" class="confirm-box">
             <input type="hidden" name="csrf" value="{{ page.csrf }}">
             <input type="hidden" name="name" value="{{ m.name }}">
@@ -22,6 +22,21 @@
       </div>
       {% endif %}
     </div>
+    {% for c in m.clients %}
+    <div class="row static client-row">
+      <span class="row-main"><span class="row-name">{{ c.user }}</span><span class="row-desc {{ c.class }}">{{ c.status }}</span>{% if !c.next.is_empty() %}<span class="row-desc muted">{{ c.next }}</span>{% endif %}{% for p in c.problems %}<span class="row-desc warn">{{ p }}</span>{% endfor %}</span>
+      {% if page.signed_in %}
+      <details class="confirm-remove" data-key="unpair/{{ c.id }}">
+        <summary class="button-plain button-sm" title="Unpair {{ c.user }} on {{ m.name }}" aria-label="Unpair {{ c.user }} on {{ m.name }}">Unpair</summary>
+        <form method="post" action="/machines/{{ c.id }}/remove" class="confirm-box">
+          <input type="hidden" name="csrf" value="{{ page.csrf }}">
+          <span class="confirm-text">Unpair <strong>{{ c.user }}</strong>? Its token stops working; files stay.</span>
+          <button class="button-plain button-sm warn-btn" type="submit">Unpair</button>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+    {% endfor %}
     {% if !m.harnesses.is_empty() %}
     <ul class="rows">
       {% for h in m.harnesses %}
@@ -42,21 +57,6 @@
     </ul>
     {% if !m.absent.is_empty() %}<p class="ledger-note">Not set up here: {% for a in m.absent %}{{ a }}{% if !loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
     {% endif %}
-    {% for c in m.clients %}
-    <div class="row static client-row">
-      <span class="row-main"><span class="row-name">{{ c.user }}</span><span class="row-desc {{ c.class }}">{{ c.status }}</span>{% if !c.next.is_empty() %}<span class="row-desc muted">{{ c.next }}</span>{% endif %}{% for p in c.problems %}<span class="row-desc warn">{{ p }}</span>{% endfor %}</span>
-      {% if page.signed_in %}
-      <details class="confirm-remove" data-key="unpair/{{ c.id }}">
-        <summary class="icon-button" title="Unpair {{ c.user }} on {{ m.name }}" aria-label="Unpair {{ c.user }} on {{ m.name }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></summary>
-        <form method="post" action="/machines/{{ c.id }}/remove" class="confirm-box">
-          <input type="hidden" name="csrf" value="{{ page.csrf }}">
-          <span class="confirm-text">Unpair <strong>{{ c.user }}</strong>? Its token stops working; files stay.</span>
-          <button class="button-plain button-sm warn-btn" type="submit">Unpair</button>
-        </form>
-      </details>
-      {% endif %}
-    </div>
-    {% endfor %}
   </section>
   {% endfor %}
 </div>

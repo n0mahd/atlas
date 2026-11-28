@@ -12,7 +12,7 @@ test("hooks in Atlas show their manifest; none outside", async ({ owner }) => {
   await owner.goto("/");
   await owner.getByRole("link", { name: "Hooks" }).first().click();
   await expect(owner.locator("header.masthead h1")).toHaveText("Hooks");
-  await expect(owner.locator(".running")).toContainText("1 in Atlas · 0 outside");
+  await expect(owner.locator(".title-totals")).toContainText("1 in Atlas · 0 outside");
   const atlas = section(owner, "In Atlas");
   const row = atlas.locator("details.row", { hasText: "no-rm" });
   // Rows show the name and one flag; the rest is in the drawer (782c185).
@@ -48,7 +48,7 @@ test("a hand-made agent hook shows outside Atlas", async ({ owner, world }) => {
   try {
     await owner.waitForTimeout(SNAPSHOT_TTL_MS);
     await owner.goto("/hooks");
-    await expect(owner.locator(".running")).toContainText("1 in Atlas · 1 outside");
+    await expect(owner.locator(".title-totals")).toContainText("1 in Atlas · 1 outside");
     const row = section(owner, "Outside Atlas").locator("details.row");
     await expect(row).toHaveCount(1);
     await expect(row.locator(".row-name")).toHaveText("~/bin/guard.sh");

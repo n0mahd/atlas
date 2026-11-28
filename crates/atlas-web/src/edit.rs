@@ -834,7 +834,7 @@ fn a_passkey_row_says_how_it_was_added() {
 }
 
 /// The notice after an update was sent from Settings.
-const SENT: &str = "On your machines within a minute";
+const SENT: &str = "Sent";
 
 async fn render_settings(
     s: &AppState,
@@ -1845,10 +1845,7 @@ mod tests {
             ),
         )
         .await;
-        assert!(
-            view.contains("Saved · on your machines within a minute"),
-            "{view}"
-        );
+        assert!(view.contains("Saved"), "{view}");
 
         // Project repos aren't sent to machines, so their saves don't ask for a tap.
         let (_, _, page) = send(&hub, get(&hub, "/skills/shop/stock/edit", true)).await;

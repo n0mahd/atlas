@@ -15,7 +15,7 @@
         {% for o in v.outside %}
         <li><fieldset class="row static choice-row">
           <legend class="row-main"><span class="row-name">{{ o.name }}</span><span class="row-desc mono">{{ o.source }}</span></legend>
-          <span class="choices">
+          <span class="tabs choices">
             <label class="tab"><input type="radio" name="{{ o.field }}" value="bring:{{ o.key }}" checked aria-describedby="bring-why"><span>Bring in</span></label>
             <label class="tab"><input type="radio" name="{{ o.field }}" value="leave:{{ o.key }}"><span>Leave outside</span></label>
             <label class="tab"><input type="radio" name="{{ o.field }}" value=""><span>Later</span></label>
@@ -35,10 +35,15 @@
       <div class="section-head"><span class="num" aria-hidden="true">{{ p.num }}</span><h2>{{ p.name }}</h2></div>
       <ul class="rows">
         {% for c in p.duplicates %}
-        <li><div class="row static choice-row">
-          <label class="choice"><input type="checkbox" name="drop" value="{{ c.id }}"><span class="row-main"><span class="row-name">Drop {{ c.name }} here, keep Global's</span><span class="row-desc">{{ c.note }}</span></span></label>
+        <li><fieldset class="row static choice-row">
+          <legend class="row-main"><span class="row-name">{{ c.name }}</span><span class="row-desc">{{ c.note }}</span></legend>
           {% if let Some(href) = c.compare %}<a class="link-cap" href="{{ href }}">Compare</a>{% endif %}
-        </div></li>
+          <span class="tabs choices">
+            <label class="tab"><input type="radio" name="{{ c.field }}" value="keep-project:{{ c.id }}"><span>Keep in {{ p.name }}</span></label>
+            <label class="tab"><input type="radio" name="{{ c.field }}" value="keep-global:{{ c.id }}"><span>Keep in Global</span></label>
+            <label class="tab"><input type="radio" name="{{ c.field }}" value="" checked><span>Keep both</span></label>
+          </span>
+        </fieldset></li>
         {% endfor %}
         {% for c in p.claude_only %}
         <li><div class="row static choice-row">

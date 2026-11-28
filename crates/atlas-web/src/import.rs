@@ -52,6 +52,7 @@ pub(crate) fn done_text(code: &str) -> Option<String> {
             "already" => "Atlas has the same skill already. atlasd puts Atlas's link in its place with the next update.",
             "kept" => "It stays outside Atlas and isn't offered again.",
             "hook" => "After the next update, atlasd's own entry takes the hand-made one's place.",
+            "hook-deleted" => "Removed from Atlas; atlasd takes it off your machines with the next update.",
             "notes" => "Once every note there is in Atlas, atlasd links Claude Code's folder to Atlas's.",
             "theirs" => "Atlas now holds this machine's copy.",
             _ => return None,
@@ -1101,6 +1102,71 @@ pub(crate) async fn bring_all_hooks(
         &f.csrf,
         vec![knowledge(&s, writes, message)],
         &with_done("/hooks", "hook"),
+    )
+    .await
+}
+
+/// Plans removing one hook's folder from its store repo (knowledge for global, the
+/// project repo for a project hook). Pure of axum and `AppState`.
+pub(crate) fn plan_delete_hook(
+    sources: &atlas_fs::Sources,
+    scope: &str,
+    name: &str,
+) -> Result<Plan, String> {
+    let slug = Slug::new(name).map_err(|_| "That isn't a hook Atlas knows.".to_owned())?;
+    let (kind, root, rel, message) = if scope == "global" {
+        (
+            RepoKind::Knowledge,
+            sources.knowledge.clone(),
+            format!("hooks/{slug}"),
+            format!("Delete hook {slug} in Atlas"),
+        )
+    } else {
+        let project = sources
+            .projects
+            .iter()
+            .find(|p| p.name.as_str() == scope)
+            .ok_or_else(|| "That isn't a project Atlas knows.".to_owned())?;
+        (
+            RepoKind::Project(project.name.clone()),
+            project.root.clone(),
+            format!(".agents/hooks/{slug}"),
+            format!("Delete hook {slug} from {} in Atlas", project.name),
+        )
+    };
+    let dir = root.join(&rel);
+    let ok = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
+    if !ok {
+        return Err("That hook isn't in Atlas any more.".to_owned());
+    }
+    Ok(Plan {
+        kind,
+        root,
+        writes: vec![Write::Remove { rel }],
+        message,
+    })
+}
+
+/// Deletes one hook from Atlas (`POST /hooks/{scope}/{name}/delete`).
+pub(crate) async fn delete_hook(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path((scope, name)): axum::extract::Path<(String, String)>,
+    Form(f): Form<ItemForm>,
+) -> Response {
+    if let Some(r) = rejected(&s, &headers, &f.csrf) {
+        return r;
+    }
+    let plan = match plan_delete_hook(&s.sources, &scope, &name) {
+        Ok(p) => p,
+        Err(m) => return refuse(&headers, m),
+    };
+    commit(
+        &s,
+        &headers,
+        &f.csrf,
+        vec![plan],
+        &with_done("/hooks", "hook-deleted"),
     )
     .await
 }

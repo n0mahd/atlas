@@ -2,21 +2,27 @@
 
 ## Routes
 - `GET /memory`
+- `GET /memory/confirm`
+- `POST /memory/bulk`
 - `GET /memory/{name}`
+- `POST /memory/{name}/delete`
 - `GET /memory/{name}/edit`
 - `POST /memory/{name}/edit`
 - `POST /send/start`
 - `POST /send/finish`
 
 ## Sub-features
-- List with htmx filters: text (name, description), Host (Every host / Shared / each host
+- List with htmx filters: text (name, description), Host (All Hosts / Shared / each host
   named in `metadata.host`), Kind tabs (all, user, feedback, project, reference, untyped);
-  host-scoped notes show their host; "No note matches."
+  host-scoped notes show their host; "No note matches."; collapsible **In Atlas** and
+  **Outside Atlas** sections.
+- Select mode on the global Memory list: checkboxes, Select all, live count, and bulk
+  **Delete** via confirmation (`/memory/confirm`) into one Knowledge commit.
 - A project scope lists Claude Code's per-repo notes ("No memory for this project yet."),
   without a host picker.
 - Note page: description, kind, host, file, "Links to" (with "(no page yet)" for missing
   targets) and "Linked from"; `[[name]]` in the text becomes a link only when that note
-  exists.
+  exists; inline **Delete note** confirmation for store notes.
 - Edit and Save store notes (including `memory/hosts/<host>/…`): one Knowledge commit
   `Edit memory <name> in Atlas`, sent.
 

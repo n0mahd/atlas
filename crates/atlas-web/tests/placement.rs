@@ -570,25 +570,17 @@ async fn a_refused_move_says_why_and_changes_nothing() {
 }
 
 #[tokio::test]
-async fn turning_a_skill_off_for_every_agent_asks_first() {
+async fn turning_a_skill_off_for_every_agent_toggles_directly() {
     let hub = hub(&[".claude", ".codex"]).await;
-    let ask = [
+    let fields = [
         ("csrf", hub.csrf.as_str()),
         ("agent", "all"),
         ("on", "0"),
         ("back", "page"),
     ];
-    let (status, _, page) = send(&hub, post(&hub, "/skills/private/pdf-tools/agents", &ask)).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("This turns pdf-tools off for Claude and Codex."));
-    assert!(page.contains(r#"name="confirmed" value="1""#));
-    assert!(placements(&hub).is_none(), "asking writes nothing");
-
-    let mut confirmed = ask.to_vec();
-    confirmed.push(("confirmed", "1"));
     let (status, location, _) = send(
         &hub,
-        post(&hub, "/skills/private/pdf-tools/agents", &confirmed),
+        post(&hub, "/skills/private/pdf-tools/agents", &fields),
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -600,6 +592,27 @@ async fn turning_a_skill_off_for_every_agent_asks_first() {
     assert!(page.contains("Turned off for every agent"));
     assert!(page.contains("Off for every agent here"));
     assert!(switch(&page, "Every agent uses pdf-tools").contains(r#"aria-checked="false""#));
+
+    // From the list's row switch, toggling stays on the list without forcing the drawer open.
+    let (status, location, _) = send(
+        &hub,
+        post(
+            &hub,
+            "/skills/private/pdf-tools/agents",
+            &[
+                ("csrf", hub.csrf.as_str()),
+                ("agent", "all"),
+                ("on", "1"),
+                ("back", "list"),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(
+        location.starts_with("/skills?scope=global&turned=on&agent=all&saved="),
+        "{location}"
+    );
 }
 
 #[tokio::test]

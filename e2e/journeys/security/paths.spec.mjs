@@ -103,7 +103,7 @@ test("links to hidden files or out of the repo are not followed, and are flagged
   await owner.goto("/skills/private/kept");
   await expect(owner.locator("main")).toContainText("Kept in docs.");
   await owner.goto("/");
-  const needs = owner.locator("section", { has: owner.getByRole("heading", { name: "Needs a look" }) });
+  const needs = owner.locator("section", { has: owner.getByRole("heading", { name: "To Review" }) });
   await expect(needs).toContainText("~/Knowledge/skills/outside");
   await expect(needs).toContainText("skipped: links to a hidden file");
   await shot(owner, "needs a look lists the links it skipped");
@@ -163,5 +163,5 @@ test("a machine skips a SKILL.md linked out of the repo and names both skips", a
   const status = await atlasd(m, "run");
   test.info().attach("atlasd run (second pass)", { body: status.out, contentType: "text/plain" });
   for (const name of ["dotenv", "outfile"])
-    expect(status.out).toMatch(new RegExp(`skill ${name} skipped: its SKILL.md: it is a link to somewhere else`));
+    expect(status.out).toMatch(new RegExp(`skill ${name} skipped: SKILL\\.md \\(external symlink\\)`));
 });

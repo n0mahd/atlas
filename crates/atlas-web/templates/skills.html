@@ -12,7 +12,7 @@
     <a class="tool{% if v.attention %} on{% endif %}" href="{{ v.attention_href }}"{% if v.attention %} aria-current="true"{% endif %}>Needs attention <span class="tool-count{% if v.attention_count > 0 %} warn{% endif %}">{{ v.attention_count }}</span></a>
     {% if page.signed_in %}
     <a class="tool{% if v.select %} on{% endif %}" href="{{ v.select_href }}"{% if v.select %} aria-current="true"{% endif %}>{% if v.select %}Done{% else %}Select{% endif %}</a>
-    <a class="tool" href="{{ v.new_href }}">New skill</a>
+    <a class="tool tool-primary" href="{{ v.new_href }}">New skill</a>
     {% endif %}
   </span>
 </form>
@@ -38,11 +38,13 @@
 {% endif %}
 
 <div id="results" class="sections">
-  {% if let Some(t) = outside.tidy %}<p class="marginalia tidy-offer">{{ t }} <a class="link-cap" href="/skills/tidy">Tidy up</a></p>{% endif %}
+  {% if let Some(t) = outside.tidy %}<p class="marginalia tidy-offer"><a class="link-cap" href="/skills/tidy">Tidy up</a>: {{ t }}</p>{% endif %}
   {% for s in v.sections %}
-  <section class="section" id="{{ s.id }}">
-    <div class="section-head">
-      <span class="num" aria-hidden="true">{{ s.num }}</span><h2>{{ s.title }}</h2><span class="count">{{ s.shown() }}</span>
+  <section class="section" id="{{ s.id }}" data-fold="skills-{{ s.id }}">
+    <div class="section-head is-collapsible">
+      <button class="section-toggle" type="button" data-fold-toggle aria-expanded="true">
+        <span class="num" aria-hidden="true">{{ s.num }}</span><h2>{{ s.title }}</h2><span class="count">{{ s.shown() }}</span>
+      </button>
       {% if page.signed_in && s.in_atlas() && s.shown() > 0 && s.groups.is_empty() %}
       <form class="switches" method="post" action="/skills/bulk" data-send-on-save>
         <input type="hidden" name="csrf" value="{{ page.csrf }}">
@@ -53,7 +55,9 @@
         <span class="warn-note switches-error" data-error hidden role="alert"></span>
       </form>
       {% endif %}
+      <button class="section-chev-btn" type="button" data-fold-toggle aria-expanded="true" aria-label="Collapse or expand {{ s.title }}"><span class="chev" aria-hidden="true"></span></button>
     </div>
+    <div class="section-body">
     {% if let Some(n) = s.notice %}<p class="marginalia">{{ n }}</p>{% endif %}
     {% if s.shown() == 0 %}
     <p class="empty">{% if v.attention %}Nothing here needs attention.{% else if v.q.is_empty() %}None here.{% else %}No skill here matches.{% endif %}</p>
@@ -90,6 +94,7 @@
     </div>
     {% endfor %}
     {% endif %}
+    </div>
   </section>
   {% endfor %}
   {% include "outside_skills.html" %}
