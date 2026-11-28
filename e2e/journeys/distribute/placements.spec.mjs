@@ -91,14 +91,17 @@ test("a switch flipped on the skill page reaches the machine's agent settings, a
   put(m, ".codex/config.toml", codexText);
   await pairMachine(owner, world, m);
 
+  // Only Codex's switches: the other journeys here change Claude's, Pi's and OpenCode's.
   const sw = (agent, skill) => owner.getByRole("switch", { name: `${agent} uses ${skill}` });
   await owner.goto("/skills/private/pdf-tools");
+  await expect(sw("Codex", "pdf-tools")).toHaveAttribute("aria-checked", "true");
   await press(owner, sw("Codex", "pdf-tools"), /turned=off.*agent=codex/);
   await expect(flash(owner)).toContainText("Turned off for Codex");
   await owner.goto("/skills/private/deploy");
-  await press(owner, sw("Pi", "deploy"), /turned=off.*agent=pi/);
-  await expect(flash(owner)).toContainText("Turned off for Pi");
-  await shot(owner, "deploy switched off for Pi");
+  await expect(sw("Codex", "deploy")).toHaveAttribute("aria-checked", "true");
+  await press(owner, sw("Codex", "deploy"), /turned=off.*agent=codex/);
+  await expect(flash(owner)).toContainText("Turned off for Codex");
+  await shot(owner, "deploy switched off for Codex");
   // The switches commit and send; Send now finds nothing left, or sends what is.
   await sendNow(owner);
 
@@ -106,10 +109,9 @@ test("a switch flipped on the skill page reaches the machine's agent settings, a
   test.info().attach("atlasd run after switching off", { body: run.out });
   expect(run.code, run.out).toBe(0);
   expect(sees(m, "codex", "pdf-tools"), "Codex doesn't load pdf-tools").toBe(false);
+  expect(sees(m, "codex", "deploy"), "Codex doesn't load deploy").toBe(false);
   expect(sees(m, "claude-code", "pdf-tools"), "Claude keeps pdf-tools").toBe(true);
   expect(sees(m, "pi", "pdf-tools"), "Pi keeps pdf-tools").toBe(true);
-  expect(sees(m, "pi", "deploy"), "Pi doesn't load deploy").toBe(false);
-  expect(sees(m, "codex", "deploy"), "Codex keeps deploy").toBe(true);
   expect(m.read(".codex/config.toml").startsWith(codexText), "Codex keeps the owner's lines").toBe(true);
 
   await owner.goto("/skills/private/pdf-tools");
@@ -119,8 +121,8 @@ test("a switch flipped on the skill page reaches the machine's agent settings, a
   run = await atlasd(m, ["run"]);
   expect(run.code, run.out).toBe(0);
   expect(sees(m, "codex", "pdf-tools"), "Codex loads pdf-tools again").toBe(true);
-  expect(m.read(".codex/config.toml"), "the switch's entry is gone").not.toMatch(/pdf-tools\/SKILL\.md/);
-  expect(sees(m, "pi", "deploy"), "the other switch stays").toBe(false);
+  expect(m.read(".codex/config.toml"), "pdf-tools's switch entry is gone").not.toMatch(/pdf-tools\/SKILL\.md/);
+  expect(sees(m, "codex", "deploy"), "the other switch stays").toBe(false);
 });
 
 test("a checkout of shop gets its project skill linked, kept out of git", async ({ owner, world }) => {

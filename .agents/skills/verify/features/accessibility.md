@@ -65,6 +65,11 @@ and file contents in `~/Knowledge`.
   and the top bar at 320px (MCP left the nav).
 
 ## Gotchas
+- Chromium lays out the content of a closed `<details>` when asked for its box, so the
+  reflow check skips controls whose `checkVisibility()` is false. Otherwise the Machines
+  page's hidden Remove confirmation reads as cut off at 320 px. The check opens one
+  Remove confirmation on Machines and measures it open instead. The same goes for
+  screenshot masks: mask only the visible element, or the hidden one's box covers the page.
 - An axe test is marked as an expected failure only when every serious or critical
   violation matches a known bug (rule and element) in `KNOWN`. Anything new fails it.
   When a bug is fixed, delete its entry.

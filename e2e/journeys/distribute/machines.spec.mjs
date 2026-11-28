@@ -62,9 +62,9 @@ test("Removing a machine asks first, then forgets it", async ({ owner }) => {
   await owner.goto("/machines");
   const ledger = ledgerOf(owner, "laptop");
   await expect(ledger.locator(".ledger-sum")).toHaveText("Not paired yet");
-  await expect(ledgerOf(owner, "verify-hub").getByRole("button", { name: /^Remove/ }), "the hub can't be removed").toHaveCount(0);
+  await expect(ledgerOf(owner, "verify-hub").locator("details.confirm-remove"), "the hub can't be removed").toHaveCount(0);
   const confirm = ledger.locator("details.confirm-remove");
-  await confirm.getByRole("button", { name: "Remove laptop" }).click();
+  await confirm.locator("summary[aria-label='Remove laptop']").click();
   await expect(confirm.locator(".confirm-text")).toHaveText("Remove laptop?");
   await shot(owner, "laptop remove asked");
   await confirm.getByRole("button", { name: "Remove", exact: true }).click();
@@ -87,7 +87,7 @@ test("Unpair a client: its token stops working", async ({ owner, world }) => {
   await expect(ledger.locator(".client-row")).toContainText("up to date");
   await shot(owner, "spare paired and reporting");
   const confirm = ledger.locator(".client-row details.confirm-remove");
-  await confirm.getByRole("button", { name: /^Unpair .* on spare$/ }).click();
+  await confirm.locator("summary[aria-label$=' on spare']").click();
   await expect(confirm.locator(".confirm-text")).toHaveText(/^Unpair \S+\? Its token stops working; files stay\.$/);
   await shot(owner, "spare unpair asked");
   await confirm.getByRole("button", { name: "Unpair", exact: true }).click();
@@ -109,7 +109,7 @@ test("Removing a paired machine also unpairs its clients", async ({ owner, world
   await expect(ledger.locator(".ledger-sum")).toHaveText("1 paired");
 
   const confirm = ledger.locator("details.confirm-remove").first();
-  await confirm.getByRole("button", { name: "Remove desk" }).click();
+  await confirm.locator("summary[aria-label='Remove desk']").click();
   await expect(confirm.locator(".confirm-text")).toHaveText("Remove desk? Paired accounts stop working; files on it stay.");
   await confirm.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(owner.getByRole("heading", { name: "desk", exact: true })).toHaveCount(0);

@@ -48,7 +48,7 @@ second project, notes):
 - switches in placements.toml reach each agent's own setting; the owner's entries stay
 - a switch flipped on the skill page reaches the machine's agent settings, and back (the
   whole path in the UI: switch off → sent → `atlasd run` → that agent no longer loads it;
-  switch on → it loads it again, the other switch stays)
+  switch on → it loads it again, its other switch stays)
 - a checkout of shop gets its project skill linked, kept out of git
 - the real harnesses: a skill switched off for Claude Code, Codex and Pi isn't loaded by
   them and still is by the others; the shop checkout lists `stock` for every agent
