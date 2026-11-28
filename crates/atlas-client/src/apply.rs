@@ -286,3 +286,53 @@ pub fn apply<'a>(plan: &'a Plan, home: &Path, keeper: &Keeper) -> Applied<'a> {
     }
     applied
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_cant_go_back_is_kept_not_left_aside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let path = home.join(".claude/projects/x/memory");
+        let aside = fsx::temp_beside(&path).unwrap();
+        fs::create_dir_all(&aside).unwrap();
+        fs::write(aside.join("note.md"), "mine\n").unwrap();
+        // Something made a new folder at the path in the middle of the swap.
+        fs::create_dir_all(&path).unwrap();
+        let keeper = Keeper::new(&home.join("replaced"), home, 0);
+        let mut kept = Vec::new();
+        let e = put_back(
+            &path,
+            &aside,
+            &keeper,
+            &mut kept,
+            io::Error::other("changed"),
+        );
+        assert!(
+            e.to_string().starts_with("changed; something else is at its path now, so the folder was kept as ~/replaced/1970-01-01/.claude/projects/x/memory"),
+            "{e}"
+        );
+        assert!(fs::symlink_metadata(&aside).is_err(), "not left aside");
+        let [(original, copy)] = &kept[..] else {
+            panic!("{kept:?}")
+        };
+        assert_eq!(original, &path);
+        assert_eq!(fs::read_to_string(copy.join("note.md")).unwrap(), "mine\n");
+
+        // With nothing there, it simply goes back.
+        let aside = fsx::temp_beside(&path).unwrap();
+        fs::remove_dir(&path).unwrap();
+        fs::create_dir_all(&aside).unwrap();
+        let e = put_back(
+            &path,
+            &aside,
+            &keeper,
+            &mut kept,
+            io::Error::other("changed"),
+        );
+        assert_eq!(e.to_string(), "changed");
+        assert!(path.is_dir() && fs::symlink_metadata(&aside).is_err());
+    }
+}

@@ -273,3 +273,26 @@ fn two_checkouts_with_a_skill_of_one_name_are_both_switched_off_in_codex() {
         again.problems
     );
 }
+
+#[test]
+fn an_exclude_file_that_isnt_utf8_is_left_alone() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let shop = shop(&mut w);
+    let exclude = shop.join(".git/info/exclude");
+    let bytes = b"# mine\n\xff\xfe*.log\n".to_vec();
+    fs::write(&exclude, &bytes).unwrap();
+    let pass = w.apply(1, &key);
+    assert_eq!(fs::read(&exclude).unwrap(), bytes, "byte for byte");
+    assert!(
+        pass.problems
+            .iter()
+            .any(|p| p.contains("its .git/info/exclude isn't UTF-8 text, so Atlas won't edit it")),
+        "{:?}",
+        pass.problems
+    );
+    assert!(
+        !exists(&shop.join(".claude/skills/release-notes")),
+        "nothing linked there"
+    );
+}
