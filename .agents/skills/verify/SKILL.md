@@ -27,6 +27,9 @@ Each spec file gets its own **world** (`e2e/lib/world.mjs`), built from scratch 
   and signing an update are the real WebAuthn ceremonies (`e2e/lib/owner.mjs`).
 - Client machines (`machine(world, name)`): fake homes where the real `atlasd` pairs,
   pulls the signed update and writes every harness's files.
+- Where a journey needs GitHub (Check for updates), a stand-in (`e2e/lib/github.mjs`):
+  the hub's `HTTPS_PROXY` points at it and it answers only `api.github.com`, from a git
+  repo in the world, with a throwaway CA the hub trusts. Nothing reaches the network.
 
 Every journey runs at desktop (1366×900) and phone (Pixel 7) widths, fails on any console
 error or CSP violation, and records a screenshot per meaningful step, a video and a trace.

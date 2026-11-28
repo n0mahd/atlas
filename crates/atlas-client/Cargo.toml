@@ -16,17 +16,17 @@ atlas-fs = { path = "../atlas-fs" }
 atlas-git = { path = "../atlas-git" }
 atlas-harness = { path = "../atlas-harness" }
 atlas-verify = { path = "../atlas-verify" }
-base64 = "0.23"
+base64.workspace = true
 # reqwest 0.13 renamed 0.12's `rustls-tls` feature to `rustls`.
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.11"
-toml = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
-tempfile = "3"
+p256.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
