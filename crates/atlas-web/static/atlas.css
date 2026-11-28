@@ -587,6 +587,11 @@ fieldset.choice-row > legend { float: left; padding: 0; margin-right: 12px; }
 .choice { display: flex; align-items: center; gap: 8px; min-height: 30px; font-family: var(--serif); font-size: 16px; letter-spacing: normal; text-transform: none; color: var(--ink); cursor: pointer; }
 .choice input { accent-color: var(--verdigris); width: 16px; height: 16px; }
 .new-skill .editor-actions { margin-top: 4px; }
+.file-form { max-width: 46em; }
+.file-form textarea { width: 100%; min-height: 260px; padding: 12px 14px; resize: vertical; background: var(--field); color: var(--ink); border: 1px solid var(--hair); border-radius: 0; font-family: var(--mono); font-size: 13px; line-height: 1.6; tab-size: 2; text-transform: none; letter-spacing: normal; }
+.file-form textarea:focus { border-color: var(--ink); outline: none; box-shadow: inset 0 0 0 1px var(--gilt-orn); }
+.file-from { margin: 0; overflow-wrap: anywhere; }
+.file-actions { margin-top: 4px; }
 
 .file-tree { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-family: var(--mono); font-size: 12px; }
 .file-tree a { text-decoration: none; overflow-wrap: break-word; }

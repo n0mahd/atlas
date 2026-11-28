@@ -9,6 +9,7 @@ use atlas_core::kernel::{HarnessKind, Scope, Slug};
 use atlas_core::untrusted::{Markdown, Untrusted};
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
+use cap_std::fs::PermissionsExt as _;
 use serde::de::DeserializeOwned;
 
 use crate::paths::Sources;
@@ -301,6 +302,15 @@ impl Reader<'_> {
                 &mut files,
             );
             files.retain(|f| f != "SKILL.md");
+            let executables = files
+                .iter()
+                .filter(|f| {
+                    folder
+                        .symlink_metadata(f.as_str())
+                        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                })
+                .cloned()
+                .collect();
             // The same rule atlasd applies before installing, so the hub never shows as
             // fine a skill that no machine will get.
             // A project's own skill is read in place by agents that read `.agents/skills`;
@@ -325,6 +335,7 @@ impl Reader<'_> {
                 declared_name,
                 path: self.sources.display(&skill_md),
                 files,
+                executables,
                 skipped,
                 body: Untrusted::new(Markdown(body)),
             });

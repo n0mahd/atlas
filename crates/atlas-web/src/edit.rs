@@ -1128,7 +1128,7 @@ fn projects(s: &AppState) -> Vec<Slug> {
     s.sources.projects.iter().map(|p| p.name.clone()).collect()
 }
 
-fn note_for(kind: &RepoKind, settings: &Settings) -> String {
+pub(crate) fn note_for(kind: &RepoKind, settings: &Settings) -> String {
     match kind {
         RepoKind::PublicSkills => "Saving commits to the public skills repo. Atlas never pushes it: check it for private details, then push by hand.".to_owned(),
         RepoKind::Project(p) => format!("Saving commits to {p}'s main branch{}.", if kind.may_push(settings.push_after_save) { " and pushes it, which may deploy it" } else { "" }),
@@ -1216,11 +1216,11 @@ async fn render_edit(
 #[derive(Deserialize)]
 pub struct EditForm {
     #[serde(default)]
-    csrf: String,
+    pub(crate) csrf: String,
     #[serde(default)]
-    base: String,
+    pub(crate) base: String,
     #[serde(default)]
-    text: String,
+    pub(crate) text: String,
 }
 
 /// What happened to a save, for the page it returns to.

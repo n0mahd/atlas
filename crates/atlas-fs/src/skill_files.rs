@@ -4,7 +4,7 @@
 //!
 //! The rules, checked by every function before it writes:
 //! - a file path is plain and relative to the skill's folder: no `..`, no absolute path,
-//!   no NUL, no `.git`, no `\`, at most [`MAX_PATH_BYTES`];
+//!   no NUL, no `\`, no hidden name (so never `.git`), at most [`MAX_PATH_BYTES`];
 //! - no folder on the way, and not the file itself, is a link (each one is looked at);
 //! - text only: valid UTF-8 with no NUL byte, at most [`MAX_FILE_BYTES`];
 //! - `SKILL.md` is never deleted or renamed, and nothing is renamed onto a file that exists;
@@ -31,7 +31,7 @@ pub const SKILL_MD: &str = "SKILL.md";
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FileError {
     #[error(
-        "{0} isn't a file name Atlas accepts. Use a plain path inside the skill's folder, such as scripts/run.sh (no .., no leading /, nothing in .git)"
+        "{0} isn't a file name Atlas accepts. Use a plain path inside the skill's folder, such as scripts/run.sh (no .., no leading /, no name starting with a dot)"
     )]
     BadPath(String),
     #[error("{0} is a link. Atlas changes files only where they really are")]
@@ -88,10 +88,9 @@ pub fn check_path(rel: &str) -> Result<&Path, FileError> {
     }
     let p = Path::new(rel);
     let plain = p.components().all(|c| match c {
-        Component::Normal(n) => {
-            let n = n.to_string_lossy();
-            !n.eq_ignore_ascii_case(".git") && !n.ends_with(".atlas-tmp")
-        }
+        // Hidden names (`.git`, `.env`, Atlas's own `.x.atlas-tmp`) are never listed for a
+        // skill, so Atlas neither makes nor changes them.
+        Component::Normal(n) => !n.to_string_lossy().starts_with('.'),
         _ => false,
     });
     // `a/./b` parses to plain components; refuse it by comparing the parts.
@@ -412,7 +411,7 @@ mod tests {
 
     #[test]
     fn paths_must_be_plain_and_inside() {
-        for ok in ["notes.md", "scripts/run.sh", "a/b/c.txt", ".hidden"] {
+        for ok in ["notes.md", "scripts/run.sh", "a/b/c.txt", "a.b/c"] {
             assert!(check_path(ok).is_ok(), "{ok}");
         }
         for bad in [
@@ -428,6 +427,8 @@ mod tests {
             "a/.GIT/x",
             "a\0b",
             "a\\b",
+            ".env",
+            "a/.hidden",
             ".x.atlas-tmp",
         ] {
             assert!(
