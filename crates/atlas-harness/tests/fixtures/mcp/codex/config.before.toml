@@ -1,0 +1,18 @@
+# Codex settings, kept by hand.
+model = "gpt-5.5-codex"
+approval_policy = "on-request" # ask before running anything risky
+
+[projects."/home/u/Projects/app"]
+trust_level = "trusted"
+
+# Set up by hand before Atlas.
+[mcp_servers.github]
+command = "github-mcp"
+args = ["stdio"]
+
+[mcp_servers.github.env]
+GITHUB_HOST = "github.com"
+
+[mcp_servers.docs]
+command = "docs-mcp"
+args = ["--stdio"]

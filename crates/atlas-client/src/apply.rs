@@ -35,11 +35,18 @@ fn step(action: &Action) -> io::Result<()> {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => fsx::write_atomic(path, bytes, None),
         },
-        Action::RemoveFile { path } => {
+        Action::RemoveFile { path, .. } => {
             if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
                 return Err(changed());
             }
             fs::remove_file(path)
+        }
+        // Only an empty real folder: `remove_dir` refuses one with anything in it.
+        Action::RemoveDir { path, .. } => {
+            if !fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+                return Err(changed());
+            }
+            fs::remove_dir(path)
         }
     }
 }

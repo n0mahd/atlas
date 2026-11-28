@@ -1450,6 +1450,7 @@ fn report_line(h: &atlas_core::distribution::HarnessReport) -> HarnessLine {
         hooks: [
             (h.hooks_managed, "hook", "hooks"),
             (h.agents_from_atlas, "subagent", "subagents"),
+            (h.mcp_from_atlas, "MCP", "MCP"),
         ]
         .into_iter()
         .filter_map(|(n, one, many)| match n {
@@ -1506,14 +1507,17 @@ mod tests {
     use atlas_core::kernel::HarnessKind;
 
     #[test]
-    fn a_harness_row_counts_hooks_and_subagents() {
-        // A report from an older client has no `agents_from_atlas`.
+    fn a_harness_row_counts_hooks_subagents_and_mcp_servers() {
+        // A report from an older client has no `agents_from_atlas` or `mcp_from_atlas`.
         let old = r#"{"kind":"claude-code","present":true,"skills_from_atlas":1,"skills_outside":0,"broken":0,"instructions":"imports","hooks_managed":1}"#;
         let mut h: atlas_core::distribution::HarnessReport = serde_json::from_str(old).unwrap();
         assert_eq!(report_line(&h).hooks, "1 hook");
         h.agents_from_atlas = 2;
         assert_eq!(report_line(&h).hooks, "1 hook · 2 subagents");
+        h.mcp_from_atlas = 2;
+        assert_eq!(report_line(&h).hooks, "1 hook · 2 subagents · 2 MCP");
         h.hooks_managed = 0;
+        h.mcp_from_atlas = 0;
         assert_eq!(report_line(&h).hooks, "2 subagents");
     }
 

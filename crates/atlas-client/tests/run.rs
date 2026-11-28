@@ -802,3 +802,373 @@ fn only_plain_top_level_markdown_files_are_subagents() {
     }
     assert_eq!(d.problems.len(), 3, "{:?}", d.problems);
 }
+
+// ---------------------------------------------------------------- MCP servers
+
+const MCP: &str = r#"version = 1
+
+[servers.cua]
+kind = "local"
+command = "~/bin/cua"
+args = ["mcp", "$HOME/data", "--literal=~/x"]
+env = { CUA_HOME = "~/cua", PLAIN = "0" }
+requires = ["~/bin/cua"]
+
+[servers.codex-only]
+kind = "local"
+command = "codex-tool"
+harnesses = { only = ["codex"] }
+
+[servers.not-here]
+kind = "local"
+command = "x"
+requires = ["$HOME/missing/tool"]
+
+[servers.later]
+kind = "hub"
+url = "https://example.invalid/mcp"
+"#;
+
+const CLAUDE_JSON: &str =
+    "{\n  \"numStartups\": 7,\n  \"mcpServers\": {\n    \"cua\": {\"command\": \"cua\"}\n  }\n}\n";
+
+/// Every agent harness Atlas writes MCP servers for is set up, and the knowledge repo
+/// holds `mcp` as its `mcp.toml`.
+fn mcp_world(key: &Key, mcp: &str) -> World {
+    let mut w = World::new(key);
+    let h = w.home().to_path_buf();
+    for marker in [".config/opencode", ".pi/agent", ".gemini/config"] {
+        fs::create_dir_all(h.join(marker)).unwrap();
+    }
+    // Antigravity may leave an empty file behind.
+    write(&h.join(".gemini/config/mcp_config.json"), "");
+    write(&h.join("bin/cua"), "#!/bin/sh\n");
+    write(&h.join(".claude.json"), CLAUDE_JSON);
+    set_mcp(&mut w, mcp);
+    w
+}
+
+/// Commits `mcp` as the knowledge repo's `mcp.toml`.
+fn set_mcp(w: &mut World, mcp: &str) {
+    write(&PathBuf::from(&w.sources[0].remote).join("mcp.toml"), mcp);
+    recommit_knowledge(w);
+}
+
+fn read_json(path: &Path) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
+        .unwrap()
+}
+
+fn has(pass: &Pass, words: &str) -> bool {
+    pass.problems.iter().any(|p| p.contains(words))
+}
+
+#[test]
+fn mcp_servers_reach_every_present_harness_and_a_second_run_changes_nothing() {
+    let key = Key::new(1, "Laptop");
+    let mut w = mcp_world(&key, MCP);
+    let h = w.home().to_path_buf();
+    let home = h.display().to_string();
+    let release = signed(&w.manifest(1, &[&key]), &key);
+    let pass = w.run(&release, false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+
+    // Claude Code: Atlas's plugin folder; ~/.claude.json is only read.
+    let plugin = h.join(".claude/skills/atlas-mcp");
+    let manifest = read_json(&plugin.join(".claude-plugin/plugin.json"));
+    assert_eq!(manifest["name"], "atlas-mcp");
+    let claude = read_json(&plugin.join(".mcp.json"));
+    assert_eq!(
+        claude["mcpServers"]["cua"],
+        serde_json::json!({
+            "type": "stdio",
+            "command": format!("{home}/bin/cua"),
+            "args": ["mcp", format!("{home}/data"), "--literal=~/x"],
+            "env": {"CUA_HOME": format!("{home}/cua"), "PLAIN": "0"},
+        })
+    );
+    assert_eq!(
+        claude["mcpServers"].as_object().unwrap().len(),
+        1,
+        "only cua is for Claude Code"
+    );
+    assert_eq!(
+        fs::read_to_string(h.join(".claude.json")).unwrap(),
+        CLAUDE_JSON
+    );
+    assert!(
+        has(
+            &pass,
+            "cua is also set up by hand in Claude Code; remove it there to avoid duplicates"
+        ),
+        "{:?}",
+        pass.problems
+    );
+    assert_eq!(
+        pass.report.harnesses[0].skills_outside, 0,
+        "the plugin folder isn't counted as a skill"
+    );
+
+    // Codex: marked tables.
+    let codex = fs::read_to_string(h.join(".codex/config.toml")).unwrap();
+    assert!(codex.contains("[mcp_servers.cua] # atlas:cua\n"), "{codex}");
+    assert!(
+        codex.contains(&format!("command = \"{home}/bin/cua\"")),
+        "{codex}"
+    );
+    assert!(
+        codex.contains("[mcp_servers.cua.env] # atlas:cua\n"),
+        "{codex}"
+    );
+    assert!(
+        codex.contains("[mcp_servers.codex-only] # atlas:codex-only\n"),
+        "{codex}"
+    );
+
+    // OpenCode, Pi and Antigravity.
+    let opencode = fs::read_to_string(h.join(".config/opencode/opencode.jsonc")).unwrap();
+    assert!(opencode.contains("// atlas:cua"), "{opencode}");
+    assert!(!opencode.contains("codex-only"), "{opencode}");
+    assert!(!h.join(".config/opencode/opencode.json").exists());
+    for file in [".pi/agent/mcp.json", ".gemini/config/mcp_config.json"] {
+        let json = read_json(&h.join(file));
+        assert_eq!(
+            json["mcpServers"]["cua"]["command"],
+            format!("{home}/bin/cua"),
+            "{file}"
+        );
+        assert_eq!(
+            json["atlas:mcpServers"],
+            serde_json::json!(["cua"]),
+            "{file}"
+        );
+    }
+
+    let counts: Vec<(HarnessKind, u32)> = pass
+        .report
+        .harnesses
+        .iter()
+        .filter(|r| r.mcp_from_atlas > 0)
+        .map(|r| (r.kind, r.mcp_from_atlas))
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            (HarnessKind::ClaudeCode, 1),
+            (HarnessKind::Codex, 2),
+            (HarnessKind::OpenCode, 1),
+            (HarnessKind::Pi, 1),
+            (HarnessKind::Antigravity, 1),
+        ]
+    );
+
+    let before = snapshot(w.home());
+    let again = w.run(&release, false);
+    assert!(!again.failed, "{:?}", again.problems);
+    assert_eq!(again.lines, vec!["Release 1 is applied.".to_owned()]);
+    assert_eq!(snapshot(w.home()), before, "the second run is idempotent");
+}
+
+#[test]
+fn servers_missing_here_or_for_the_gateway_are_skipped_and_reported() {
+    let key = Key::new(1, "Laptop");
+    let mut w = mcp_world(&key, MCP);
+    let h = w.home().to_path_buf();
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    let codex = fs::read_to_string(h.join(".codex/config.toml")).unwrap();
+    let opencode = fs::read_to_string(h.join(".config/opencode/opencode.jsonc")).unwrap();
+    assert!(
+        has(
+            &pass,
+            "MCP server not-here isn't set up on this machine: $HOME/missing/tool is missing"
+        ),
+        "{:?}",
+        pass.problems
+    );
+    assert!(
+        has(
+            &pass,
+            "MCP server later skipped: kind = \"hub\" arrives with the gateway"
+        ),
+        "{:?}",
+        pass.problems
+    );
+    for text in [codex.as_str(), opencode.as_str()] {
+        assert!(!text.contains("not-here") && !text.contains("later"));
+    }
+}
+
+#[test]
+fn a_dry_run_shows_mcp_changes() {
+    let key = Key::new(1, "Laptop");
+    let mut w = mcp_world(&key, MCP);
+    let plugin = w.home().join(".claude/skills/atlas-mcp");
+    let release = signed(&w.manifest(1, &[&key]), &key);
+    assert!(!w.run(&release, false).failed);
+    // It shows what it would put back, and changes nothing.
+    fs::remove_file(plugin.join(".mcp.json")).unwrap();
+    let before = snapshot(w.home());
+    let dry = w.run(&release, true);
+    assert!(
+        dry.lines.iter().any(|l| l
+            == "would write ~/.claude/skills/atlas-mcp/.mcp.json (Atlas's MCP plugin for Claude Code)"),
+        "{:?}",
+        dry.lines
+    );
+    assert_eq!(snapshot(w.home()), before);
+}
+
+#[test]
+fn removed_servers_leave_and_the_claude_plugin_goes_with_the_last_one() {
+    let key = Key::new(1, "Laptop");
+    let mut w = mcp_world(&key, MCP);
+    let h = w.home().to_path_buf();
+    write(&h.join(".codex/config.toml"), "# mine\nmodel = \"m\"\n");
+    assert!(!w.run(&signed(&w.manifest(1, &[&key]), &key), false).failed);
+    assert!(h.join(".claude/skills/atlas-mcp/.mcp.json").is_file());
+
+    set_mcp(
+        &mut w,
+        "version = 1\n[servers.codex-only]\nkind = \"local\"\ncommand = \"codex-tool\"\nharnesses = { only = [\"codex\"] }\n",
+    );
+    let next = signed(&w.manifest(2, &[&key]), &key);
+    let pass = w.run(&next, false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert!(
+        pass.lines
+            .iter()
+            .any(|l| l.starts_with("remove folder ~/.claude/skills/atlas-mcp ")),
+        "{:?}",
+        pass.lines
+    );
+    assert!(!h.join(".claude/skills/atlas-mcp").exists());
+    assert!(h.join(".claude/skills").is_dir());
+    assert_eq!(
+        fs::read_to_string(h.join(".claude.json")).unwrap(),
+        CLAUDE_JSON
+    );
+    let codex = fs::read_to_string(h.join(".codex/config.toml")).unwrap();
+    assert_eq!(
+        codex,
+        "# mine\nmodel = \"m\"\n\n[mcp_servers.codex-only] # atlas:codex-only\ncommand = \"codex-tool\"\nargs = []\n"
+    );
+    // OpenCode's file was Atlas's alone, so it goes; Pi's and Antigravity's stay as `{}`.
+    assert!(!h.join(".config/opencode/opencode.jsonc").exists());
+    assert_eq!(
+        fs::read_to_string(h.join(".pi/agent/mcp.json")).unwrap(),
+        "{}\n"
+    );
+    assert_eq!(
+        fs::read_to_string(h.join(".gemini/config/mcp_config.json")).unwrap(),
+        "{}\n"
+    );
+
+    set_mcp(&mut w, "version = 1\n");
+    assert!(!w.run(&signed(&w.manifest(3, &[&key]), &key), false).failed);
+    assert_eq!(
+        fs::read_to_string(h.join(".codex/config.toml")).unwrap(),
+        "# mine\nmodel = \"m\"\n",
+        "the owner's file is back as it was"
+    );
+}
+
+#[test]
+fn a_broken_mcp_toml_changes_nothing_and_a_broken_server_keeps_its_entries() {
+    let key = Key::new(1, "Laptop");
+    let mut w = mcp_world(&key, MCP);
+    let h = w.home().to_path_buf();
+    assert!(!w.run(&signed(&w.manifest(1, &[&key]), &key), false).failed);
+    let files = harness_files(&w);
+
+    // A typo in one server: it is reported and its entries stay; the rest still apply.
+    set_mcp(
+        &mut w,
+        &MCP.replace("command = \"codex-tool\"", "comand = \"codex-tool\""),
+    );
+    let pass = w.run(&signed(&w.manifest(2, &[&key]), &key), false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert!(
+        has(&pass, "MCP server codex-only skipped"),
+        "{:?}",
+        pass.problems
+    );
+    assert_eq!(harness_files(&w), files);
+
+    // A file Atlas can't read at all leaves every MCP entry as it is.
+    set_mcp(&mut w, "version = 2\n");
+    let pass = w.run(&signed(&w.manifest(3, &[&key]), &key), false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert!(has(&pass, "mcp.toml isn't valid"), "{:?}", pass.problems);
+    assert_eq!(harness_files(&w), files);
+    assert!(h.join(".claude/skills/atlas-mcp/.mcp.json").is_file());
+}
+
+#[test]
+fn absent_harnesses_get_no_mcp_files_and_hand_made_entries_stay() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let h = w.home().to_path_buf();
+    let mine = "[mcp_servers.cua]\ncommand = \"my-cua\"\n";
+    write(&h.join(".codex/config.toml"), mine);
+    write(&h.join("bin/cua"), "#!/bin/sh\n");
+    set_mcp(&mut w, MCP);
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    for absent in [".config/opencode", ".pi", ".gemini"] {
+        assert!(!h.join(absent).exists(), "{absent}");
+    }
+    assert!(
+        !h.join(".claude.json").exists(),
+        "Atlas never makes ~/.claude.json"
+    );
+    let codex = fs::read_to_string(h.join(".codex/config.toml")).unwrap();
+    assert!(codex.starts_with(mine), "{codex}");
+    assert!(!codex.contains("atlas:cua"), "{codex}");
+    assert!(
+        has(
+            &pass,
+            "MCP server cua is set up by hand in ~/.codex/config.toml, so Atlas left it alone"
+        ),
+        "{:?}",
+        pass.problems
+    );
+}
+
+#[test]
+fn a_plugin_folder_that_isnt_atlas_is_left_alone() {
+    let key = Key::new(1, "Laptop");
+    let mut w = mcp_world(&key, MCP);
+    let h = w.home().to_path_buf();
+    write(
+        &h.join(".claude/skills/atlas-mcp/.claude-plugin/plugin.json"),
+        "{\"name\": \"atlas-mcp\", \"description\": \"someone else's\"}\n",
+    );
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert!(!h.join(".claude/skills/atlas-mcp/.mcp.json").exists());
+    assert!(
+        has(&pass, "~/.claude/skills/atlas-mcp isn't Atlas's"),
+        "{:?}",
+        pass.problems
+    );
+}
+
+#[test]
+fn a_skill_cannot_take_the_plugin_folder_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = tmp.path();
+    write(&k.join("skills/atlas-mcp/SKILL.md"), "x\n");
+    write(&k.join("skills/fine/SKILL.md"), "x\n");
+    let d = atlas_client::desired::read(Some(k), None);
+    assert_eq!(d.skills.keys().collect::<Vec<_>>(), ["fine"]);
+    assert!(
+        d.problems
+            .iter()
+            .any(|p| p.contains("skill atlas-mcp skipped"))
+    );
+    assert!(
+        d.mcp.is_some_and(|m| m.servers.is_empty()),
+        "no mcp.toml is an empty list"
+    );
+}

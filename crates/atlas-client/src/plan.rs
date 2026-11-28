@@ -1,6 +1,8 @@
 //! The plan for one login: which links and files each present harness needs. Reading
 //! the current state happens here; deciding is `atlas-harness`'s pure functions.
 
+mod mcp;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -43,6 +45,12 @@ pub enum Action {
     },
     RemoveFile {
         path: PathBuf,
+        why: &'static str,
+    },
+    /// Removes an empty folder Atlas made.
+    RemoveDir {
+        path: PathBuf,
+        why: &'static str,
     },
 }
 
@@ -61,9 +69,8 @@ impl Action {
                 format!("remove link {} (it pointed at {})", d(path), d(target))
             }
             Self::WriteFile { path, why, .. } => format!("write {} ({why})", d(path)),
-            Self::RemoveFile { path } => {
-                format!("remove {} (Atlas's hooks were all it held)", d(path))
-            }
+            Self::RemoveFile { path, why } => format!("remove {} ({why})", d(path)),
+            Self::RemoveDir { path, why } => format!("remove folder {} ({why})", d(path)),
         }
     }
 }
@@ -84,6 +91,35 @@ impl Plan {
         if !planned && fs::symlink_metadata(dir).is_err() {
             self.actions.push(Action::CreateDir(dir.to_path_buf()));
         }
+    }
+}
+
+/// Why a harness config file wasn't read.
+enum ConfigError {
+    Link,
+    NotSmallFile,
+    Io(io::Error),
+}
+
+impl ConfigError {
+    fn describe(&self, shown: &str) -> String {
+        match self {
+            Self::Link => format!("{shown} is a link; Atlas doesn't write through it"),
+            Self::NotSmallFile => format!("{shown} isn't a small regular file; left alone"),
+            Self::Io(e) => format!("can't read {shown}: {e}"),
+        }
+    }
+}
+
+/// A harness config file's bytes, None when it is missing. Links, folders and files over
+/// 1 MiB aren't read.
+fn read_config(path: &Path) -> Result<Option<Vec<u8>>, ConfigError> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(ConfigError::Io(e)),
+        Ok(m) if m.file_type().is_symlink() => Err(ConfigError::Link),
+        Ok(m) if !m.is_file() || m.len() > MAX_FILE => Err(ConfigError::NotSmallFile),
+        Ok(_) => fs::read(path).map(Some).map_err(ConfigError::Io),
     }
 }
 
@@ -175,6 +211,9 @@ pub fn plan(home: &Path, desired: &Desired, managed_roots: &[PathBuf]) -> Plan {
                 &wanted,
             );
         }
+    }
+    if let Some(servers) = &desired.mcp {
+        mcp::plan(&mut plan, home, &harnesses, servers);
     }
     plan
 }
@@ -369,13 +408,9 @@ fn hooks(plan: &mut Plan, home: &Path, kind: HarnessKind, config: &Path, wanted:
         _ => return,
     };
     let shown = display(home, config);
-    let current = match fs::symlink_metadata(config) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => {
-            plan.conflicts.push(format!("can't read {shown}: {e}"));
-            return;
-        }
-        Ok(m) if m.file_type().is_symlink() => {
+    let current = match read_config(config) {
+        Ok(c) => c,
+        Err(ConfigError::Link) => {
             if !wanted.is_empty() {
                 plan.conflicts.push(format!(
                     "{shown} is a link; Atlas doesn't write hooks through it"
@@ -383,18 +418,10 @@ fn hooks(plan: &mut Plan, home: &Path, kind: HarnessKind, config: &Path, wanted:
             }
             return;
         }
-        Ok(m) if !m.is_file() || m.len() > MAX_FILE => {
-            plan.conflicts
-                .push(format!("{shown} isn't a small regular file; left alone"));
+        Err(e) => {
+            plan.conflicts.push(e.describe(&shown));
             return;
         }
-        Ok(_) => match fs::read(config) {
-            Ok(bytes) => Some(bytes),
-            Err(e) => {
-                plan.conflicts.push(format!("can't read {shown}: {e}"));
-                return;
-            }
-        },
     };
     match render(current.as_deref(), wanted) {
         Ok(Change::Unchanged) => {}
@@ -408,6 +435,7 @@ fn hooks(plan: &mut Plan, home: &Path, kind: HarnessKind, config: &Path, wanted:
         }
         Ok(Change::Remove) => plan.actions.push(Action::RemoveFile {
             path: config.to_path_buf(),
+            why: "Atlas's hooks were all it held",
         }),
         Err(e) => plan.conflicts.push(format!("{shown} was left alone: {e}")),
     }

@@ -107,6 +107,9 @@ fn scan_skill_dir(sources: &Sources, homes: &SkillHomes, dir: &Path) -> SkillDir
                     },
                 },
             }
+        } else if meta.is_dir() && is_mcp_plugin(&name, &path) {
+            // Atlas's MCP plugin for Claude Code sits here but isn't a skill.
+            continue;
         } else if meta.is_dir() {
             InstalledSkill::Outside {
                 name,
@@ -123,6 +126,12 @@ fn scan_skill_dir(sources: &Sources, homes: &SkillHomes, dir: &Path) -> SkillDir
         exists,
         entries,
     }
+}
+
+/// Whether a folder in a skills folder is Atlas's MCP plugin for Claude Code.
+fn is_mcp_plugin(name: &str, path: &Path) -> bool {
+    name == atlas_harness::mcp::CLAUDE_PLUGIN
+        && fs::symlink_metadata(path.join(".claude-plugin")).is_ok_and(|m| m.is_dir())
 }
 
 fn scan_instruction(sources: &Sources, file: &Path) -> InstructionView {

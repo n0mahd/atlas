@@ -348,3 +348,39 @@ config on the hub.
   margin-inline: auto`) and `.marginalia`, `.flash`, `.empty`, and `.frontispiece` use
   `margin-block` instead of `margin` shorthands so banners align cleanly with the masthead on
   wide screens.
+
+## 0032 · 2026-11-27 · MCP slice 1: local servers via mcp.toml; Claude via an Atlas-owned skills-directory plugin; hand-made duplicates are reported, not removed
+(Number may be renumbered when merged beside other branches.)
+- **Source**: the owner lists MCP servers once in `<knowledge>/mcp.toml` (`version = 1`,
+  `[servers.<slug>]`). Slice 1 accepts only `kind = "local"` (stdio); `hub` and `remote`
+  are reported as arriving with the gateway, and any `{secret:...}` value is refused. Each
+  server is checked on its own (strict fields), so a bad one is reported and skipped while
+  the rest apply; what Atlas wrote for a now-broken server stays as it was, and a file that
+  can't be read at all leaves every MCP entry alone. Optional `requires` paths skip a
+  server on machines that lack them; `harnesses = { only | except = [...] }` uses the same
+  harness ids as `hook.toml`. `~/` and `$HOME/` at the start of a value are expanded to
+  the login's home when atlasd writes it, nothing else.
+- **Delivery** (decision 0009): the pinned knowledge tree already carries the file in the
+  signed update, so the manifest is unchanged. atlasd writes only for harnesses present
+  for the login, atomically, and reports `mcp_from_atlas` per harness (absent from older
+  clients, read as 0).
+- **Formats** (`atlas_harness::mcp`, `HARNESSES.md`): Codex `[mcp_servers.<name>]` tables
+  marked `# atlas:<name>`; OpenCode `mcp.<name>` lines in `opencode.jsonc` marked
+  `// atlas:<name>` (never the `.json`, which OpenCode rewrites); Pi and Antigravity
+  `mcpServers` with Atlas's names listed under `atlas:mcpServers`. Amp, Muse and Grok Build
+  come later.
+- **Claude Code**: Atlas never writes `~/.claude.json` (Claude rewrites it, so outside edits
+  get lost). It owns a plugin folder in Claude's skills folder, `~/.claude/skills/atlas-mcp/`
+  (`.claude-plugin/plugin.json` naming it and saying it is Atlas's, plus `.mcp.json`),
+  which Claude Code loads in place; tools become `mcp__plugin_atlas-mcp_<server>__<tool>`.
+  Skill links and the hub's harness scan ignore that folder, and no skill may take its
+  name. It is removed when no server is meant for Claude, only if it holds nothing but
+  Atlas's files.
+- **Hand-made duplicates are reported, not removed**: a server of the same name the owner
+  set up by hand (in `~/.claude.json`'s `mcpServers`, an unmarked Codex table, an unmarked
+  OpenCode entry or `opencode.json`, an unlisted Pi or Antigravity entry) is never edited
+  or removed. Claude Code gets Atlas's copy anyway (its tool names differ) and a problem
+  asks the owner to remove theirs; the other harnesses keep the owner's entry instead of
+  Atlas's.
+- The `jsonc` editor moved from `switches` to the crate root so the OpenCode MCP format
+  shares it with the skill switches.

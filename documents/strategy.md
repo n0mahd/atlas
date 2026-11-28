@@ -70,3 +70,15 @@ keystore. Each phase must work on its own. The hub is not tied to one machine.
   is rewritten by Atlas, so comments in it are lost.
 - `atlas-web::change` checks each touched path with its own `git status`; a bulk change of
   hundreds of skills would want one batched status call. Fine for tens.
+- MCP slice 1 (decision 0032) writes local servers for Claude Code, Codex, OpenCode, Pi and
+  Antigravity only; Amp (`amp.mcpServers`), Muse (`mcpServers` in its `settings.json`) and
+  Grok Build (`[mcp_servers]` in `.grok/config.toml`) come later. The formats for OpenCode
+  and Pi weren't run against the harnesses, and Antigravity wasn't checked to ignore Atlas's
+  `atlas:mcpServers` key.
+- In Claude Code, Atlas's servers come from a plugin, so their tools are named
+  `mcp__plugin_atlas-mcp_<server>__<tool>`, not `mcp__<server>__<tool>`; permission rules
+  or prompts naming the old form need updating.
+- A server the owner also set up by hand is only reported: the owner must remove their
+  copy themselves (Claude Code otherwise runs both). Atlas never writes `~/.claude.json`.
+- `mcp.toml` has no editor in the hub yet; the MCP page is still a placeholder while its
+  design is prototyped. The hub's catalog already reads the servers (`Catalog::mcp_servers`).

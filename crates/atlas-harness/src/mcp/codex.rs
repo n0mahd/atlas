@@ -1,0 +1,207 @@
+//! Codex: `[mcp_servers.<name>]` tables in `~/.codex/config.toml`, with `command`, `args`
+//! and an `[mcp_servers.<name>.env]` table.
+//!
+//! Atlas's tables end their header line with the comment `# atlas:<name>`, as its skill
+//! switch tables in the same file do. Edited with `toml_edit`, so the owner's comments
+//! and layout stay as they are; a table without the mark is the owner's and never touched.
+
+use std::collections::BTreeSet;
+
+use toml_edit::{Array, DocumentMut, Item, Table, value};
+
+use super::{McpEntry, McpRender, shape};
+use crate::{Change, FormatError};
+
+const KEY: &str = "mcp_servers";
+const MARKER: &str = "# atlas:";
+
+fn mark(name: &str) -> String {
+    format!(" {MARKER}{name}")
+}
+
+/// Whether the table under `name` is one Atlas wrote.
+fn is_ours(name: &str, item: &Item) -> bool {
+    item.as_table().is_some_and(|t| {
+        t.decor()
+            .suffix()
+            .and_then(|s| s.as_str())
+            .is_some_and(|s| s.trim() == mark(name).trim())
+    })
+}
+
+fn table(s: &McpEntry) -> Table {
+    let name = s.name.as_str();
+    let mut t = Table::new();
+    t.insert("command", value(s.command.as_str()));
+    let args: Array = s.args.iter().map(String::as_str).collect();
+    t.insert("args", value(args));
+    if !s.env.is_empty() {
+        let mut env = Table::new();
+        for (k, v) in &s.env {
+            env.insert(k, value(v.as_str()));
+        }
+        env.decor_mut().set_suffix(mark(name));
+        t.insert("env", Item::Table(env));
+    }
+    t.decor_mut().set_suffix(mark(name));
+    t
+}
+
+/// Whether an Atlas table already says what `s` wants, ignoring layout.
+fn same(t: &Table, s: &McpEntry) -> bool {
+    let args: Option<Vec<&str>> = t
+        .get("args")
+        .and_then(Item::as_array)
+        .and_then(|a| a.iter().map(|v| v.as_str()).collect());
+    let env_ok = match t.get("env") {
+        None => s.env.is_empty(),
+        Some(Item::Table(env)) => {
+            env.len() == s.env.len()
+                && s.env
+                    .iter()
+                    .all(|(k, v)| env.get(k).and_then(Item::as_str) == Some(v.as_str()))
+        }
+        Some(_) => false,
+    };
+    let keys_ok = t
+        .iter()
+        .all(|(k, _)| matches!(k, "command" | "args" | "env"));
+    keys_ok
+        && t.get("command").and_then(Item::as_str) == Some(s.command.as_str())
+        && args.is_some_and(|a| a.iter().copied().eq(s.args.iter().map(String::as_str)))
+        && env_ok
+}
+
+/// One past the highest table position in the document, so new tables go at the end.
+fn next_position(doc: &DocumentMut) -> isize {
+    fn walk(t: &Table, max: &mut isize) {
+        if let Some(p) = t.position() {
+            *max = (*max).max(p);
+        }
+        for (_, item) in t {
+            match item {
+                Item::Table(sub) => walk(sub, max),
+                Item::ArrayOfTables(a) => a.iter().for_each(|sub| walk(sub, max)),
+                _ => {}
+            }
+        }
+    }
+    let mut max = 0;
+    walk(doc.as_table(), &mut max);
+    max + 1
+}
+
+fn place(t: &mut Table, at: &mut isize) {
+    t.set_position(Some(*at));
+    *at += 1;
+    if let Some(Item::Table(env)) = t.get_mut("env") {
+        env.set_position(Some(*at));
+        *at += 1;
+    }
+}
+
+pub(super) fn render(
+    current: Option<&[u8]>,
+    servers: &[McpEntry],
+    leave: &BTreeSet<String>,
+) -> Result<McpRender, FormatError> {
+    let text = match current {
+        Some(bytes) => std::str::from_utf8(bytes)?,
+        None => "",
+    };
+    let mut doc: DocumentMut = text.parse()?;
+    match doc.get(KEY) {
+        None | Some(Item::Table(_)) => {}
+        Some(_) => return Err(shape(KEY, "[mcp_servers.<name>] tables")),
+    }
+    let mut at = next_position(&doc);
+    if doc.get(KEY).is_none() {
+        let mut t = Table::new();
+        t.set_implicit(true);
+        doc.insert(KEY, Item::Table(t));
+    }
+    let mcp = doc
+        .get_mut(KEY)
+        .and_then(Item::as_table_mut)
+        .ok_or_else(|| shape(KEY, "a table"))?;
+
+    let ours: Vec<String> = mcp
+        .iter()
+        .filter(|(k, item)| is_ours(k, item))
+        .map(|(k, _)| k.to_owned())
+        .collect();
+    let mut hand_made = Vec::new();
+    for name in &ours {
+        match servers.iter().find(|s| s.name.as_str() == name) {
+            Some(s) => {
+                let Some(Item::Table(t)) = mcp.get_mut(name) else {
+                    continue;
+                };
+                if !same(t, s) {
+                    let mut fresh = table(s);
+                    *fresh.decor_mut() = t.decor().clone();
+                    fresh.set_position(t.position());
+                    if let (Some(Item::Table(env)), Some(Item::Table(old))) =
+                        (fresh.get_mut("env"), t.get("env"))
+                    {
+                        env.set_position(old.position());
+                    }
+                    if let Some(Item::Table(env)) = fresh.get_mut("env")
+                        && env.position().is_none()
+                    {
+                        env.set_position(Some(at));
+                        at += 1;
+                    }
+                    *t = fresh;
+                }
+            }
+            None if leave.contains(name) => {}
+            None => {
+                mcp.remove(name);
+            }
+        }
+    }
+    for s in servers {
+        let name = s.name.as_str();
+        if ours.iter().any(|n| n == name) {
+            continue;
+        }
+        if mcp.contains_key(name) {
+            hand_made.push(name.to_owned());
+            continue;
+        }
+        let mut t = table(s);
+        place(&mut t, &mut at);
+        mcp.insert(name, Item::Table(t));
+    }
+    if mcp.is_empty() && mcp.is_implicit() {
+        doc.remove(KEY);
+    }
+
+    let out = doc.to_string();
+    let change = if out == text {
+        Change::Unchanged
+    } else if out.trim().is_empty() {
+        Change::Remove
+    } else {
+        Change::Write(out.into_bytes())
+    };
+    Ok(McpRender { change, hand_made })
+}
+
+pub(super) fn managed(bytes: &[u8]) -> Vec<String> {
+    let Some(doc) = std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|t| t.parse::<DocumentMut>().ok())
+    else {
+        return Vec::new();
+    };
+    doc.get(KEY)
+        .and_then(Item::as_table)
+        .map_or_else(Vec::new, |t| {
+            t.iter()
+                .filter(|(k, item)| is_ours(k, item))
+                .map(|(k, _)| k.to_owned())
+                .collect()
+        })
+}

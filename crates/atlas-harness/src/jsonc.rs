@@ -14,13 +14,13 @@ const MAX_DEPTH: usize = 128;
 
 /// A parsed value and where it sits in the text.
 #[derive(Debug)]
-pub(super) struct Value {
+pub(crate) struct Value {
     pub end: usize,
     pub kind: Kind,
 }
 
 #[derive(Debug)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Object(Object),
     String(String),
     /// Arrays, numbers, `true`, `false`, `null`: never edited, only stepped over.
@@ -28,7 +28,7 @@ pub(super) enum Kind {
 }
 
 #[derive(Debug)]
-pub(super) struct Object {
+pub(crate) struct Object {
     /// Offset of `{`.
     pub open: usize,
     /// Offset of `}`.
@@ -37,7 +37,7 @@ pub(super) struct Object {
 }
 
 #[derive(Debug)]
-pub(super) struct Member {
+pub(crate) struct Member {
     pub key: String,
     /// Offset of the key's opening quote.
     pub start: usize,
@@ -102,7 +102,7 @@ impl Member {
 ///
 /// # Errors
 /// The text isn't JSONC, or nests deeper than [`MAX_DEPTH`].
-pub(super) fn parse(text: &str) -> Result<Value, FormatError> {
+pub(crate) fn parse(text: &str) -> Result<Value, FormatError> {
     let mut p = Parser {
         text,
         b: text.as_bytes(),
@@ -423,7 +423,7 @@ fn indent_of(text: &str, at: usize) -> &str {
 }
 
 /// The file's indent step: the first indented line's whitespace, else two spaces.
-pub(super) fn indent_unit(text: &str) -> String {
+pub(crate) fn indent_unit(text: &str) -> String {
     text.lines()
         .map(|l| &l[..l.len() - l.trim_start_matches([' ', '\t']).len()])
         .find(|w| !w.is_empty())
@@ -445,7 +445,7 @@ fn eol(text: &str) -> &'static str {
 
 /// Text without `object.members[index]`. A member alone on its line takes the whole line
 /// with it; a last member's removal also takes the comma it leaves trailing.
-pub(super) fn remove_member(text: &str, object: &Object, index: usize) -> String {
+pub(crate) fn remove_member(text: &str, object: &Object, index: usize) -> String {
     let m = &object.members[index];
     let (mut start, mut end) = (m.start, m.end());
     let ls = line_start(text, start);
@@ -484,13 +484,13 @@ pub(super) fn remove_member(text: &str, object: &Object, index: usize) -> String
 
 /// A member to add: its text (maybe several lines, indented from column 0 by the file's
 /// own step) and an optional `//` note after it.
-pub(super) struct NewMember {
+pub(crate) struct NewMember {
     pub body: String,
     pub note: Option<String>,
 }
 
 /// Text with `items` added after the last member of `object`, one per line.
-pub(super) fn append_members(text: &str, object: &Object, items: &[NewMember]) -> String {
+pub(crate) fn append_members(text: &str, object: &Object, items: &[NewMember]) -> String {
     let unit = indent_unit(text);
     let nl = eol(text);
     let member_indent = object.members.first().map_or_else(

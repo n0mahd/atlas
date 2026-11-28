@@ -35,6 +35,41 @@ used, so their rows are `docs`.
 atlasd links `<knowledge>/agents/<name>.md` into `.claude/agents` with the same rules as
 skill links (decision 0028).
 
+## MCP servers
+
+What `src/mcp/` writes for the local (stdio) servers in `<knowledge>/mcp.toml` (decision
+0032). Paths are relative to `$HOME`. Atlas writes a harness's file only when the harness
+is set up for the login.
+
+| Harness | File | Shape | Atlas's entries | Source |
+|---|---|---|---|---|
+| Claude Code | `.claude/skills/atlas-mcp`, a plugin folder Atlas owns: `.claude-plugin/plugin.json` and `.mcp.json` | `{"mcpServers": {"<name>": {"type": "stdio", "command", "args", "env"}}}` | the whole folder; `plugin.json` names it `atlas-mcp` with Atlas's description | verified: Claude Code 2.1.332 loads a plugin found in place in its skills folder (earlier probe); tools are named `mcp__plugin_atlas-mcp_<server>__<tool>` |
+| Codex | `.codex/config.toml` | `[mcp_servers.<name>]` with `command`, `args`, and `[mcp_servers.<name>.env]` | header lines end `# atlas:<name>` | docs; the skill switches' `# atlas:` header marks in the same file survive Codex's own writes (0.172.0) |
+| OpenCode | `.config/opencode/opencode.jsonc` (never `opencode.json`, which OpenCode rewrites) | `"mcp": {"<name>": {"type": "local", "command": [cmd, ...args], "environment", "enabled": true}}` | one line each, ending `// atlas:<name>` | docs (opencode.ai/docs/mcp-servers); not run |
+| Pi | `.pi/agent/mcp.json` | `{"mcpServers": {"<name>": {"command", "args", "env"}}}` | names listed under top-level `"atlas:mcpServers"` | docs of the MCP adapter extension; not run |
+| Antigravity | `.gemini/config/mcp_config.json` (may exist as an empty file, read as `{}`) | `{"mcpServers": {"<name>": {"command", "args", "env"}}}` | names listed under top-level `"atlas:mcpServers"` | verified (file and shape); not verified that it ignores the extra key |
+| Amp | later: `amp.mcpServers` in `.config/amp/settings.json` | `{"<name>": {"command", "args", "env"}}` | not written yet | docs |
+| Muse | later: `mcpServers` in `.config/muse/settings.json` | Claude Code's `mcpServers` shape | not written yet | verified (file) |
+| Grok Build | later: `[mcp_servers.<name>]` in `.grok/config.toml` | Codex's shape | not written yet | verified (file) |
+
+Notes behind the table:
+
+- Claude Code keeps user MCP servers in `~/.claude.json`, which it rewrites constantly, so
+  an outside edit there is lost. Atlas never writes that file. It only reads its top-level
+  `mcpServers`: a server of the same name set up there by hand is reported ("also set up
+  by hand in Claude Code; remove it there to avoid duplicates"), since the plugin's copy
+  has other tool names and both would run.
+- The plugin folder sits in `.claude/skills` but holds no `SKILL.md`, so no harness that
+  reads that folder takes it for a skill; atlasd's skill links and the hub's harness scan
+  skip it by name. `plugin.json`'s `version` goes up by one whenever the server list
+  changes. A folder of that name that isn't Atlas's (another `plugin.json`, or other
+  files) is reported and left alone.
+- Every format keeps the owner's entries. One with the same name as an Atlas server stays
+  as it is, gets no Atlas copy beside it, and is reported. OpenCode's `opencode.json` is
+  also read for such names, since OpenCode merges it with the `.jsonc`.
+- `~/` and `$HOME/` at the start of a command, an argument, an env value or a `requires`
+  path become the login's home when atlasd writes the entry; nothing else is expanded.
+
 ## Hook formats
 
 | Harness | Shape | Atlas's entries | Events (Atlas → harness) |

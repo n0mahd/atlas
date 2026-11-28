@@ -1,0 +1,13 @@
+{
+  "settings": {
+    "toolPrefix": "server"
+  },
+  "mcpServers": {
+    "github": {
+      "command": "github-mcp",
+      "args": [
+        "stdio"
+      ]
+    }
+  }
+}

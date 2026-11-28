@@ -1,14 +1,17 @@
-//! The Catalog context: skills, instruction files, memory and hooks as they sit in git.
+//! The Catalog context: skills, instruction files, memory, hooks and MCP servers as they
+//! sit in git.
 
 pub mod edit;
 mod frontmatter;
 mod hook;
+pub mod mcp;
 mod memory;
 pub mod placement;
 mod skill;
 
 pub use frontmatter::{Frontmatter, FrontmatterError, split_frontmatter};
 pub use hook::{HookDef, HookEvent, HookManifest};
+pub use mcp::{LocalServer, MCP_FILE};
 pub use memory::{MemoryFrontmatter, MemoryKind, MemoryMetadata, MemoryPage};
 pub use placement::{Keep, KeepKind, PLACEMENTS_FILE, Placement, Placements};
 pub use skill::{Skill, SkillFrontmatter, SkillHome};
@@ -44,6 +47,8 @@ pub struct Catalog {
     /// `atlas/placements.toml` as read (defaults when it is missing or invalid; an
     /// invalid file is also a problem, and nothing writes placements until it is fixed).
     pub placements: Placements,
+    /// The valid local servers in `mcp.toml`; invalid ones are problems.
+    pub mcp_servers: Vec<LocalServer>,
     pub problems: Vec<Problem>,
 }
 
@@ -57,6 +62,7 @@ impl Catalog {
         self.memory.sort_by(|a, b| a.name.cmp(&b.name));
         self.hooks
             .sort_by(|a, b| (&a.scope, &a.name).cmp(&(&b.scope, &b.name)));
+        self.mcp_servers.sort_by(|a, b| a.name.cmp(&b.name));
         self.problems.sort_by(|a, b| a.path.cmp(&b.path));
     }
 }

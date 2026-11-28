@@ -7,6 +7,9 @@ use atlas_core::distribution::{HarnessReport, InstalledSkill, InstructionLink};
 use atlas_core::kernel::HarnessKind;
 use atlas_fs::Sources;
 use atlas_harness::hooks::managed_name;
+use atlas_harness::mcp::{
+    CLAUDE_PLUGIN_DIR, PLUGIN_FILES, is_atlas_plugin, managed_servers, mcp_config,
+};
 use serde_json::Value;
 
 use crate::plan::hook_file;
@@ -46,6 +49,29 @@ fn managed_hooks(kind: HarnessKind, config: &Path) -> u32 {
         .filter(|c| managed_name(c).is_some())
         .count();
     count(handlers)
+}
+
+/// A small regular file's bytes; None for anything else.
+fn small_file(path: &Path) -> Option<Vec<u8>> {
+    let small = fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE);
+    small.then(|| fs::read(path).ok()).flatten()
+}
+
+/// Atlas's MCP servers in a harness's MCP file (Claude Code: in Atlas's plugin).
+fn managed_mcp(kind: HarnessKind, home: &Path) -> u32 {
+    let Some(file) = mcp_config(kind) else {
+        return 0;
+    };
+    let path = if kind == HarnessKind::ClaudeCode {
+        let dir = home.join(CLAUDE_PLUGIN_DIR);
+        if !small_file(&dir.join(PLUGIN_FILES[0])).is_some_and(|b| is_atlas_plugin(&b)) {
+            return 0;
+        }
+        dir.join(PLUGIN_FILES[1])
+    } else {
+        home.join(file)
+    };
+    small_file(&path).map_or(0, |b| count(managed_servers(kind, &b).len()))
 }
 
 /// Subagent links in `dir` that point into Atlas's copies and resolve.
@@ -105,6 +131,7 @@ pub fn harnesses(home: &Path, sources_dir: &Path) -> Vec<HarnessReport> {
                 agents_from_atlas: layout
                     .agent_dir
                     .map_or(0, |d| linked_agents(&home.join(d), sources_dir)),
+                mcp_from_atlas: managed_mcp(view.kind, home),
             }
         })
         .collect()

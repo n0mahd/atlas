@@ -34,6 +34,9 @@ folders and Claude Code's per-repo memory) plus atomic writes for edits, `atlas-
 (commits one file, optional push), `atlas-signer` (passkeys), `atlas-web`, and the
 `atlas-hub` binary. Phase 2 editing is live (decision 0016). Phase 3: `atlas-verify`
 (release signatures), `atlas-harness` formats, and `atlas-client` (`atlasd`, decision 0023).
+Phase 4, slice 1: `atlas_core::catalog::mcp` (the `mcp.toml` shapes and rules),
+`atlas_fs::mcp` (parses it, for the hub's catalog and atlasd alike) and
+`atlas_harness::mcp` (one MCP format per harness; decision 0032).
 
 Harnesses with a layout: Claude Code, Codex, OpenCode, Pi, Antigravity, Amp, Muse and Grok
 Build. T3 Code and Herdr are hosts that run those agents, so their layouts are only a
@@ -134,7 +137,7 @@ cargo-deny, a committed `Cargo.lock`, CI actions pinned by SHA, signed release b
 | Where each skill goes | `<knowledge>/atlas/placements.toml`: only exceptions (agents off, only-projects, items kept outside); see `documents/skills.md` |
 | Hooks | `<knowledge>/hooks/<name>/` and `<repo>/.agents/hooks/<name>/`: a manifest (event, matcher, harnesses) plus its script |
 | Subagents | `<knowledge>/agents/<name>.md`, linked into `~/.claude/agents` (Claude Code only, decision 0028) |
-| MCP servers | `mcp.toml` (phase 4), secrets in the hub keystore |
+| MCP servers | `<knowledge>/mcp.toml`: local (stdio) servers, written into each harness's MCP config by atlasd (decision 0032); hub and remote servers, and secrets in the hub keystore, come with the gateway |
 | Projects, machines | `atlas.toml` in the hub's data repo |
 
 `<knowledge>` is the user's knowledge repo, configured on the hub.

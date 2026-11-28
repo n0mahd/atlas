@@ -142,6 +142,10 @@ pub struct HarnessReport {
     /// in reports from older clients.
     #[serde(default)]
     pub agents_from_atlas: u32,
+    /// MCP servers Atlas wrote into the harness's own MCP config. Absent in reports from
+    /// older clients.
+    #[serde(default)]
+    pub mcp_from_atlas: u32,
 }
 
 /// What a client tells the hub after each run.

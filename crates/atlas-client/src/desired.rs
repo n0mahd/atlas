@@ -1,15 +1,25 @@
 //! What should be installed for this login, read from the local copies: global skills,
-//! the global instructions, the global hooks and Claude Code's subagents.
+//! the global instructions, the global hooks, Claude Code's subagents and the MCP servers.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use atlas_core::catalog::HookManifest;
+use atlas_core::catalog::mcp::LocalServer;
+use atlas_core::catalog::{HookManifest, MCP_FILE};
 use atlas_core::kernel::{HarnessKind, Slug};
 use atlas_harness::hooks::ManagedHook;
 
 const MAX_HOOK_TOML: u64 = 64 * 1024;
+const MAX_MCP_TOML: u64 = 1024 * 1024;
+
+/// The servers in `mcp.toml`.
+#[derive(Clone, Debug, Default)]
+pub struct McpDesired {
+    pub servers: Vec<LocalServer>,
+    /// Servers whose definition is broken: what Atlas wrote for them stays as it is.
+    pub skipped: BTreeSet<String>,
+}
 
 /// One hook and the harnesses it is limited to (None: all that have its event).
 #[derive(Clone, Debug)]
@@ -27,6 +37,9 @@ pub struct Desired {
     pub hooks: Vec<HookSpec>,
     /// Subagent file name (`<name>.md`) → the file in the knowledge copy.
     pub agents: BTreeMap<String, PathBuf>,
+    /// None when `mcp.toml` as a whole can't be read: Atlas's MCP entries then stay as
+    /// they are. No file is an empty list.
+    pub mcp: Option<McpDesired>,
     pub problems: Vec<String>,
 }
 
@@ -59,6 +72,12 @@ fn skills_in(dir: &Path, problems: &mut Vec<String>) -> BTreeMap<String, PathBuf
         if Slug::new(name.as_str()).is_err() {
             problems.push(format!(
                 "skill folder {name:?} skipped: its name isn't lowercase-with-hyphens"
+            ));
+            continue;
+        }
+        if name == atlas_harness::mcp::CLAUDE_PLUGIN {
+            problems.push(format!(
+                "skill {name} skipped: the name is kept for Atlas's MCP plugin in Claude Code"
             ));
             continue;
         }
@@ -129,6 +148,52 @@ fn hook(dir: &Path, name: &str) -> Result<HookSpec, String> {
     })
 }
 
+/// `mcp.toml` in the knowledge copy. Each bad server is reported and skipped.
+fn mcp(knowledge: &Path, problems: &mut Vec<String>) -> Option<McpDesired> {
+    let file = knowledge.join(MCP_FILE);
+    let meta = match fs::symlink_metadata(&file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(McpDesired::default()),
+        Err(e) => {
+            problems.push(format!(
+                "mcp.toml can't be read ({e}); MCP servers left as they are"
+            ));
+            return None;
+        }
+        Ok(m) => m,
+    };
+    if !meta.is_file() || meta.len() > MAX_MCP_TOML {
+        problems
+            .push("mcp.toml isn't a small regular file; MCP servers left as they are".to_owned());
+        return None;
+    }
+    let text = match fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) => {
+            problems.push(format!(
+                "mcp.toml can't be read ({e}); MCP servers left as they are"
+            ));
+            return None;
+        }
+    };
+    match atlas_fs::mcp::parse_mcp(&text) {
+        Ok(list) => {
+            for (name, message) in list.problems {
+                problems.push(format!("MCP server {name} skipped: {message}"));
+            }
+            Some(McpDesired {
+                servers: list.servers,
+                skipped: list.skipped,
+            })
+        }
+        Err(e) => {
+            problems.push(format!(
+                "mcp.toml isn't valid ({e}); MCP servers left as they are"
+            ));
+            None
+        }
+    }
+}
+
 /// Reads the desired state from the knowledge copy and the public skills copy.
 /// Knowledge wins when both have a skill of the same name.
 #[must_use]
@@ -158,6 +223,7 @@ pub fn read(knowledge: Option<&Path>, public_skills: Option<&Path>) -> Desired {
         d.instructions = Some(agents);
     }
     d.agents = agents_in(&knowledge.join("agents"), &mut d.problems);
+    d.mcp = mcp(knowledge, &mut d.problems);
     let hooks_dir = knowledge.join("hooks");
     let mut entries: Vec<_> = fs::read_dir(&hooks_dir)
         .into_iter()

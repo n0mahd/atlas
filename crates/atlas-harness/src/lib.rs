@@ -8,6 +8,8 @@
 pub mod change;
 pub mod hooks;
 pub mod instructions;
+mod jsonc;
+pub mod mcp;
 pub mod placement;
 pub mod skills;
 pub mod switches;

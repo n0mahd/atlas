@@ -12,12 +12,12 @@
 
 use std::collections::BTreeSet;
 
-use super::jsonc::{self, Member, NewMember, Object, indent_unit};
 use super::shape;
+use crate::jsonc::{self, Member, NewMember, Object, indent_unit};
 use crate::{Change, FormatError};
 
 /// What a file Atlas creates holds before any entry.
-pub(super) const SKELETON: &str = "// Atlas made this file to switch skills off for OpenCode, \
+pub(crate) const SKELETON: &str = "// Atlas made this file to switch skills off for OpenCode, \
 and deletes it once nothing else is in it.\n{\n  \"$schema\": \"https://opencode.ai/config.json\"\n}\n";
 
 fn note(name: &str) -> String {

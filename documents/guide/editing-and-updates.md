@@ -56,6 +56,7 @@ your machines yet" and offers a **Send** button.
 | Public skills | Your public skills repo | The next update, after you push that repo yourself |
 | Memory | Your knowledge repo | Through git; atlasd doesn't install memory pages |
 | Subagents (`agents/<name>.md`) | Your knowledge repo | The next update; atlasd links them for Claude Code only, for now |
+| MCP servers (`mcp.toml`) | Your knowledge repo | The next update; atlasd writes them into each harness's MCP config |
 | Project skills, instructions | That project's repo, on `main` | Through the project repo itself |
 
 Atlas never pushes the public skills repo. Check it for private details, then push it by
@@ -67,6 +68,38 @@ pulls the project gets them.
 Memory goes straight to git. Your agents also write memory themselves, without a passkey,
 and read it from the knowledge repo on each machine. Saving a memory page in the hub
 still sends an update, because the knowledge repo changed.
+
+## MCP servers
+
+List your local (stdio) MCP servers once, in `mcp.toml` at the top of your knowledge repo.
+There is no editor for it in the hub yet: edit the file, commit it, then send an update.
+Each machine sets the servers up for every harness it has (Claude Code, Codex, OpenCode,
+Pi, Antigravity).
+
+```toml
+version = 1
+
+[servers.cua-driver]
+kind = "local"                                   # only local servers for now
+command = "~/.local/bin/cua-driver"
+args = ["mcp"]
+env = { CUA_TELEMETRY_ENABLED = "0" }
+requires = ["~/.local/bin/cua-driver"]           # optional: skip machines without it
+harnesses = { only = ["claude-code", "codex"] }  # optional; or { except = [...] }
+description = "Desktop automation"               # optional
+```
+
+- Names are lowercase-with-hyphens. Harness names are the ones `hook.toml` uses
+  (`claude-code`, `codex`, `open-code`, `pi`, `antigravity`).
+- `~/` or `$HOME/` at the start of `command`, an argument, an `env` value or a `requires`
+  path becomes that machine's home folder. Nothing else is expanded.
+- No secrets: a `{secret:...}` value is refused. Secrets arrive with the MCP gateway.
+- A server that's wrong is skipped and shown on the Machines page; the others still go out.
+- In Claude Code the servers come from a plugin Atlas keeps in `~/.claude/skills/atlas-mcp`,
+  so their tools are named `mcp__plugin_atlas-mcp_<server>__<tool>`. If you also set a
+  server up by hand (`claude mcp add`), Atlas says so: remove your copy to avoid duplicates.
+- In other harnesses a server you set up by hand under the same name is left as it is and
+  reported; remove it there if you want Atlas's.
 
 ## "N changes aren't on your machines yet"
 

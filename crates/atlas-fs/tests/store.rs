@@ -212,6 +212,10 @@ fn sees_what_each_harness_reads() {
     symlink(home.join("gone"), claude.join("old")).unwrap();
     fs::create_dir_all(claude.join("local-only")).unwrap();
     write(
+        &claude.join("atlas-mcp/.claude-plugin/plugin.json"),
+        r#"{"name":"atlas-mcp","description":"MCP servers from Atlas","version":"1.0.0"}"#,
+    );
+    write(
         &home.join(".claude/CLAUDE.md"),
         "Notes\n@~/Knowledge/AGENTS.md\n",
     );
@@ -596,4 +600,44 @@ fn reads_grok_build_files() {
         .unwrap();
     assert_eq!(grok.instructions.as_deref(), Some("CLAUDE.md"));
     assert_eq!(grok.skills, vec!["lint", "release", "stock"]);
+}
+
+#[test]
+fn reads_mcp_servers_and_reports_bad_ones() {
+    let (_tmp, sources) = fixture();
+    write(
+        &sources.knowledge.join("mcp.toml"),
+        "version = 1\n[servers.notes]\nkind = \"local\"\ncommand = \"~/bin/notes\"\nargs = [\"mcp\"]\n\n[servers.gh]\nkind = \"remote\"\nurl = \"https://example.invalid\"\n",
+    );
+    let catalog = load_catalog(&sources);
+    let names: Vec<&str> = catalog
+        .mcp_servers
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(names, ["notes"]);
+    assert_eq!(
+        catalog.mcp_servers[0].command, "~/bin/notes",
+        "kept as written"
+    );
+    assert!(
+        catalog
+            .problems
+            .iter()
+            .any(|p| p.path.ends_with("mcp.toml") && p.message.contains("server gh skipped")),
+        "{:?}",
+        catalog.problems
+    );
+
+    write(&sources.knowledge.join("mcp.toml"), "version = 7\n");
+    let catalog = load_catalog(&sources);
+    assert_eq!(catalog.mcp_servers.len(), 0);
+    assert!(
+        catalog
+            .problems
+            .iter()
+            .any(|p| p.message.contains("mcp.toml isn't valid")),
+        "{:?}",
+        catalog.problems
+    );
 }
