@@ -282,6 +282,7 @@ async fn main() {
         Some(_) => {}
     }
     let state = AppState::new(sources, &hub_name, config.machines, writer);
+    state.load_gateway().await;
     let app = atlas_web::router(state, Access::new(config.allowed_logins));
 
     let socket = config.socket.map_or_else(

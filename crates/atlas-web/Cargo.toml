@@ -11,6 +11,8 @@ ammonia.workspace = true
 askama.workspace = true
 atlas-core = { path = "../atlas-core" }
 atlas-fs = { path = "../atlas-fs" }
+atlas-gateway = { path = "../atlas-gateway" }
+atlas-keystore = { path = "../atlas-keystore" }
 atlas-git = { path = "../atlas-git" }
 atlas-signer = { path = "../atlas-signer" }
 atlas-verify = { path = "../atlas-verify" }

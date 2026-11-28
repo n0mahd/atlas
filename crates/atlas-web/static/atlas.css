@@ -260,6 +260,13 @@ details[open] > summary .chev::before { transform: rotate(45deg); }
 .prose th, .prose td { border: 1px solid var(--hair); padding: 5px 9px; text-align: left; }
 .prose img { max-width: 100%; }
 
+/* A small read-only ledger table, such as the gateway's use log. */
+.table-wrap { overflow-x: auto; margin: 6px 0 4px; }
+.ledger-table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+.ledger-table th { font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); text-align: left; padding: 4px 10px 5px 0; border-bottom: 1px solid var(--ink); white-space: nowrap; }
+.ledger-table td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--hair); vertical-align: baseline; white-space: nowrap; }
+.ledger-table td:last-child { white-space: normal; }
+
 /* ------------------------------------------------------------ narrow screens */
 
 @media (max-width: 1000px) {

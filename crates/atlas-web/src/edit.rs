@@ -432,7 +432,13 @@ pub(crate) async fn confirm_start(
         || w.signer
             .keys()
             .iter()
-            .any(|k| req.action == confirm_remove_key(&k.id));
+            .any(|k| req.action == confirm_remove_key(&k.id))
+        || s.gateway.as_ref().is_some_and(|gw| {
+            gw.tokens
+                .list()
+                .iter()
+                .any(|r| r.active() && req.action == crate::gateway::confirm_revoke(&r.client))
+        });
     if !known {
         return Err(AppError::Bad("Nothing to confirm.".into()));
     }
@@ -690,6 +696,8 @@ struct SettingsPage {
     waiting: Option<String>,
     updates: Vec<crate::distribute::UpdateRow>,
     flash: String,
+    /// The newest uses of the MCP gateway.
+    gateway_log: Vec<crate::gateway::LogRow>,
 }
 
 struct KeyRow {
@@ -816,6 +824,9 @@ fn a_passkey_row_says_how_it_was_added() {
     assert_eq!(how_added(None), "");
 }
 
+/// How many gateway uses Settings shows.
+const GATEWAY_LOG_ROWS: usize = 50;
+
 /// The notice after an update was sent from Settings.
 const SENT: &str = "On your machines within a minute";
 
@@ -876,6 +887,7 @@ async fn render_settings(
             waiting,
             updates: crate::distribute::history(w),
             flash: flash.to_owned(),
+            gateway_log: crate::gateway::log_rows(s, GATEWAY_LOG_ROWS),
         }
         .render()?,
     )

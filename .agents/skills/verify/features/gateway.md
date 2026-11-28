@@ -1,0 +1,46 @@
+# MCP gateway and keystore
+
+Agents reach MCP servers that need a key through the hub: they send their machine's
+gateway token, the hub adds the key from its keystore and forwards (remote servers) or
+bridges to a stdio command it runs itself (hub servers). Servers come only from the latest
+signed update's `mcp.toml`.
+
+## Routes
+- /gateway/{server}, routed for any method: POST for messages, GET and DELETE passed through for remote servers (the map test reads only get/post routes)
+- `POST /api/gateway/token`
+- `POST /machines/{id}/gateway/revoke`
+
+## Sub-features
+- **Tokens**: atlasd asks `POST /api/gateway/token` with its client token and gets an
+  `atg_…` token (rotated on each call, stored as a hash). A revoked client gets 403 until
+  it is paired again. Unpairing or removing the machine drops its token.
+- **Scope and allowlist**: `machines` limits who may use a server (403), `tools` filters
+  `tools/list` and refuses `tools/call` with JSON-RPC -32602; `Mcp-Method`/`Mcp-Name`
+  headers must agree with the body.
+- **Keys**: `Authorization: Bearer <key>` or a named header; never in a response, the log,
+  a page or a file other than the keystore's age files. Redirects are not followed.
+- **Hub servers**: started only from the signed update, restarted with backoff, stopped
+  when the update drops them; a missing key keeps one waiting.
+- **Use log**: Settings → MCP gateway use, the newest 50 of the last 500 uses (machine,
+  server, tool, verdict).
+- **Revoke**: Machines, per client, "Revoke gateway", behind a fresh passkey tap.
+- **CLI**: `atlas-hub keystore list|set|remove|export|restore`.
+
+## How to get to it (owner's view)
+Machines → a paired client's "Gateway:" line; Settings → MCP gateway use.
+
+## Journeys
+Rust: `crates/atlas-gateway/tests/` (remote.rs, hub_run.rs, sdk.rs against rmcp at both
+protocol versions), `crates/atlas-web/src/gateway.rs` tests (signed-only servers,
+revocation, the log page), `crates/atlas-hub/tests/keystore_cli.rs`.
+
+## Evidence
+Screenshots of Machines with a gateway line and the revoke tap, and of Settings' use log.
+
+## Gaps
+- The MCP page doesn't yet list gateway servers or set keys (phase 2 of the slice).
+- atlasd doesn't yet fetch the token or write it into agent configs.
+
+## Gotchas
+- The gateway serves nothing until an update is signed after `mcp.toml` gains a hub or
+  remote entry.

@@ -11,6 +11,7 @@ mod change;
 pub mod clients;
 mod distribute;
 mod edit;
+mod gateway;
 mod icons;
 pub mod install;
 mod markdown;
@@ -36,7 +37,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{any, delete, get, post};
 use serde::Deserialize;
 
 use atlas_core::kernel::Scope;
@@ -74,6 +75,8 @@ pub struct AppState {
     writer: Option<Arc<Writer>>,
     /// The last read of the store, shared by requests for a few seconds.
     cache: Arc<tokio::sync::Mutex<Option<Cached>>>,
+    /// The MCP gateway, when the hub can write (it needs the state folder).
+    gateway: Option<Arc<atlas_gateway::Gateway>>,
 }
 
 /// A read of the store and when it was made.
@@ -89,7 +92,14 @@ impl AppState {
         if let Some(w) = &writer {
             w.machines.seed(&others);
         }
+        let gateway = writer.as_ref().and_then(|w| {
+            atlas_gateway::Gateway::open(&w.state_dir, &sources.home)
+                .map_err(|e| tracing::warn!("the MCP gateway is off: {e}"))
+                .ok()
+                .map(Arc::new)
+        });
         Self {
+            gateway,
             sources: Arc::new(sources),
             hub: Arc::from(hub),
             others: others.into(),
@@ -124,6 +134,13 @@ impl AppState {
         .map_err(|_| AppError::Internal)?;
         *slot = Some((std::time::Instant::now(), Arc::clone(&snap)));
         Ok(snap)
+    }
+
+    /// Loads the MCP gateway's servers from the latest signed update, starting any that
+    /// the hub runs. The hub calls this once before serving; sending an update calls it
+    /// again.
+    pub async fn load_gateway(&self) {
+        gateway::reload(self).await;
     }
 
     /// Drops the cached read, so the next page shows a change just made.
@@ -198,6 +215,9 @@ pub fn router(state: AppState, access: Access) -> Router {
         .route("/machines/add", post(distribute::add_machine_ui))
         .route("/machines/forget", post(distribute::forget_machine_ui))
         .route("/machines/{id}/remove", post(distribute::unpair))
+        .route("/machines/{id}/gateway/revoke", post(gateway::revoke))
+        .route("/gateway/{server}", any(gateway::serve))
+        .route("/api/gateway/token", post(gateway::api_token))
         .route("/install", get(install::script))
         .route("/install/{name}", get(install::binary))
         .route("/api/pair", post(distribute::api_pair))
@@ -675,8 +695,25 @@ async fn mcp(State(s): State<AppState>, headers: HeaderMap) -> PageResult {
     Ok(Html(McpPage { page }.render()?))
 }
 
-async fn machines(State(s): State<AppState>, headers: HeaderMap) -> Result<Response, AppError> {
-    machines_page(&s, &headers, None, None, None).await
+#[derive(Debug, Default, Deserialize)]
+struct MachinesQuery {
+    #[serde(default)]
+    flash: String,
+}
+
+async fn machines(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<MachinesQuery>,
+) -> Result<Response, AppError> {
+    let flash = match q.flash.as_str() {
+        "revoked" => {
+            "Gateway token revoked. Its agents can't reach MCP servers through the hub until the machine is paired again."
+        }
+        "unconfirmed" => "Confirm with your passkey to revoke a gateway token.",
+        _ => "",
+    };
+    machines_page_with(&s, &headers, None, None, None, flash).await
 }
 
 /// The machine list, polled every 10 seconds so a newly paired machine appears.
@@ -716,7 +753,10 @@ async fn machines_data(
         |w| (w.clients.list(), w.releases.numbers().last().copied()),
     );
     let others = s.known_machines();
-    let machines = views::machines(&snap, &s.hub, &others, &clients, latest);
+    let mut machines = views::machines(&snap, &s.hub, &others, &clients, latest);
+    for c in machines.iter_mut().flat_map(|m| m.clients.iter_mut()) {
+        (c.gateway, c.gateway_live) = gateway::token_line(s.gateway.as_ref(), &c.id);
+    }
     // Paired isn't reporting: a machine counts once one of its clients has sent a report.
     let reporting = machines
         .iter()
@@ -735,7 +775,19 @@ pub(crate) async fn machines_page(
     pair_target: Option<String>,
     ssh_result: Option<SshResult>,
 ) -> Result<Response, AppError> {
-    let (page, machines) = machines_data(s, headers).await?;
+    machines_page_with(s, headers, pair_command, pair_target, ssh_result, "").await
+}
+
+async fn machines_page_with(
+    s: &AppState,
+    headers: &HeaderMap,
+    pair_command: Option<String>,
+    pair_target: Option<String>,
+    ssh_result: Option<SshResult>,
+    flash: &str,
+) -> Result<Response, AppError> {
+    let (mut page, machines) = machines_data(s, headers).await?;
+    flash.clone_into(&mut page.flash);
     let pair_target = pair_target.unwrap_or_else(|| "you@machine".to_owned());
     Ok(Html(
         MachinesPage {

@@ -80,5 +80,23 @@
       <p class="marginalia warn-note" data-error hidden role="alert"></p>
     </form>
   </section>
+  <section class="section" id="gateway-log">
+    <div class="section-head"><span class="num">IV</span><h2>MCP gateway use</h2><span class="count">{{ gateway_log.len() }}</span></div>
+    {% if gateway_log.is_empty() %}
+    <p class="marginalia">No agent has used the hub's MCP gateway yet. Each tool call through it shows here: when, which machine, which server and tool, and whether it was let through. Never what was sent or returned.</p>
+    {% else %}
+    <div class="table-wrap">
+      <table class="ledger-table">
+        <thead><tr><th scope="col">When</th><th scope="col">Machine</th><th scope="col">Server</th><th scope="col">Tool</th><th scope="col">Result</th></tr></thead>
+        <tbody>
+          {% for e in gateway_log %}
+          <tr><td class="mono">{{ e.when }}</td><td>{{ e.machine }}</td><td class="mono">{{ e.server }}</td><td class="mono">{{ e.tool }}</td><td>{% if e.allowed %}<span class="ok">Allowed</span>{% else %}<span class="warn">Refused</span> <span class="muted">{{ e.reason }}</span>{% endif %}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="marginalia">The newest {{ gateway_log.len() }}. The hub keeps the last 500.</p>
+    {% endif %}
+  </section>
 </div>
 {% endblock %}

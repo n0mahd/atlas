@@ -574,6 +574,7 @@ pub(crate) async fn send_finish(
         *last = Some((p.number, p.review.others.clone()));
     }
     tracing::warn!("update {} signed and sent", p.number);
+    crate::gateway::reload(&s).await;
     let next = if req.next.is_empty() {
         p.next
     } else {
@@ -773,6 +774,7 @@ pub(crate) async fn forget_machine_ui(
     if !name.is_empty() && !name.eq_ignore_ascii_case(&s.hub) {
         w.machines.remove(name).map_err(AppError::Bad)?;
         w.clients.remove_machine(name).map_err(AppError::Bad)?;
+        crate::gateway::forget_unpaired(&s);
     }
     Ok(Redirect::to("/machines").into_response())
 }
@@ -856,6 +858,7 @@ pub(crate) async fn unpair(
         return Ok(forbidden("Sign in again to remove a machine.\n"));
     }
     w.clients.remove(&id).map_err(AppError::Bad)?;
+    crate::gateway::forget_unpaired(&s);
     Ok(Redirect::to("/machines").into_response())
 }
 
@@ -980,6 +983,7 @@ pub(crate) async fn api_admin_remove_machine(
     }
     if w.clients.list().iter().any(|c| c.id == target) {
         w.clients.remove(target).map_err(AppError::Bad)?;
+        crate::gateway::forget_unpaired(&s);
         return Ok(Json(RemoveMachineResponse {
             removed_machine: false,
             removed_clients: 1,
@@ -993,6 +997,7 @@ pub(crate) async fn api_admin_remove_machine(
     }
     let removed_machine = w.machines.remove(target).map_err(AppError::Bad)?;
     let removed_clients = w.clients.remove_machine(target).map_err(AppError::Bad)?;
+    crate::gateway::forget_unpaired(&s);
     if !removed_machine && removed_clients == 0 {
         return Ok((
             StatusCode::NOT_FOUND,
@@ -1045,6 +1050,7 @@ pub(crate) async fn api_pair(
         .pair(&req.machine, &req.user)
         .map_err(AppError::Bad)?;
     tracing::warn!("paired {} ({})", req.machine, req.user);
+    crate::gateway::forget_unpaired(&s);
     Ok(Json(PairResponse {
         client_id,
         token,
@@ -1085,7 +1091,7 @@ pub(crate) async fn api_report(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #[test]
     fn base64url_round_trips() {
         for bytes in [&b""[..], b"a", b"ab", b"abc", b"\xff\x00\x10hello"] {
@@ -1101,7 +1107,7 @@ mod tests {
     use axum::http::{Request, StatusCode, header};
     use tower::ServiceExt;
 
-    async fn call(app: &axum::Router, req: Request<Body>) -> (StatusCode, String) {
+    pub(crate) async fn call(app: &axum::Router, req: Request<Body>) -> (StatusCode, String) {
         let res = app.clone().oneshot(req).await.unwrap();
         let status = res.status();
         let body = to_bytes(res.into_body(), 1 << 20).await.unwrap();
@@ -1357,10 +1363,10 @@ mod tests {
     use atlas_core::release::{Manifest, SourceId};
     use sha2::{Digest, Sha256};
 
-    const ORIGIN: &str = "https://hub.test";
-    const LOGIN: &str = "owner@github";
+    pub(crate) const ORIGIN: &str = "https://hub.test";
+    pub(crate) const LOGIN: &str = "owner@github";
 
-    fn git(dir: &Path, args: &[&str]) -> String {
+    pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
         let out = std::process::Command::new("git")
             .args(args)
             .current_dir(dir)
@@ -1463,19 +1469,19 @@ mod tests {
         )
     }
 
-    struct SendHub {
+    pub(crate) struct SendHub {
         _tmp: tempfile::TempDir,
         home: PathBuf,
-        knowledge: PathBuf,
+        pub(crate) knowledge: PathBuf,
         public: PathBuf,
-        state: crate::AppState,
-        app: axum::Router,
-        cookie: String,
-        csrf: String,
+        pub(crate) state: crate::AppState,
+        pub(crate) app: axum::Router,
+        pub(crate) cookie: String,
+        pub(crate) csrf: String,
     }
 
     impl SendHub {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let home = tmp.path().to_path_buf();
             let knowledge = pushed_repo(&home, "Knowledge");
@@ -1518,7 +1524,7 @@ mod tests {
             }
         }
 
-        fn post(&self, path: &str, body: &str, signed_in: bool) -> Request<Body> {
+        pub(crate) fn post(&self, path: &str, body: &str, signed_in: bool) -> Request<Body> {
             let mut r = Request::post(path)
                 .header("tailscale-user-login", LOGIN)
                 .header(header::ORIGIN, ORIGIN)
@@ -1533,7 +1539,7 @@ mod tests {
             r.body(Body::from(body.to_owned())).unwrap()
         }
 
-        fn get(&self, path: &str) -> Request<Body> {
+        pub(crate) fn get(&self, path: &str) -> Request<Body> {
             Request::get(path)
                 .header("tailscale-user-login", LOGIN)
                 .header(
@@ -1544,7 +1550,7 @@ mod tests {
                 .unwrap()
         }
 
-        fn writer(&self) -> &crate::Writer {
+        pub(crate) fn writer(&self) -> &crate::Writer {
             self.state.writer.as_deref().unwrap()
         }
 
@@ -1571,7 +1577,7 @@ mod tests {
         }
 
         /// Sends everything waiting, looking at the check page first when there is one.
-        async fn send_all(&self) {
+        pub(crate) async fn send_all(&self) {
             let opts = self.start("").await;
             let id = match opts["review"].as_str() {
                 Some(href) => {
