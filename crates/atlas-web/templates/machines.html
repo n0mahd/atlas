@@ -14,7 +14,7 @@
   {% else %}
   {% if let Some(cmd) = pair_command %}
   <section class="section">
-    <div class="section-head"><span class="num">§</span><h2>Add a machine</h2></div>
+    <div class="section-head"><span class="num" aria-hidden="true">§</span><h2>Add a machine</h2></div>
     <p>On the machine, in a terminal, as the account whose agents Atlas should manage, paste:</p>
     <div class="code-row">
       <pre class="ink-block wrap">{{ cmd }}</pre>
