@@ -1,6 +1,6 @@
-//! What an update changes, for the owner to see before the passkey signs it. Hooks run on
-//! every machine by themselves, so a new or changed hook is shown in full before sending;
-//! skills, instructions, memory notes and subagents are only counted.
+//! What an update changes, for the owner to see before the passkey signs it. Hooks and MCP
+//! servers run on every machine by themselves, so a new or changed one is shown in full
+//! before sending; skills, instructions, memory notes and subagents are only counted.
 //!
 //! Everything here is read from the exact commits the update pins (never HEAD), so the
 //! page shows what the signature will cover.
@@ -12,6 +12,10 @@ use atlas_core::catalog::{HookEvent, HookManifest};
 use atlas_core::release::{Manifest, OwnerKey, SourceId};
 use atlas_fs::Sources;
 use atlas_git::Repo;
+
+mod mcp;
+
+pub(crate) use mcp::McpChange;
 
 /// Largest file shown on the page.
 const SHOW_MAX: u64 = 256 * 1024;
@@ -29,9 +33,11 @@ enum Kind {
     Other,
 }
 
-/// Things that run by themselves. An MCP server entry in `mcp.toml` joins here in phase 4.
+/// Things that run by themselves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Runs {
+    /// `mcp.toml`: each server in it starts on the machines.
+    Mcp,
     /// `hooks/<name>/…`, or `hooks/<name>` itself.
     Hook(String),
     /// `hooks` itself (a link there would move every hook).
@@ -68,6 +74,7 @@ fn classify(source: &SourceId, path: &str) -> Kind {
     let parts: Vec<&str> = path.split('/').collect();
     match (source, parts.as_slice()) {
         (SourceId::Knowledge, ["hooks"]) => Kind::Runs(Runs::HooksFolder),
+        (SourceId::Knowledge, [atlas_core::catalog::MCP_FILE]) => Kind::Runs(Runs::Mcp),
         (SourceId::Knowledge, ["hooks", name, ..]) => Kind::Runs(Runs::Hook((*name).to_owned())),
         (SourceId::Knowledge, ["skills", name, _, ..])
         | (SourceId::PublicSkills, [name, _, ..])
@@ -226,6 +233,8 @@ impl Others {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Review {
     pub hooks: Vec<HookChange>,
+    /// MCP servers in `mcp.toml` that are new or changed.
+    pub mcp: Vec<McpChange>,
     /// Passkeys the machines will start or stop trusting, against the last update.
     pub keys: Vec<KeyChange>,
     /// First update only: every passkey the machines will trust (listed, not a change).
@@ -237,9 +246,10 @@ pub(crate) struct Review {
 }
 
 impl Review {
-    /// Whether the owner must look before signing: a hook or a trusted passkey changes.
+    /// Whether the owner must look before signing: a hook, an MCP server or a trusted
+    /// passkey changes.
     pub(crate) fn needs_look(&self) -> bool {
-        !self.hooks.is_empty() || !self.keys.is_empty()
+        !self.hooks.is_empty() || !self.mcp.is_empty() || !self.keys.is_empty()
     }
 }
 
@@ -342,6 +352,10 @@ pub(crate) fn review(sources: &Sources, previous: Option<&Manifest>, next: &Mani
                     if is_link(&repo, head, "hooks") {
                         out.hooks.push(folder_link());
                     }
+                }
+                Kind::Runs(Runs::Mcp) => {
+                    out.mcp
+                        .extend(mcp::changes(&repo, base.as_deref(), head, sources));
                 }
                 Kind::Acted(a) => acted.push((a, c.path.clone())),
                 Kind::Other => {}

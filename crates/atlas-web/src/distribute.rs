@@ -655,17 +655,27 @@ pub(crate) async fn review_page(
         false,
     );
     page.totals = format!("Update {}", p.number);
-    let html = crate::SendReviewPage {
+    const NUMS: [&str; 3] = ["I", "II", "III"];
+    let mut page = crate::SendReviewPage {
         page,
         id,
         next: p.next.clone(),
         back: p.back.clone(),
         hooks: p.review.hooks.clone(),
+        mcp: p.review.mcp.clone(),
         keys: p.review.keys.clone(),
         trusted: p.review.trusted.clone(),
         others: crate::views::OthersView::of(&p.review.others),
+        hooks_num: "",
+        mcp_num: "",
+    };
+    let mut n = usize::from(!page.keys.is_empty() || !page.trusted.is_empty());
+    if page.show_hooks() {
+        page.hooks_num = NUMS[n];
+        n += 1;
     }
-    .render()?;
+    page.mcp_num = NUMS[n];
+    let html = page.render()?;
     Ok(axum::response::Html(html).into_response())
 }
 
@@ -2254,6 +2264,117 @@ mod tests {
         let (_, page) = review_page(&hub, &opts).await;
         assert!(
             page.contains("The hooks folder is a link, so your machines will skip every hook."),
+            "{page}"
+        );
+    }
+
+    // ------------------------------------------------------------ MCP servers in the check
+
+    /// A made-up value shaped like a GitHub token; not a real credential.
+    const FAKE_TOKEN: &str = "ghp_000000000000000000000000000000000000";
+
+    fn write_mcp(dir: &Path, text: &str) {
+        std::fs::write(dir.join("mcp.toml"), text).unwrap();
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-q", "-m", "mcp.toml"]);
+    }
+
+    fn mcp_toml(args: &str) -> String {
+        format!(
+            "version = 1\n[servers.browser]\nkind = \"local\"\ndescription = \"The machine's own browser\"\ncommand = \"npx\"\nargs = [{args}]\nenv = {{ LEVEL = \"info\", GITHUB_TOKEN = \"{FAKE_TOKEN}\" }}\n"
+        )
+    }
+
+    #[tokio::test]
+    async fn first_send_lists_every_mcp_server_without_its_keys() {
+        let hub = SendHub::new();
+        write_mcp(&hub.knowledge, &mcp_toml(r#""@playwright/mcp""#));
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        for text in [
+            "<h2>MCP servers</h2>",
+            "data-mcp=\"browser\"",
+            "The machine&#39;s own browser",
+            "New server",
+            "npx @playwright/mcp",
+            "LEVEL = info",
+            "GITHUB_TOKEN = ••••",
+            "Every agent",
+            "env GITHUB_TOKEN: This looks like a key or token.",
+        ] {
+            assert!(page.contains(text), "{text}: {page}");
+        }
+        assert!(!page.contains(FAKE_TOKEN), "a key reached the page");
+        assert!(hub.writer().releases.latest().is_none(), "nothing sent yet");
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_mcp_toml_is_one_tap_and_a_removed_server_needs_no_look() {
+        let hub = SendHub::new();
+        write_mcp(&hub.knowledge, &mcp_toml(r#""@playwright/mcp""#));
+        hub.send_all().await;
+        std::fs::create_dir_all(hub.knowledge.join("memory")).unwrap();
+        commit(&hub.knowledge, "memory/a.md");
+        let opts = hub.start("").await;
+        assert!(opts["review"].is_null(), "no page: {opts}");
+        hub.sign(opts["pending"].as_str().unwrap()).await;
+        write_mcp(&hub.knowledge, "version = 1\n");
+        let opts = hub.start("").await;
+        assert!(opts["review"].is_null(), "removing needs no look: {opts}");
+    }
+
+    #[tokio::test]
+    async fn a_changed_mcp_server_shows_its_diff() {
+        let hub = SendHub::new();
+        write_mcp(&hub.knowledge, &mcp_toml(r#""@playwright/mcp""#));
+        hub.send_all().await;
+        write_mcp(
+            &hub.knowledge,
+            &mcp_toml(r#""@playwright/mcp", "--cdp-endpoint", "http://127.0.0.1:9222""#),
+        );
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(page.contains("Changed server"), "{page}");
+        assert!(
+            page.contains(r#"<span class="d-del">-runs: npx @playwright/mcp</span>"#),
+            "{page}"
+        );
+        assert!(
+            page.contains(
+                r#"<span class="d-add">+runs: npx @playwright/mcp --cdp-endpoint http://127.0.0.1:9222</span>"#
+            ),
+            "{page}"
+        );
+        assert!(!page.contains(FAKE_TOKEN));
+    }
+
+    #[tokio::test]
+    async fn links_in_mcp_are_flagged() {
+        use std::os::unix::fs::symlink;
+        let hub = SendHub::new();
+        std::fs::create_dir_all(hub.knowledge.join("mcp/real")).unwrap();
+        std::fs::write(hub.knowledge.join("mcp/real/server.sh"), "echo\n").unwrap();
+        symlink("real", hub.knowledge.join("mcp/linked")).unwrap();
+        let toml = format!(
+            "version = 1\n[servers.via-link]\nkind = \"local\"\ncommand = \"{}/mcp/linked/server.sh\"\n\n[servers.machine-copy]\nkind = \"local\"\ncommand = \"~/.local/share/atlas/sources/knowledge/mcp/linked/server.sh\"\n\n[servers.direct]\nkind = \"local\"\ncommand = \"~/Knowledge/mcp/real/server.sh\"\n",
+            hub.knowledge.display()
+        );
+        write_mcp(&hub.knowledge, &toml);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        let note = "Its command goes through a link in the knowledge repo, so your machines will refuse it.";
+        assert_eq!(page.matches(note).count(), 2, "{page}");
+
+        // mcp.toml itself a link.
+        let hub = SendHub::new();
+        std::fs::write(hub.knowledge.join("real.toml"), "version = 1\n").unwrap();
+        symlink("real.toml", hub.knowledge.join("mcp.toml")).unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "link"]);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(
+            page.contains("mcp.toml is a link, so your machines will refuse it."),
             "{page}"
         );
     }

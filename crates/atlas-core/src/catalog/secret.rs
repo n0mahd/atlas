@@ -151,6 +151,36 @@ pub fn secret_in_args(args: &[String]) -> bool {
     false
 }
 
+/// What is shown in place of a hidden value.
+pub const HIDDEN: &str = "••••";
+
+/// The arguments with every secret one replaced by [`HIDDEN`]: secret-looking values, the
+/// value after a credential flag, and a credential flag's `=value`.
+#[must_use]
+pub fn mask_args(args: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut after_flag = false;
+    for a in args {
+        let hide = looks_secret(a) || (after_flag && !a.starts_with('-') && !is_path(a));
+        after_flag = false;
+        if hide {
+            out.push(HIDDEN.to_owned());
+            continue;
+        }
+        match a.strip_prefix('-').map(|f| f.split_once('=')) {
+            Some(Some((name, value))) if secret_name(name) && !is_path(value) => {
+                out.push(format!("-{name}={HIDDEN}"));
+            }
+            Some(None) => {
+                after_flag = secret_name(a.trim_start_matches('-'));
+                out.push(a.clone());
+            }
+            _ => out.push(a.clone()),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +229,21 @@ mod tests {
         ] {
             assert!(!looks_secret(v), "{v}");
         }
+    }
+
+    #[test]
+    fn masked_args_keep_the_shape() {
+        assert_eq!(
+            mask_args(&args(&[
+                "mcp",
+                "--api-key",
+                "abc",
+                "--token=xyz",
+                "--port",
+                "80"
+            ])),
+            ["mcp", "--api-key", HIDDEN, "--token=••••", "--port", "80"]
+        );
     }
 
     #[test]
