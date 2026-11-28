@@ -42,15 +42,34 @@ Rail **Instructions** → a row → pencil → **Save**. **Showing** → project
 - the list says which agents don't use the global file (Claude Code linked to the store,
   Codex installed without it, then both linked)
 
+`e2e/journeys/catalog/instructions-manage.spec.mjs` (Claude Code and Codex on the hub,
+Codex with its own AGENTS.md; shop with CLAUDE.md beside AGENTS.md; notes with only
+CLAUDE.md):
+- Use Global instead adds an agent's own file to Global, once
+- a project's CLAUDE.md merges into its AGENTS.md
+- a project's only CLAUDE.md becomes its AGENTS.md
+- Move to Global adds the project's text to Global, then deletes the project's file
+- Copy to this project puts Global's text in the project's AGENTS.md; Global stays
+- a new CLAUDE.local.md is written in the project but kept out of git
+- Claude Code's AGENTS.md option is one commit of placements.toml
+
 ## Evidence
 Screenshots; git commit subject, single file, text at HEAD, Knowledge remote after send.
+Changes: each confirmation page, commit subjects and files per repo (Global before the
+project for Move to Global), the `<!-- atlas: from … -->` marker and text at HEAD, git
+seeing CLAUDE.md → AGENTS.md as a rename, `/CLAUDE.local.md` in `.git/info/exclude` with
+nothing committed and the repo clean, the `[instructions]` table in placements.toml, and
+the hub's own Codex file left for atlasd.
 
 ## Gaps
-- The changes and Claude's option are driven by HTTP tests through the router with real
-  git (`crates/atlas-web/tests/instructions.rs`) and the review-hub walkthrough; their
-  browser journeys are being written on branch `feature-map`.
-- A project's CLAUDE.md is not seeded, so "reads the other file" isn't driven.
+- Not driven in a browser (HTTP tests in `crates/atlas-web/tests/instructions.rs`): the
+  confirmation's "Also let Claude read AGENTS.md" box, Use Global instead for Claude Code
+  (its CLAUDE.md becomes the import), and Move to Global of a CLAUDE.local.md.
+- With a project's CLAUDE.md seeded (instructions-manage), the list's "reads the other
+  file" note still isn't asserted.
 
 ## Gotchas
+- Containment is checked on the whole text: a file with one new line is appended in full.
+  Confirmations name an agent's file by path (`~/.codex/AGENTS.md's text …`).
 - The agents journey creates `~/.claude` and `~/.codex` in the hub's sandbox home and
   removes them afterwards; other files on the same worker see them for that test only.
