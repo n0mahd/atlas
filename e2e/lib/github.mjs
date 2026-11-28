@@ -127,6 +127,12 @@ export async function serveGitHub(world, repos) {
     refused.push(req.url);
     res.writeHead(403).end();
   });
+  // Every socket, so close() can end kept-alive tunnels (the hub's client reuses them).
+  const sockets = new Set();
+  proxy.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
   proxy.on("connect", (req, socket) => {
     if (req.url !== `${HOST}:443`) {
       refused.push(req.url);
@@ -145,8 +151,7 @@ export async function serveGitHub(world, repos) {
     refused,
     close: () =>
       new Promise((resolve) => {
-        proxy.closeAllConnections?.();
-        api.closeAllConnections?.();
+        for (const socket of sockets) socket.destroy();
         proxy.close(() => resolve());
       }),
   };
