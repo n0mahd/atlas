@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 use atlas_core::catalog::ClaudeAgentsMd;
 use atlas_core::kernel::HarnessKind;
-use atlas_harness::hooks::{ManagedHook, antigravity_hooks, claude_settings, codex_hooks};
+use atlas_harness::hooks::{
+    ManagedHook, antigravity_hooks, claude_settings, codex_hooks, replaced_handlers,
+};
 use atlas_harness::instructions::{
     InstructionAction, InstructionConflict, InstructionFile, claude_agents_md_setting, contained,
     is_atlas_import, plan_claude_md, plan_instruction_link,
@@ -45,16 +47,25 @@ pub enum Action {
         path: PathBuf,
         target: PathBuf,
     },
-    /// `keep`: the current file is copied first ([`crate::keep`]), because the new bytes
-    /// don't hold all of its own (a JSON file in its own layout, rendered again).
+    /// A config file planned from `was` (`None`: there was none) gets `bytes`; applying
+    /// refuses if it no longer holds `was`. `keep`: the current file is copied first
+    /// ([`crate::keep`]), because the new bytes don't hold all of its own, or the format
+    /// edits it in place.
     WriteFile {
         path: PathBuf,
+        was: Option<Vec<u8>>,
         bytes: Vec<u8>,
         why: &'static str,
         keep: bool,
+        /// The whole file is rendered again in Atlas's layout, so its own goes.
+        reformats: bool,
+        /// Atlas hooks whose hand-made original this write removes (`replaces`).
+        replaces: Vec<String>,
     },
+    /// A config file whose only content was Atlas's, planned from `was`, goes.
     RemoveFile {
         path: PathBuf,
+        was: Vec<u8>,
         keep: bool,
     },
     /// Replace a real folder whose every file is in what Atlas holds with a link to it.
@@ -82,8 +93,10 @@ pub enum Action {
         imports: Vec<String>,
         why: &'static str,
         /// `was` is copied first, because the new text doesn't hold all of it as written
-        /// (its order, repeated lines or line endings).
+        /// (a line goes, or its order or line endings change).
         keep: bool,
+        /// The lines of `was` the new text no longer has, as they were.
+        dropped: Vec<String>,
     },
     /// An agent's own instruction file whose every line is in `target` becomes a link to
     /// it, if it still holds `was` and `target` still holds every line of it. `keep`:
@@ -136,9 +149,34 @@ impl Action {
             Self::RemoveLink { path, target } => {
                 format!("remove link {} (it pointed at {})", d(path), d(target))
             }
-            Self::WriteFile { path, why, .. } | Self::WriteInstruction { path, why, .. } => {
-                format!("write {} ({why})", d(path))
+            Self::WriteFile {
+                path,
+                why,
+                reformats,
+                replaces,
+                ..
+            } => {
+                let mut also = Vec::new();
+                if *reformats {
+                    also.push("re-formatting the whole file in Atlas's layout".to_owned());
+                }
+                if !replaces.is_empty() {
+                    also.push(format!(
+                        "removing your own copy of {} {}, which Atlas runs now",
+                        if replaces.len() == 1 { "hook" } else { "hooks" },
+                        replaces.join(", ")
+                    ));
+                }
+                let also = if also.is_empty() {
+                    String::new()
+                } else {
+                    format!(", {}", also.join(" and "))
+                };
+                format!("write {} ({why}){also}", d(path))
             }
+            Self::WriteInstruction {
+                path, why, dropped, ..
+            } => format!("write {} ({why}){}", d(path), dropped_words(dropped)),
             Self::RemoveFile { path, .. } => {
                 format!("remove {} (Atlas's entries were all it held)", d(path))
             }
@@ -156,6 +194,30 @@ impl Action {
     }
 }
 
+/// ", removing N lines: `a`, `b` and `c`" for the lines an instruction write drops.
+fn dropped_words(dropped: &[String]) -> String {
+    let shown: Vec<String> = dropped
+        .iter()
+        .take(3)
+        .map(|l| format!("`{}`", l.trim_end()))
+        .collect();
+    let more = dropped.len().saturating_sub(3);
+    match dropped.len() {
+        0 => String::new(),
+        1 => format!(", removing 1 line: {}", shown[0]),
+        n if more > 0 => format!(", removing {n} lines: {} and {more} more", shown.join(", ")),
+        n => format!(", removing {n} lines: {}", and_join(&shown)),
+    }
+}
+
+fn and_join(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
     pub actions: Vec<Action>,
@@ -166,6 +228,11 @@ pub struct Plan {
     pub switches: Vec<SwitchIntent>,
     /// Worth saying, but not a problem.
     pub notes: Vec<String>,
+    /// What runs that stopped part-way left in the folders this plan looked in: temp files
+    /// and folders moved aside before their swap ([`crate::fsx::temp_of`]).
+    pub leftovers: BTreeSet<PathBuf>,
+    /// The folders already looked in for leftovers.
+    looked: BTreeSet<PathBuf>,
 }
 
 /// What a pass plans from besides the desired state.
@@ -200,6 +267,43 @@ pub struct SwitchIntent {
 }
 
 impl Plan {
+    /// Notes what a run that stopped part-way left in `dir` (once per folder).
+    pub(crate) fn look_for_leftovers(&mut self, dir: &Path) {
+        if !self.looked.insert(dir.to_path_buf()) {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten().take(MAX_ENTRIES) {
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|n| crate::fsx::temp_of(n).is_some())
+            {
+                self.leftovers.insert(entry.path());
+            }
+        }
+    }
+
+    /// Each leftover as a problem, for the owner to look at.
+    fn report_leftovers(&mut self, home: &Path) {
+        for path in &self.leftovers {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            let of = crate::fsx::temp_of(name).map_or_else(String::new, |base| {
+                display(home, &path.with_file_name(base))
+            });
+            self.conflicts.push(format!(
+                "{} was left by an atlasd run that stopped part-way; it may hold the original of \
+                 {of}, so look inside before deleting it",
+                display(home, path)
+            ));
+        }
+    }
+
     pub(crate) fn ensure_dir(&mut self, dir: &Path) {
         let planned = self
             .actions
@@ -328,6 +432,7 @@ pub fn plan_machine(
         let step = slot.step(&mut plan, &file);
         edit_config(&mut plan, home, &file, &[step]);
     }
+    plan.report_leftovers(home);
     plan
 }
 
@@ -676,6 +781,7 @@ pub(crate) fn folder_plan(
     noun: &str,
 ) -> Option<SkillPlan> {
     let shown = display(home, dir);
+    plan.look_for_leftovers(dir);
     let mut current = match current_entries(dir, &shown, noun) {
         Ok(Some(entries)) => entries,
         Ok(None) => {
@@ -775,6 +881,7 @@ fn link_dir(
 /// Removes every link into `own` from a folder Atlas no longer places skills in. Nothing
 /// else there is touched or reported.
 fn unlink_all(plan: &mut Plan, dir: &Path, own: &Path) {
+    plan.look_for_leftovers(dir);
     let Ok(Some(current)) = current_entries(dir, "", "skill") else {
         return;
     };
@@ -830,6 +937,7 @@ fn instruction(
     roots: &[PathBuf],
 ) {
     let shown = display(home, file);
+    plan.look_for_leftovers(file.parent().unwrap_or(home));
     let current = match read_instruction(file) {
         Ok(c) => c,
         Err(e) => {
@@ -872,11 +980,15 @@ fn instruction(
             let imports: Vec<String> = old.lines().filter(|l| ours(l)).map(str::to_owned).collect();
             let new = String::from_utf8_lossy(&bytes);
             let drops = !contained(&old, &new, ours);
-            let keep = was.is_some() && own_lines(&old, &ours) != own_lines(&new, &ours);
+            // Any line that goes (Atlas's own import at an older path included) means a
+            // copy of the file as it was.
+            let dropped = removed_lines(&old, &new);
+            let keep = was.is_some() && !dropped.is_empty();
             plan.actions.push(Action::WriteInstruction {
                 path: file.to_path_buf(),
                 was,
                 keep,
+                dropped,
                 kept_in: drops.then(|| store.to_path_buf()),
                 imports,
                 why: if drops {
@@ -914,18 +1026,32 @@ fn instruction(
     }
 }
 
-/// `text`'s lines other than Atlas's imports, each with its own line ending (`\r` stays);
-/// a last line without a newline counts as one with it. Equal for two texts when one can
-/// be made from the other by adding or removing Atlas's import alone.
-fn own_lines<'a>(text: &'a str, ours: &impl Fn(&str) -> bool) -> Vec<&'a str> {
-    text.split_inclusive('\n')
-        .map(|l| l.strip_suffix('\n').unwrap_or(l))
-        .filter(|l| !ours(l))
-        .collect()
+/// The lines of `old` that `new` doesn't keep, in order: `new` must hold every line of
+/// `old` as written (its line ending included, `\r` too), in the same order, for nothing
+/// to be lost. A last line without a newline counts as one with it.
+fn removed_lines(old: &str, new: &str) -> Vec<String> {
+    let lines = |t: &str| -> Vec<String> {
+        t.split_inclusive('\n')
+            .map(|l| l.strip_suffix('\n').unwrap_or(l).to_owned())
+            .collect()
+    };
+    let new = lines(new);
+    let mut at = 0;
+    let mut removed = Vec::new();
+    for line in lines(old) {
+        match new[at..].iter().position(|n| *n == line) {
+            Some(i) => at += i + 1,
+            None => removed.push(line),
+        }
+    }
+    removed
 }
 
 /// A format over a config file's current bytes.
 type Render = Box<dyn Fn(Option<&[u8]>) -> Result<Change, FormatError>>;
+
+/// The Atlas hooks whose hand-made original a render removes, from the bytes it is given.
+type Replaces = Box<dyn Fn(Option<&[u8]>) -> Vec<String>>;
 
 /// One rewrite of a config file: a format applied to the bytes the step before left.
 pub(crate) struct Step {
@@ -937,6 +1063,8 @@ pub(crate) struct Step {
     /// goes; false for the formats that edit the text in place (TOML, JSONC).
     rerenders: bool,
     render: Render,
+    /// For hook formats that drop a hand-made hook Atlas's replaces.
+    replaces: Option<Replaces>,
 }
 
 /// Claude Code's option for reading a project's `AGENTS.md` (decision 0029), set in
@@ -947,6 +1075,7 @@ fn agents_md_step(choice: ClaudeAgentsMd) -> Step {
         wanted: true,
         rerenders: true,
         render: Box::new(move |current| claude_agents_md_setting(current, choice)),
+        replaces: None,
     }
 }
 
@@ -959,11 +1088,17 @@ fn hook_step(kind: HarnessKind, wanted: Vec<ManagedHook>) -> Option<Step> {
         HarnessKind::Antigravity => antigravity_hooks,
         _ => return None,
     };
+    // Antigravity's hooks are never brought in, so nothing there names one to replace.
+    let replaces: Option<Replaces> = (kind != HarnessKind::Antigravity).then(|| {
+        let wanted = wanted.clone();
+        Box::new(move |current: Option<&[u8]>| replaced_handlers(current, &wanted)) as Replaces
+    });
     Some(Step {
         what: "hooks",
         wanted: !wanted.is_empty(),
         rerenders: true,
         render: Box::new(move |current| render(current, &wanted)),
+        replaces,
     })
 }
 
@@ -981,6 +1116,7 @@ fn switch_step(kind: HarnessKind, reach: Reach, off: BTreeSet<SwitchOff>) -> Ste
             }
             render_switches(kind, reach, current, &off)
         }),
+        replaces: None,
     }
 }
 
@@ -1009,6 +1145,7 @@ pub(crate) fn edit_config(plan: &mut Plan, home: &Path, config: &Path, steps: &[
         return;
     }
     let shown = display(home, config);
+    plan.look_for_leftovers(config.parent().unwrap_or(home));
     let current = match fs::symlink_metadata(config) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => {
@@ -1040,46 +1177,54 @@ pub(crate) fn edit_config(plan: &mut Plan, home: &Path, config: &Path, steps: &[
     };
     // A file in its own layout loses that when a strict JSON format renders it again.
     let own_layout = current.as_deref().is_some_and(|b| !in_atlas_layout(b));
-    let mut bytes = current;
+    let mut bytes = current.clone();
     let mut changed: Vec<&str> = Vec::new();
-    let mut rerendered = false;
+    let (mut rerendered, mut in_place) = (false, false);
+    let mut replaces = Vec::new();
     for step in steps {
+        let before = bytes.clone();
         match (step.render)(bytes.as_deref()) {
-            Ok(Change::Unchanged) => {}
-            Ok(Change::Write(b)) => {
-                bytes = Some(b);
-                changed.push(step.what);
-                rerendered |= step.rerenders;
-            }
-            Ok(Change::Remove) => {
-                bytes = None;
-                changed.push(step.what);
-                rerendered |= step.rerenders;
-            }
+            Ok(Change::Unchanged) => continue,
+            Ok(Change::Write(b)) => bytes = Some(b),
+            Ok(Change::Remove) => bytes = None,
             Err(e) => {
                 plan.conflicts.push(format!("{shown} was left alone: {e}"));
                 return;
             }
         }
+        changed.push(step.what);
+        rerendered |= step.rerenders;
+        in_place |= !step.rerenders;
+        if let Some(named) = &step.replaces {
+            replaces.extend(named(before.as_deref()));
+        }
     }
     if changed.is_empty() {
         return;
     }
-    let keep = own_layout && rerendered;
-    match bytes {
-        Some(bytes) => {
+    let reformats = own_layout && rerendered;
+    // A copy of the file as it was whenever the new bytes don't hold all of it as written,
+    // or a format edits the owner's text in place.
+    let keep = current.is_some() && (reformats || in_place || !replaces.is_empty());
+    match (bytes, current) {
+        (Some(bytes), was) => {
             plan.ensure_dir(config.parent().unwrap_or(home));
             plan.actions.push(Action::WriteFile {
                 path: config.to_path_buf(),
+                was,
                 bytes,
                 why: why(&changed),
                 keep,
+                reformats,
+                replaces,
             });
         }
-        None => plan.actions.push(Action::RemoveFile {
+        (None, Some(was)) => plan.actions.push(Action::RemoveFile {
             path: config.to_path_buf(),
+            was,
             keep,
         }),
+        (None, None) => {}
     }
 }
 
@@ -1097,6 +1242,7 @@ mod tests {
                 b.extend_from_slice(add.as_bytes());
                 Ok(Change::Write(b))
             }),
+            replaces: None,
         }
     }
 
@@ -1116,9 +1262,12 @@ mod tests {
             plan.actions,
             [Action::WriteFile {
                 path: file.clone(),
+                was: Some(b"mine;".to_vec()),
                 bytes: b"mine;hooks;switches;".to_vec(),
                 why: "update Atlas's hooks and skill switches",
                 keep: true,
+                reformats: true,
+                replaces: Vec::new(),
             }],
             "one write, with both formats' entries and the owner's"
         );
@@ -1128,6 +1277,7 @@ mod tests {
             wanted: false,
             rerenders: true,
             render: Box::new(|_| Ok(Change::Unchanged)),
+            replaces: None,
         };
         let mut plan = Plan::default();
         edit_config(
@@ -1225,6 +1375,7 @@ mod tests {
                     expected: "an object",
                 })
             }),
+            replaces: None,
         };
         let mut plan = Plan::default();
         edit_config(&mut plan, dir.path(), &file, &[step("hooks", "h"), broken]);

@@ -323,10 +323,10 @@ pub fn snapshot(dir: &Path) -> BTreeMap<PathBuf, String> {
     out
 }
 
-/// The home, minus Atlas's own cache of local copies.
+/// The home, minus Atlas's own cache of local copies (and the folders holding it).
 pub fn harness_files(w: &World) -> BTreeMap<PathBuf, String> {
     let mut s = snapshot(w.home());
-    s.retain(|p, _| !p.starts_with(&w.paths.sources));
+    s.retain(|p, _| !p.starts_with(&w.paths.sources) && !w.paths.sources.starts_with(p));
     s
 }
 
