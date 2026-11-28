@@ -64,7 +64,7 @@ skills work about to land):
    first run have none, and the passkey
    ceremonies are tested only through the hub's pages.
 6. Planned protections the architecture page lists as not built: a content scanner,
-   `Secret<T>`, `VerifiedRelease`, Tailscale WhoIs, cargo-deny, signed binaries.
+   `Secret<T>`, `VerifiedRelease`, Tailscale WhoIs, signed binaries.
 
 Then the standing items:
 - atlasd runs every minute (decision 0042). An idle run prints nothing, but a problem it

@@ -15,7 +15,7 @@ atlas-git = { path = "../atlas-git" }
 atlas-signer = { path = "../atlas-signer" }
 atlas-verify = { path = "../atlas-verify" }
 toml.workspace = true
-sha2 = "0.10"
+sha2.workspace = true
 axum.workspace = true
 pulldown-cmark.workspace = true
 serde.workspace = true
@@ -26,7 +26,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+p256.workspace = true
 tower.workspace = true
 
 [lints]
