@@ -686,9 +686,9 @@ Node is a dev-only dependency for `e2e/` and is never part of the hub or atlasd.
 Reading trusted `Tailscale-User-Login` (0012), and any process running as the hub's user
 could open the socket and send that header itself. Planned for this was `atlas-tailscale`
 with Tailscale WhoIs. Checked against Tailscale 1.104 (source of `ipn/ipnlocal/serve.go`
-and `ipn/localapi/localapi.go`, the serve headers page
-https://tailscale.com/kb/1312/serve, and a real daemon, read-only):
-- For a `unix:` backend, `tailscale serve` deletes any `Tailscale-User-*`,
+and `ipn/localapi/localapi.go`, the identity-headers docs at
+https://tailscale.com/s/serve-headers, and a real daemon, read-only):
+- For every proxy backend, `unix:` included, `tailscale serve` deletes any `Tailscale-User-*`,
   `Tailscale-Headers-Info` and `Tailscale-Funnel-Request` header the client sent. It then
   runs WhoIs on the real connection itself and sets `Tailscale-User-Login`,
   `-User-Name` and `-User-Profile-Pic`, plus `Tailscale-Headers-Info`. Tagged devices
