@@ -322,7 +322,7 @@ details[open] > summary .chev::before { transform: rotate(45deg); }
 }
 @media (max-width: 359px) {
   .rail, :root[data-rail="collapsed"] .rail { padding: 0 4px; gap: 2px; }
-  .nav a, :root[data-rail="collapsed"] .nav a, .rail .foot-link, .rail .foot-button { min-width: 36px; padding: 0 2px; }
+  .nav a, :root[data-rail="collapsed"] .nav a, .rail .foot-link, .rail .foot-button { min-width: 32px; padding: 0 1px; }
 }
 
 /* Agent status: the mark plus a badge (has it, missing, not set up), words in the tooltip. */
