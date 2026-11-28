@@ -51,7 +51,7 @@ instructions.
 Without cloning the repo, pick a port and run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0mahd/atlas/main/deploy/get.sh \
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/n0mahd/atlas/main/deploy/get.sh \
   | sh -s -- https://hub.example.ts.net:7443
 ```
 
@@ -62,13 +62,17 @@ deploy/install.sh https://hub.example.ts.net:7443
 ```
 
 Use your hub's own Tailscale name; run `deploy/install.sh` without an address and it
-suggests one. By default it downloads the latest GitHub release (no Rust toolchain
-needed) and falls back to building from source if no release is reachable. Pass
-`--download` to require a release, or `--build` to compile from your checkout instead.
+suggests one. `deploy/get.sh` always downloads the latest GitHub release (no Rust
+toolchain needed). From a clone, `deploy/install.sh` builds from source by default so a
+newer checkout never downgrades the hub or writes config keys an older binary rejects; it
+downloads automatically only when the checkout sits on the exact tag of the latest
+release, or when you pass `--download` (and `--build` always compiles from source).
 
 Before downloading or building anything, it checks for git, a signed-in Tailscale and
 systemd user services, and says in one sentence what's missing. Then it lists what it
-will create and, when you run it from a terminal, asks once before going on.
+will create and asks `Continue? [Y/n]` when run from a terminal (including when `get.sh`
+is piped to `sh`, by reading from `/dev/tty`); when there is no terminal, it goes on
+without asking.
 
 It then:
 
@@ -170,11 +174,12 @@ in the config changes it), named `atlasd-<os>-<cpu>`: `atlasd-linux-x86_64`,
 `atlasd-linux-aarch64`, `atlasd-macos-x86_64`, `atlasd-macos-aarch64`. You only need the
 ones for the machines you use.
 
-When you install from a GitHub release (the default in `deploy/get.sh` and
-`deploy/install.sh`), all four builds are downloaded, checked against `SHA256SUMS`, and
-placed in `dist/` automatically.
+When you install from a GitHub release (`deploy/get.sh` or `deploy/install.sh --download`,
+or from a clone checked out on the latest release tag), all four builds are downloaded,
+checked against `SHA256SUMS`, and placed in `dist/` automatically.
 
-When building from source (`deploy/install.sh --build`), the install script makes the one
+When building from source (`deploy/install.sh` from a clone, or `--build`), the install
+script makes the one
 for the hub's own CPU. When the musl target is installed
 (`rustup target add x86_64-unknown-linux-musl`, and `cargo-zigbuild` with `zig` if a
 plain build doesn't link), that build is static and runs on any Linux machine with that

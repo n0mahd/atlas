@@ -33,7 +33,7 @@ On the Linux machine that will be the hub, pick its Tailscale address and a port
 `https://hub.example.ts.net:7443`):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0mahd/atlas/main/deploy/get.sh \
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/n0mahd/atlas/main/deploy/get.sh \
   | sh -s -- https://hub.example.ts.net:7443
 ```
 
@@ -41,11 +41,12 @@ curl -fsSL https://raw.githubusercontent.com/n0mahd/atlas/main/deploy/get.sh \
    builds, checked against `SHA256SUMS`), sets up a starter knowledge repo if you have
    none, starts the user service, puts it on your tailnet, and prints a link to create
    your passkey. Then give the knowledge repo a remote and push it, as the script says.
-   From a clone, `deploy/install.sh https://hub.example.ts.net:7443` downloads the latest
-   release by default (falling back to building from source if none is published yet);
-   pass `--build` to compile your checkout instead.
+   From a clone, `deploy/install.sh https://hub.example.ts.net:7443` builds from source by
+   default (or downloads when the checkout sits on the latest release tag); pass
+   `--download` to install the latest release without compiling, or `--build` to always
+   compile.
 2. On every machine whose agents Atlas should manage, the hub's own machine included:
-   **Machines → Pair** in the hub, then run the command it shows.
+   **Machines → Add a machine** in the hub, then run the command it shows.
 3. Edit a skill in the hub and press Save. Your machines have it within a minute.
 
 The [user guide](documents/guide/README.md) covers each step. The design is in

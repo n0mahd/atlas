@@ -194,9 +194,10 @@ Enrol at least two authenticators.
 Built: a committed `Cargo.lock`, a pinned toolchain (`rust-toolchain.toml`), CI
 (`.github/workflows/ci.yml`) that runs fmt, clippy and the tests on every push, and a
 release workflow (`.github/workflows/release.yml`) that builds static Linux musl and macOS
-binaries with `SHA256SUMS` and GitHub build-provenance attestations; every workflow action
-is pinned by commit. `deploy/get.sh` and `deploy/install.sh` verify `SHA256SUMS` from the
-same release before installing anything.
+binaries with `SHA256SUMS` and, on `v*` tags, GitHub build-provenance attestations; every
+workflow action is pinned by commit. `deploy/get.sh` and `deploy/install.sh` check
+`SHA256SUMS` from the same release before installing anything (catching corrupted or
+mismatched files; the trust root is the release and `deploy/get.sh` on `main`).
 Planned: cargo-deny, signing release binaries with a separate owner key, and verifying
 signatures/attestations automatically in the installers.
 

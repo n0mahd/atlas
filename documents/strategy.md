@@ -95,9 +95,10 @@ Then the standing items:
   `.github/workflows/release.yml` builds static Linux musl binaries (`atlas-hub` and
   `atlasd`, x86_64 and aarch64) and macOS `atlasd` binaries (x86_64 and aarch64, built on
   GitHub's macOS runners because the TLS stack links Apple's Security framework) with
-  `SHA256SUMS` and GitHub build-provenance attestations. `deploy/get.sh` and
-  `deploy/install.sh` download and check `SHA256SUMS` from the same release (falling back
-  to compiling from source when no release is available). Builds aren't signed with a
+  `SHA256SUMS` and, on `v*` tags, GitHub build-provenance attestations. `deploy/get.sh`
+  and `deploy/install.sh --download` resolve the latest release tag once and check
+  `SHA256SUMS` from that release (catching corrupted or mismatched files; the trust root
+  is the repository's release and `deploy/get.sh` on `main`). Builds aren't signed with a
   separate owner signing key yet, and the installers don't check attestations
   automatically. macOS clients run from a launchd agent instead of a systemd timer
   (decision 0033).
