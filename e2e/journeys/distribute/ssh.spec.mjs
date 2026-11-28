@@ -1,4 +1,5 @@
-// Installing atlasd over SSH from the hub: the Machines page and `atlas-hub add-machine`.
+// Installing atlasd over SSH from the hub: Other ways on the Machines page and
+// `atlas-hub add-machine`.
 // The hub's PATH starts with a fake `ssh` that runs the install command locally as the
 // machine named by the target (its own HOME and hostname, systemctl shimmed).
 
@@ -6,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, expect, shot } from "../../lib/owner.mjs";
 import { machine } from "../../lib/world.mjs";
-import { atlasd, hubCommand, publishBuild, writeFakeBin } from "../../lib/distribute.mjs";
+import { addMachineSection, atlasd, hubCommand, pairCode, publishBuild, writeFakeBin } from "../../lib/distribute.mjs";
 
 test.use({
   worldOptions: {
@@ -17,14 +18,19 @@ test.use({
 });
 
 const sshLog = (world) => fs.readFileSync(path.join(world.root, "ssh.log"), "utf8").trim().split("\n");
+/** The install-over-SSH form, under Other ways once Add a machine has been pressed. */
+async function sshForm(owner) {
+  await pairCode(owner);
+  await owner.locator("details.other-ways summary").click();
+  return owner.locator("details.other-ways form.setting-row[action='/machines/pair/ssh']");
+}
 const ledgerOf = (owner, name) =>
   owner.locator("section.ledger", { has: owner.getByRole("heading", { name, exact: true }) });
 
 test("Install over SSH from the Machines page", async ({ owner, world }) => {
   publishBuild(world);
   const m = machine(world, "box");
-  await owner.goto("/machines");
-  const form = owner.locator("form.setting-row[action='/machines/pair/ssh']");
+  const form = await sshForm(owner);
   await form.getByLabel("The machine's SSH address").fill("verify@box");
   await shot(owner, "ssh address typed");
   await form.getByRole("button", { name: "Install" }).click();
@@ -43,27 +49,13 @@ test("Install over SSH from the Machines page", async ({ owner, world }) => {
 
   await owner.goto("/machines");
   await expect(ledgerOf(owner, "box").locator(".ledger-sum")).toHaveText("1 paired");
-  await expect(ledgerOf(owner, "box").getByRole("button", { name: "Install" })).toHaveCount(0);
   await shot(owner, "box paired");
   expect((await atlasd(m, ["status"])).out).toContain("Machine: box");
 });
 
-test("A machine's own Install button uses its name as the address", async ({ owner, world }) => {
-  publishBuild(world);
-  const m = machine(world, "laptop");
-  await owner.goto("/machines");
-  await ledgerOf(owner, "laptop").getByRole("button", { name: "Install" }).click();
-  await expect(owner.getByRole("status")).toHaveText(/^Installed and paired on laptop\./, { timeout: 60000 });
-  expect(sshLog(world).at(-1)).toContain("-- laptop curl -fsSL");
-  expect(m.read(".config/atlas/client.toml")).toContain('machine = "laptop"');
-  await owner.goto("/machines");
-  await expect(ledgerOf(owner, "laptop").locator(".ledger-sum")).toHaveText("1 paired");
-});
-
 test("A failed SSH install explains itself and offers the command to run by hand", async ({ owner, world }) => {
   publishBuild(world);
-  await owner.goto("/machines");
-  const form = owner.locator("form.setting-row[action='/machines/pair/ssh']");
+  const form = await sshForm(owner);
   await form.getByLabel("The machine's SSH address").fill("verify@ghost");
   await form.getByRole("button", { name: "Install" }).click();
   await expect(owner.getByRole("status")).toHaveText(
@@ -71,8 +63,11 @@ test("A failed SSH install explains itself and offers the command to run by hand
     { timeout: 60000 },
   );
   await expect(owner.locator("pre.ink-block").first()).toContainText("Could not resolve hostname ghost");
-  await expect(owner.getByRole("heading", { name: "Pair a machine" })).toBeVisible();
-  await expect(owner.locator("pre.ink-block", { hasText: "ssh verify@ghost '" })).toBeVisible();
+  // The code may still be unused, so the command to run by hand is offered, and Other ways
+  // stays open with the typed address and the ssh variant for it.
+  await expect(addMachineSection(owner).locator("pre.ink-block")).toHaveText(new RegExp(`^curl -fsSL ${world.url}/install \\| sh -s -- \\S+$`));
+  await expect(owner.locator("details.other-ways")).toHaveAttribute("open", "");
+  await expect(owner.locator("details.other-ways pre.ink-block", { hasText: "ssh verify@ghost '" })).toBeVisible();
   await expect(owner.locator("form.setting-row[action='/machines/pair/ssh']").getByLabel("The machine's SSH address")).toHaveValue("verify@ghost");
   await shot(owner, "ssh install failed");
 

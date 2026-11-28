@@ -13,7 +13,9 @@ const clipped = (page) =>
     const out = [];
     for (const el of document.querySelectorAll("a, button, input, select, textarea, summary")) {
       const r = el.getBoundingClientRect();
-      if (!r.width || !r.height || getComputedStyle(el).visibility === "hidden") continue;
+      // checkVisibility() is false inside a closed <details>: Chromium still lays that
+      // content out when asked for its box, but nobody can see or reach it.
+      if (!r.width || !r.height || getComputedStyle(el).visibility === "hidden" || !el.checkVisibility()) continue;
       if (el.closest(".sr, .skip")) continue;
       if (r.left < -1 || r.right > innerWidth + 1)
         out.push(`${el.closest(".rail") ? "nav " : ""}${el.tagName.toLowerCase()} "${(el.getAttribute("aria-label") || el.textContent).trim().slice(0, 40)}" at ${Math.round(r.left)}–${Math.round(r.right)} of ${innerWidth}`);
@@ -40,6 +42,14 @@ for (const zoom of ["200%", "320px"]) {
         if (scroll > client) problems.push(`${screen.path}: page scrolls sideways (${scroll} > ${client})`);
         // The top bar scrolls on its own; "the top bar shows every section" covers it.
         for (const c of await clipped(owner)) if (!c.startsWith("nav ")) problems.push(`${screen.path}: ${c}`);
+        // A machine's Remove confirmation opens in place; it has to fit too.
+        const remove = owner.locator("section.ledger details.confirm-remove > summary").first();
+        if (await remove.count()) {
+          await remove.click();
+          await expect(owner.locator("section.ledger details.confirm-remove[open] .confirm-box button")).toBeVisible();
+          await shot(owner, `${screen.name} remove asked at ${zoom}`);
+          for (const c of await clipped(owner)) if (!c.startsWith("nav ")) problems.push(`${screen.path} (Remove asked): ${c}`);
+        }
       }
     } finally {
       await owner.setViewportSize(full);
