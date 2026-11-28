@@ -682,6 +682,19 @@ small and the real `release::check` can be explored exhaustively. Real harness b
 checked only through offline commands, never with the owner's logins copied into a sandbox.
 Node is a dev-only dependency for `e2e/` and is never part of the hub or atlasd.
 
+## 0049 · 2026-11-28 · cargo-deny in CI
+CI runs cargo-deny on every push with `deny.toml`. Advisories and yanked crates fail the
+run. Two "unmaintained" notices are ignored, each with its reason in `deny.toml`:
+`unsafe-libyaml` (under `serde_yaml_ng`, see the debt register) and `basic-toml` (read by
+askama's derive at build time). Licences: only those the tree needs (MIT, Apache-2.0,
+BSD-3-Clause, ISC, MPL-2.0, Unicode-3.0, Zlib); MPL-2.0 is file-level copyleft and comes
+in only through webauthn-rs and cssparser, used unmodified, so Atlas stays MIT. Sources:
+crates.io only, no git dependencies. A second version of a crate fails the run unless
+`deny.toml` lists it with its reason; the six listed today are pinned by webauthn-rs,
+cap-std or proc-macro crates. Only Linux and macOS targets are checked, the platforms
+Atlas runs on. Shared dependencies are declared once in `[workspace.dependencies]`, which
+also unified `sha2` on 0.11.
+
 ## 00XX · 2026-11-28 · The login header counts only on tailscaled's connections
 Reading trusted `Tailscale-User-Login` (0012), and any process running as the hub's user
 could open the socket and send that header itself. Planned for this was `atlas-tailscale`

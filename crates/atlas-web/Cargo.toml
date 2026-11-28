@@ -17,10 +17,10 @@ atlas-signer = { path = "../atlas-signer" }
 atlas-tailscale = { path = "../atlas-tailscale" }
 atlas-verify = { path = "../atlas-verify" }
 toml.workspace = true
-sha2 = "0.10"
+sha2.workspace = true
 axum.workspace = true
 form_urlencoded = "1"
-base64 = "0.23"
+base64.workspace = true
 diffy = "0.5"
 pulldown-cmark.workspace = true
 # The same client and TLS (rustls, no OpenSSL) atlasd uses to reach the hub.
@@ -38,7 +38,7 @@ testing = []
 [dev-dependencies]
 atlas-web = { path = ".", features = ["testing"] }
 tempfile.workspace = true
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+p256.workspace = true
 tower.workspace = true
 
 [lints]
