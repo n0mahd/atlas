@@ -12,8 +12,9 @@
 - `POST /send/finish`
 
 ## Sub-features
-- List: Global section (`~/Knowledge/AGENTS.md`, line count, marks for agents reading it, a
-  "Not used by <agents>" flag for installed agents that don't); with a project picked,
+- List: Global section (`~/Knowledge/AGENTS.md`, marks for agents reading it, and once
+  the hub's machine has applied every update a "Not read by <agents>" flag for installed
+  agents that don't); with a project picked,
   "This project" first with the repo's AGENTS.md / CLAUDE.md ("No agent reads it", "X reads
   the other file").
 - File page: rendered text, file path, per-agent state (linked from, imported by, uses its
@@ -39,8 +40,8 @@ Rail **Instructions** → a row → pencil → **Save**. **Showing** → project
 - each file has its own page
 - saving the global file commits it to Knowledge and sends it
 - saving a project's file commits it to the project's main
-- the list says which agents don't use the global file (Claude Code linked to the store,
-  Codex installed without it, then both linked)
+- the file's page says how each agent reads the global file, and the list marks them
+  (Claude Code linked to the store, Codex installed without it, then both linked)
 
 `e2e/journeys/catalog/instructions-manage.spec.mjs` (Claude Code and Codex on the hub,
 Codex with its own AGENTS.md; shop with CLAUDE.md beside AGENTS.md; notes with only
@@ -67,6 +68,8 @@ the hub's own Codex file left for atlasd.
   (its CLAUDE.md becomes the import), and Move to Global of a CLAUDE.local.md.
 - With a project's CLAUDE.md seeded (instructions-manage), the list's "reads the other
   file" note still isn't asserted.
+- The "Not read by <agents>" flag shows only once the hub's own machine has applied every
+  update (`snap.delivered`); no world runs atlasd on the hub's machine, so it isn't driven.
 
 ## Gotchas
 - Containment is checked on the whole text: a file with one new line is appended in full.
