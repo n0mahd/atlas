@@ -164,6 +164,10 @@ pub(crate) fn history(w: &Writer) -> Vec<UpdateRow> {
 
 /// Saved changes that aren't on the machines yet.
 pub(crate) enum Waiting {
+    /// Knowledge has no commits yet: nothing to send, and nothing to say.
+    Empty,
+    /// Knowledge has commits but no remote, so machines couldn't fetch an update.
+    NoRemote,
     /// Nothing has ever been sent.
     NeverSent,
     /// Commits in Knowledge and public skills since the latest update's pins.
@@ -174,19 +178,57 @@ impl Waiting {
     /// The line the UI shows, or None when the machines have everything.
     pub(crate) fn text(&self) -> Option<String> {
         match self {
+            Self::Empty | Self::Changes(0) => None,
+            Self::NoRemote => Some(
+                "Your machines can't get updates until Knowledge has a remote to push to"
+                    .to_owned(),
+            ),
             Self::NeverSent => Some("Nothing has been sent to your machines yet".to_owned()),
-            Self::Changes(0) => None,
             Self::Changes(1) => Some("1 change isn't on your machines yet".to_owned()),
             Self::Changes(n) => Some(format!("{n} changes aren't on your machines yet")),
         }
     }
 }
 
+impl Waiting {
+    /// Whether Send can deliver something now.
+    pub(crate) const fn sendable(&self) -> bool {
+        matches!(self, Self::NeverSent | Self::Changes(1..))
+    }
+}
+
+/// Why Knowledge can't be sent at all (no commits, or no remote to push to), if so.
+fn unsendable(knowledge: &std::path::Path) -> Option<Waiting> {
+    let Ok(repo) = atlas_git::Repo::open(knowledge) else {
+        return Some(Waiting::Empty);
+    };
+    if repo.head().is_err() {
+        return Some(Waiting::Empty);
+    }
+    match repo.remote_url() {
+        Ok(Some(_)) => None,
+        _ => Some(Waiting::NoRemote),
+    }
+}
+
 /// Counts what's waiting. None on a read-only hub.
 pub(crate) async fn waiting(s: &AppState) -> Option<Waiting> {
+    s.writer.as_ref()?;
+    let knowledge = s.sources.knowledge.clone();
+    if let Some(stuck) = tokio::task::spawn_blocking(move || unsendable(&knowledge))
+        .await
+        .ok()?
+    {
+        return Some(stuck);
+    }
+    changes_since_sent(s).await
+}
+
+/// Commits in Knowledge and public skills since the latest update's pins (`NeverSent`
+/// when there is none), whether or not Send could deliver them now.
+async fn changes_since_sent(s: &AppState) -> Option<Waiting> {
     let w = s.writer.as_ref()?;
-    let latest = w.releases.latest().and_then(|r| decode_manifest(&r));
-    let Some(latest) = latest else {
+    let Some(latest) = w.releases.latest().and_then(|r| decode_manifest(&r)) else {
         return Some(Waiting::NeverSent);
     };
     let sources = Arc::clone(&s.sources);
@@ -214,6 +256,26 @@ pub(crate) async fn waiting(s: &AppState) -> Option<Waiting> {
     })
     .await
     .ok()
+}
+
+/// Whether this machine's agents show what the owner asked for, so a difference there is
+/// worth flagging: an update has been sent, atlasd on the hub's own machine reported
+/// applying the latest one, and no saved change waits to be sent. Until then every
+/// difference is just "not sent yet", and Home's Send line is the one signal.
+pub(crate) async fn delivered(s: &AppState) -> bool {
+    let Some(w) = s.writer.as_ref() else {
+        return false;
+    };
+    let Some(latest) = w.releases.numbers().last().copied() else {
+        return false;
+    };
+    let applied = w
+        .clients
+        .list()
+        .iter()
+        .filter(|c| c.machine.eq_ignore_ascii_case(&s.hub))
+        .any(|c| c.report.as_ref().and_then(|r| r.release) == Some(latest));
+    applied && matches!(changes_since_sent(s).await, Some(Waiting::Changes(0)))
 }
 
 #[derive(Serialize)]
@@ -378,10 +440,13 @@ async fn build_pending(
             note.unwrap_or_default()
         )));
     }
-    if previous
-        .as_ref()
-        .is_some_and(|p| p.sources == manifest.sources && p.owner_keys == manifest.owner_keys)
-    {
+    // The update also names each project and its remote (decision 0027), so a change
+    // there alone is worth sending.
+    if previous.as_ref().is_some_and(|p| {
+        p.sources == manifest.sources
+            && p.owner_keys == manifest.owner_keys
+            && p.projects == manifest.projects
+    }) {
         return Ok(Built::Nothing(note));
     }
     let bytes = serde_json::to_vec(&manifest).map_err(|_| AppError::Internal)?;
@@ -705,7 +770,7 @@ pub(crate) async fn pair_code(
     }
     if !crate::has_builds(&s) {
         // No command that would only fail: the page says how to add a build.
-        return crate::machines_page(&s, &headers, None, None, None).await;
+        return crate::machines_page(&s, &headers, crate::MachinesView::default()).await;
     }
     let code = issue_pairing_code(w)?;
     let pair_target = remote::Target::parse(&f.machine)
@@ -714,9 +779,11 @@ pub(crate) async fn pair_code(
     crate::machines_page(
         &s,
         &headers,
-        Some(remote::install_command(w.origin(), &code)),
-        pair_target,
-        None,
+        crate::MachinesView {
+            pair_command: Some(remote::install_command(w.origin(), &code)),
+            pair_target,
+            ..Default::default()
+        },
     )
     .await
 }
@@ -732,6 +799,8 @@ pub(crate) struct MachineNameForm {
     csrf: String,
     #[serde(default)]
     name: String,
+    #[serde(default)]
+    confirm: String,
 }
 
 /// Adds a machine name to the hub's tracked list.
@@ -752,7 +821,15 @@ pub(crate) async fn add_machine_ui(
             output: String::new(),
             target: String::new(),
         };
-        return crate::machines_page(&s, &headers, None, None, Some(result)).await;
+        return crate::machines_page(
+            &s,
+            &headers,
+            crate::MachinesView {
+                ssh_result: Some(result),
+                ..Default::default()
+            },
+        )
+        .await;
     }
     match w.machines.add(trimmed) {
         Ok(_) => Ok(Redirect::to("/machines").into_response()),
@@ -763,12 +840,22 @@ pub(crate) async fn add_machine_ui(
                 output: String::new(),
                 target: String::new(),
             };
-            crate::machines_page(&s, &headers, None, None, Some(result)).await
+            crate::machines_page(
+                &s,
+                &headers,
+                crate::MachinesView {
+                    ssh_result: Some(result),
+                    ..Default::default()
+                },
+            )
+            .await
         }
     }
 }
 
 /// Removes a tracked machine and unpairs any clients on it.
+/// Requires `confirm=1`; without it, re-renders `/machines` with that machine's
+/// confirmation open so nothing is forgotten in one stray click.
 pub(crate) async fn forget_machine_ui(
     State(s): State<AppState>,
     headers: HeaderMap,
@@ -780,6 +867,17 @@ pub(crate) async fn forget_machine_ui(
     }
     let name = f.name.trim();
     if !name.is_empty() && !name.eq_ignore_ascii_case(&s.hub) {
+        if f.confirm != "1" {
+            return crate::machines_page(
+                &s,
+                &headers,
+                crate::MachinesView {
+                    confirm_forget: Some(name.to_owned()),
+                    ..Default::default()
+                },
+            )
+            .await;
+        }
         w.machines.remove(name).map_err(AppError::Bad)?;
         w.clients.remove_machine(name).map_err(AppError::Bad)?;
     }
@@ -805,7 +903,7 @@ pub(crate) async fn pair_ssh(
         return Ok(forbidden("Sign in again to pair a machine.\n"));
     }
     if !crate::has_builds(&s) {
-        return crate::machines_page(&s, &headers, None, None, None).await;
+        return crate::machines_page(&s, &headers, crate::MachinesView::default()).await;
     }
     let target = match remote::Target::parse(&f.target) {
         Ok(t) => t,
@@ -816,7 +914,15 @@ pub(crate) async fn pair_ssh(
                 output: String::new(),
                 target: f.target.trim().to_owned(),
             };
-            return crate::machines_page(&s, &headers, None, None, Some(result)).await;
+            return crate::machines_page(
+                &s,
+                &headers,
+                crate::MachinesView {
+                    ssh_result: Some(result),
+                    ..Default::default()
+                },
+            )
+            .await;
         }
     };
     let code = issue_pairing_code(w)?;
@@ -851,7 +957,17 @@ pub(crate) async fn pair_ssh(
             )
         }
     };
-    crate::machines_page(&s, &headers, command, pair_target, Some(result)).await
+    crate::machines_page(
+        &s,
+        &headers,
+        crate::MachinesView {
+            pair_command: command,
+            pair_target,
+            ssh_result: Some(result),
+            ..Default::default()
+        },
+    )
+    .await
 }
 
 pub(crate) async fn unpair(
@@ -1770,7 +1886,12 @@ pub(crate) mod tests {
         assert!(page.contains(
             r#"<div id="machine-list" class="machine-list" hx-get="/machines/list" hx-trigger="every 10s, visibilitychange from:document" hx-swap="outerHTML" data-poll>"#
         ));
-        assert!(page.contains("action=\"/machines/pair/ssh\""));
+        assert_eq!(
+            page.matches("action=\"/machines/pair\"").count(),
+            1,
+            "one Add a machine button on the page"
+        );
+        assert!(!page.contains("action=\"/machines/add\""));
 
         let (status, list) = call(&hub.app, hub.get("/machines/list")).await;
         assert_eq!(status, StatusCode::OK);
@@ -1780,16 +1901,16 @@ pub(crate) mod tests {
         );
         assert!(list.contains("class=\"ledger"), "{list}");
         assert!(list.contains("<h2>hub</h2>"), "{list}");
-        // The unpaired machine's own row keeps its Pair, Install and remove buttons.
+        // The unpaired machine's row has forget (with confirm) and no per-row Pair/Install buttons.
         assert!(list.contains("<h2>workstation</h2>"), "{list}");
-        assert!(
-            list.contains("name=\"machine\" value=\"workstation\""),
-            "{list}"
-        );
         assert!(list.contains("action=\"/machines/forget\""), "{list}");
-        // The forms at the top of the page (typing, copying) are never replaced.
+        assert!(list.contains("name=\"confirm\" value=\"1\""), "{list}");
+        // The forms at the top of the page (Add a machine, Other ways) are never replaced,
+        // and rows carry no Pair or Install buttons.
         for absent in [
-            "Pair a machine",
+            "Add a machine",
+            "action=\"/machines/pair\"",
+            "action=\"/machines/pair/ssh\"",
             "name=\"target\" placeholder",
             "action=\"/machines/add\"",
             "<html",
@@ -1835,14 +1956,12 @@ pub(crate) mod tests {
         for absent in [
             "action=\"/machines/pair\"",
             "action=\"/machines/pair/ssh\"",
+            "action=\"/machines/add\"",
+            "Other ways",
             "/install | sh",
         ] {
             assert!(!page.contains(absent), "{absent}");
         }
-        assert!(
-            page.contains("action=\"/machines/add\""),
-            "tracking still works"
-        );
 
         let body = format!("csrf={}&machine=workstation", hub.csrf);
         let (status, page) = call(&hub.app, post_form(&hub, "/machines/pair", body)).await;
@@ -1911,15 +2030,21 @@ pub(crate) mod tests {
         assert!(page.contains("isn&#39;t an SSH address"), "{page}");
         assert!(page.contains("marginalia warn-note"));
         assert!(
+            page.contains(r#"<details class="row other-ways" open>"#),
+            "Other ways opens by itself after a failed SSH install"
+        );
+        assert!(
             page.contains("value=\"-oProxyCommand=x\""),
             "keeps what was typed"
         );
         // Nothing ran, so no pairing command (and no code) was issued.
         assert!(!page.contains("sh -s --"));
 
-        // The page offers the form and, once a code exists, the line for another computer.
+        // Before pressing Add a machine, only the single button is shown; pressing it
+        // shows the command and a closed Other ways holding both SSH options.
         let (_, page) = call(&hub.app, hub.get("/machines")).await;
-        assert!(page.contains("action=\"/machines/pair/ssh\""));
+        assert!(!page.contains("action=\"/machines/pair/ssh\""));
+        assert!(!page.contains("Other ways"));
         let pair = Request::post("/machines/pair")
             .header("tailscale-user-login", LOGIN)
             .header(header::ORIGIN, ORIGIN)
@@ -1932,6 +2057,11 @@ pub(crate) mod tests {
             .unwrap();
         let (status, page) = call(&hub.app, pair).await;
         assert_eq!(status, StatusCode::OK);
+        assert!(
+            page.contains(r#"<details class="row other-ways">"#),
+            "Other ways starts closed after pressing Add a machine"
+        );
+        assert!(page.contains("action=\"/machines/pair/ssh\""));
         assert!(
             page.contains(&format!(
                 "ssh you@machine 'curl -fsSL {ORIGIN}/install | sh -s -- "
@@ -2552,7 +2682,8 @@ pub(crate) mod tests {
             "{page}"
         );
 
-        let (status, _) = call(
+        // Forgetting without confirm=1 opens the confirmation instead of removing the machine.
+        let (status, page) = call(
             &hub.app,
             post_form(
                 &hub,
@@ -2561,9 +2692,199 @@ pub(crate) mod tests {
             ),
         )
         .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            page.contains(r#"<details class="confirm-remove" data-key="forget/workstation" open>"#),
+            "confirmation opens when unconfirmed: {page}"
+        );
+        let (_, still_there) = call(&hub.app, hub.get("/machines")).await;
+        assert!(
+            still_there.contains("<h2>workstation</h2>"),
+            "{still_there}"
+        );
+
+        // Confirming forgets the machine.
+        let (status, _) = call(
+            &hub.app,
+            post_form(
+                &hub,
+                "/machines/forget",
+                format!("csrf={}&name=workstation&confirm=1", hub.csrf),
+            ),
+        )
+        .await;
         assert_eq!(status, StatusCode::SEE_OTHER);
         let (_, page) = call(&hub.app, hub.get("/machines")).await;
         assert!(!page.contains("workstation"), "{page}");
+    }
+
+    #[tokio::test]
+    async fn machines_page_empty_state_has_one_add_button_and_singular_heading() {
+        let hub = SendHub::new();
+        let (status, page) = call(&hub.app, hub.get("/machines")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            page.contains("1 machine · 1 reporting"),
+            "singular heading when only the hub exists: {page}"
+        );
+        assert!(!page.contains("1 machines"), "{page}");
+        assert_eq!(
+            page.matches("action=\"/machines/pair\"").count(),
+            1,
+            "one Add a machine button"
+        );
+        assert!(page.contains(">Add a machine</button>"), "{page}");
+        for absent in [
+            "action=\"/machines/add\"",
+            "Track a machine",
+            "Other ways",
+            "action=\"/machines/pair/ssh\"",
+            "Pair a machine",
+        ] {
+            assert!(
+                !page.contains(absent),
+                "{absent} should not be on empty page"
+            );
+        }
+
+        // Pressing Add a machine issues the single command with Copy and closed Other ways.
+        let (status, page) = call(
+            &hub.app,
+            post_form(&hub, "/machines/pair", format!("csrf={}", hub.csrf)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            page.contains(&format!("curl -fsSL {ORIGIN}/install | sh -s -- ")),
+            "{page}"
+        );
+        assert!(
+            page.contains(&format!(
+                "data-copy=\"curl -fsSL {ORIGIN}/install | sh -s -- "
+            )),
+            "Copy button reuses data-copy: {page}"
+        );
+        assert!(
+            page.contains(r#"<details class="row other-ways">"#),
+            "{page}"
+        );
+        assert!(page.contains("action=\"/machines/pair/ssh\""), "{page}");
+
+        // Adding another machine pluralises the running head.
+        call(
+            &hub.app,
+            post_form(
+                &hub,
+                "/machines/add",
+                format!("csrf={}&name=laptop", hub.csrf),
+            ),
+        )
+        .await;
+        let (_, page) = call(&hub.app, hub.get("/machines")).await;
+        assert!(page.contains("2 machines · 1 reporting"), "{page}");
+    }
+
+    #[tokio::test]
+    async fn agent_rows_have_no_warn_class_before_first_update() {
+        let hub = SendHub::new();
+        // Give the hub's own home an existing agent with outside skills and its own CLAUDE.md.
+        std::fs::create_dir_all(hub.home.join(".claude/skills/local-one")).unwrap();
+        std::fs::write(
+            hub.home.join(".claude/skills/local-one/SKILL.md"),
+            "---\ndescription: local\n---\n# local\n",
+        )
+        .unwrap();
+        std::fs::write(hub.home.join(".claude/CLAUDE.md"), "# My own rules\n").unwrap();
+
+        // Pair a remote machine and report before any update has been applied (release: null).
+        let writer = hub.state.writer.as_ref().unwrap();
+        let (remote_id, remote_token) = writer.clients.pair("laptop", "me").unwrap();
+        let before_report = serde_json::json!({
+            "release": null,
+            "at": 100,
+            "harnesses": [{
+                "kind": "claude-code",
+                "present": true,
+                "skills_from_atlas": 0,
+                "skills_outside": 15,
+                "broken": 0,
+                "instructions": "separate",
+                "hooks_managed": 0
+            }],
+            "problems": []
+        });
+        let post_report = |token: &str, body: serde_json::Value| {
+            Request::post("/api/report")
+                .header("tailscale-user-login", LOGIN)
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+        assert_eq!(
+            call(&hub.app, post_report(&remote_token, before_report))
+                .await
+                .0,
+            StatusCode::NO_CONTENT
+        );
+
+        let (_, list) = call(&hub.app, hub.get("/machines/list")).await;
+        assert!(list.contains("15 outside"), "{list}");
+        assert!(list.contains("Own instructions file"), "{list}");
+        assert!(
+            !list.contains(r#"class="warn""#) && !list.contains(r#"class="cell warn""#),
+            "no warn styling on agent rows before a first update: {list}"
+        );
+
+        // Once the remote machine applies update 1, real differences show warn styling.
+        let after_report = serde_json::json!({
+            "release": 1,
+            "at": 200,
+            "harnesses": [{
+                "kind": "claude-code",
+                "present": true,
+                "skills_from_atlas": 2,
+                "skills_outside": 15,
+                "broken": 0,
+                "instructions": "separate",
+                "hooks_managed": 0
+            }],
+            "problems": []
+        });
+        assert_eq!(
+            call(&hub.app, post_report(&remote_token, after_report))
+                .await
+                .0,
+            StatusCode::NO_CONTENT
+        );
+        let (_, list) = call(&hub.app, hub.get("/machines/list")).await;
+        assert!(
+            list.contains(r#"<span class="warn">15 outside</span>"#),
+            "{list}"
+        );
+        assert!(
+            list.contains(r#"<span class="cell warn">Own instructions file</span>"#),
+            "{list}"
+        );
+
+        // And once the hub machine itself has a client that applied an update, its rows warn too.
+        let (_, hub_token) = writer.clients.pair("hub", "me").unwrap();
+        let hub_report = serde_json::json!({
+            "release": 1,
+            "at": 200,
+            "harnesses": [],
+            "problems": []
+        });
+        assert_eq!(
+            call(&hub.app, post_report(&hub_token, hub_report)).await.0,
+            StatusCode::NO_CONTENT
+        );
+        let (_, list) = call(&hub.app, hub.get("/machines/list")).await;
+        assert!(
+            list.contains(r#"<span class="warn">1 outside</span>"#),
+            "{list}"
+        );
+        let _ = remote_id;
     }
 
     /// A CLI token, as Settings makes one after a passkey tap (tested in `edit`).

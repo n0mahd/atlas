@@ -64,7 +64,7 @@ skills work about to land):
    first run have none, and the passkey
    ceremonies are tested only through the hub's pages.
 6. Planned protections the architecture page lists as not built: a content scanner,
-   `Secret<T>`, `VerifiedRelease`, Tailscale WhoIs, cargo-deny, signed binaries.
+   `Secret<T>`, `VerifiedRelease`, Tailscale WhoIs, signed binaries.
 
 Then the standing items:
 - atlasd runs every minute (decision 0042). An idle run prints nothing, but a problem it
@@ -112,6 +112,9 @@ Then the standing items:
 - The check before sending (decision 0040) covers hooks and trusted passkeys. Phase 4's
   local MCP servers (`mcp.toml`) run by themselves too and must join the "runs by itself"
   group in `atlas-web::review` when they land.
+- Frontmatter is parsed with `serde_yaml_ng`, which sits on `unsafe-libyaml`, now
+  unmaintained (RUSTSEC-2024-0449, ignored in `deny.toml` with its reason). A YAML parser
+  in safe Rust would remove the ignore.
 - `atlas-web::change` checks each touched path with its own `git status`; a bulk change of
   hundreds of skills would want one batched status call. Fine for tens.
 - MCP slice 1 (decision 00XX, MCP slice 1) writes local servers for Claude Code, Codex, OpenCode, Pi and
@@ -132,6 +135,17 @@ Then the standing items:
 - Codex drops Atlas's `# atlas:` marks when it rewrites `[mcp_servers]` itself, so atlasd
   keeps its own record (`~/.local/state/atlas-client/codex-mcp.json`). A lost record makes
   Atlas's tables read as the owner's (reported, never overwritten) until removed by hand.
+- Per-agent skill switches rely on marks in each agent's file (`atlas:` keys in Claude
+  Code's and Pi's JSON, comments in Codex's TOML and OpenCode's JSONC). If an agent
+  rewrites its file and drops the mark (Claude Code's `/skills` menu rewriting
+  `settings.local.json`, OpenCode saving an `opencode.json`), Atlas's "off" entries read as
+  the owner's and stay off. Not yet checked against those rewrites; the fix would be
+  atlasd remembering what it wrote.
+- The rule for what may be installed from a repo is written twice over two inputs: atlasd
+  checks files on disk (`atlas_fs::library::{installable_file, installable_folder,
+  links_in}`), the hub's check before sending checks git tree entries (`atlas-web::review`).
+  They agree today by tests on each side; one pure verdict over a list of entries (path,
+  kind, mode, where a link leads) in `atlas-core` would let both use it.
 
 ## Open decisions (the owner's)
 - Should machines fetch each update's files from the hub instead of from a git remote?

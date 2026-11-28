@@ -83,9 +83,14 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
+/// Writes a file; `*.sh` files are made executable, as hook scripts are committed.
 fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
+    if path.extension().is_some_and(|e| e == "sh") {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }
 
 /// A repo made of `files`, committed; returns it as a release source.
@@ -166,6 +171,8 @@ impl World {
                 token: "t".into(),
                 machine: "box".into(),
                 adopt: vec![adopt.to_string_lossy().into_owned()],
+                project_roots: atlas_client::config::default_project_roots(),
+                memory_store: None,
             },
             state: State {
                 owner_keys: vec![key.owner()],
@@ -192,6 +199,7 @@ impl World {
             hub: HUB.into(),
             sources: self.sources.clone(),
             owner_keys: keys.iter().map(|k| k.owner()).collect(),
+            projects: Vec::new(),
         }
     }
 
@@ -1545,15 +1553,16 @@ fn a_file_changed_after_planning_is_not_written() {
     let desired = atlas_client::desired::read(Some(&k), None);
     let plan = atlas_client::plan::plan(&home, &desired, &[]);
     assert!(
-        plan.actions
-            .iter()
-            .any(|a| a.describe(&home).starts_with("write ~/.codex/config.toml")),
+        plan.actions.iter().any(|a| a
+            .describe(&home, &home)
+            .contains("write ~/.codex/config.toml")),
         "{:?}",
         plan.actions
     );
     // The owner (or Codex) changes the file between planning and applying.
     write(&config, "model = \"b\"\n");
-    let (_, failed) = atlas_client::apply::apply(&plan, &home);
+    let keeper = atlas_client::keep::Keeper::new(&home.join("kept"), &home, 0);
+    let failed = atlas_client::apply::apply(&plan, &home, &keeper).failed;
     assert!(
         failed.iter().any(|f| f.contains(
             "it changed since the plan was made, so nothing was written; the next run plans again"
@@ -1573,29 +1582,44 @@ fn the_first_edit_of_an_agents_file_keeps_a_copy_once() {
     write(&h.join(".pi/agent/mcp.json"), "{\"settings\": {}}\n");
     let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
     assert!(!pass.failed, "{:?}", pass.problems);
-    let backup = h.join(".codex/config.toml.atlas-backup");
-    assert_eq!(fs::read_to_string(&backup).unwrap(), mine);
-    assert_eq!(
-        fs::read_to_string(h.join(".pi/agent/mcp.json.atlas-backup")).unwrap(),
-        "{\"settings\": {}}\n"
+    // atlasd keeps its copies with the others it keeps (crate::keep), and reports them.
+    let copy_of = |pass: &Pass, original: &str| {
+        pass.report
+            .kept
+            .iter()
+            .find(|k| k.original == original)
+            .map(|k| h.join(k.copy.trim_start_matches("~/")))
+    };
+    let codex = copy_of(&pass, "~/.codex/config.toml").expect("a copy of Codex's config");
+    assert_eq!(fs::read_to_string(&codex).unwrap(), mine);
+    let pi = copy_of(&pass, "~/.pi/agent/mcp.json").expect("a copy of Pi's file");
+    assert_eq!(fs::read_to_string(&pi).unwrap(), "{\"settings\": {}}\n");
+    assert!(
+        codex.starts_with(h.join(".local/state/atlas-client/replaced")),
+        "{}",
+        codex.display()
     );
     assert!(
-        pass.lines.iter().any(|l| l
-            == "keep a copy of ~/.codex/config.toml at ~/.codex/config.toml.atlas-backup before Atlas first changes it"),
+        pass.lines
+            .iter()
+            .any(|l| l.starts_with("keep a copy in ") && l.contains("write ~/.codex/config.toml")),
         "{:?}",
         pass.lines
     );
-    // The empty file Antigravity leaves gets its (empty) copy too.
-    assert!(
-        h.join(".gemini/config/mcp_config.json.atlas-backup")
-            .is_file()
-    );
-    // Never a second copy, never overwritten.
+    // Only Atlas's first edit: the next change to a file that holds Atlas's entries keeps none.
     set_mcp(&mut w, "version = 1\n");
     let pass = w.run(&signed(&w.manifest(2, &[&key]), &key), false);
     assert!(!pass.failed, "{:?}", pass.problems);
-    assert_eq!(fs::read_to_string(&backup).unwrap(), mine);
-    assert!(!pass.lines.iter().any(|l| l.starts_with("keep a copy")));
+    assert!(
+        copy_of(&pass, "~/.codex/config.toml").is_none(),
+        "{:?}",
+        pass.report.kept
+    );
+    assert_eq!(
+        fs::read_to_string(&codex).unwrap(),
+        mine,
+        "never overwritten"
+    );
 }
 
 #[test]
@@ -1621,9 +1645,9 @@ fn a_dry_run_names_every_destructive_step() {
     let dry = w.run(&next, true);
     for line in [
         "would write ~/.codex/config.toml (update Atlas's MCP servers: edits the file in place; removes cua)",
-        "would remove ~/.config/opencode/opencode.jsonc (Atlas made it for its MCP servers and nothing else is in it)",
+        "would remove ~/.config/opencode/opencode.jsonc (Atlas's entries were all it held)",
         "would write ~/.pi/agent/mcp.json (update Atlas's MCP servers: edits the file in place; removes cua)",
-        "would remove ~/.claude/skills/atlas-mcp/.mcp.json (no MCP server is meant for Claude Code)",
+        "would remove ~/.claude/skills/atlas-mcp/.mcp.json (Atlas's entries were all it held)",
         "would remove folder ~/.claude/skills/atlas-mcp (no MCP server is meant for Claude Code)",
     ] {
         assert!(

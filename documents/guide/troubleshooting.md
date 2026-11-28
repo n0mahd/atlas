@@ -22,7 +22,7 @@ missing. The rest:
 
 atlasd isn't installed on this machine yet, or the shell can't see it.
 
-- Use the whole install command from **Machines → Pair**
+- Use the whole install command from **Machines → Add a machine**
   (`curl -fsSL https://hub.example.ts.net:7443/install | sh -s -- <code>`). It installs
   atlasd and pairs it in one go. Don't run `atlasd pair` on its own first.
 - atlasd lives in `~/.local/bin`. If that folder isn't on your `PATH`, run it as
@@ -31,17 +31,17 @@ atlasd isn't installed on this machine yet, or the shell can't see it.
 ### "That pairing code is wrong, has expired or was already used"
 
 Codes work once, for 15 minutes. Capitals, dashes and spaces don't matter, and `O`/`0` and
-`I`/`L`/`1` count as the same. Press **Pair** on the hub again and use the new command.
+`I`/`L`/`1` count as the same. Press **Add a machine** on the hub again and use the new command.
 
 ### "Too many wrong codes. Wait a minute and try again."
 
 The hub takes at most five wrong codes a minute, from anyone. Wait a minute and use the
-right code. After twenty wrong codes it cancels every code, so press **Pair** for a new one.
+right code. After twenty wrong codes it cancels every code, so press **Add a machine** for a new one.
 
 ### "This hub's address is …; pair using that"
 
 The machine used a different address for the hub than its `public_url`, such as an IP
-address or a short name. Use the command exactly as **Machines → Pair** shows it.
+address or a short name. Use the command exactly as **Machines → Add a machine** shows it.
 
 ### `curl: (22) … error: 403`
 

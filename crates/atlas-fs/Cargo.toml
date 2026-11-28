@@ -11,9 +11,10 @@ atlas-core = { path = "../atlas-core" }
 atlas-harness = { path = "../atlas-harness" }
 cap-std.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
 serde_yaml_ng.workspace = true
-sha2 = "0.10"
+sha1 = "0.11"
+sha2.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 toml_edit = "0.25.21"

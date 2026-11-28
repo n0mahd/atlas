@@ -14,7 +14,9 @@ pub use frontmatter::{Frontmatter, FrontmatterError, split_frontmatter};
 pub use hook::{HookDef, HookEvent, HookManifest};
 pub use mcp::{LocalServer, MCP_FILE};
 pub use memory::{MemoryFrontmatter, MemoryKind, MemoryMetadata, MemoryPage};
-pub use placement::{Keep, KeepKind, PLACEMENTS_FILE, Placement, Placements};
+pub use placement::{
+    ClaudeAgentsMd, InstructionSettings, Keep, KeepKind, PLACEMENTS_FILE, Placement, Placements,
+};
 pub use skill::{Skill, SkillFrontmatter, SkillHome};
 
 use crate::kernel::Scope;
@@ -50,6 +52,9 @@ pub struct Catalog {
     pub placements: Placements,
     /// The valid local servers in `mcp.toml`; invalid ones are problems.
     pub mcp_servers: Vec<LocalServer>,
+    /// Why `placements` is the default although the file is there: it is invalid (or
+    /// can't be read). Pages turn the switches off until it is fixed.
+    pub placements_error: Option<String>,
     pub problems: Vec<Problem>,
 }
 

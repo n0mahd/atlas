@@ -1,10 +1,12 @@
 //! MCP servers: each present harness's own MCP file, and for Claude Code the plugin folder
 //! Atlas owns (the MCP slice 1 decision, 00XX). Deciding is `atlas_harness::mcp`'s; this reads the files.
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use atlas_core::catalog::mcp::{LocalServer, expand_home};
 use atlas_core::kernel::HarnessKind;
@@ -15,11 +17,29 @@ use atlas_harness::mcp::{
 };
 use atlas_harness::{Change, Layout};
 
-use super::{Action, Before, ConfigError, Plan, read_config};
+use super::{Action, Before, MAX_FILE, Plan, Said, Step};
+
+/// Why a config file wasn't read.
+enum ConfigError {
+    Link,
+    NotSmallFile,
+    Io(io::Error),
+}
+
+/// A file's bytes, None when it is missing. Links, folders and files over 1 MiB aren't read.
+fn read_config(path: &Path) -> Result<Option<Vec<u8>>, ConfigError> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(ConfigError::Io(e)),
+        Ok(m) if m.file_type().is_symlink() => Err(ConfigError::Link),
+        Ok(m) if !m.is_file() || m.len() > MAX_FILE => Err(ConfigError::NotSmallFile),
+        Ok(_) => fs::read(path).map(Some).map_err(ConfigError::Io),
+    }
+}
 
 /// atlasd's record of the Codex servers it wrote, under the home: Codex drops Atlas's
 /// comment marks when it rewrites its config, so the record says which tables are Atlas's.
-pub(crate) const CODEX_RECORD: &str = ".local/state/atlas-client/codex-mcp.json";
+pub const CODEX_RECORD: &str = ".local/state/atlas-client/codex-mcp.json";
 
 /// The record as read; a missing or unreadable one is empty.
 fn read_known(home: &Path) -> (Option<Vec<u8>>, Known) {
@@ -58,9 +78,6 @@ fn next_known(
     }
     next
 }
-
-/// The name of the copy kept beside an agent's config before Atlas first edits it.
-pub(crate) const BACKUP_SUFFIX: &str = ".atlas-backup";
 
 /// "adds notes; removes cua", from the names Atlas had in a file and will have after.
 fn detail(before: &[String], after: &[String], edits_in_place: bool) -> String {
@@ -124,14 +141,33 @@ fn through_link(path: &Path, roots: &[PathBuf]) -> bool {
     })
 }
 
-/// Plans every present harness's MCP file.
+/// What a step found when `edit_config` ran it, read back by [`finish`].
+#[derive(Default)]
+struct Found {
+    ran: bool,
+    hand_made: Vec<String>,
+}
+
+/// One agent's MCP file, planned as a step; [`finish`] reports what it found.
+pub(super) struct Pending {
+    kind: HarnessKind,
+    shown: String,
+    entries: Vec<McpEntry>,
+    leave: BTreeSet<String>,
+    known: Known,
+    record_bytes: Option<Vec<u8>>,
+    found: Rc<RefCell<Found>>,
+}
+
+/// Plans Claude Code's plugin now, and returns a step for every other present agent's MCP
+/// file, to run with whatever else Atlas writes in that file (its skill switches).
 pub(super) fn plan(
     plan: &mut Plan,
     home: &Path,
     harnesses: &[&Layout],
     desired: &McpDesired,
     roots: &[PathBuf],
-) {
+) -> (BTreeMap<PathBuf, Step>, Vec<Pending>) {
     let home_str = home.to_string_lossy();
     let usable: Vec<&LocalServer> = desired
         .servers
@@ -167,6 +203,8 @@ pub(super) fn plan(
             true
         })
         .collect();
+    let mut steps = BTreeMap::new();
+    let mut pending = Vec::new();
     for layout in harnesses {
         let kind = layout.kind;
         let Some(file) = mcp_config(kind) else {
@@ -180,26 +218,24 @@ pub(super) fn plan(
         if kind == HarnessKind::ClaudeCode {
             claude(plan, home, &entries);
         } else {
-            harness_file(
-                plan,
-                home,
-                kind,
-                &home.join(file),
-                entries,
-                &desired.skipped,
-            );
+            let path = home.join(file);
+            let (step, p) = harness_step(plan, home, kind, &path, entries, &desired.skipped);
+            steps.insert(path, step);
+            pending.push(p);
         }
     }
+    (steps, pending)
 }
 
-fn harness_file(
+/// The step that renders one agent's MCP file.
+fn harness_step(
     plan: &mut Plan,
     home: &Path,
     kind: HarnessKind,
     config: &Path,
     mut entries: Vec<McpEntry>,
     leave: &BTreeSet<String>,
-) {
+) -> (Step, Pending) {
     let shown = display(home, config);
     if kind == HarnessKind::OpenCode {
         // OpenCode merges its `.json` with the `.jsonc` Atlas writes; a server the owner
@@ -222,78 +258,88 @@ fn harness_file(
             });
         }
     }
-    let current = match read_config(config) {
-        Ok(c) => c,
-        Err(ConfigError::Link) if entries.is_empty() => return,
-        Err(e) => {
-            plan.conflicts.push(e.describe(&shown));
-            return;
-        }
-    };
     let (record_bytes, known) = if kind == HarnessKind::Codex {
         read_known(home)
     } else {
         (None, Known::new())
     };
-    match render_mcp_known(kind, current.as_deref(), &entries, leave, &known) {
-        Ok(out) => {
-            if kind == HarnessKind::Codex {
-                let next = next_known(&known, &entries, &out.hand_made, leave);
-                if next != known {
-                    let path = home.join(CODEX_RECORD);
-                    plan.ensure_dir(path.parent().unwrap_or(home));
-                    let mut bytes = serde_json::to_vec_pretty(&next).unwrap_or_default();
-                    bytes.push(b'\n');
-                    plan.actions.push(Action::WriteFile {
-                        path,
-                        bytes,
-                        why: "remember which Codex MCP servers are Atlas's",
-                        before: Before::of(record_bytes.as_deref()),
-                        detail: String::new(),
-                    });
-                }
-            }
-            for name in out.hand_made {
-                plan.conflicts.push(by_hand_message(&name, &shown));
-                plan.mcp.by_hand.entry(kind).or_default().insert(name);
-            }
-            match out.change {
-                Change::Unchanged => {}
-                Change::Write(bytes) => {
-                    let had = current
-                        .as_deref()
-                        .map_or_else(Vec::new, |b| managed_servers(kind, b));
-                    let detail = detail(&had, &managed_servers(kind, &bytes), current.is_some());
-                    plan.ensure_dir(config.parent().unwrap_or(home));
-                    // The owner's file as it was, once, before Atlas's first edit of it.
-                    let mut backup = config.as_os_str().to_owned();
-                    backup.push(BACKUP_SUFFIX);
-                    let backup = PathBuf::from(backup);
-                    if let Some(now) = &current
-                        && fs::symlink_metadata(&backup).is_err()
-                    {
-                        plan.actions.push(Action::KeepCopy {
-                            of: config.to_path_buf(),
-                            to: backup,
-                            bytes: now.clone(),
-                        });
-                    }
-                    plan.actions.push(Action::WriteFile {
-                        path: config.to_path_buf(),
-                        bytes,
-                        why: "update Atlas's MCP servers",
-                        before: Before::of(current.as_deref()),
-                        detail,
-                    });
-                }
-                Change::Remove => plan.actions.push(Action::RemoveFile {
-                    path: config.to_path_buf(),
-                    why: "Atlas made it for its MCP servers and nothing else is in it",
-                    before: Before::of(current.as_deref()),
-                }),
-            }
+    let found = Rc::new(RefCell::new(Found::default()));
+    let said = Rc::new(RefCell::new(Said::default()));
+    let render = {
+        let (entries, leave, known) = (entries.clone(), leave.clone(), known.clone());
+        let (found, said) = (Rc::clone(&found), Rc::clone(&said));
+        Box::new(move |current: Option<&[u8]>| {
+            let out = render_mcp_known(kind, current, &entries, &leave, &known)?;
+            let had = current.map_or_else(Vec::new, |b| managed_servers(kind, b));
+            let now = match &out.change {
+                Change::Write(b) => managed_servers(kind, b),
+                Change::Remove => Vec::new(),
+                Change::Unchanged => had.clone(),
+            };
+            *said.borrow_mut() = Said {
+                detail: detail(&had, &now, current.is_some()),
+                // Atlas's first edit of a file of the agent's own: keep a copy first.
+                keep: current.is_some() && had.is_empty(),
+            };
+            *found.borrow_mut() = Found {
+                ran: true,
+                hand_made: out.hand_made,
+            };
+            Ok(out.change)
+        })
+    };
+    let step = Step {
+        what: "MCP servers",
+        wanted: !entries.is_empty(),
+        rerenders: matches!(kind, HarnessKind::Pi | HarnessKind::Antigravity),
+        render,
+        said: Some(said),
+    };
+    let pending = Pending {
+        kind,
+        shown,
+        entries,
+        leave: leave.clone(),
+        known,
+        record_bytes,
+        found,
+    };
+    (step, pending)
+}
+
+/// After the steps ran: servers set up by hand, and atlasd's record of Codex's.
+pub(super) fn finish(plan: &mut Plan, home: &Path, pending: Vec<Pending>) {
+    for p in pending {
+        let found = p.found.borrow();
+        if !found.ran {
+            continue;
         }
-        Err(e) => plan.conflicts.push(format!("{shown} was left alone: {e}")),
+        for name in &found.hand_made {
+            plan.conflicts.push(by_hand_message(name, &p.shown));
+            plan.mcp
+                .by_hand
+                .entry(p.kind)
+                .or_default()
+                .insert(name.clone());
+        }
+        if p.kind != HarnessKind::Codex {
+            continue;
+        }
+        let next = next_known(&p.known, &p.entries, &found.hand_made, &p.leave);
+        if next != p.known {
+            let path = home.join(CODEX_RECORD);
+            plan.ensure_dir(path.parent().unwrap_or(home));
+            let mut bytes = serde_json::to_vec_pretty(&next).unwrap_or_default();
+            bytes.push(b'\n');
+            plan.actions.push(Action::WriteFile {
+                path,
+                bytes,
+                why: "remember which Codex MCP servers are Atlas's",
+                keep: false,
+                before: Before::of(p.record_bytes.as_deref()),
+                detail: String::new(),
+            });
+        }
     }
 }
 
@@ -413,6 +459,7 @@ fn claude(plan: &mut Plan, home: &Path, entries: &[McpEntry]) {
                         path: dir.join(rel),
                         bytes,
                         why,
+                        keep: false,
                         before: Before::of(old.as_deref()),
                         detail,
                     });
@@ -423,25 +470,30 @@ fn claude(plan: &mut Plan, home: &Path, entries: &[McpEntry]) {
             "{shown} holds files Atlas didn't write, so it was left in place"
         )),
         Ok(ClaudePlugin::Remove) => {
-            let why = "no MCP server is meant for Claude Code";
-            if servers.is_some() {
-                plan.actions.push(Action::RemoveFile {
-                    path: dir.join(PLUGIN_FILES[1]),
-                    why,
-                    before: Before::of(servers.as_deref()),
-                });
-            }
-            plan.actions.push(Action::RemoveFile {
-                path: dir.join(PLUGIN_FILES[0]),
-                why,
-                before: Before::of(manifest.as_deref()),
-            });
-            plan.actions.push(Action::RemoveDir {
-                path: dir.join(".claude-plugin"),
-                why,
-            });
-            plan.actions.push(Action::RemoveDir { path: dir, why });
+            remove_plugin(plan, dir, manifest.as_deref(), servers.as_deref());
         }
         Err(e) => plan.conflicts.push(format!("{shown} was left alone: {e}")),
     }
+}
+
+/// Removes Atlas's plugin folder: its two files, then the folders, each step re-checked.
+fn remove_plugin(plan: &mut Plan, dir: PathBuf, manifest: Option<&[u8]>, servers: Option<&[u8]>) {
+    let why = "no MCP server is meant for Claude Code";
+    if servers.is_some() {
+        plan.actions.push(Action::RemoveFile {
+            path: dir.join(PLUGIN_FILES[1]),
+            keep: false,
+            before: Before::of(servers),
+        });
+    }
+    plan.actions.push(Action::RemoveFile {
+        path: dir.join(PLUGIN_FILES[0]),
+        keep: false,
+        before: Before::of(manifest),
+    });
+    plan.actions.push(Action::RemoveDir {
+        path: dir.join(".claude-plugin"),
+        why,
+    });
+    plan.actions.push(Action::RemoveDir { path: dir, why });
 }

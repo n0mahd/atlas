@@ -1,7 +1,7 @@
 //! `OpenCode`: `"permission": {"skill": {"<name>": "deny"}}` in `opencode.jsonc`.
 //!
 //! `OpenCode` reads its config as JSONC, so the owner's comments are kept: the file is
-//! edited in place ([`super::jsonc`]) and Atlas's entries end with the comment
+//! edited in place ([`crate::jsonc`]) and Atlas's entries end with the comment
 //! `// atlas:<name>`. The last matching rule decides, so Atlas adds its entries at the end
 //! of `permission.skill`. `<name>` is the `name` in the skill's header, which Atlas's
 //! skills keep equal to their folder name.
@@ -12,7 +12,7 @@
 
 use std::collections::BTreeSet;
 
-use super::shape;
+use crate::change::shape;
 use crate::jsonc::{self, Member, NewMember, Object, indent_unit};
 use crate::{Change, FormatError};
 

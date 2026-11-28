@@ -147,8 +147,8 @@ description = "Desktop automation"               # optional
   server up by hand (`claude mcp add`), Atlas says so: remove your copy to avoid duplicates.
 - In other agents a server you set up by hand under the same name is left as it is and
   reported; remove it there if you want Atlas's.
-- The first time Atlas changes an agent's own config file it keeps a copy of it as it was,
-  next to it, named `<file>.atlas-backup`.
+- The first time Atlas changes an agent's own MCP config file it keeps a copy of it as it
+  was, with the other copies atlasd keeps (`~/.local/state/atlas-client/replaced/`).
 
 ## "N changes aren't on your machines yet"
 
