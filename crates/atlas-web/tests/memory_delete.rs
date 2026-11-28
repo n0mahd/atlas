@@ -404,10 +404,7 @@ async fn crafted_names_and_links_delete_nothing() {
             post(&hub, path, &[("csrf", &hub.csrf), ("file", file)], true),
         )
         .await;
-        assert!(
-            status.is_client_error(),
-            "{path} {file}: {status} {body}"
-        );
+        assert!(status.is_client_error(), "{path} {file}: {status} {body}");
     }
     for f in [
         "AGENTS.md",

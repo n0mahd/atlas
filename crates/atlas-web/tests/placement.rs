@@ -831,3 +831,49 @@ async fn an_invalid_placements_file_turns_the_switches_off_from_the_snapshot() {
     let (_, _, list) = send(&hub, get(&hub, "/skills", true)).await;
     assert!(list.contains("Switches are off until atlas/placements.toml is fixed"));
 }
+
+/// With no page in between, one switch click must still change only that one skill, as
+/// one commit of the placements file, and never more than the agents it names.
+#[tokio::test]
+async fn one_switch_click_changes_only_that_skill() {
+    let hub = hub_with(&[".claude", ".codex"], 3).await;
+    let before = head(&hub);
+    for (agent, on) in [("all", "0"), ("codex", "1"), ("all", "1")] {
+        let (status, _, body) = send(
+            &hub,
+            post(
+                &hub,
+                "/skills/private/pdf-tools/agents",
+                &[
+                    ("csrf", hub.csrf.as_str()),
+                    ("agent", agent),
+                    ("on", on),
+                    ("back", "list"),
+                ],
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{agent} {on}: {body}");
+        assert_eq!(
+            git(
+                &hub.knowledge,
+                &["show", "--name-only", "--format=", "HEAD"]
+            )
+            .trim(),
+            PLACEMENTS
+        );
+        let text = placements(&hub).unwrap_or_default();
+        assert!(
+            !text.contains("stock") && !text.contains("skill-"),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        git(
+            &hub.knowledge,
+            &["rev-list", "--count", &format!("{}..HEAD", before.trim())]
+        )
+        .trim(),
+        "3"
+    );
+}

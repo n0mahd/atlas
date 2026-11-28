@@ -163,7 +163,10 @@ pub(crate) fn plan_delete(
         // no history, so its deletion could never be undone.
         let repo = atlas_git::Repo::open(&root).map_err(|e| format!("{e}."))?;
         for rel in &rels {
-            if repo.is_ignored(Path::new(rel)).map_err(|e| format!("{e}."))? {
+            if repo
+                .is_ignored(Path::new(rel))
+                .map_err(|e| format!("{e}."))?
+            {
                 return Err(format!(
                     "{rel} isn't in git, so Atlas couldn't undo deleting it; delete it by hand."
                 ));

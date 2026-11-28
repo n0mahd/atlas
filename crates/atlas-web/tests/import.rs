@@ -656,7 +656,10 @@ async fn tidy_up_never_drops_both_copies_of_a_skill() {
     let s_before = commits(&hub.shop);
     for fields in [
         &[("drop", "shop/same"), ("drop_global", "shop/same")][..],
-        &[("d0", "keep-project:shop/same"), ("d1", "keep-global:shop/same")][..],
+        &[
+            ("d0", "keep-project:shop/same"),
+            ("d1", "keep-global:shop/same"),
+        ][..],
     ] {
         let (status, _, body) = post(&hub, "/skills/tidy", fields).await;
         assert_eq!(status, StatusCode::CONFLICT, "{fields:?}: {body}");
