@@ -1139,6 +1139,19 @@ pub(crate) fn plan_delete_hook(
     if !ok {
         return Err("That hook isn't in Atlas any more.".to_owned());
     }
+    // A hook git ignores has no history, so its deletion could never be undone.
+    let repo = atlas_git::Repo::open(&root).map_err(|e| format!("{e}."))?;
+    let manifest = format!("{rel}/hook.toml");
+    for path in [rel.as_str(), manifest.as_str()] {
+        if repo
+            .is_ignored(Path::new(path))
+            .map_err(|e| format!("{e}."))?
+        {
+            return Err(format!(
+                "{path} isn't in git, so Atlas couldn't undo deleting it; delete it by hand."
+            ));
+        }
+    }
     Ok(Plan {
         kind,
         root,
@@ -1157,7 +1170,12 @@ pub(crate) async fn delete_hook(
     if let Some(r) = rejected(&s, &headers, &f.csrf) {
         return r;
     }
-    let plan = match plan_delete_hook(&s.sources, &scope, &name) {
+    // It asks git whether the hook is tracked, which must not run on the async thread.
+    let sources = s.sources.clone();
+    let planned = tokio::task::spawn_blocking(move || plan_delete_hook(&sources, &scope, &name))
+        .await
+        .unwrap_or_else(|_| Err("The change stopped unexpectedly.".to_owned()));
+    let plan = match planned {
         Ok(p) => p,
         Err(m) => return refuse(&headers, m),
     };

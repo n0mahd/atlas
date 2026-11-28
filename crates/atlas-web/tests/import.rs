@@ -667,3 +667,80 @@ async fn tidy_up_never_drops_both_copies_of_a_skill() {
     assert!(hub.knowledge.join("skills/same/SKILL.md").exists());
     assert!(hub.shop.join(".agents/skills/same/SKILL.md").exists());
 }
+
+/// Deleting a hook: only with a session, the CSRF token and this origin; only a hook
+/// folder of Atlas's (never a crafted name, a link, or something git doesn't track); and
+/// a project's hook commits in that project.
+#[tokio::test]
+async fn a_hook_is_deleted_only_safely() {
+    let hub = hub();
+    let toml = "description = \"Guard\"\nevent = \"PreToolUse\"\nrun = \"run.sh\"\n";
+    let k = &hub.knowledge;
+    write(&k.join("hooks/guard/hook.toml"), toml);
+    write(&k.join("hooks/guard/run.sh"), "#!/bin/sh\n");
+    write(&k.join("hooks/private/hook.toml"), toml);
+    write(&k.join(".gitignore"), "hooks/private/\n");
+    let elsewhere = hub.home.join("elsewhere");
+    write(&elsewhere.join("hook.toml"), toml);
+    symlink(&elsewhere, k.join("hooks/linked")).unwrap();
+    git(k, &["add", "-A"]);
+    git(k, &["commit", "-q", "-m", "hooks"]);
+    write(&hub.shop.join(".agents/hooks/lint/hook.toml"), toml);
+    git(&hub.shop, &["add", "-A"]);
+    git(&hub.shop, &["commit", "-q", "-m", "hook"]);
+    let k_before = commits(k);
+    let s_before = commits(&hub.shop);
+
+    // No session, no token, another site.
+    let (status, _, _) = post_as(&hub, "/hooks/global/guard/delete", &[], false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let req = Request::post("/hooks/global/guard/delete")
+        .header("tailscale-user-login", LOGIN)
+        .header(header::ORIGIN, "https://evil.test")
+        .header(header::COOKIE, format!("{COOKIE}={}", hub.cookie))
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(format!("csrf={}", hub.csrf)))
+        .unwrap();
+    assert_eq!(send(&hub, req).await.0, StatusCode::FORBIDDEN);
+    let req = Request::post("/hooks/global/guard/delete")
+        .header("tailscale-user-login", LOGIN)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::COOKIE, format!("{COOKIE}={}", hub.cookie))
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("csrf=wrong"))
+        .unwrap();
+    assert_eq!(send(&hub, req).await.0, StatusCode::FORBIDDEN);
+
+    // Crafted names and scopes, a linked folder, a folder git ignores.
+    for path in [
+        "/hooks/global/..%2Fskills%2Fsame/delete",
+        "/hooks/global/../delete",
+        "/hooks/global/%2E%2E/delete",
+        "/hooks/global/%2Fetc/delete",
+        "/hooks/..%2F..%2Fx/guard/delete",
+        "/hooks/nowhere/guard/delete",
+        "/hooks/global/linked/delete",
+        "/hooks/global/private/delete",
+        "/hooks/global/missing/delete",
+    ] {
+        let (status, _, body) = post(&hub, path, &[]).await;
+        assert!(status.is_client_error(), "{path}: {status} {body}");
+    }
+    assert_eq!(commits(k), k_before);
+    assert!(k.join("hooks/guard/hook.toml").exists());
+    assert!(k.join("hooks/private/hook.toml").exists());
+    assert!(k.join("skills/same/SKILL.md").exists());
+    assert!(elsewhere.join("hook.toml").exists());
+
+    // The real thing, once in Knowledge and once in a project.
+    let (status, _, body) = post(&hub, "/hooks/global/guard/delete", &[]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(!k.join("hooks/guard").exists());
+    assert_eq!(commits(k), k_before + 1);
+    assert_eq!(last_message(k), "Delete hook guard in Atlas");
+    let (status, _, body) = post(&hub, "/hooks/shop/lint/delete", &[]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(!hub.shop.join(".agents/hooks/lint").exists());
+    assert_eq!(commits(&hub.shop), s_before + 1);
+    assert_eq!(commits(k), k_before + 1);
+}
