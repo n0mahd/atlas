@@ -26,6 +26,8 @@ All on the hub, under its state folder (default `~/.local/state/atlas-hub`) unle
 | Client and CLI tokens | `clients.json`, `cli-tokens.json` | Authenticate atlasd and the CLI | Nobody: stored only as SHA-256 hashes (0600); each CLI token's last use, at most once a minute | Until removed | Unpair / remove token |
 | One-time codes and recent wrong pairing attempts | `setup-links.json`, `pairing-codes.json` (0600, SHA-256 only; times of wrong codes in the last minute, a count since the last issue) | Setup links, pairing, the wrong-code limit (decision 0039) | Nobody | Until used, expired or voided | Use, expiry, issuing a new code |
 | Skills, instructions, memory, projects | The owner's git repos | The product itself | Owner; the repos' own visibility applies | Git history | Git |
+| MCP gateway tokens (one per paired client), with issue and last-use times | `gateway-tokens.json` (0600, SHA-256 only) | Agents reach MCP servers through the hub | Nobody (Machines shows only dates) | Until revoked, unpaired or the machine removed | Machines → Revoke gateway / remove |
+| MCP gateway use: time, machine, server, tool, allowed or refused | `gateway-log.jsonl` (0600) | The owner sees what agents did through the gateway | Signed-in owner (Settings) | The last 500 uses | Rotated automatically |
 | SSH targets (`user@host`) typed for an SSH install | Request only; logged (see Logs) | Install atlasd from the hub | Hub owner | Journal retention | journald |
 
 ## Logs
@@ -33,6 +35,7 @@ All on the hub, under its state folder (default `~/.local/state/atlas-hub`) unle
 | Log | Contents | Personal data? | Where / readable by | Retention |
 | --- | --- | --- | --- | --- |
 | `atlas-hub` (tracing to stderr) | Start-up, passkey enrolled (key name), CLI token created (name), update signed/sent, pairing (machine name, OS user), SSH install target and failure text, push/save failures | Machine names, OS user names, SSH targets. Never tokens, keys or passkey material | systemd user journal of the hub account | journald default |
+| `atlas-hub` gateway lines | A hub server started, stopped or waiting for a named key; an upstream unreachable or refusing the hub's key (server name only) | No. Never arguments, results, headers or keys | systemd user journal of the hub account | journald default |
 | `atlas-hub setup` / `pair` (terminal) | One-time setup link / QR code, SSH output | The setup link is a short-lived secret, shown only on the owner's terminal | Owner's terminal | Not stored |
 | `atlasd` | What it linked or wrote, problems found | Local paths | systemd user journal on Linux; `~/Library/Logs/atlasd.log` (0600) on macOS | journald default; the macOS file grows until deleted |
 
@@ -61,8 +64,9 @@ None. Atlas counts nothing and reports no errors anywhere except its own logs.
 
 | Secret | Lives in | Rotate when |
 | --- | --- | --- |
-| MCP API keys (phase 4) | Hub keystore (age-encrypted) | Provider compromise or a hub leak |
-| Keystore key | Hub, plus the owner's offline backup | Hub compromise |
+| MCP API keys | Hub keystore, `<state>/keystore/<name>.age` (age, X25519; 0600 in a 0700 folder); `atlas-hub keystore export` backups, encrypted to the owner's passphrase or age recipient | Provider compromise or a hub leak |
+| Keystore identity | `<state>/keystore/identity.txt` on the hub (0600) | Hub compromise: restore the keys from a backup into a new hub, which makes its own |
+| MCP gateway tokens | Hashes on the hub; plaintext only in each machine's agent configs (phase 2) | Revoking on Machines, or a lost machine |
 | Client / CLI tokens | Hashes on the hub; plaintext only on each client (`~/.config/atlas`) | Unpairing or a lost machine |
 | Passkey sessions | `sessions.json` on the hub (0600, SHA-256 of each id, the passkey that opened it), 12 h | Sign-out, Sign out everywhere, removing that passkey, expiry |
 

@@ -77,6 +77,22 @@ code it has handed out, so guessing one doesn't work. The machine then gets its 
 token; the hub keeps only a hash of it. Remove a machine on the **Machines** page and
 its token stops working.
 
+## Keys for MCP servers stay on the hub
+
+A key an MCP server needs is kept only in the hub's keystore, encrypted, and is never
+shown again once set. Your agents don't get the key: they talk to the server through the
+hub's MCP gateway with their machine's own gateway token, and the hub adds the key on the
+way. It sends a key only to the server it belongs to, at the address in your signed
+update, and it starts a server that needs a key on the hub itself, again only from a
+signed update.
+
+Each tool call through the gateway shows in **Settings → MCP gateway use**: when, which
+machine, which server and tool, and whether it was let through, never what was sent or
+returned. A server's `tools` list limits which tools agents can call, and its `machines`
+list which machines may use it. To cut a machine off, use **Revoke gateway** on the
+**Machines** page; it asks for a passkey tap and works at once, and that machine gets a
+new token only when you pair it again.
+
 ## What to keep in mind
 
 - Anything running as your account on the hub machine can reach the hub's local socket.

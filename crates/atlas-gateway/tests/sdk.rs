@@ -2,7 +2,7 @@
 //! the agent and an rmcp Streamable HTTP server as the upstream, once with protocol
 //! 2025-11-25 (initialize, sessions) and once with 2026-07-28 (stateless, discover).
 //! The gateway itself doesn't use rmcp; this checks that the forwarder it is instead
-//! (decision 0044) stays transparent to a real implementation of each version.
+//! (decision "The MCP gateway forwards; it doesn't terminate MCP") stays transparent to a real implementation of each version.
 
 #![allow(
     clippy::unused_async,

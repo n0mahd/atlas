@@ -30,7 +30,12 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   the last one applied and its content matches the signed tree hash. Enforced by the
   tests in `crates/atlas-verify/tests/` and `crates/atlas-client/tests/`.
 - Secrets never enter git or the client's rendered files except where a harness needs a
-  token to reach the hub's MCP gateway. Convention: there is no secrets code yet.
+  token to reach the hub's MCP gateway. MCP keys live only in the hub's keystore as
+  `Secret<T>`; enforced by the tests in `crates/atlas-keystore/tests/` and
+  `crates/atlas-gateway/tests/` (no key in any answer, log or file, `expose()` call sites
+  listed). Elsewhere convention.
+- The hub serves and runs MCP servers only from the latest signed update. Enforced by
+  `the_hub_runs_a_command_only_from_the_signed_update` in `crates/atlas-web/src/gateway.rs`.
 - Project skills belong to their project repo; Atlas commits edits there (to `main`).
   Enforced by tests in `crates/atlas-web`.
 - `atlas-core` stays pure. Enforced by
@@ -64,7 +69,7 @@ skills work about to land):
    first run have none, and the passkey
    ceremonies are tested only through the hub's pages.
 6. Planned protections the architecture page lists as not built: a content scanner,
-   `Secret<T>`, `VerifiedRelease`, Tailscale WhoIs, cargo-deny, signed binaries.
+   `VerifiedRelease`, Tailscale WhoIs, cargo-deny, signed binaries.
 
 Then the standing items:
 - atlasd runs every minute (decision 0042). An idle run prints nothing, but a problem it
@@ -112,6 +117,16 @@ Then the standing items:
 - The check before sending (decision 0040) covers hooks and trusted passkeys. Phase 4's
   local MCP servers (`mcp.toml`) run by themselves too and must join the "runs by itself"
   group in `atlas-web::review` when they land.
+- The MCP gateway (phase 4) is built on the hub, but nothing points agents at it yet:
+  `mcp.toml` hub and remote entries, setting keys from the MCP page, atlasd writing the
+  gateway URL and token into each agent's config, and bringing keyed servers in wait for
+  MCP slice 1 to land. Until then keys are set with `atlas-hub keystore set`. The gateway's
+  own `mcp.toml` reader (`atlas-gateway::config`) is a second reader of that file next to
+  slice 1's; they become one when slice 1 lands.
+- `atlas-web::gateway`'s tests reuse `distribute.rs`'s test hub (`SendHub`), which is now
+  `pub(crate)`; a shared test hub belongs in `atlas-testkit`.
+- A 2026-07-28-only client (no `initialize` fallback) can't use a hub-run server: the bridge
+  speaks the `initialize` handshake to its child. Remote servers pass either version.
 - `atlas-web::change` checks each touched path with its own `git status`; a bulk change of
   hundreds of skills would want one batched status call. Fine for tens.
 

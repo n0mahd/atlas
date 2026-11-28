@@ -5,7 +5,7 @@
 //! keystore and forwards. Keys never leave the hub except to the server they belong to.
 //!
 //! It is a transparent JSON-RPC forwarder rather than an MCP endpoint of its own
-//! (decision 0044): it reads only `method`, `params.name` and a `tools/list` result, so
+//! (decision "The MCP gateway forwards; it doesn't terminate MCP"): it reads only `method`, `params.name` and a `tools/list` result, so
 //! it works with protocol 2025-11-25 and 2026-07-28 without negotiating either.
 //!
 //! The use log keeps machine, server, tool, time and the verdict. Arguments and results
