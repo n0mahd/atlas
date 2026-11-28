@@ -309,10 +309,13 @@ async fn main() {
         .unwrap_or_else(|e| fail(format!("can't listen on {}: {e}", socket.display())));
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))
         .unwrap_or_else(|e| fail(format!("can't restrict {}: {e}", socket.display())));
-    if check_private(&socket) == serve.uid() {
-        tracing::warn!(
-            "serve_uid is this hub's own user id, so any process running as this user can claim a Tailscale login"
-        );
+    match serve_uid_check(serve.uid(), check_private(&socket)) {
+        Ok(Some(warning)) => tracing::warn!("{warning}"),
+        Ok(None) => {}
+        Err(e) => {
+            let _ = std::fs::remove_file(&socket);
+            fail(e);
+        }
     }
     tracing::info!("listening on {}", socket.display());
 
@@ -329,6 +332,24 @@ async fn main() {
         })
         .await
         .unwrap_or_else(|e| fail(e));
+}
+
+/// The socket and its folder admit only this hub's user and root, so `serve_uid` can only
+/// be one of those: root (tailscaled as the Tailscale packages run it) or the hub's own
+/// user (tailscaled in userspace mode as the same user, which the check can't tell apart
+/// from any other process of that user, hence the warning).
+fn serve_uid_check(serve_uid: u32, own_uid: u32) -> Result<Option<String>, String> {
+    if serve_uid == own_uid {
+        Ok(Some(format!(
+            "serve_uid is this hub's own user id ({own_uid}), so any process running as this user can claim a Tailscale login"
+        )))
+    } else if serve_uid == Serve::DEFAULT_UID {
+        Ok(None)
+    } else {
+        Err(format!(
+            "serve_uid = {serve_uid} can't work: only root (0) and this hub's own user ({own_uid}) can open the hub's socket, so tailscaled must run as one of them. Set serve_uid to 0, or leave it out."
+        ))
+    }
 }
 
 /// Refuses to serve if the socket's folder could let another user in: it must belong to
@@ -353,6 +374,25 @@ fn check_private(socket: &Path) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only root and the hub's own user can open the socket, so any other `serve_uid` is
+    /// refused at start instead of locking every request out.
+    #[test]
+    fn serve_uid_must_be_root_or_the_hubs_own_user() {
+        assert_eq!(serve_uid_check(0, 1000), Ok(None));
+        assert!(
+            serve_uid_check(1000, 1000)
+                .unwrap()
+                .unwrap()
+                .contains("own user id")
+        );
+        let refused = serve_uid_check(1001, 1000).unwrap_err();
+        assert!(
+            refused.contains("only root (0) and this hub's own user (1000)"),
+            "{refused}"
+        );
+        assert!(serve_uid_check(65534, 1000).is_err());
+    }
 
     /// `atlas-hub setup` from a shell and the service must use one folder, or the setup
     /// link is written where the service never looks.
