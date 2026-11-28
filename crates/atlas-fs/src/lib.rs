@@ -12,6 +12,7 @@ pub mod library;
 pub mod lock;
 pub mod outside;
 mod paths;
+pub mod skill_files;
 pub mod skill_folder;
 
 pub use catalog::load_catalog;
