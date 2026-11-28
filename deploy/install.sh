@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Install the Atlas hub for this user and open the page that creates its first passkey.
 #
-#   deploy/install.sh https://<this-machine>.<tailnet>.ts.net:<port>
+#   deploy/install.sh [--download | --build] https://<this-machine>.<tailnet>.ts.net:<port>
 #
-# Linux only. Needs Rust (cargo), git, systemd user services, and Tailscale signed in with
-# HTTPS certificates turned on. It checks all of that before the long build, lists what
-# it will create, and never changes an existing hub.toml or knowledge repo.
+# Linux only. From a git clone (Cargo.toml present), builds from source by default and
+# downloads prebuilt binaries only with --download or when the checkout sits on the exact
+# tag of the latest GitHub release. Without a source checkout (such as via deploy/get.sh),
+# always downloads prebuilt binaries (no Rust toolchain needed). Needs git, systemd user
+# services, and Tailscale signed in with HTTPS certificates turned on. Checks all of that
+# before downloading or building, lists what it will create, and never changes an existing
+# hub.toml or knowledge repo.
 set -euo pipefail
 
 say() { printf '%s\n' "$*"; }
@@ -19,13 +23,33 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
 target="${CARGO_TARGET_DIR:-$repo/target}"
 user="${USER:-$(id -un)}"
+releases_latest="https://github.com/n0mahd/atlas/releases/latest"
+release_url=""
+release_tag=""
+if [[ -n "${ATLAS_RELEASE_URL:-}" ]]; then
+  [[ "$ATLAS_RELEASE_URL" == https://?* ]] ||
+    die "ATLAS_RELEASE_URL must start with https://. Nothing was installed."
+  release_url="${ATLAS_RELEASE_URL%/}"
+  case "$release_url" in
+    */releases/download/*)
+      release_tag="${release_url##*/releases/download/}"
+      release_tag="${release_tag%%/*}"
+      ;;
+  esac
+fi
 
-# --- Checks, before anything is built or written -------------------------------------
+tmp=""
+cleanup() {
+  if [[ -n "$tmp" ]]; then
+    rm -rf "$tmp"
+  fi
+}
+trap cleanup EXIT
+
+# --- Checks, before anything is downloaded, built or written -------------------------
 
 [[ "$(uname -s)" == Linux ]] ||
   die "The Atlas hub runs on Linux only, so it can't be installed on this $(uname -s) machine. (atlasd, the client, also runs on macOS.)"
-command -v cargo >/dev/null ||
-  die "cargo isn't installed. Install the Rust toolchain from https://rustup.rs and run this again."
 command -v git >/dev/null ||
   die "git isn't installed. Install it with your package manager and run this again."
 command -v tailscale >/dev/null ||
@@ -41,11 +65,46 @@ login="$(awk '/^User:/ { u = 1; next } u && $1 == "Name:" { print $2; exit }' <<
 machine="$(awk '/^Machine:/ { m = 1; next } m && $1 == "Name:" { print $2; exit }' <<<"$whois")"
 machine="${machine%.}"
 
-url="${1:-}"
-if [[ ! "$url" =~ ^https://[^/]+:[0-9]+$ ]]; then
-  say "usage: $0 https://<this-machine>.<tailnet>.ts.net:<port>" >&2
+usage() {
+  say "usage: $0 [--download|--build] https://<this-machine>.<tailnet>.ts.net:<port>" >&2
   [[ -n "$machine" ]] && say "For this machine that would be, for example: $0 https://$machine:7443" >&2
   exit 2
+}
+
+mode="auto"
+url=""
+while (($#)); do
+  case "$1" in
+    --download)
+      [[ "$mode" == build ]] && die "Pass either --download or --build, not both."
+      mode="download"
+      ;;
+    --build)
+      [[ "$mode" == download ]] && die "Pass either --download or --build, not both."
+      mode="build"
+      ;;
+    --)
+      shift
+      if (($# == 1)) && [[ -z "$url" ]]; then
+        url="$1"
+      else
+        usage
+      fi
+      break
+      ;;
+    -*)
+      usage
+      ;;
+    *)
+      [[ -z "$url" ]] || usage
+      url="$1"
+      ;;
+  esac
+  shift
+done
+
+if [[ ! "$url" =~ ^https://[^/]+:[0-9]+$ ]]; then
+  usage
 fi
 port="${url##*:}"
 host="${url#https://}"
@@ -91,10 +150,134 @@ arch="$(uname -m)"
 dist="$state/dist/atlasd-linux-$arch"
 [[ "$arch" == x86_64 || "$arch" == aarch64 ]] || dist=""
 
+have_sha256() {
+  command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1
+}
+
+# Resolves the latest GitHub release tag once so SHA256SUMS and every binary come from
+# the same tag. Returns 0 on success, 2 when no release is published yet, 1 on network error.
+resolve_release() {
+  if [[ -n "$release_url" ]]; then
+    return 0
+  fi
+  local effective tag=""
+  effective="$(curl --proto '=https' --tlsv1.2 -fsSLI --connect-timeout 10 --max-time 30 \
+    -o /dev/null -w '%{url_effective}' "$releases_latest" 2>/dev/null)" || return 1
+  case "$effective" in
+    https://github.com/n0mahd/atlas/releases/tag/*)
+      tag="${effective#https://github.com/n0mahd/atlas/releases/tag/}"
+      tag="${tag%%\?*}"
+      tag="${tag%%/*}"
+      ;;
+  esac
+  if [[ -z "$tag" || "$tag" == "." || "$tag" == ".." ]]; then
+    return 2
+  fi
+  release_tag="$tag"
+  release_url="https://github.com/n0mahd/atlas/releases/download/$tag"
+  return 0
+}
+
+fetch_sums() {
+  [[ -n "$tmp" ]] || tmp="$(mktemp -d)"
+  curl --proto '=https' --tlsv1.2 -fsSL --connect-timeout 10 --max-time 30 \
+    -o "$tmp/SHA256SUMS" "$release_url/SHA256SUMS" 2>/dev/null
+}
+
+expected_sum() {
+  awk -v f="$1" '$2 == f && length($1) == 64 && $1 ~ /^[0-9a-fA-F]+$/ { print $1; exit }' "$tmp/SHA256SUMS"
+}
+
+verify_sha256() {
+  local file="$1" expected="$2"
+  if command -v sha256sum >/dev/null 2>&1; then
+    printf '%s  %s\n' "$expected" "$file" | sha256sum -c -
+  else
+    printf '%s  %s\n' "$expected" "$file" | shasum -a 256 -c -
+  fi
+}
+
+use_download=0
+hub_asset="atlas-hub-linux-$arch"
+client_assets=()
+
+if [[ "$mode" == build ]]; then
+  [[ -f "$repo/Cargo.toml" ]] ||
+    die "This folder isn't a source checkout (no Cargo.toml), so --build can't run here."
+  command -v cargo >/dev/null ||
+    die "cargo isn't installed. Install the Rust toolchain from https://rustup.rs and run this again."
+elif [[ "$mode" == download || ! -f "$repo/Cargo.toml" ]]; then
+  [[ "$arch" == x86_64 || "$arch" == aarch64 ]] ||
+    die "Prebuilt hub builds are available for x86_64 and aarch64 only, not $arch. Run with --build on a checkout instead."
+  command -v curl >/dev/null ||
+    die "curl isn't installed. Install curl or run with --build to compile from source."
+  have_sha256 ||
+    die "Neither sha256sum nor shasum is installed, so downloaded builds can't be verified."
+  rc=0
+  resolve_release || rc=$?
+  if ((rc == 2)); then
+    die "No Atlas release has been published yet; clone https://github.com/n0mahd/atlas and run deploy/install.sh --build <hub-url> to build from source. Nothing was installed."
+  elif ((rc != 0)); then
+    die "Couldn't reach GitHub to check for a release. Nothing was installed."
+  fi
+  fetch_sums ||
+    die "Couldn't download SHA256SUMS from $release_url. Nothing was installed."
+  [[ -n "$(expected_sum "$hub_asset")" ]] ||
+    die "SHA256SUMS has no entry for $hub_asset. Nothing was installed."
+  use_download=1
+else
+  # From a source clone, build by default so a newer checkout never downgrades the hub or
+  # writes config keys an older binary rejects; download automatically only when HEAD sits
+  # on the exact tag of the latest published release.
+  checkout_tag="$(git -C "$repo" describe --tags --exact-match 2>/dev/null || true)"
+  if [[ -n "$checkout_tag" ]]; then
+    fallback_reason=""
+    if [[ "$arch" != x86_64 && "$arch" != aarch64 ]]; then
+      fallback_reason="Prebuilt hub builds are available for x86_64 and aarch64 only, not $arch; building from source instead."
+    elif ! command -v curl >/dev/null; then
+      fallback_reason="curl isn't installed, so release $checkout_tag can't be downloaded; building from source instead."
+    elif ! have_sha256; then
+      fallback_reason="sha256sum isn't installed, so release $checkout_tag can't be verified; building from source instead."
+    else
+      rc=0
+      resolve_release || rc=$?
+      if ((rc != 0)); then
+        fallback_reason="No published release matches tag $checkout_tag; building from source instead."
+      elif [[ -n "$release_tag" && "$release_tag" != "$checkout_tag" ]]; then
+        fallback_reason="Latest release ($release_tag) differs from checkout tag $checkout_tag; building from source instead."
+      elif ! fetch_sums; then
+        fallback_reason="Couldn't download SHA256SUMS for $checkout_tag; building from source instead."
+      elif [[ -z "$(expected_sum "$hub_asset")" ]]; then
+        fallback_reason="Release $checkout_tag has no $hub_asset build; building from source instead."
+      else
+        use_download=1
+      fi
+    fi
+    if ((!use_download)); then
+      command -v cargo >/dev/null ||
+        die "No published release matches tag $checkout_tag and cargo isn't installed. Install the Rust toolchain from https://rustup.rs, or pass --download to install the latest GitHub release."
+      say "$fallback_reason"
+    fi
+  else
+    command -v cargo >/dev/null ||
+      die "cargo isn't installed. Install the Rust toolchain from https://rustup.rs, or pass --download to install the latest GitHub release."
+  fi
+fi
+
+if ((use_download)); then
+  for name in atlasd-linux-x86_64 atlasd-linux-aarch64 atlasd-macos-x86_64 atlasd-macos-aarch64; do
+    [[ -n "$(expected_sum "$name")" ]] && client_assets+=("$name")
+  done
+fi
+
 # --- Say what will change ------------------------------------------------------------
 
 say "This will:"
-say "  - build the hub and install it as $bin"
+if ((use_download)); then
+  say "  - download the hub ($arch) from GitHub release ${release_tag:-$release_url}, verify its SHA-256, and install it as $bin"
+else
+  say "  - build the hub and install it as $bin"
+fi
 if ((write_config)); then
   say "  - write $config, letting in the Tailscale login $login"
 else
@@ -102,7 +285,13 @@ else
 fi
 ((starter)) && say "  - create a starter knowledge repo in $knowledge (git, branch main)"
 say "  - install the user service $unit, start it, and keep it running after you log out"
-if [[ -n "$dist" ]]; then
+if ((use_download)); then
+  if ((${#client_assets[@]})); then
+    say "  - download atlasd builds (${client_assets[*]}) into $state/dist, verified by SHA-256, for the hub to hand out"
+  else
+    say "  - skip atlasd: the release lists no atlasd builds in SHA256SUMS"
+  fi
+elif [[ -n "$dist" ]]; then
   say "  - build atlasd for $arch machines and put it in $dist, for the hub to hand out"
 else
   say "  - skip building atlasd: the hub hands out builds for x86_64 and aarch64 only, not $arch"
@@ -113,36 +302,68 @@ if [[ -t 0 ]]; then
   [[ "$answer" =~ ^[Nn] ]] && exit 1
 fi
 
-# --- Build ---------------------------------------------------------------------------
+# --- Download or build ---------------------------------------------------------------
 
-say "Building the hub (this takes a few minutes the first time)…"
-cargo build --release -p atlas-hub
-
-# Prefers a static musl build, which runs on any Linux machine of that CPU.
+hub_bin=""
 built_atlasd=""
-if [[ -n "$dist" ]]; then
-  musl="$arch-unknown-linux-musl"
-  targets="$(rustup target list --installed 2>/dev/null)" || true
-  if grep -qx "$musl" <<<"$targets"; then
-    say "Building atlasd (static, $musl)…"
-    if command -v cargo-zigbuild >/dev/null && command -v zig >/dev/null; then
-      cargo zigbuild --release -p atlas-client --target "$musl" && built_atlasd="$target/$musl/release/atlasd"
-    elif cargo build --release -p atlas-client --target "$musl"; then
-      built_atlasd="$target/$musl/release/atlasd"
-    fi
-    [[ -n "$built_atlasd" ]] || say "The static build didn't link, so atlasd is built for this system instead."
+if ((use_download)); then
+  download_and_verify() {
+    local name="$1" sum
+    sum="$(expected_sum "$name")"
+    [[ -n "$sum" ]] || die "SHA256SUMS has no entry for $name. Nothing was installed."
+    say "Downloading $name…"
+    curl --proto '=https' --tlsv1.2 -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
+      -o "$tmp/$name" "$release_url/$name" ||
+      die "Couldn't download $name from $release_url. Nothing was installed."
+    verify_sha256 "$tmp/$name" "$sum" >/dev/null 2>&1 ||
+      die "Checksum mismatch for $name. Nothing was installed."
+  }
+
+  download_and_verify "$hub_asset"
+  hub_bin="$tmp/$hub_asset"
+  if ((${#client_assets[@]})); then
+    for name in "${client_assets[@]}"; do
+      download_and_verify "$name"
+    done
   fi
-  if [[ -z "$built_atlasd" ]]; then
-    say "Building atlasd for this system. It will suit only $arch machines with a similar or newer Linux; see the guide for builds that run anywhere."
-    cargo build --release -p atlas-client
-    built_atlasd="$target/release/atlasd"
+else
+  say "Building the hub (this takes a few minutes the first time)…"
+  cargo build --release -p atlas-hub
+  hub_bin="$target/release/atlas-hub"
+
+  # Prefers a static musl build, which runs on any Linux machine of that CPU.
+  if [[ -n "$dist" ]]; then
+    musl="$arch-unknown-linux-musl"
+    targets="$(rustup target list --installed 2>/dev/null)" || true
+    if grep -qx "$musl" <<<"$targets"; then
+      say "Building atlasd (static, $musl)…"
+      if command -v cargo-zigbuild >/dev/null && command -v zig >/dev/null; then
+        cargo zigbuild --release -p atlas-client --target "$musl" && built_atlasd="$target/$musl/release/atlasd"
+      elif cargo build --release -p atlas-client --target "$musl"; then
+        built_atlasd="$target/$musl/release/atlasd"
+      fi
+      [[ -n "$built_atlasd" ]] || say "The static build didn't link, so atlasd is built for this system instead."
+    fi
+    if [[ -z "$built_atlasd" ]]; then
+      say "Building atlasd for this system. It will suit only $arch machines with a similar or newer Linux; see the guide for builds that run anywhere."
+      cargo build --release -p atlas-client
+      built_atlasd="$target/release/atlasd"
+    fi
   fi
 fi
 
 # --- Install -------------------------------------------------------------------------
 
-install -Dm755 "$target/release/atlas-hub" "$bin"
-if [[ -n "$built_atlasd" ]]; then
+install -Dm755 "$hub_bin" "$bin"
+if ((use_download)); then
+  if ((${#client_assets[@]})); then
+    # The service wants its state folder closed to others (StateDirectoryMode=0700).
+    install -d -m700 "$state" "$state/dist"
+    for name in "${client_assets[@]}"; do
+      install -m755 "$tmp/$name" "$state/dist/$name"
+    done
+  fi
+elif [[ -n "$built_atlasd" ]]; then
   # The service wants its state folder closed to others (StateDirectoryMode=0700).
   install -d -m700 "$state" "$state/dist"
   install -m755 "$built_atlasd" "$dist"
