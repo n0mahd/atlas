@@ -22,6 +22,7 @@ mod claude;
 mod codex;
 mod json;
 mod opencode;
+mod outside;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,6 +34,7 @@ pub use claude::{
     CLAUDE_PLUGIN, CLAUDE_PLUGIN_DIR, ClaudePlugin, PLUGIN_FILES, claude_plugin,
     claude_user_servers, is_atlas_plugin,
 };
+pub use outside::{Found, OUTSIDE_FILES, outside_servers};
 
 /// One server, resolved for this login: `~` is already expanded.
 #[derive(Clone, Debug, PartialEq, Eq)]

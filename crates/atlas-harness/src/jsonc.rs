@@ -98,6 +98,75 @@ impl Member {
     }
 }
 
+/// The text as strict JSON: comments become spaces and trailing commas go, so `serde_json`
+/// can read values the editor here only steps over.
+pub(crate) fn strip(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    let mut in_string = false;
+    while i < b.len() {
+        let c = b[i];
+        if in_string {
+            if c == b'\\' && i + 1 < b.len() {
+                out.push_str(&text[i..i + 2]);
+                i += 2;
+                continue;
+            }
+            if c == b'"' {
+                in_string = false;
+            }
+            let ch = text[i..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        match c {
+            b'"' => {
+                in_string = true;
+                out.push('"');
+                i += 1;
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                    i += 1;
+                }
+                i += 2;
+                out.push(' ');
+            }
+            b',' => {
+                // What follows, past whitespace and comments.
+                let mut rest = text[i + 1..].trim_start();
+                loop {
+                    if let Some(r) = rest.strip_prefix("//") {
+                        rest = r.split_once('\n').map_or("", |(_, r)| r).trim_start();
+                    } else if let Some(r) = rest.strip_prefix("/*") {
+                        rest = r.split_once("*/").map_or("", |(_, r)| r).trim_start();
+                    } else {
+                        break;
+                    }
+                }
+                if !(rest.starts_with('}') || rest.starts_with(']')) {
+                    out.push(',');
+                }
+                i += 1;
+            }
+            _ => {
+                let ch = text[i..].chars().next().unwrap_or(' ');
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+    }
+    out
+}
+
 /// Parses JSONC text whose top level is any value.
 ///
 /// # Errors
