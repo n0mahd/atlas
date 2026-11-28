@@ -206,7 +206,8 @@ Mark: the one-colour `grok-build.svg` from xAI's Agent Client Protocol registry 
 
 ## 0023 · 2026-11-27 · How atlasd applies a release
 `atlasd` (crate `atlas-client`) runs as each OS account, from a systemd user timer every
-10 minutes, never as root. Each run: fetch the latest signed release, check it against the
+10 minutes (every minute since decision 0042), never as root. Each run: fetch
+the latest signed release, check it against the
 keys trusted at pairing (or carried by an applied release), refuse rollbacks and reused
 numbers, fetch every pinned repo into `~/.local/share/atlas/sources/` and check each tree
 before checking any out, then plan and apply: skill links in one folder per harness (a
@@ -349,8 +350,238 @@ config on the hub.
   `margin-block` instead of `margin` shorthands so banners align cleanly with the masthead on
   wide screens.
 
-## 0032 · 2026-11-27 · MCP slice 1: local servers via mcp.toml; Claude via an Atlas-owned skills-directory plugin; hand-made duplicates are reported, not removed
-(Number may be renumbered when merged beside other branches.)
+## 0032 · 2026-11-27 · The hub is an installable web app
+The hub page links a web app manifest (`/static/manifest.webmanifest`: name Atlas,
+`start_url` and `scope` `/`, standalone, 192 and 512 px icons made from
+`assets/logo/atlas-icon-1024.png`), and the CSP allows `manifest-src 'self'` (under
+`default-src 'none'` a browser would otherwise refuse the manifest). A browser's own
+"Install Atlas" then makes the launcher entry, with the Atlas name, icon and a window class
+that matches it, on any desktop. Hand-made launchers (Omarchy's web app installer) still
+pick up the icon through `apple-touch-icon`, but they guess the window class from the
+browser, so the guide recommends the browser's install. A test checks the manifest is linked,
+allowed and that each icon it lists is served at the stated size.
+
+## 0033 · 2026-11-27 · atlasd on macOS
+atlasd runs on macOS with the same code: the harness folders it writes are the same paths
+there, and its hostname comes from `hostname -s` (lowercased, to match the tailnet name)
+when `/proc` and `/etc/hostname` are missing. The hub serves builds named
+`atlasd-<os>-<arch>` (`linux` or `macos`, `x86_64` or `aarch64`) from `<state>/dist/`, and
+one install script covers both: on Darwin it checks the download with `shasum -a 256` and
+loads a launchd agent (`deploy/atlasd.plist`, `~/Library/LaunchAgents/atlasd.plist`) that
+runs `atlasd run` at load and every 600 s (60 s since decision 0042), in
+the login's GUI domain, or its user domain
+when nobody is logged in at the Mac. macOS builds are made on a Mac, because rustls'
+platform verifier links Apple's Security framework; CI-signed builds stay the target.
+
+## 0034 · 2026-11-27 · Passkey sessions survive hub restarts
+Sessions were held only in memory, and the hub is redeployed often, so each restart asked
+for the passkey again. They are now saved to `<state>/sessions.json` (mode 0600), keyed by
+the SHA-256 of the cookie token so the file can't be replayed as a cookie, with wall-clock
+expiry. The 12-hour lifetime, cookie flags and CSRF are unchanged.
+
+## 0035 · 2026-11-27 · Scannable skill rows without descriptions
+Amends 0014 for the Skills page. Showing a truncated first line of description under every
+skill row caused reader fatigue when scanning a list. Collapsed skill rows now show only
+the name, any short flag (`Also global`, `Not in …`, `Broken link`), agent marks, and the
+chevron; the full description (or source path for skills outside Atlas) sits inside the
+inline drawer when expanded, and search still matches descriptions. Reading and attention
+are treated as currency across the UI (`documents/design.md`).
+
+## 0036 · 2026-11-27 · The Machines page polls its list; installs start a first run
+The machine ledgers live in one partial (`machines_list.html`) that the page renders and
+`GET /machines/list` serves alone; the page polls it every 10 seconds, and at once when
+the tab comes back into view, so a newly paired machine appears without a reload. Polling,
+not server-sent events: one fragment endpoint, no open connections, and a machine reports
+at most every few seconds anyway. `atlas.js` skips polls while the tab is hidden (the htmx
+config forbids eval, so no `hx-trigger` filter), leaves the list alone when the response is
+unchanged (focus and selection survive) and reopens rows that were open, by `data-key`.
+The pairing command and the SSH form sit outside the list and are never replaced. The
+running head's totals ("2 machines · 1 reporting") refresh only on reload.
+The install script ends with `systemctl --user start --no-block atlasd.service` so the
+machine's first report reaches the hub within seconds rather than at the next timer tick.
+Through systemd rather than running `atlasd run` directly: the run gets the same sandbox
+as every later one, its output goes to the journal, systemd never runs it twice at once,
+and `--no-block` keeps the install (and an install over SSH) from waiting for it.
+
+## 0040 · 2026-11-28 · The owner sees hook changes before signing
+An update pins whole commits of Knowledge and public skills, so it can carry changes the
+owner never made in Atlas: an agent writing to the knowledge repo, or a sync from another
+machine. Hooks run by themselves on every machine, so before the passkey tap the owner
+sees each hook the update adds or changes: its name, when it runs in plain words ("Before
+a tool runs · Bash"), and its script in full when new or as a diff when changed. A first
+update lists every hook. A removed hook needs no look. The same page lists a change to
+the passkeys machines trust ("This update adds the passkey 'Phone'"); the first update
+lists every passkey as "trusted by your machines" without asking for more, because a
+machine already trusts the keys it got when it paired. A hook whose script isn't marked
+executable in git is flagged on the page, and atlasd reports it as a problem instead of
+installing it.
+
+What runs must be what the page shows, so a hook may not reach outside its folder: atlasd
+skips a hook whose folder, script or any other file in it is a link, and one whose
+`hooks` folder is a link, and reports why ("its script is a link, so machines will skip
+this hook"); the page flags every link (git mode 120000) in a hook folder the same way.
+Hooks a skill (`SKILL.md`) or subagent (`agents/*.md`) declares in its frontmatter run
+while it's in use. A subagent's new or changed `hooks` block is listed with the other
+hooks ("Hooks in the subagent reviewer"). A skill with a `hooks` block at either pinned
+commit can run anything in its folder, so any change in that folder is listed ("Hooks in
+the skill pdf", "While the skill is in use") with the folder's diff and its link flags; a
+skill without one is only counted.
+
+The page shows what will be signed: when it is built, the hub builds the update right
+then, keeps its exact manifest bytes server-side under a random id tied to the session
+(`distribute::Pending`), and reads the hooks from the commits those bytes pin, never from
+HEAD. `/send/start` with that id hands out the digest of those bytes, only after the page
+was served; `/send/finish` signs and stores those same bytes and never rebuilds. Updates
+without such changes keep the single tap, with one line beside it naming what is signed
+in things the owner can check ("Update 4 · 1 note changed", "Update 5 · AGENTS.md and 2
+skills changed"). Without JavaScript, Send posts a form that opens the page; the
+tap itself still needs JavaScript.
+
+Other things agents act on (memory notes, skills, instruction files, subagent files) are
+counted, not confirmed: "3 notes and 1 skill changed outside Atlas", with the names behind
+an expand, on the page and in the notice after sending. "Outside Atlas" leaves out commits
+whose message ends "in Atlas", which is how Atlas's own editor names its commits; when
+that can't be told cheaply it says "changed since the last update". The classifier
+(`atlas-web::review`) sorts paths into "runs by itself" and "agents act on it", so MCP
+server entries can join the first group in phase 4.
+
+## 0037 · 2026-11-27 · A first run that doesn't assume the owner's machine
+`deploy/install.sh` is the path a newcomer takes, so it now checks its needs (Linux,
+cargo, git, a signed-in Tailscale, systemd user services) before the long build and
+names what's missing in one sentence; reads the login from `tailscale whois` rather than
+`python3`; lists what it will create, asking once only when run from a terminal; and
+shows Tailscale's own output and the hub's journal instead of hiding failures. It never
+changes an existing `hub.toml` or knowledge repo. When there is no `~/Knowledge` it
+makes a starter repo on `main` (`AGENTS.md`, `skills/`, `memory/`, `hooks/`, `agents/`)
+and says the one step left, adding a remote and `git push -u`, since updates pin the
+upstream commit. `public_skills` and `projects_dir` are written only when those folders
+exist. The unit is copied, not linked into the clone. It also builds atlasd for the
+hub's own CPU into `<state>/dist/`, static (musl) when that target is installed, else
+native with a warning that it suits only similar systems; other CPUs stay a manual
+cross-build. `deploy/test-install.sh` runs the script in throwaway homes with stand-in
+system tools, so it can be checked without touching the machine.
+
+## 0038 · 2026-11-28 · Passkey-confirmed actions, enrolment authority and sessions tied to keys
+Changes that decide who can act on the hub now ask for more than a session.
+- **A fresh tap for sensitive actions.** Once a passkey exists, adding another, removing
+  one and creating a CLI token each take a tap from an enrolled passkey first. The page
+  runs the sign-in ceremony against `/auth/confirm/start` and `/auth/confirm/finish`; the
+  hub answers a grant bound to that one action (`enrol`, `create_token` or
+  `remove_key:<id>`) and to the session that asked, usable once within 2 minutes. The
+  action's request carries the grant beside its CSRF token.
+- **Told about new keys.** A key added after the first is announced once, at the next
+  sign-in with a different key: "A passkey was added: <name>, <when>". The new key's own
+  sign-ins don't use the notice up.
+- **Enrolment keeps its authority.** An enrolment records what let it start: the
+  first-run window, a setup link, or a signed-in session with a grant. Finishing checks
+  that same thing again: first run only while no passkey exists and the window is open; a
+  setup link only if it is still unused (finishing uses it up); a session only if the
+  request carries that same live session.
+- **Sessions name their passkey.** Each session records the credential that opened it.
+  Removing a key ends its sessions. Settings → Passkeys has "Sign out everywhere", which
+  ends every session, this one included, so each browser signs in again; both apply to
+  `sessions.json`. Sessions saved before this change carry no key and are dropped once
+  when the hub starts.
+- **Only keys that can sign.** Enrolment asks authenticators for ES256 only and checks the
+  new key: one clients can't verify (RSA, for one) is refused with "Add a passkey that can
+  sign (ES256 or Ed25519)" instead of failing later at Send.
+- **One-time pages.** A new CLI token is shown on the single Settings view after the
+  form's redirect, kept in memory for that session only, never in a URL; a reload shows
+  it no more. Each token's last use is recorded at most once a minute.
+- **Return paths.** After sign-in the hub returns only to a local path made of plain URL
+  characters that still begins with a single `/` once percent-escapes are decoded.
+
+## 0039 · 2026-11-28 · Short pairing codes with a hub-wide limit
+Pairing codes are typed by hand, so they are now 10 Crockford base32 characters (50
+random bits), shown as `K7QF-9XMR2D`. Redeeming ignores case, hyphens and spaces and reads
+O as 0 and I or L as 1; the state folder keeps only the SHA-256 of that normal form. The
+hub takes at most five wrong codes in a rolling minute; after that every redeem is refused,
+right code or not, with "Too many wrong codes. Wait a minute and try again." (HTTP 429)
+until the minute has passed. Twenty wrong codes since the last code was issued void every
+outstanding code. The limit applies to any input, whatever its length. Issuing, checking
+and using a code (and a setup link) happen under one lock: a mutex inside the hub and an
+exclusive lock on `<file>.lock` in the state folder, since `atlas-hub` commands write the
+same files. Setup links keep their 64-character form and have no rate limit: they are
+made on the hub itself and can't be guessed. The install script joins its arguments, so a
+code pasted with a space still works.
+
+## 0041 · 2026-11-28 · The install script runs the first pass in the foreground
+The served install script now runs `atlasd run --summary` itself, after pairing and before
+it starts the timer (or the launchd agent), so the person sees what happened in two or
+three lines: what was linked for which agents, and that nothing of theirs was deleted, or
+which older links were replaced. This replaces 0036's `systemctl --user start --no-block
+atlasd.service`: that first run was invisible and gave no summary. The cost is that the
+first run is outside the unit's sandbox settings; it is the same binary and user, and every
+later run is under systemd again. The summary comes from the actions the pass carried out,
+not a second count. The script checks for systemd user services (`systemctl --user
+show-environment`; `launchctl print` on macOS) before it downloads or pairs, so WSL or a
+container stops with one sentence and no paired machine that never reports. It no longer
+passes `--adopt "$HOME/Knowledge" "$HOME/Skills"`, which came from the owner's old setup;
+`atlasd pair --adopt` stays. Downloads use `curl -w '%{http_code}'` and print the hub's
+message on a refusal. With no builds in `<state>/dist/` the Machines page, the CLI's
+pair-code and `atlas-hub pair-code` issue no code and say how to add a build, and
+`/install` answers with a script that says the same and exits 1, served with status 200
+because the documented `curl -fsSL` would otherwise show only "error: 400".
+
+## 0042 · 2026-11-28 · atlasd runs every minute because an idle run writes nothing
+A run with nothing new now writes nothing on the machine, so `deploy/atlasd.timer`
+(`OnCalendar=*:*:00`, still `OnBootSec=2min` and `Persistent=true`) and the launchd
+agent (`StartInterval` 60) run atlasd every minute instead of every 10, and the UI,
+install script and guide say "within a minute".
+
+- **Copies left alone.** `Repo::checkout_detached` first runs one
+  `git --no-optional-locks status --porcelain=v2 --branch --untracked-files=all
+  --ignored=matching`. If HEAD is detached at the pinned commit and it lists nothing
+  (no change, staged file, untracked or ignored file), the checkout and `clean -ffdx` are
+  skipped; any drift still gets both. The status takes no lock and doesn't refresh the
+  index, so it writes nothing. The tree check before it is unchanged. `clone_or_open`
+  sets `origin`'s URL only when it differs, because `git remote set-url` rewrites
+  `.git/config` every time. An empty folder left in a copy is no longer removed on an
+  idle run (status can't see it); it holds no files, so no harness sees anything.
+- **Hub writes.** `clients.json` is rewritten at once when a report says something new
+  (anything but its `at`), and otherwise at most once a minute per client, for both the
+  report POST and `GET /api/release`. The newer `last_seen` stays in memory in between;
+  a hub restart can lose up to a minute of it, which is fine. CLI tokens already did the
+  same (decision 0038).
+- **Machines page.** A machine that is behind, or has applied no update while one exists,
+  reads "Applies at the next check, within a minute" when it was seen in the last five
+  minutes, else "Applies when this machine next checks in".
+
+Measured on a laptop (real `atlasd` and `atlas-hub` release builds, real git, a temp HOME
+with every XDG variable inside it, the hub on a throwaway socket behind a local HTTPS
+proxy that adds the Tailscale login header; knowledge repo of 30 skills, an `AGENTS.md`,
+a hook, a subagent and 40 memory notes, plus a public repo of 5 skills; Claude Code,
+Codex, OpenCode and Pi present; 15 no-change runs each):
+
+| | Before | After |
+|---|---|---|
+| Wall time, median (min–max) | 66 ms (65–69) | 65 ms (62–73) |
+| Hub requests | GET release, POST report | the same |
+| git processes | 12 (incl. 2 `checkout --force`, 2 `clean -ffdxq`, 2 `remote set-url`) | 10 (2 `status`, 2 `config --get`, no writes) |
+| Files written on the machine | `.git/index`, `.git/config` (and their folder) in both copies | none |
+| Hub `clients.json` rewrites | 2 per run | at most 1 a minute |
+
+Time barely moved: on a small copy one `git status` costs about what a checkout does.
+What changed is that an idle run is now read-only on the machine, and a minute's worth
+of runs costs the hub one small file write. Each run still logs a line ("Update N is
+applied.") to the journal, or to `~/Library/Logs/atlasd.log` on a Mac, which grows by
+about 30 KB a day there.
+
+## 0043 · 2026-11-27 · End-to-end verification skill
+Atlas is verified by running it, not by unit tests alone. The project skill
+`.agents/skills/verify` (inspired by pstack's verification skills) starts throwaway worlds:
+seeded repos with local bare remotes, a real `atlas-hub` with a sandboxed `HOME`, a proxy
+standing in for `tailscale serve`, Chromium with a CDP virtual passkey, and real `atlasd`
+on fake client homes. Playwright journeys in `e2e/` drive every feature at desktop and phone
+width and leave screenshots, video and traces in `target/verify/<run>/`. The feature map
+(`.agents/skills/verify/features/`) defines coverage, and `atlas-web`'s `feature_map` test
+fails when a route isn't in it. Update acceptance gets a bounded model check
+(`atlas-client/tests/model.rs`) instead of a separate formal tool, because the rules are
+small and the real `release::check` can be explored exhaustively. Real harness binaries are
+checked only through offline commands, never with the owner's logins copied into a sandbox.
+Node is a dev-only dependency for `e2e/` and is never part of the hub or atlasd.
+
+## 00XX · 2026-11-28 · MCP slice 1: local servers via mcp.toml; Claude via an Atlas-owned skills-directory plugin; hand-made duplicates are reported, not removed
 - **Source**: the owner lists MCP servers once in `<knowledge>/mcp.toml` (`version = 1`,
   `[servers.<slug>]`). Slice 1 accepts only `kind = "local"` (stdio); `hub` and `remote`
   are reported as arriving with the gateway, and any `{secret:...}` value is refused. Each

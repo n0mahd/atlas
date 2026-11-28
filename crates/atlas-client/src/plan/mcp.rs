@@ -1,5 +1,5 @@
 //! MCP servers: each present harness's own MCP file, and for Claude Code the plugin folder
-//! Atlas owns (decision 0032). Deciding is `atlas_harness::mcp`'s; this reads the files.
+//! Atlas owns (the MCP slice 1 decision, 00XX). Deciding is `atlas_harness::mcp`'s; this reads the files.
 
 use std::collections::BTreeSet;
 use std::fs;

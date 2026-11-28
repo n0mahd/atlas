@@ -94,9 +94,18 @@ fn repo(dir: &Path, id: SourceId, files: &[(&str, &str)]) -> Source {
     git(dir, &["init", "--quiet"]);
     for (path, text) in files {
         write(&dir.join(path), text);
+        // Hook scripts are committed executable, as they must be to run.
+        if Path::new(path).extension().is_some_and(|e| e == "sh") {
+            fs::set_permissions(dir.join(path), fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
     git(dir, &["add", "-A"]);
     git(dir, &["commit", "--quiet", "-m", "store"]);
+    source(dir, id)
+}
+
+/// `dir`'s HEAD as a release source.
+fn source(dir: &Path, id: SourceId) -> Source {
     Source {
         id,
         remote: dir.to_string_lossy().into_owned(),
@@ -314,7 +323,11 @@ fn full_run_installs_everything_and_a_second_run_changes_nothing() {
     let before = snapshot(w.home());
     let again = w.run(&release, false);
     assert!(!again.failed, "{:?}", again.problems);
-    assert_eq!(again.lines, vec!["Release 1 is applied.".to_owned()]);
+    assert!(
+        again.lines.is_empty(),
+        "an idle run prints nothing: {:?}",
+        again.lines
+    );
     assert_eq!(snapshot(w.home()), before, "the second run is idempotent");
 }
 
@@ -355,6 +368,70 @@ fn own_folders_and_foreign_links_stay_and_adopted_links_move() {
         "{:?}",
         pass.problems
     );
+
+    assert_eq!(pass.left_alone.len(), 2, "{:?}", pass.left_alone);
+    assert_eq!(
+        pass.summary,
+        vec![
+            "Applied update 1 for Claude Code and Codex: linked 3 skills, 2 subagents and the global instructions, and updated Atlas's hooks.".to_owned(),
+            format!(
+                "Replaced by links to Atlas's copies: ~/.agents/skills/alpha (was a link to {}). Nothing else of yours was deleted; ~/.claude/CLAUDE.md gained one import line.",
+                w.adopt.join("alpha").display()
+            ),
+            "Left 2 things alone because Atlas doesn't manage them; `atlasd status` lists them."
+                .to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn the_summary_says_what_was_linked_for_which_agents() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    write(&w.home().join(".claude/CLAUDE.md"), "# Mine\n");
+    let release = signed(&w.manifest(1, &[&key]), &key);
+
+    let pass = w.run(&release, false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert_eq!(
+        pass.summary,
+        vec![
+            "Applied update 1 for Claude Code and Codex: linked 3 skills, 2 subagents and the global instructions, and updated Atlas's hooks.",
+            "Nothing of yours was deleted or replaced; ~/.claude/CLAUDE.md gained one import line.",
+        ]
+    );
+
+    let again = w.run(&release, false);
+    assert_eq!(
+        again.summary,
+        vec![
+            "Applied update 1 for Claude Code and Codex: everything was already in place.",
+            "Nothing of yours was deleted or replaced.",
+        ]
+    );
+
+    let nothing = pass::run(&w.paths, &w.config, &w.state, Fetched::Nothing, false, 2);
+    assert_eq!(
+        nothing.summary,
+        vec!["The hub has no signed update yet, so there is nothing to link."]
+    );
+}
+
+#[test]
+fn the_summary_says_when_no_agent_is_set_up() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    for marker in [".claude", ".codex"] {
+        fs::remove_dir_all(w.home().join(marker)).unwrap();
+    }
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert_eq!(
+        pass.summary,
+        vec![
+            "Update 1 has nothing to link here: no agents are set up for this login yet. atlasd links them on its next run after you install one."
+        ]
+    );
 }
 
 /// Applies release 2 cleanly, then checks that `bad` is refused and changes nothing.
@@ -374,7 +451,7 @@ fn assert_refused(make_bad: impl FnOnce(&World, &Key) -> SignedRelease, why: &st
     assert!(
         pass.problems
             .iter()
-            .any(|p| p.starts_with("refused release") && p.contains(why)),
+            .any(|p| p.starts_with("refused update") && p.contains(why)),
         "{why}: {:?}",
         pass.problems
     );
@@ -432,8 +509,37 @@ fn a_tree_mismatch_is_refused() {
             m.sources[1].tree = TreeHash::new("0".repeat(40)).unwrap();
             signed(&m, key)
         },
-        "but the release pins",
+        "but the update pins",
     );
+}
+
+#[test]
+fn a_run_with_nothing_new_leaves_the_copies_alone_but_restores_a_drifted_one() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let release = signed(&w.manifest(1, &[&key]), &key);
+    assert!(!w.run(&release, false).failed);
+
+    let index = |w: &World| {
+        fs::metadata(w.copy("knowledge/.git/index"))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    let before = index(&w);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert!(!w.run(&release, false).failed);
+    assert_eq!(index(&w), before, "no checkout when nothing changed");
+
+    let skill = w.copy("knowledge/skills/alpha/SKILL.md");
+    write(&skill, "edited by hand\n");
+    write(&w.copy("knowledge/skills/alpha/stray.md"), "x\n");
+    assert!(!w.run(&release, false).failed);
+    assert_eq!(
+        fs::read_to_string(&skill).unwrap(),
+        "---\nname: alpha\n---\n"
+    );
+    assert!(!w.copy("knowledge/skills/alpha/stray.md").exists());
 }
 
 #[test]
@@ -513,7 +619,11 @@ fn an_unreachable_hub_changes_nothing() {
     );
     assert_eq!(snapshot(w.home()), before);
     assert_eq!(pass.state, w.state);
-    assert!(pass.problems[0].contains("local copies (release 1)"));
+    assert!(
+        pass.problems[0].contains("agents keep using the local copies (update 1)"),
+        "{:?}",
+        pass.problems
+    );
 }
 
 #[test]
@@ -803,6 +913,139 @@ fn only_plain_top_level_markdown_files_are_subagents() {
     assert_eq!(d.problems.len(), 3, "{:?}", d.problems);
 }
 
+/// `OpenCode` reads both `~/.claude/skills` and `~/.agents/skills`, where the same three skills
+/// are linked; the hub's Machines page showed it with six.
+#[test]
+fn an_agent_reading_two_folders_counts_each_skill_once() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    fs::create_dir_all(w.home().join(".config/opencode")).unwrap();
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    let opencode = pass
+        .report
+        .harnesses
+        .iter()
+        .find(|h| h.kind == HarnessKind::OpenCode)
+        .unwrap();
+    assert!(opencode.present);
+    assert_eq!(opencode.skills_from_atlas, 3);
+}
+
+/// A login the hub unpaired, or one never paired, is told so and how to pair, not that
+/// the hub couldn't be reached.
+#[test]
+fn an_unpaired_login_is_told_how_to_pair() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    assert!(!w.run(&signed(&w.manifest(1, &[&key]), &key), false).failed);
+    let before = snapshot(w.home());
+    let pass = pass::run(&w.paths, &w.config, &w.state, Fetched::Unpaired, false, 2);
+    assert!(pass.failed);
+    assert_eq!(snapshot(w.home()), before);
+    assert_eq!(pass.state, w.state);
+    let p = &pass.problems[0];
+    assert!(
+        p.starts_with("this login isn't paired with https://hub.example any more"),
+        "{p}"
+    );
+    assert!(p.contains("choose Pair on the hub's Machines page"), "{p}");
+    assert!(!p.contains("couldn't reach"), "{p}");
+
+    let tmp = tempfile::tempdir().unwrap();
+    let fresh = Paths::new(tmp.path());
+    for e in [
+        Config::load(&fresh.config).unwrap_err(),
+        State::load(&fresh.state).unwrap_err(),
+    ] {
+        assert!(
+            e.starts_with("this login isn't paired with a hub yet."),
+            "{e}"
+        );
+        assert!(e.contains("atlasd pair <hub-url> <code>"), "{e}");
+    }
+}
+
+#[test]
+fn a_hook_whose_script_isnt_executable_is_reported_not_installed() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let store = PathBuf::from(&w.sources[0].remote);
+    let script = store.join("hooks/guard/run.sh");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o644)).unwrap();
+    git(&store, &["commit", "--quiet", "-am", "plain script"]);
+    w.sources[0] = source(&store, SourceId::Knowledge);
+    let release = signed(&w.manifest(1, &[&key]), &key);
+
+    let pass = w.run(&release, false);
+    assert!(
+        pass.problems
+            .iter()
+            .any(|p| p.contains("hook guard skipped") && p.contains("isn't executable")),
+        "{:?}",
+        pass.problems
+    );
+    let claude = pass
+        .report
+        .harnesses
+        .iter()
+        .find(|r| r.kind == HarnessKind::ClaudeCode)
+        .unwrap();
+    assert_eq!(claude.hooks_managed, 0);
+    let settings = fs::read_to_string(w.home().join(".claude/settings.json")).unwrap_or_default();
+    assert!(!settings.contains("atlas:guard"), "{settings}");
+}
+
+#[test]
+fn a_hook_with_a_linked_script_is_reported_not_installed() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let store = PathBuf::from(&w.sources[0].remote);
+    // The script points at a file elsewhere in the repo, whose changes wouldn't show as
+    // changes to this hook.
+    write(&store.join("lib/real.sh"), "#!/bin/sh\nexit 0\n");
+    fs::set_permissions(store.join("lib/real.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::remove_file(store.join("hooks/guard/run.sh")).unwrap();
+    symlink("../../lib/real.sh", store.join("hooks/guard/run.sh")).unwrap();
+    // A second hook whose script is real but sources a linked helper.
+    write(
+        &store.join("hooks/helped/hook.toml"),
+        &HOOK.replace("Guard", "Helped"),
+    );
+    write(
+        &store.join("hooks/helped/run.sh"),
+        "#!/bin/sh\n. ./helper.sh\n",
+    );
+    fs::set_permissions(
+        store.join("hooks/helped/run.sh"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    symlink("../../lib/real.sh", store.join("hooks/helped/helper.sh")).unwrap();
+    git(&store, &["add", "-A"]);
+    git(&store, &["commit", "--quiet", "-m", "linked scripts"]);
+    w.sources[0] = source(&store, SourceId::Knowledge);
+    let release = signed(&w.manifest(1, &[&key]), &key);
+
+    let pass = w.run(&release, false);
+    let has = |text: &str| pass.problems.iter().any(|p| p.contains(text));
+    assert!(
+        has("hook guard skipped: its script is a link, so machines will skip this hook"),
+        "{:?}",
+        pass.problems
+    );
+    assert!(
+        has("hook helped skipped: its folder holds a link (helper.sh)"),
+        "{:?}",
+        pass.problems
+    );
+    let settings = fs::read_to_string(w.home().join(".claude/settings.json")).unwrap_or_default();
+    assert!(
+        !settings.contains("atlas:guard") && !settings.contains("atlas:helped"),
+        "{settings}"
+    );
+}
+
 // ---------------------------------------------------------------- MCP servers
 
 const MCP: &str = r#"version = 1
@@ -965,7 +1208,7 @@ fn mcp_servers_reach_every_present_harness_and_a_second_run_changes_nothing() {
     let before = snapshot(w.home());
     let again = w.run(&release, false);
     assert!(!again.failed, "{:?}", again.problems);
-    assert_eq!(again.lines, vec!["Release 1 is applied.".to_owned()]);
+    assert!(again.lines.is_empty(), "{:?}", again.lines);
     assert_eq!(snapshot(w.home()), before, "the second run is idempotent");
 }
 

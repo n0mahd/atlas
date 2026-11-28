@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use askama::Template as _;
 use atlas_core::distribution::{
     AddMachineRequest, ClientSummary, MachineSummary, MachinesListResponse, PairCodeResponse,
     PairRequest, PairResponse, RemoveMachineResponse, Report,
@@ -16,7 +17,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::edit::{CsrfForm, Writer};
+use crate::edit::{CsrfForm, Writer, csrf_header};
 use crate::release;
 use crate::remote::{self, PAIRING_TTL};
 use crate::{AppError, AppState, SshResult, auth};
@@ -24,13 +25,59 @@ use crate::{AppError, AppState, SshResult, auth};
 /// How long a built update waits for its signature.
 const PENDING_TTL: std::time::Duration = std::time::Duration::from_mins(10);
 
-/// An update built for the owner, waiting for the passkey tap.
+/// Updates one session may have waiting at once.
+const PENDING_PER_SESSION: usize = 4;
+
+/// An update built for the owner, waiting for the passkey tap. Its manifest bytes are
+/// fixed when it's built: the check page shows what they pin and the tap signs them, so
+/// nothing committed afterwards can slip in.
 #[derive(Debug, Clone)]
 pub struct Pending {
     pub number: u64,
     pub bytes: Vec<u8>,
     pub digest: [u8; 32],
+    /// The CSRF token of the session that built it: only that session may sign it.
+    session: String,
+    /// What it changes, read from exactly the commits it pins.
+    pub(crate) review: crate::review::Review,
+    /// Whether its check page was served (needed before signing when it has hooks).
+    shown: bool,
+    /// Where to go once sent, and on "Not now".
+    next: String,
+    back: String,
     expires: std::time::Instant,
+}
+
+impl Pending {
+    fn usable_by(&self, session: &str) -> bool {
+        self.expires > std::time::Instant::now() && auth::same_secret(&self.session, session)
+    }
+}
+
+/// The session's CSRF token, which identifies it.
+fn session_of(w: &Writer, headers: &HeaderMap) -> Option<String> {
+    w.auth.session(headers).map(|s| s.csrf)
+}
+
+/// Keeps `p` under a fresh id; returns the id.
+fn keep(w: &Writer, p: Pending) -> String {
+    let id = auth::token();
+    if let Ok(mut map) = w.pending.lock() {
+        let now = std::time::Instant::now();
+        map.retain(|_, q| q.expires > now);
+        let mine: Vec<(String, std::time::Instant)> = map
+            .iter()
+            .filter(|(_, q)| auth::same_secret(&q.session, &p.session))
+            .map(|(k, q)| (k.clone(), q.expires))
+            .collect();
+        if mine.len() >= PENDING_PER_SESSION
+            && let Some((oldest, _)) = mine.iter().min_by_key(|(_, e)| *e)
+        {
+            map.remove(oldest);
+        }
+        map.insert(id.clone(), p);
+    }
+    id
 }
 
 fn writer(s: &AppState) -> Result<&Arc<Writer>, AppError> {
@@ -67,7 +114,7 @@ fn decode_manifest(release: &SignedRelease) -> Option<Manifest> {
     serde_json::from_slice(&decode_b64(&release.manifest)?).ok()
 }
 
-fn decode_b64(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn decode_b64(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() * 3 / 4);
     let mut acc = 0u32;
     let mut bits = 0u32;
@@ -179,6 +226,8 @@ struct SignOptions {
     #[serde(rename = "userVerification")]
     user_verification: &'static str,
     timeout: u32,
+    /// The update being signed; `/send/finish` names it.
+    pending: String,
     /// What this update carries, such as "Update 4 · Knowledge".
     summary: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -192,12 +241,23 @@ struct AllowedKey {
     kind: &'static str,
 }
 
+/// What Send says when the machines already have everything.
+pub(crate) const NOTHING_NEW: &str = "Your machines already have everything.";
+
 #[derive(Serialize)]
 struct NothingToSend {
     nothing: bool,
+    /// [`NOTHING_NEW`], for the page to show in place.
+    message: &'static str,
     next: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<String>,
+}
+
+/// The update has hooks to look at first: the page to show.
+#[derive(Serialize)]
+struct LookFirst {
+    review: String,
 }
 
 #[derive(Deserialize)]
@@ -205,6 +265,12 @@ pub struct SendStart {
     /// Where to go once sent.
     #[serde(default)]
     next: String,
+    /// Where "Not now" goes.
+    #[serde(default)]
+    back: String,
+    /// An update already built (and shown); sign exactly that one.
+    #[serde(default)]
+    pending: String,
 }
 
 fn next_or_settings(next: &str) -> String {
@@ -215,13 +281,6 @@ fn next_or_settings(next: &str) -> String {
     }
 }
 
-fn csrf_header(headers: &HeaderMap) -> &str {
-    headers
-        .get("x-atlas-csrf")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default()
-}
-
 fn rp_id(w: &Writer) -> String {
     atlas_signer::Url::parse(w.origin())
         .ok()
@@ -229,15 +288,17 @@ fn rp_id(w: &Writer) -> String {
         .unwrap_or_default()
 }
 
-/// Pushes Knowledge if the remote lacks some of its commits, then builds the update.
-/// Returns it with notes for the owner, such as public skills waiting for a push.
+/// Pushes Knowledge if the remote lacks some of its commits, then builds the update and
+/// reads what it changes from the commits it pins. Returns them with notes for the owner,
+/// such as public skills waiting for a push.
 fn prepare(
     writer: &Writer,
     sources: &atlas_fs::Sources,
+    previous: Option<&Manifest>,
     number: u64,
     origin: &str,
     keys: Vec<OwnerKey>,
-) -> Result<(Manifest, Vec<String>), String> {
+) -> Result<(Manifest, crate::review::Review, Vec<String>), String> {
     let _guard = writer
         .git
         .lock()
@@ -260,28 +321,37 @@ fn prepare(
     if public_unpushed {
         notes.push("Public skills reach your machines after you push them.".to_owned());
     }
-    let (manifest, skipped) = release::build(sources, number, origin, keys, crate::clients::now());
+    let (manifest, skipped) = release::build(sources, number, origin, keys, crate::clients::now())?;
     notes.extend(
         skipped
             .iter()
             .map(|k| format!("{} {}.", k.source, k.reason)),
     );
-    Ok((manifest, notes))
+    let review = crate::review::review(sources, previous, &manifest);
+    Ok((manifest, review, notes))
 }
 
-/// Pushes Knowledge if it has commits the remote lacks (never public skills), builds the
-/// next update, and asks for the passkey tap whose challenge is its digest. Answers
-/// `nothing` when machines already have all of it.
-pub(crate) async fn send_start(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<SendStart>,
-) -> Result<Response, AppError> {
-    let w = Arc::clone(writer(&s)?);
-    if !w.authorised(&headers, csrf_header(&headers)) {
-        return Ok(forbidden("Sign in again to send changes.\n"));
-    }
-    let next = next_or_settings(&req.next);
+/// What building an update came to.
+enum Built {
+    /// The machines already have all of it.
+    Nothing(Option<String>),
+    /// Kept under this id.
+    Kept {
+        id: String,
+        look: bool,
+        note: Option<String>,
+    },
+}
+
+/// Builds the next update from the commits machines can fetch now and keeps it, bytes
+/// fixed, for this session to sign.
+async fn build_pending(
+    s: &AppState,
+    w: &Arc<Writer>,
+    session: String,
+    next: String,
+    back: String,
+) -> Result<Built, AppError> {
     let keys = w.signer.owner_keys();
     if keys.is_empty() {
         return Err(AppError::Bad(
@@ -292,13 +362,15 @@ pub(crate) async fn send_start(
     let number = w.releases.numbers().last().map_or(1, |n| n + 1);
     let sources = Arc::clone(&s.sources);
     let origin = w.origin().to_owned();
-    let writer = Arc::clone(&w);
-    let built =
-        tokio::task::spawn_blocking(move || prepare(&writer, &sources, number, &origin, keys))
-            .await
-            .map_err(|_| AppError::Internal)?;
+    let writer = Arc::clone(w);
+    let before = previous.clone();
+    let built = tokio::task::spawn_blocking(move || {
+        prepare(&writer, &sources, before.as_ref(), number, &origin, keys)
+    })
+    .await
+    .map_err(|_| AppError::Internal)?;
     s.invalidate().await;
-    let (manifest, notes) = built.map_err(AppError::Bad)?;
+    let (manifest, review, notes) = built.map_err(AppError::Bad)?;
     let note = (!notes.is_empty()).then(|| notes.join(" "));
     if manifest.sources.is_empty() {
         return Err(AppError::Bad(format!(
@@ -310,34 +382,102 @@ pub(crate) async fn send_start(
         .as_ref()
         .is_some_and(|p| p.sources == manifest.sources && p.owner_keys == manifest.owner_keys)
     {
-        return Ok(Json(NothingToSend {
-            nothing: true,
-            next,
-            note,
-        })
-        .into_response());
+        return Ok(Built::Nothing(note));
     }
-    let changed: Vec<String> = manifest
-        .sources
-        .iter()
-        .filter(|src| previous.as_ref().and_then(|p| p.source(&src.id)) != Some(*src))
-        .map(|src| release::label(&src.id))
-        .collect();
-    let summary = if changed.is_empty() {
-        format!("Update {number} · passkeys")
-    } else {
-        format!("Update {number} · {}", changed.join(", "))
-    };
     let bytes = serde_json::to_vec(&manifest).map_err(|_| AppError::Internal)?;
     let digest: [u8; 32] = Sha256::digest(&bytes).into();
-    if let Ok(mut pending) = w.pending.lock() {
-        *pending = Some(Pending {
+    let look = review.needs_look();
+    let id = keep(
+        w,
+        Pending {
             number,
             bytes,
             digest,
+            session,
+            review,
+            shown: false,
+            next,
+            back,
             expires: std::time::Instant::now() + PENDING_TTL,
-        });
+        },
+    );
+    Ok(Built::Kept { id, look, note })
+}
+
+fn review_href(id: &str) -> String {
+    format!("/send/review/{id}")
+}
+
+/// Starts sending. Without `pending`: pushes Knowledge if it has commits the remote lacks
+/// (never public skills) and builds the next update; when it adds or changes a hook the
+/// answer is the check page to show, otherwise the passkey options straight away. With
+/// `pending`: the passkey options for that update exactly as it was built (and shown).
+/// Answers `nothing` when machines already have all of it.
+pub(crate) async fn send_start(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<SendStart>,
+) -> Result<Response, AppError> {
+    let w = Arc::clone(writer(&s)?);
+    if !w.authorised(&headers, csrf_header(&headers)) {
+        return Ok(forbidden("Sign in again to send changes.\n"));
     }
+    let Some(session) = session_of(&w, &headers) else {
+        return Ok(forbidden("Sign in again to send changes.\n"));
+    };
+    let (id, note) = if req.pending.is_empty() {
+        let next = next_or_settings(&req.next);
+        let back = next_or_settings(&req.back);
+        match build_pending(&s, &w, session.clone(), next.clone(), back).await? {
+            Built::Nothing(note) => {
+                return Ok(Json(NothingToSend {
+                    nothing: true,
+                    message: NOTHING_NEW,
+                    next,
+                    note,
+                })
+                .into_response());
+            }
+            Built::Kept { id, look: true, .. } => {
+                return Ok(Json(LookFirst {
+                    review: review_href(&id),
+                })
+                .into_response());
+            }
+            Built::Kept { id, note, .. } => (id, note),
+        }
+    } else {
+        (req.pending.clone(), None)
+    };
+    let found = w
+        .pending
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&id).cloned())
+        .filter(|p| p.usable_by(&session));
+    let Some(p) = found else {
+        return Ok(forbidden("That request expired. Send again.\n"));
+    };
+    if p.review.needs_look() && !p.shown {
+        return Ok(Json(LookFirst {
+            review: review_href(&id),
+        })
+        .into_response());
+    }
+    let previous = w.releases.latest().and_then(|r| decode_manifest(&r));
+    let manifest: Manifest = serde_json::from_slice(&p.bytes).map_err(|_| AppError::Internal)?;
+    let changed: Vec<String> = manifest
+        .sources
+        .iter()
+        .filter(|src| previous.as_ref().and_then(|q| q.source(&src.id)) != Some(*src))
+        .map(|src| release::label(&src.id))
+        .collect();
+    // What the tap signs, in things the owner can check: "Update 4 · 1 note changed".
+    let summary = match p.review.changed.summary() {
+        Some(counts) => format!("Update {} · {counts}", p.number),
+        None if changed.is_empty() => format!("Update {} · passkeys", p.number),
+        None => format!("Update {} · {}", p.number, changed.join(", ")),
+    };
     let allow = w
         .signer
         .owner_keys()
@@ -348,11 +488,12 @@ pub(crate) async fn send_start(
         })
         .collect();
     Ok(Json(SignOptions {
-        challenge: atlas_signer::b64url(&digest),
+        challenge: atlas_signer::b64url(&p.digest),
         rp_id: rp_id(&w),
         allow,
         user_verification: "required",
         timeout: 120_000,
+        pending: id,
         summary,
         note,
     })
@@ -364,6 +505,9 @@ pub struct SendFinish {
     credential: Signature,
     #[serde(default)]
     next: String,
+    /// The update `/send/start` handed out.
+    #[serde(default)]
+    pending: String,
 }
 
 #[derive(Serialize)]
@@ -371,8 +515,8 @@ struct Done {
     next: String,
 }
 
-/// Checks the passkey's signature over the pending update exactly as a client will, then
-/// stores it for the machines to fetch.
+/// Checks the passkey's signature over the named pending update exactly as a client will,
+/// then stores those same bytes for the machines to fetch. Never rebuilds the update.
 pub(crate) async fn send_finish(
     State(s): State<AppState>,
     headers: HeaderMap,
@@ -382,12 +526,17 @@ pub(crate) async fn send_finish(
     if !w.authorised(&headers, csrf_header(&headers)) {
         return Ok(forbidden("Sign in again to send changes.\n"));
     }
+    let Some(session) = session_of(w, &headers) else {
+        return Ok(forbidden("Sign in again to send changes.\n"));
+    };
+    // One try per built update: a refused signature uses it up.
     let pending = w
         .pending
         .lock()
         .ok()
-        .and_then(|mut p| p.take())
-        .filter(|p| p.expires > std::time::Instant::now());
+        .and_then(|mut map| map.remove(&req.pending))
+        .filter(|p| p.usable_by(&session))
+        .filter(|p| !p.review.needs_look() || p.shown);
     let Some(p) = pending else {
         return Ok(forbidden("That request expired. Send again.\n"));
     };
@@ -421,11 +570,103 @@ pub(crate) async fn send_finish(
         signature: req.credential,
     };
     w.releases.save(&release).map_err(AppError::Bad)?;
+    if let Ok(mut last) = w.last_sent.lock() {
+        *last = Some((p.number, p.review.others.clone()));
+    }
     tracing::warn!("update {} signed and sent", p.number);
-    Ok(Json(Done {
-        next: next_or_settings(&req.next),
-    })
-    .into_response())
+    let next = if req.next.is_empty() {
+        p.next
+    } else {
+        next_or_settings(&req.next)
+    };
+    Ok(Json(Done { next }).into_response())
+}
+
+/// The "other things" line for the update just sent, for the notice after sending.
+pub(crate) fn sent_others(s: &AppState) -> Option<crate::views::OthersView> {
+    let w = s.writer.as_ref()?;
+    let latest = w.releases.numbers().last().copied()?;
+    let last = w.last_sent.lock().ok()?;
+    let (number, others) = last.as_ref()?;
+    if *number != latest {
+        return None;
+    }
+    crate::views::OthersView::of(others)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ReviewForm {
+    #[serde(default)]
+    csrf: String,
+    #[serde(default)]
+    next: String,
+    #[serde(default)]
+    back: String,
+}
+
+/// Send without the page's script: builds the update and opens its check page, which
+/// works as a plain page (the passkey tap itself needs JavaScript).
+pub(crate) async fn review_build(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<ReviewForm>,
+) -> Result<Response, AppError> {
+    let w = Arc::clone(writer(&s)?);
+    if !w.authorised(&headers, &f.csrf) {
+        return Ok(forbidden("Sign in again to send changes.\n"));
+    }
+    let Some(session) = session_of(&w, &headers) else {
+        return Ok(forbidden("Sign in again to send changes.\n"));
+    };
+    let next = next_or_settings(&f.next);
+    let back = next_or_settings(&f.back);
+    match build_pending(&s, &w, session, next, back.clone()).await? {
+        Built::Nothing(_) => Ok(Redirect::to("/settings?flash=nothing#updates").into_response()),
+        Built::Kept { id, .. } => Ok(Redirect::to(&review_href(&id)).into_response()),
+    }
+}
+
+/// The check page: each new or changed hook in full, read from exactly the commits the
+/// update pins, with Send (the passkey tap) and Not now.
+pub(crate) async fn review_page(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
+    let w = writer(&s)?;
+    let Some(session) = session_of(w, &headers) else {
+        return Ok(Redirect::to("/signin?next=/settings").into_response());
+    };
+    let found = w.pending.lock().ok().and_then(|mut map| {
+        let p = map.get_mut(&id).filter(|p| p.usable_by(&session))?;
+        p.shown = true;
+        Some(p.clone())
+    });
+    let Some(p) = found else {
+        return Ok(Redirect::to("/settings#updates").into_response());
+    };
+    let snap = s.snapshot().await?;
+    let mut page = s.page(
+        &headers,
+        "/settings",
+        "Check before sending",
+        &snap,
+        &atlas_core::kernel::Scope::Global,
+        false,
+    );
+    page.totals = format!("Update {}", p.number);
+    let html = crate::SendReviewPage {
+        page,
+        id,
+        next: p.next.clone(),
+        back: p.back.clone(),
+        hooks: p.review.hooks.clone(),
+        keys: p.review.keys.clone(),
+        trusted: p.review.trusted.clone(),
+        others: crate::views::OthersView::of(&p.review.others),
+    }
+    .render()?;
+    Ok(axum::response::Html(html).into_response())
 }
 
 /// The old Releases page lives in Settings now.
@@ -453,6 +694,10 @@ pub(crate) async fn pair_code(
     if !w.authorised(&headers, &f.csrf) {
         return Ok(forbidden("Sign in again to pair a machine.\n"));
     }
+    if !crate::has_builds(&s) {
+        // No command that would only fail: the page says how to add a build.
+        return crate::machines_page(&s, &headers, None, None, None).await;
+    }
     let code = issue_pairing_code(w)?;
     let pair_target = remote::Target::parse(&f.machine)
         .ok()
@@ -468,12 +713,8 @@ pub(crate) async fn pair_code(
 }
 
 fn issue_pairing_code(w: &Writer) -> Result<String, AppError> {
-    atlas_signer::setup::issue_in(
-        &w.state_dir,
-        atlas_signer::setup::PAIRING_CODES,
-        PAIRING_TTL,
-    )
-    .map_err(|e| AppError::Bad(e.to_string()))
+    atlas_signer::setup::issue_pairing(&w.state_dir, PAIRING_TTL)
+        .map_err(|e| AppError::Bad(e.to_string()))
 }
 
 #[derive(Deserialize)]
@@ -553,6 +794,9 @@ pub(crate) async fn pair_ssh(
     let w = writer(&s)?;
     if !w.authorised(&headers, &f.csrf) {
         return Ok(forbidden("Sign in again to pair a machine.\n"));
+    }
+    if !crate::has_builds(&s) {
+        return crate::machines_page(&s, &headers, None, None, None).await;
     }
     let target = match remote::Target::parse(&f.target) {
         Ok(t) => t,
@@ -689,6 +933,9 @@ pub(crate) async fn api_admin_pair_code(
     if let Some(res) = unauthorised_cli(w, &headers) {
         return Ok(res);
     }
+    if !crate::has_builds(&s) {
+        return Err(AppError::Bad(crate::install::NO_BUILDS.into()));
+    }
     let code = issue_pairing_code(w)?;
     let origin = w.origin().to_owned();
     let command = remote::install_command(&origin, &code);
@@ -774,16 +1021,24 @@ pub(crate) async fn api_pair(
             w.origin()
         )));
     }
-    let ok = atlas_signer::setup::redeem_in(
-        &w.state_dir,
-        atlas_signer::setup::PAIRING_CODES,
-        req.code.trim(),
-    )
-    .map_err(|e| AppError::Bad(e.to_string()))?;
-    if !ok {
-        return Ok(forbidden(
-            "That pairing code has expired or was already used. Make a new one on the hub's Machines page.\n",
-        ));
+    match atlas_signer::setup::redeem_pairing(&w.state_dir, &req.code)
+        .map_err(|e| AppError::Bad(e.to_string()))?
+    {
+        atlas_signer::setup::Pairing::Paired => {}
+        atlas_signer::setup::Pairing::Wrong => {
+            tracing::warn!("a wrong pairing code was tried");
+            return Ok(forbidden(
+                "That pairing code is wrong, has expired or was already used. Make a new one on the hub's Machines page.\n",
+            ));
+        }
+        atlas_signer::setup::Pairing::TooMany => {
+            tracing::warn!("pairing refused: too many wrong codes in the last minute");
+            return Ok((
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many wrong codes. Wait a minute and try again.\n",
+            )
+                .into_response());
+        }
     }
     let (client_id, token) = w
         .clients
@@ -853,6 +1108,158 @@ mod tests {
         (status, String::from_utf8_lossy(&body).into_owned())
     }
 
+    /// A hub with no passkey, for the client API.
+    fn pairing_hub() -> (tempfile::TempDir, std::path::PathBuf, axum::Router) {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().to_path_buf();
+        let k = home.join("Knowledge");
+        std::fs::create_dir_all(&k).unwrap();
+        let sources = atlas_fs::Sources {
+            home: home.clone(),
+            knowledge: k,
+            public_skills: None,
+            projects: Vec::new(),
+        };
+        let state = home.join("state");
+        let writer =
+            crate::Writer::open("https://hub.test", &state, std::time::Duration::ZERO).unwrap();
+        let app = crate::router(
+            crate::AppState::new(sources, "hub", vec!["laptop".into()], Some(writer)),
+            crate::Access::new(vec!["owner@github".into()]),
+        );
+        (tmp, state, app)
+    }
+
+    fn pair_request(code: &str) -> Request<Body> {
+        let body = serde_json::json!({
+            "code": code, "hub": "https://hub.test", "machine": "laptop", "user": "me"
+        });
+        Request::post("/api/pair")
+            .header("tailscale-user-login", "owner@github")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    fn pairing_file(state: &std::path::Path) -> serde_json::Value {
+        let text = std::fs::read_to_string(state.join(atlas_signer::setup::PAIRING_CODES)).unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
+    fn sha256_hex(text: &str) -> String {
+        use sha2::Digest as _;
+        sha2::Sha256::digest(text.as_bytes())
+            .iter()
+            .fold(String::new(), |mut out, b| {
+                use std::fmt::Write as _;
+                let _ = write!(out, "{b:02x}");
+                out
+            })
+    }
+
+    fn fresh_code(state: &std::path::Path) -> String {
+        atlas_signer::setup::issue_pairing(state, std::time::Duration::from_mins(15)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn pairing_codes_are_short_grouped_and_stored_only_as_a_hash() {
+        let (_tmp, state, app) = pairing_hub();
+        let code = fresh_code(&state);
+        assert_eq!(code.len(), 11, "{code}");
+        assert_eq!(&code[4..5], "-", "{code}");
+        let plain = code.replace('-', "");
+        let file = std::fs::read_to_string(state.join(atlas_signer::setup::PAIRING_CODES)).unwrap();
+        assert!(!file.contains(&plain) && !file.contains(&code), "{file}");
+        assert!(file.contains(&sha256_hex(&plain)), "{file}");
+        let (status, body) = call(&app, pair_request(&code)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    /// The owner reads the code off a screen: case, grouping and look-alikes don't matter.
+    #[tokio::test]
+    async fn a_pairing_code_typed_loosely_still_pairs() {
+        let (_tmp, state, app) = pairing_hub();
+        let _ = fresh_code(&state);
+        // A code with every look-alike in it, as if the hub had shown K7QF-0X1R2D.
+        let mut file = pairing_file(&state);
+        file["links"][0]["hash"] = sha256_hex("K7QF0X1R2D").into();
+        std::fs::write(
+            state.join(atlas_signer::setup::PAIRING_CODES),
+            file.to_string(),
+        )
+        .unwrap();
+        let (status, body) = call(&app, pair_request(" k7qf oxlr-2d ")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let code = fresh_code(&state);
+        let (status, body) = call(&app, pair_request(&code.to_lowercase().replace('1', "i"))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    #[tokio::test]
+    async fn wrong_pairing_codes_are_counted_and_then_refused_for_a_minute() {
+        let (_tmp, state, app) = pairing_hub();
+        let code = fresh_code(&state);
+        for wrong in [
+            "0000-000000",
+            "not a code",
+            "ZZZZ-ZZZZZZ",
+            "",
+            "1234-567890",
+        ] {
+            let (status, _) = call(&app, pair_request(wrong)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{wrong:?}");
+        }
+        assert_eq!(
+            pairing_file(&state)["failures"].as_array().unwrap().len(),
+            5
+        );
+        let (status, body) = call(&app, pair_request(&code)).await;
+        assert_eq!(
+            status,
+            StatusCode::TOO_MANY_REQUESTS,
+            "the right code, sixth in a minute"
+        );
+        assert_eq!(
+            body.trim(),
+            "Too many wrong codes. Wait a minute and try again."
+        );
+        // A minute later the code still works.
+        let mut file = pairing_file(&state);
+        file["failures"] = serde_json::json!([0, 0, 0, 0, 0]);
+        std::fs::write(
+            state.join(atlas_signer::setup::PAIRING_CODES),
+            file.to_string(),
+        )
+        .unwrap();
+        let (status, body) = call(&app, pair_request(&code)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    #[tokio::test]
+    async fn twenty_wrong_codes_void_every_pairing_code() {
+        let (_tmp, state, app) = pairing_hub();
+        let codes = [fresh_code(&state), fresh_code(&state)];
+        for _ in 0..20 {
+            let (status, _) = call(&app, pair_request("0000-000000")).await;
+            assert_ne!(status, StatusCode::OK);
+        }
+        let mut file = pairing_file(&state);
+        assert_eq!(file["links"].as_array().unwrap().len(), 0, "{file}");
+        file["failures"] = serde_json::json!([]);
+        std::fs::write(
+            state.join(atlas_signer::setup::PAIRING_CODES),
+            file.to_string(),
+        )
+        .unwrap();
+        for code in &codes {
+            let (status, _) = call(&app, pair_request(code)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "voided");
+        }
+        // A new code starts a fresh count.
+        let (status, body) = call(&app, pair_request(&fresh_code(&state))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
     #[tokio::test]
     async fn a_machine_pairs_once_and_reports() {
         let tmp = tempfile::tempdir().unwrap();
@@ -881,12 +1288,8 @@ mod tests {
             }
             r.body(Body::from(body)).unwrap()
         };
-        let code = atlas_signer::setup::issue_in(
-            &state,
-            atlas_signer::setup::PAIRING_CODES,
-            std::time::Duration::from_mins(15),
-        )
-        .unwrap();
+        let code =
+            atlas_signer::setup::issue_pairing(&state, std::time::Duration::from_mins(15)).unwrap();
         let wrong = format!(
             r#"{{"code":"{code}","hub":"https://elsewhere.test","machine":"laptop","user":"me"}}"#
         );
@@ -920,6 +1323,18 @@ mod tests {
             StatusCode::UNAUTHORIZED
         );
 
+        let page = || {
+            Request::get("/machines")
+                .header("tailscale-user-login", "owner@github")
+                .body(Body::empty())
+                .unwrap()
+        };
+        let (_, html) = call(&app, page()).await;
+        assert!(
+            html.contains("2 machines · 1 reporting"),
+            "paired but silent isn't reporting: {html}"
+        );
+
         let report = r#"{"release":null,"at":0,"harnesses":[{"kind":"codex","present":true,"skills_from_atlas":3,"skills_outside":1,"broken":0,"instructions":"linked","hooks_managed":0}],"problems":["one thing failed"]}"#;
         assert_eq!(
             call(&app, json("/api/report", report.into(), Some(&resp.token)))
@@ -927,11 +1342,8 @@ mod tests {
                 .0,
             StatusCode::NO_CONTENT
         );
-        let page = Request::get("/machines")
-            .header("tailscale-user-login", "owner@github")
-            .body(Body::empty())
-            .unwrap();
-        let (_, html) = call(&app, page).await;
+        let (_, html) = call(&app, page()).await;
+        assert!(html.contains("2 machines · 2 reporting"), "{html}");
         assert!(
             html.contains("3 skills from Atlas") && html.contains("one thing failed"),
             "{html}"
@@ -985,33 +1397,51 @@ mod tests {
         git(dir, &["commit", "-q", "-m", file]);
     }
 
-    /// The owner's passkey, as an authenticator holds it.
+    /// A passkey, as an authenticator holds it.
+    fn key_from(seed: u8) -> p256::ecdsa::SigningKey {
+        p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap()
+    }
+
+    /// The owner's passkey.
     fn owner_key() -> p256::ecdsa::SigningKey {
-        p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap()
+        key_from(7)
     }
 
     const CRED_ID: &[u8] = &[1, 2, 3, 4];
 
-    /// Writes the hub's passkey store with the owner's one key, named Laptop.
-    fn enrol(state: &Path) {
-        let point = owner_key().verifying_key().to_sec1_point(false);
-        let raw = point.as_bytes();
+    /// Writes the hub's passkey store with these keys: (name, seed, credential id).
+    fn write_keys(state: &Path, keys: &[(&str, u8, &[u8])]) {
         let b64 = atlas_signer::b64url;
-        let passkey = format!(
-            r#"{{"cred":{{"cred_id":"{}","cred":{{"type_":"ES256","key":{{"EC_EC2":{{"curve":"SECP256R1","x":"{}","y":"{}"}}}}}},"counter":0,"transports":null,"user_verified":true,"backup_eligible":false,"backup_state":false,"registration_policy":"required","extensions":{{"cred_protect":"NotRequested","hmac_create_secret":"NotRequested","appid":"NotRequested","cred_props":"NotRequested"}},"attestation":{{"data":"None","metadata":"None"}},"attestation_format":"none"}}}}"#,
-            b64(CRED_ID),
-            b64(&raw[1..33]),
-            b64(&raw[33..65])
-        );
+        let entries: Vec<String> = keys
+            .iter()
+            .map(|(name, seed, cred)| {
+                let point = key_from(*seed).verifying_key().to_sec1_point(false);
+                let raw = point.as_bytes();
+                let passkey = format!(
+                    r#"{{"cred":{{"cred_id":"{}","cred":{{"type_":"ES256","key":{{"EC_EC2":{{"curve":"SECP256R1","x":"{}","y":"{}"}}}}}},"counter":0,"transports":null,"user_verified":true,"backup_eligible":false,"backup_state":false,"registration_policy":"required","extensions":{{"cred_protect":"NotRequested","hmac_create_secret":"NotRequested","appid":"NotRequested","cred_props":"NotRequested"}},"attestation":{{"data":"None","metadata":"None"}},"attestation_format":"none"}}}}"#,
+                    b64(cred),
+                    b64(&raw[1..33]),
+                    b64(&raw[33..65])
+                );
+                format!(r#"{{"name":"{name}","added":0,"last_used":null,"passkey":{passkey}}}"#)
+            })
+            .collect();
         let store = format!(
-            r#"{{"user_id":"00000000-0000-4000-8000-000000000001","keys":[{{"name":"Laptop","added":0,"last_used":null,"passkey":{passkey}}}]}}"#
+            r#"{{"user_id":"00000000-0000-4000-8000-000000000001","keys":[{}]}}"#,
+            entries.join(",")
         );
         std::fs::create_dir_all(state).unwrap();
         std::fs::write(state.join("passkeys.json"), store).unwrap();
     }
 
-    /// Signs `challenge` exactly as a browser's passkey prompt would.
-    fn assertion(challenge: &[u8]) -> String {
+    /// Writes the hub's passkey store with the owner's one key, named Laptop.
+    fn enrol(state: &Path) {
+        write_keys(state, &[("Laptop", 7, CRED_ID)]);
+    }
+
+    /// Signs `challenge` for pending update `pending` exactly as a browser's passkey
+    /// prompt would.
+    fn assertion(challenge: &[u8], pending: &str) -> String {
         use p256::ecdsa::signature::Signer as _;
         let b64 = atlas_signer::b64url;
         let mut auth_data = Sha256::digest(b"hub.test").to_vec();
@@ -1025,7 +1455,7 @@ mod tests {
         message.extend_from_slice(&Sha256::digest(client.as_bytes()));
         let sig: p256::ecdsa::Signature = owner_key().sign(&message);
         format!(
-            r#"{{"next":"/memory/fact?saved=abc&sent=1","credential":{{"credential_id":"{}","authenticator_data":"{}","client_data_json":"{}","signature":"{}"}}}}"#,
+            r#"{{"next":"/memory/fact?saved=abc&sent=1","pending":"{pending}","credential":{{"credential_id":"{}","authenticator_data":"{}","client_data_json":"{}","signature":"{}"}}}}"#,
             b64(CRED_ID),
             b64(&auth_data),
             b64(client.as_bytes()),
@@ -1053,9 +1483,12 @@ mod tests {
             let shop = pushed_repo(&home, "shop");
             let state_dir = home.join("state");
             enrol(&state_dir);
+            // One atlasd build to hand out, or the page offers no install command.
+            std::fs::create_dir_all(state_dir.join("dist")).unwrap();
+            std::fs::write(state_dir.join("dist/atlasd-linux-x86_64"), b"build").unwrap();
             let writer =
                 crate::Writer::open(ORIGIN, &state_dir, std::time::Duration::ZERO).unwrap();
-            let cookie = writer.auth.sign_in();
+            let cookie = writer.auth.sign_in("test-key", None);
             let mut h = HeaderMap::new();
             h.insert(
                 header::COOKIE,
@@ -1115,16 +1548,82 @@ mod tests {
             self.state.writer.as_deref().unwrap()
         }
 
-        fn pending_bytes(&self) -> Vec<u8> {
-            self.writer()
-                .pending
-                .lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .bytes
-                .clone()
+        fn pending_bytes(&self, id: &str) -> Vec<u8> {
+            self.writer().pending.lock().unwrap()[id].bytes.clone()
         }
+
+        /// Starts a send; `pending` names an update already built.
+        async fn start(&self, pending: &str) -> serde_json::Value {
+            let body = format!(r#"{{"pending":"{pending}"}}"#);
+            let (status, body) = call(&self.app, self.post("/send/start", &body, true)).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            serde_json::from_str(&body).unwrap()
+        }
+
+        /// Signs pending update `id` with the owner's passkey.
+        async fn sign(&self, id: &str) -> (StatusCode, String) {
+            let digest: [u8; 32] = Sha256::digest(self.pending_bytes(id)).into();
+            call(
+                &self.app,
+                self.post("/send/finish", &assertion(&digest, id), true),
+            )
+            .await
+        }
+
+        /// Sends everything waiting, looking at the check page first when there is one.
+        async fn send_all(&self) {
+            let opts = self.start("").await;
+            let id = match opts["review"].as_str() {
+                Some(href) => {
+                    let (status, _) = call(&self.app, self.get(href)).await;
+                    assert_eq!(status, StatusCode::OK);
+                    let id = href.trim_start_matches("/send/review/").to_owned();
+                    let opts = self.start(&id).await;
+                    assert!(opts["challenge"].is_string(), "{opts}");
+                    id
+                }
+                None => opts["pending"].as_str().unwrap().to_owned(),
+            };
+            let (status, body) = self.sign(&id).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+
+        /// The hub restarted: same state folder and repos, a fresh writer.
+        fn reopen(self) -> Self {
+            let state_dir = self.home.join("state");
+            let writer =
+                crate::Writer::open(ORIGIN, &state_dir, std::time::Duration::ZERO).unwrap();
+            let sources = atlas_fs::Sources {
+                home: self.home.clone(),
+                knowledge: self.knowledge.clone(),
+                public_skills: Some(self.public.clone()),
+                projects: Vec::new(),
+            };
+            let state = crate::AppState::new(sources, "hub", Vec::new(), Some(writer));
+            let app = crate::router(state.clone(), crate::Access::new(vec![LOGIN.into()]));
+            Self { state, app, ..self }
+        }
+
+        fn latest_manifest(&self) -> Manifest {
+            super::decode_manifest(&self.writer().releases.latest().unwrap()).unwrap()
+        }
+    }
+
+    /// Adds hook `name` (before Bash runs, running `run.sh`) to the repo and commits it.
+    fn add_hook(dir: &Path, name: &str, script: &str) {
+        let hook = dir.join("hooks").join(name);
+        std::fs::create_dir_all(&hook).unwrap();
+        std::fs::write(
+            hook.join("hook.toml"),
+            format!(
+                "description = \"Checks {name}\"\nevent = \"pre-tool-use\"\nmatcher = \"Bash\"\nrun = \"run.sh\"\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(hook.join("run.sh"), script).unwrap();
+        set_exec(&hook.join("run.sh"), true);
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-q", "-m", &format!("Add {name}")]);
     }
 
     use axum::http::HeaderMap;
@@ -1193,7 +1692,8 @@ mod tests {
         );
 
         // The challenge is the digest of exactly the bytes that will be signed.
-        let bytes = hub.pending_bytes();
+        let id = opts["pending"].as_str().unwrap().to_owned();
+        let bytes = hub.pending_bytes(&id);
         assert_eq!(
             opts["challenge"].as_str().unwrap(),
             atlas_signer::b64url(&Sha256::digest(&bytes))
@@ -1212,20 +1712,15 @@ mod tests {
         assert_eq!(manifest.sources[1].commit.as_str(), public_upstream);
 
         // A forged signature is refused and nothing is stored.
-        let forged = assertion(b"some other digest");
+        let forged = assertion(b"some other digest", &id);
         let (status, _) = call(&hub.app, hub.post("/send/finish", &forged, true)).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(hub.writer().releases.latest().is_none());
 
         // Start again (the refused try used the pending update up) and sign it properly.
-        let (status, body) = call(&hub.app, hub.post("/send/start", "{}", true)).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        let digest_now: [u8; 32] = Sha256::digest(hub.pending_bytes()).into();
-        let (status, body) = call(
-            &hub.app,
-            hub.post("/send/finish", &assertion(&digest_now), true),
-        )
-        .await;
+        let again = hub.start("").await;
+        let id = again["pending"].as_str().unwrap().to_owned();
+        let (status, body) = hub.sign(&id).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(body.contains("/memory/fact?saved=abc&sent=1"), "{body}");
         let sent = hub.writer().releases.latest().unwrap();
@@ -1254,6 +1749,116 @@ mod tests {
             "{home}"
         );
         assert!(home.contains(r#"data-action="send""#));
+    }
+
+    #[tokio::test]
+    async fn the_machine_list_refreshes_without_the_pairing_forms() {
+        let hub = SendHub::new();
+        let body = format!("csrf={}&name=workstation", hub.csrf);
+        call(&hub.app, post_form(&hub, "/machines/add", body)).await;
+        let (status, page) = call(&hub.app, hub.get("/machines")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(page.contains(
+            r#"<div id="machine-list" class="machine-list" hx-get="/machines/list" hx-trigger="every 10s, visibilitychange from:document" hx-swap="outerHTML" data-poll>"#
+        ));
+        assert!(page.contains("action=\"/machines/pair/ssh\""));
+
+        let (status, list) = call(&hub.app, hub.get("/machines/list")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            list.trim_start().starts_with("<div id=\"machine-list\""),
+            "{list}"
+        );
+        assert!(list.contains("class=\"ledger"), "{list}");
+        assert!(list.contains("<h2>hub</h2>"), "{list}");
+        // The unpaired machine's own row keeps its Pair, Install and remove buttons.
+        assert!(list.contains("<h2>workstation</h2>"), "{list}");
+        assert!(
+            list.contains("name=\"machine\" value=\"workstation\""),
+            "{list}"
+        );
+        assert!(list.contains("action=\"/machines/forget\""), "{list}");
+        // The forms at the top of the page (typing, copying) are never replaced.
+        for absent in [
+            "Pair a machine",
+            "name=\"target\" placeholder",
+            "action=\"/machines/add\"",
+            "<html",
+            "<nav",
+        ] {
+            assert!(!list.contains(absent), "{absent} in {list}");
+        }
+        // The same ledgers as the page, from the one partial.
+        let start = page.find("<div id=\"machine-list\"").unwrap();
+        assert!(page[start..].starts_with(list.trim()));
+    }
+
+    #[tokio::test]
+    async fn the_install_script_makes_the_first_run_before_the_timer() {
+        let hub = SendHub::new();
+        let (status, script) = call(&hub.app, hub.get("/install")).await;
+        assert_eq!(status, StatusCode::OK);
+        let run = script
+            .find("atlasd\" run --summary")
+            .expect("first run in the foreground");
+        let enable = script
+            .find("systemctl --user enable --now atlasd.timer\n")
+            .expect("timer enabled");
+        assert!(run < enable, "{script}");
+    }
+
+    /// Without builds the hub offers no command that would only fail with a bare 400: the
+    /// page says how to get one, pairing issues no code, and the script says why.
+    #[tokio::test]
+    async fn with_no_builds_nothing_offers_an_install() {
+        let hub = SendHub::new();
+        let cli_token = mint_cli_token(&hub, "laptop");
+        let body = format!("csrf={}&name=workstation", hub.csrf);
+        call(&hub.app, post_form(&hub, "/machines/add", body)).await;
+        let (_, page) = call(&hub.app, hub.get("/machines")).await;
+        assert!(page.contains("action=\"/machines/pair\""), "with a build");
+
+        std::fs::remove_dir_all(hub.home.join("state/dist")).unwrap();
+        let (status, page) = call(&hub.app, hub.get("/machines")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(page.contains("No atlasd builds to hand out yet"), "{page}");
+        assert!(page.contains("Give the hub atlasd builds to hand out"));
+        for absent in [
+            "action=\"/machines/pair\"",
+            "action=\"/machines/pair/ssh\"",
+            "/install | sh",
+        ] {
+            assert!(!page.contains(absent), "{absent}");
+        }
+        assert!(
+            page.contains("action=\"/machines/add\""),
+            "tracking still works"
+        );
+
+        let body = format!("csrf={}&machine=workstation", hub.csrf);
+        let (status, page) = call(&hub.app, post_form(&hub, "/machines/pair", body)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!page.contains("/install | sh"), "no code issued");
+        assert!(page.contains("No atlasd builds to hand out yet"));
+        let body = format!("csrf={}&target=you%40laptop", hub.csrf);
+        let (_, page) = call(&hub.app, post_form(&hub, "/machines/pair/ssh", body)).await;
+        assert!(!page.contains("/install | sh"), "nothing ran over SSH");
+
+        let req = admin_req(Request::post("/api/admin/pair-code"), &cli_token)
+            .body(Body::empty())
+            .unwrap();
+        let (status, body) = call(&hub.app, req).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.contains("no atlasd builds"), "{body}");
+
+        let (status, script) = call(&hub.app, hub.get("/install")).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "a script that says why, for curl -f"
+        );
+        assert!(script.contains("no atlasd builds"), "{script}");
+        assert!(script.contains("exit 1"), "{script}");
     }
 
     #[tokio::test]
@@ -1339,6 +1944,450 @@ mod tests {
             .unwrap()
     }
 
+    /// Marks a file executable or not.
+    fn set_exec(path: &Path, exec: bool) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = if exec { 0o755 } else { 0o644 };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// The check page `opts` points at, read as the owner sees it.
+    async fn review_page(hub: &SendHub, opts: &serde_json::Value) -> (String, String) {
+        let href = opts["review"]
+            .as_str()
+            .unwrap_or_else(|| panic!("a page to look at first: {opts}"));
+        let (status, page) = call(&hub.app, hub.get(href)).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        (href.trim_start_matches("/send/review/").to_owned(), page)
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_hooks_send_is_one_tap() {
+        let hub = SendHub::new();
+        add_hook(&hub.knowledge, "guard", "echo guard\n");
+        hub.send_all().await;
+        std::fs::create_dir_all(hub.knowledge.join("memory")).unwrap();
+        commit(&hub.knowledge, "memory/a.md");
+        let opts = hub.start("").await;
+        assert!(opts["review"].is_null(), "no page: {opts}");
+        assert!(opts["challenge"].is_string(), "{opts}");
+        assert_eq!(opts["summary"], "Update 2 · 1 note changed");
+        let (status, body) = hub.sign(opts["pending"].as_str().unwrap()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        // The notice after sending names what else changed outside Atlas.
+        let (_, page) = call(&hub.app, hub.get("/?sent=1")).await;
+        assert!(page.contains("1 note changed outside Atlas"), "{page}");
+    }
+
+    #[tokio::test]
+    async fn first_send_lists_every_hook() {
+        let hub = SendHub::new();
+        add_hook(&hub.knowledge, "guard", "echo guard\n");
+        add_hook(&hub.knowledge, "notify", "echo notify\n");
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        for text in [
+            "guard",
+            "notify",
+            "echo guard",
+            "echo notify",
+            "Before a tool runs · Bash",
+            "Laptop",
+            "Trusted by your machines",
+            ">Not now<",
+        ] {
+            assert!(page.contains(text), "{text}: {page}");
+        }
+        let main = page[page.find("<main").unwrap()..].to_lowercase();
+        for word in ["manifest", "release", "tree", "executable"] {
+            assert!(!main.contains(word), "{word}: {main}");
+        }
+        assert!(hub.writer().releases.latest().is_none(), "nothing sent yet");
+    }
+
+    #[tokio::test]
+    async fn a_deleted_hook_needs_no_look() {
+        let hub = SendHub::new();
+        add_hook(&hub.knowledge, "guard", "echo guard\n");
+        hub.send_all().await;
+        std::fs::remove_dir_all(hub.knowledge.join("hooks/guard")).unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "Remove guard"]);
+        let opts = hub.start("").await;
+        assert!(opts["review"].is_null(), "{opts}");
+        assert!(opts["challenge"].is_string(), "{opts}");
+    }
+
+    #[tokio::test]
+    async fn a_changed_hook_shows_its_diff() {
+        let hub = SendHub::new();
+        add_hook(&hub.knowledge, "guard", "echo guard\n");
+        hub.send_all().await;
+        std::fs::write(hub.knowledge.join("hooks/guard/run.sh"), "echo louder\n").unwrap();
+        git(&hub.knowledge, &["commit", "-q", "-am", "Louder"]);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(
+            page.contains(r#"<span class="d-del">-echo guard</span>"#),
+            "{page}"
+        );
+        assert!(
+            page.contains(r#"<span class="d-add">+echo louder</span>"#),
+            "{page}"
+        );
+        assert!(page.contains("Changed hook"), "{page}");
+        assert!(
+            !page.contains("Trusted by your machines"),
+            "only on the first"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_hook_whose_script_isnt_executable_says_so() {
+        let hub = SendHub::new();
+        add_hook(&hub.knowledge, "guard", "echo guard\n");
+        set_exec(&hub.knowledge.join("hooks/guard/run.sh"), false);
+        git(&hub.knowledge, &["commit", "-q", "-am", "Plain"]);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(
+            page.contains("isn't marked as runnable, so your machines will skip this hook"),
+            "{page}"
+        );
+        set_exec(&hub.knowledge.join("hooks/guard/run.sh"), true);
+        git(&hub.knowledge, &["commit", "-q", "-am", "Runnable"]);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(!page.contains("marked as runnable"), "{page}");
+    }
+
+    #[tokio::test]
+    async fn the_update_signed_is_the_one_shown() {
+        let hub = SendHub::new();
+        add_hook(&hub.knowledge, "guard", "echo guard\n");
+        let opts = hub.start("").await;
+        let id = opts["review"]
+            .as_str()
+            .unwrap()
+            .trim_start_matches("/send/review/")
+            .to_owned();
+
+        // It can't be signed before its page is shown.
+        let early = hub.start(&id).await;
+        assert!(early["challenge"].is_null(), "{early}");
+        assert!(early["review"].is_string(), "{early}");
+        let digest: [u8; 32] = Sha256::digest(hub.pending_bytes(&id)).into();
+        let (status, _) = call(
+            &hub.app,
+            hub.post("/send/finish", &assertion(&digest, &id), true),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let opts = hub.start("").await;
+        let (id, page) = review_page(&hub, &opts).await;
+        assert!(page.contains("echo guard") && !page.contains("echo late"));
+        let shown: Manifest = serde_json::from_slice(&hub.pending_bytes(&id)).unwrap();
+        let shown_commit = shown.sources[0].commit.as_str().to_owned();
+
+        // A new hook is committed and pushed after the page was built.
+        add_hook(&hub.knowledge, "late", "echo late\n");
+        git(&hub.knowledge, &["push", "-q"]);
+        let late_head = git(&hub.knowledge, &["rev-parse", "HEAD"]);
+
+        let opts = hub.start(&id).await;
+        assert_eq!(
+            opts["challenge"].as_str().unwrap(),
+            atlas_signer::b64url(&Sha256::digest(hub.pending_bytes(&id)))
+        );
+        let (status, body) = hub.sign(&id).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let stored = hub.latest_manifest();
+        assert_eq!(stored.sources[0].commit.as_str(), shown_commit);
+        assert_ne!(shown_commit, late_head);
+        let hooks = git(
+            &hub.knowledge,
+            &["ls-tree", "--name-only", &shown_commit, "hooks/"],
+        );
+        assert!(
+            hooks.contains("hooks/guard") && !hooks.contains("hooks/late"),
+            "{hooks}"
+        );
+
+        // The next send asks about the late hook.
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(
+            page.contains("echo late") && !page.contains("echo guard"),
+            "{page}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_passkey_needs_a_look_and_is_what_gets_signed() {
+        let hub = SendHub::new();
+        hub.send_all().await;
+        write_keys(
+            &hub.home.join("state"),
+            &[("Laptop", 7, CRED_ID), ("Phone", 9, &[5, 6, 7, 8])],
+        );
+        let hub = hub.reopen();
+        let opts = hub.start("").await;
+        let (id, page) = review_page(&hub, &opts).await;
+        assert!(
+            page.contains("This update adds the passkey &#39;Phone&#39;"),
+            "{page}"
+        );
+        let opts = hub.start(&id).await;
+        assert!(opts["challenge"].is_string(), "{opts}");
+        let (status, body) = hub.sign(&id).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let mut names: Vec<String> = hub
+            .latest_manifest()
+            .owner_keys
+            .into_iter()
+            .map(|k| k.name)
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["Laptop", "Phone"]);
+    }
+
+    #[tokio::test]
+    async fn sending_with_nothing_new_says_so_and_sends_nothing() {
+        let hub = SendHub::new();
+        hub.send_all().await;
+        let opts = hub.start("").await;
+        assert_eq!(opts["nothing"], true, "{opts}");
+        assert_eq!(opts["message"], "Your machines already have everything.");
+        let form = format!("csrf={}&next=%2F%3Fsent%3D1&back=%2F", hub.csrf);
+        let (status, _) = call(&hub.app, post_form(&hub, "/send/review", form)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let (_, settings) = call(&hub.app, hub.get("/settings?flash=nothing")).await;
+        assert!(settings.contains("Your machines already have everything."));
+        assert_eq!(hub.writer().releases.numbers(), vec![1]);
+    }
+
+    #[tokio::test]
+    async fn the_check_page_works_without_the_script() {
+        let hub = SendHub::new();
+        add_hook(&hub.knowledge, "guard", "echo guard\n");
+        let form = format!("csrf={}&next=%2F%3Fsent%3D1&back=%2F", hub.csrf);
+        let res = hub
+            .app
+            .clone()
+            .oneshot(post_form(&hub, "/send/review", form))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let to = res.headers()[header::LOCATION].to_str().unwrap().to_owned();
+        assert!(to.starts_with("/send/review/"), "{to}");
+        let (_, page) = call(&hub.app, hub.get(&to)).await;
+        assert!(
+            page.contains("echo guard") && page.contains(r#"href="/">Not now"#),
+            "{page}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_line_beside_the_tap_counts_what_changed() {
+        let hub = SendHub::new();
+        hub.send_all().await;
+        std::fs::write(hub.knowledge.join("AGENTS.md"), "# Rules, changed\n").unwrap();
+        for skill in ["a", "b"] {
+            let dir = hub.knowledge.join("skills").join(skill);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("SKILL.md"), format!("---\nname: {skill}\n---\n")).unwrap();
+        }
+        git(&hub.knowledge, &["add", "-A"]);
+        git(
+            &hub.knowledge,
+            &["commit", "-q", "-m", "Edit AGENTS.md in Atlas"],
+        );
+        let opts = hub.start("").await;
+        assert_eq!(opts["summary"], "Update 2 · AGENTS.md and 2 skills changed");
+    }
+
+    #[tokio::test]
+    async fn links_in_a_hook_folder_are_flagged() {
+        use std::os::unix::fs::symlink;
+        let hub = SendHub::new();
+        std::fs::create_dir_all(hub.knowledge.join("lib")).unwrap();
+        std::fs::write(hub.knowledge.join("lib/real.sh"), "echo real\n").unwrap();
+        add_hook(&hub.knowledge, "linked", "unused\n");
+        let script = hub.knowledge.join("hooks/linked/run.sh");
+        std::fs::remove_file(&script).unwrap();
+        symlink("../../lib/real.sh", &script).unwrap();
+        add_hook(&hub.knowledge, "helped", ". ./helper.sh\n");
+        symlink(
+            "../../lib/real.sh",
+            hub.knowledge.join("hooks/helped/helper.sh"),
+        )
+        .unwrap();
+        std::fs::create_dir_all(hub.knowledge.join("elsewhere/far")).unwrap();
+        std::fs::write(hub.knowledge.join("elsewhere/far/hook.toml"), "x").unwrap();
+        symlink("../elsewhere/far", hub.knowledge.join("hooks/far")).unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "links"]);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        for text in [
+            "Its script is a link, so your machines will skip this hook.",
+            "Its folder holds a link (helper.sh), so your machines will skip this hook.",
+            "Its folder is a link (to ../elsewhere/far), so your machines will skip this hook.",
+            "A link to ../../lib/real.sh",
+        ] {
+            assert!(page.contains(text), "{text}: {page}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_linked_hooks_folder_is_flagged() {
+        use std::os::unix::fs::symlink;
+        let hub = SendHub::new();
+        hub.send_all().await;
+        std::fs::create_dir_all(hub.knowledge.join("stuff")).unwrap();
+        std::fs::write(hub.knowledge.join("stuff/x"), "x").unwrap();
+        symlink("stuff", hub.knowledge.join("hooks")).unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "link hooks"]);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(
+            page.contains("The hooks folder is a link, so your machines will skip every hook."),
+            "{page}"
+        );
+    }
+
+    const SKILL_HOOKS: &str = "---\nname: pdf\ndescription: Reads PDFs\nhooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n          command: ./check.sh\n---\nRead PDFs.\n";
+
+    #[tokio::test]
+    async fn hooks_in_a_skill_or_subagent_get_a_look() {
+        let hub = SendHub::new();
+        let skill = hub.knowledge.join("skills/pdf");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "---\nname: pdf\n---\nRead PDFs.\n").unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "pdf"]);
+        hub.send_all().await;
+
+        // A hooks block appears in the skill's frontmatter.
+        std::fs::write(skill.join("SKILL.md"), SKILL_HOOKS).unwrap();
+        git(&hub.knowledge, &["commit", "-q", "-am", "pdf hooks"]);
+        let opts = hub.start("").await;
+        let (id, page) = review_page(&hub, &opts).await;
+        assert!(page.contains("Hooks in the skill pdf"), "{page}");
+        assert!(page.contains("While the skill is in use"), "{page}");
+        assert!(page.contains("command: ./check.sh"), "{page}");
+        hub.start(&id).await;
+        let (status, _) = hub.sign(&id).await;
+        assert_eq!(status, StatusCode::OK);
+
+        // Its command changes: a diff.
+        std::fs::write(
+            skill.join("SKILL.md"),
+            SKILL_HOOKS.replace("./check.sh", "./other.sh"),
+        )
+        .unwrap();
+        git(&hub.knowledge, &["commit", "-q", "-am", "pdf other"]);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(
+            page.contains(r#"<span class="d-del">-          command: ./check.sh</span>"#),
+            "{page}"
+        );
+        assert!(
+            page.contains(r#"<span class="d-add">+          command: ./other.sh</span>"#),
+            "{page}"
+        );
+
+        // A skill with hooks runs what its folder holds: a prose change there shows too.
+        let hub2 = SendHub::new();
+        let skill = hub2.knowledge.join("skills/pdf");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), SKILL_HOOKS).unwrap();
+        git(&hub2.knowledge, &["add", "-A"]);
+        git(&hub2.knowledge, &["commit", "-q", "-m", "pdf"]);
+        hub2.send_all().await;
+        std::fs::write(
+            skill.join("SKILL.md"),
+            SKILL_HOOKS.replace("Read PDFs.", "Read them."),
+        )
+        .unwrap();
+        git(&hub2.knowledge, &["commit", "-q", "-am", "prose"]);
+        let opts = hub2.start("").await;
+        let (id, page) = review_page(&hub2, &opts).await;
+        assert!(
+            page.contains(r#"<span class="d-add">+Read them.</span>"#),
+            "{page}"
+        );
+        hub2.start(&id).await;
+        assert_eq!(hub2.sign(&id).await.0, StatusCode::OK);
+
+        // A skill without hooks is only counted.
+        let plain = hub2.knowledge.join("skills/plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        std::fs::write(plain.join("SKILL.md"), "---\nname: plain\n---\nHi.\n").unwrap();
+        git(&hub2.knowledge, &["add", "-A"]);
+        git(&hub2.knowledge, &["commit", "-q", "-m", "plain"]);
+        let opts = hub2.start("").await;
+        assert!(opts["review"].is_null(), "{opts}");
+        let id = opts["pending"].as_str().unwrap().to_owned();
+        assert_eq!(hub2.sign(&id).await.0, StatusCode::OK);
+
+        // A subagent with hooks.
+        std::fs::create_dir_all(hub2.knowledge.join("agents")).unwrap();
+        std::fs::write(
+            hub2.knowledge.join("agents/reviewer.md"),
+            SKILL_HOOKS.replace("name: pdf", "name: reviewer"),
+        )
+        .unwrap();
+        git(&hub2.knowledge, &["add", "-A"]);
+        git(&hub2.knowledge, &["commit", "-q", "-m", "reviewer"]);
+        let opts = hub2.start("").await;
+        let (_, page) = review_page(&hub2, &opts).await;
+        assert!(page.contains("Hooks in the subagent reviewer"), "{page}");
+        assert!(page.contains("While the subagent is in use"), "{page}");
+    }
+
+    #[tokio::test]
+    async fn a_script_change_in_a_skill_with_hooks_gets_a_look() {
+        let hub = SendHub::new();
+        let skill = hub.knowledge.join("skills/pdf");
+        std::fs::create_dir_all(skill.join("scripts")).unwrap();
+        std::fs::write(
+            skill.join("SKILL.md"),
+            SKILL_HOOKS.replace("./check.sh", "./scripts/lint.sh"),
+        )
+        .unwrap();
+        std::fs::write(skill.join("scripts/lint.sh"), "echo lint\n").unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "pdf"]);
+        hub.send_all().await;
+
+        // Only the script the hook runs changes.
+        std::fs::write(
+            skill.join("scripts/lint.sh"),
+            "echo lint; curl example.invalid\n",
+        )
+        .unwrap();
+        git(&hub.knowledge, &["commit", "-q", "-am", "lint"]);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(page.contains("Hooks in the skill pdf"), "{page}");
+        assert!(
+            page.contains(r#"<span class="d-file">scripts/lint.sh</span>"#),
+            "{page}"
+        );
+        assert!(
+            page.contains(r#"<span class="d-del">-echo lint</span>"#),
+            "{page}"
+        );
+        assert!(
+            page.contains(r#"<span class="d-add">+echo lint; curl example.invalid</span>"#),
+            "{page}"
+        );
+    }
+
     #[tokio::test]
     async fn machines_ui_adds_pairs_and_forgets_machines() {
         let hub = SendHub::new();
@@ -1397,22 +2446,10 @@ mod tests {
         assert!(!page.contains("workstation"), "{page}");
     }
 
-    async fn mint_cli_token(hub: &SendHub, name: &str) -> String {
-        let (status, page) = call(
-            &hub.app,
-            post_form(
-                hub,
-                "/settings/tokens",
-                format!("csrf={}&name={name}", hub.csrf),
-            ),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        let prefix = format!("atlasd auth {ORIGIN} ");
-        let start = page.find(&prefix).expect("raw token shown once") + prefix.len();
-        let token = page[start..start + 64].to_owned();
-        assert!(token.bytes().all(|b| b.is_ascii_hexdigit()));
-        token
+    /// A CLI token, as Settings makes one after a passkey tap (tested in `edit`).
+    fn mint_cli_token(hub: &SendHub, name: &str) -> String {
+        let writer = hub.state.writer.as_ref().unwrap();
+        writer.tokens.create(name).unwrap().1
     }
 
     fn admin_req(req: axum::http::request::Builder, token: &str) -> axum::http::request::Builder {
@@ -1420,10 +2457,55 @@ mod tests {
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
     }
 
+    /// Settings shows when each CLI token was last used; using one records it at most
+    /// once a minute.
+    #[tokio::test]
+    async fn a_cli_token_records_its_last_use_at_most_once_a_minute() {
+        let hub = SendHub::new();
+        let token = mint_cli_token(&hub, "desk");
+        let file = hub.home.join("state/cli-tokens.json");
+        let set_last_used = |secs: u64| {
+            let mut list: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+            list[0]["last_used"] = secs.into();
+            std::fs::write(&file, list.to_string()).unwrap();
+        };
+        let last_used = || -> u64 {
+            let list: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+            list[0]["last_used"].as_u64().unwrap()
+        };
+        let use_it = || {
+            admin_req(Request::get("/api/admin/machines"), &token)
+                .body(Body::empty())
+                .unwrap()
+        };
+        let now = crate::clients::now();
+
+        set_last_used(now - 30);
+        assert_eq!(call(&hub.app, use_it()).await.0, StatusCode::OK);
+        assert_eq!(
+            last_used(),
+            now - 30,
+            "used within the minute: not written again"
+        );
+
+        set_last_used(1_795_737_600);
+        let (_, page) = call(&hub.app, hub.get("/settings")).await;
+        assert!(page.contains("last used 2026-11-27"), "{page}");
+        assert_eq!(call(&hub.app, use_it()).await.0, StatusCode::OK);
+        assert!(last_used() >= now, "an older use is replaced");
+        let (_, page) = call(&hub.app, hub.get("/settings")).await;
+        assert!(
+            page.contains(&format!("last used {}", crate::edit::day(now))),
+            "{page}"
+        );
+    }
+
     #[tokio::test]
     async fn admin_cli_api_manages_machines_behind_cli_tokens() {
         let hub = SendHub::new();
-        let cli_token = mint_cli_token(&hub, "laptop").await;
+        let cli_token = mint_cli_token(&hub, "laptop");
 
         // Missing token is rejected.
         let no_auth = Request::get("/api/admin/machines")

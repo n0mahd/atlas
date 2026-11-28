@@ -31,10 +31,39 @@
     return res.json();
   }
 
+  // Asks the authenticator to sign a server challenge; the answer in webauthn-rs's form.
+  async function assertion(pk) {
+    pk.challenge = toBuf(pk.challenge);
+    (pk.allowCredentials || []).forEach(function (c) { c.id = toBuf(c.id); });
+    var cred = await navigator.credentials.get({ publicKey: pk });
+    return {
+      id: cred.id,
+      rawId: toB64(cred.rawId),
+      type: cred.type,
+      extensions: cred.getClientExtensionResults ? cred.getClientExtensionResults() : {},
+      response: {
+        authenticatorData: toB64(cred.response.authenticatorData),
+        clientDataJSON: toB64(cred.response.clientDataJSON),
+        signature: toB64(cred.response.signature),
+        userHandle: cred.response.userHandle ? toB64(cred.response.userHandle) : null
+      }
+    };
+  }
+
+  // A fresh tap from an enrolled passkey for one sensitive action; resolves to a grant
+  // the action's request carries. The hub accepts it once, for that action only.
+  async function confirmAction(action) {
+    var start = await post("/auth/confirm/start", { action: action });
+    var credential = await assertion(start.options.publicKey);
+    var done = await post("/auth/confirm/finish", { flow: start.flow, credential: credential });
+    return done.grant;
+  }
+
   async function enrol(box) {
     var token = box.querySelector('[name="token"]');
     var name = box.querySelector('[name="name"]');
-    var start = await post("/auth/enrol/start", { token: token ? token.value : "", name: name ? name.value : "" });
+    var grant = box.dataset.confirm ? await confirmAction(box.dataset.confirm) : "";
+    var start = await post("/auth/enrol/start", { token: token ? token.value : "", name: name ? name.value : "", grant: grant });
     var pk = start.options.publicKey;
     pk.challenge = toBuf(pk.challenge);
     pk.user.id = toBuf(pk.user.id);
@@ -59,33 +88,38 @@
 
   async function signIn(box) {
     var start = await post("/auth/signin/start", { next: box.dataset.next || "/" });
-    var pk = start.options.publicKey;
-    pk.challenge = toBuf(pk.challenge);
-    (pk.allowCredentials || []).forEach(function (c) { c.id = toBuf(c.id); });
-    var cred = await navigator.credentials.get({ publicKey: pk });
-    var done = await post("/auth/signin/finish", {
-      flow: start.flow,
-      credential: {
-        id: cred.id,
-        rawId: toB64(cred.rawId),
-        type: cred.type,
-        extensions: cred.getClientExtensionResults ? cred.getClientExtensionResults() : {},
-        response: {
-          authenticatorData: toB64(cred.response.authenticatorData),
-          clientDataJSON: toB64(cred.response.clientDataJSON),
-          signature: toB64(cred.response.signature),
-          userHandle: cred.response.userHandle ? toB64(cred.response.userHandle) : null
-        }
-      }
-    });
+    var credential = await assertion(start.options.publicKey);
+    var done = await post("/auth/signin/finish", { flow: start.flow, credential: credential });
     location.assign(done.next);
   }
 
+  // Shows what the passkey is about to sign, next to the prompt.
+  function say(where, text) {
+    if (!where || !text) return;
+    var line = where.querySelector("[data-sending]");
+    if (!line) {
+      line = document.createElement("p");
+      line.className = "marginalia sending";
+      line.setAttribute("role", "status");
+      line.setAttribute("data-sending", "");
+      var error = where.querySelector("[data-error]");
+      var bar = where.querySelector(".editor-bar");
+      if (error && error.parentNode === where) where.insertBefore(line, error);
+      else if (bar) bar.after(line);
+      else where.appendChild(line);
+    }
+    line.textContent = text;
+  }
+
   // Sends saved changes to the machines: the passkey signs the update's digest
-  // (decisions 0019, 0022). Resolves to where to go next; 'nothing' needs no tap.
-  async function send(next) {
-    var opts = await post("/send/start", { next: next });
-    if (opts.nothing) return { nothing: true, next: opts.next, note: opts.note };
+  // (decisions 0019, 0022). Resolves to where to go next; 'nothing' needs no tap, and
+  // 'review' is the page to look at first (a hook or a trusted passkey changes). With
+  // 'pending' it signs exactly the update that page showed.
+  async function send(next, back, pending, where) {
+    var opts = await post("/send/start", { next: next, back: back, pending: pending || "" });
+    if (opts.nothing) return { nothing: true, next: opts.next, note: opts.note, message: opts.message };
+    if (opts.review) return { review: opts.review };
+    say(where, opts.summary);
     var cred = await navigator.credentials.get({ publicKey: {
       challenge: toBuf(opts.challenge),
       rpId: opts.rpId,
@@ -95,6 +129,7 @@
     } });
     return post("/send/finish", {
       next: next,
+      pending: opts.pending,
       credential: {
         credential_id: toB64(cred.rawId),
         authenticator_data: toB64(cred.response.authenticatorData),
@@ -113,9 +148,11 @@
 
   // A Send button: its box names where to go, else this page marked as sent.
   async function sendButton(box) {
-    var done = await send(box.dataset.next || withParam(location.href, "sent"));
-    if (done.nothing && done.note) throw new Error(done.note);
-    location.assign(done.next);
+    var here = location.pathname + location.search + location.hash;
+    var done = await send(box.dataset.next || withParam(location.href, "sent"), box.dataset.back || here, box.dataset.pending, box);
+    // Nothing new: say so here and send nothing.
+    if (done.nothing) return say(box, [done.message, done.note].filter(Boolean).join(" "));
+    location.assign(done.review || done.next);
   }
 
   // Shows why a change was refused inside its form and lets the owner try again.
@@ -155,16 +192,38 @@
       if (!res.ok || !json) return plain();
       return res.json().then(function (saved) {
         if (!saved.send) return location.assign(saved.next);
-        return send(withParam(saved.next, "sent"))
-          .then(function (done) { location.assign(done.next); })
+        return send(withParam(saved.next, "sent"), withParam(saved.next, "notsent"), "", form)
+          .then(function (done) { location.assign(done.review || done.next); })
           .catch(function () { location.assign(withParam(saved.next, "notsent")); });
       });
     }, plain);
   });
 
+  // A form that changes who can act (remove a passkey, create a CLI token) first asks for
+  // a fresh tap, then submits with the grant.
+  document.addEventListener("submit", function (event) {
+    var form = event.target;
+    if (!form.matches("form[data-confirm]") || form.dataset.confirmed) return;
+    event.preventDefault();
+    var button = form.querySelector('[type="submit"]');
+    if (!window.PublicKeyCredential || !window.fetch) {
+      refused(form, button, "This browser can't use passkeys.");
+      return;
+    }
+    if (button) button.disabled = true;
+    confirmAction(form.dataset.confirm).then(function (grant) {
+      form.querySelector('[name="grant"]').value = grant;
+      form.dataset.confirmed = "1";
+      form.submit();
+    }).catch(function (e) {
+      refused(form, button, e && e.name === "NotAllowedError" ? "The passkey prompt was closed. Try again." : (e.message || String(e)));
+    });
+  });
+
   document.addEventListener("click", function (event) {
     var button = event.target.closest("[data-passkey] [data-action]");
     if (!button) return;
+    event.preventDefault();
     var box = button.closest("[data-passkey]");
     var error = box.querySelector("[data-error]");
     if (!window.PublicKeyCredential) {

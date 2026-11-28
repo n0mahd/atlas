@@ -12,15 +12,18 @@ pub mod clients;
 mod distribute;
 mod edit;
 mod icons;
-mod install;
+pub mod install;
 mod markdown;
 pub mod release;
 pub mod remote;
+mod review;
 // Stubs until the library and placement work lands (decision 0027).
 #[allow(dead_code, clippy::unused_async)]
 mod skill_ops;
 #[allow(dead_code, clippy::unused_async)]
 mod skills_place;
+#[cfg(test)]
+mod test_passkey;
 pub mod tokens;
 pub mod views;
 
@@ -164,6 +167,7 @@ pub fn router(state: AppState, access: Access) -> Router {
         .route("/hooks", get(hooks))
         .route("/mcp", get(mcp))
         .route("/machines", get(machines))
+        .route("/machines/list", get(machines_list))
         .route("/signin", get(edit::signin_page))
         .route("/setup/{token}", get(edit::setup_link))
         .route("/auth/enrol/start", post(edit::enrol_start))
@@ -171,6 +175,12 @@ pub fn router(state: AppState, access: Access) -> Router {
         .route("/auth/signin/start", post(edit::signin_start))
         .route("/auth/signin/finish", post(edit::signin_finish))
         .route("/auth/signout", post(edit::signout))
+        .route("/auth/confirm/start", post(edit::confirm_start))
+        .route("/auth/confirm/finish", post(edit::confirm_finish))
+        .route(
+            "/settings/signout-everywhere",
+            post(edit::signout_everywhere),
+        )
         .route(
             "/settings",
             get(edit::settings_page).post(edit::settings_save),
@@ -181,6 +191,8 @@ pub fn router(state: AppState, access: Access) -> Router {
         .route("/releases", get(distribute::releases_moved))
         .route("/send/start", post(distribute::send_start))
         .route("/send/finish", post(distribute::send_finish))
+        .route("/send/review", post(distribute::review_build))
+        .route("/send/review/{id}", get(distribute::review_page))
         .route("/machines/pair", post(distribute::pair_code))
         .route("/machines/pair/ssh", post(distribute::pair_ssh))
         .route("/machines/add", post(distribute::add_machine_ui))
@@ -235,7 +247,7 @@ async fn require_login(State(access): State<Arc<Access>>, req: Request, next: Ne
 }
 
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; \
-img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+img-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 async fn security_headers(req: Request, next: Next) -> Response {
     let is_static = req.uri().path().starts_with("/static/");
@@ -363,6 +375,21 @@ struct HooksPage {
     v: views::Hooks,
 }
 
+/// The check before sending an update that adds or changes hooks.
+#[derive(Template)]
+#[template(path = "send_review.html")]
+pub(crate) struct SendReviewPage {
+    pub page: Page,
+    /// The pending update this page shows.
+    pub id: String,
+    pub next: String,
+    pub back: String,
+    pub hooks: Vec<review::HookChange>,
+    pub keys: Vec<review::KeyChange>,
+    pub trusted: Vec<String>,
+    pub others: Option<views::OthersView>,
+}
+
 #[derive(Template)]
 #[template(path = "mcp.html")]
 struct McpPage {
@@ -377,6 +404,24 @@ struct MachinesPage {
     pair_command: Option<String>,
     pair_target: String,
     ssh_result: Option<SshResult>,
+    /// The hub has atlasd builds to hand out; without them there is no install command.
+    builds: bool,
+}
+
+/// The machine ledgers alone, polled by the Machines page.
+#[derive(Template)]
+#[template(path = "machines_list.html")]
+struct MachinesList {
+    page: Page,
+    machines: Vec<views::Machine>,
+    builds: bool,
+}
+
+/// Whether this hub has atlasd builds to hand out.
+pub(crate) fn has_builds(s: &AppState) -> bool {
+    s.writer
+        .as_ref()
+        .is_some_and(|w| install::has_builds(&w.state_dir))
 }
 
 /// What an install over SSH from the Machines page came to.
@@ -431,9 +476,9 @@ impl ListQuery {
         let saved = !self.saved.is_empty() && self.saved.bytes().all(|b| b.is_ascii_hexdigit());
         if self.sent.is_some() {
             let text = if saved {
-                "Saved · on your machines within 10 minutes"
+                "Saved · on your machines within a minute"
             } else {
-                "On your machines within 10 minutes"
+                "On your machines within a minute"
             };
             return (text.to_owned(), false);
         }
@@ -460,10 +505,13 @@ impl ListQuery {
         (text, false)
     }
 
-    fn apply(&self, page: &mut Page) {
+    fn apply(&self, page: &mut Page, s: &AppState) {
         let (text, send) = self.flash();
         page.flash = text;
         page.flash_action = send.then_some("Send");
+        if self.sent.is_some() {
+            page.flash_more = distribute::sent_others(s);
+        }
     }
 }
 
@@ -475,7 +523,7 @@ async fn overview(
     let snap = s.snapshot().await?;
     let mut page = s.page(&headers, "/", "Home", &snap, &Scope::Global, false);
     page.totals = format!("Hub · {}", page.hub);
-    q.apply(&mut page);
+    q.apply(&mut page, &s);
     let waiting = distribute::waiting(&s).await.and_then(|w| w.text());
     Ok(Html(
         OverviewPage {
@@ -497,7 +545,7 @@ async fn skills(
     let v = views::skills(&snap, &scope, &q.q);
     let mut page = s.page(&headers, "/skills", "Skills", &snap, &scope, true);
     page.totals = format!("{} skills", v.total);
-    q.apply(&mut page);
+    q.apply(&mut page, &s);
     Ok(Html(SkillsPage { page, v }.render()?))
 }
 
@@ -511,7 +559,7 @@ async fn skill_detail(
     let v = views::skill_detail(&snap, &home, &name).ok_or(AppError::NotFound)?;
     let scope = views::resolve_scope(&snap, &home);
     let mut page = s.page(&headers, "/skills", v.name.clone(), &snap, &scope, false);
-    q.apply(&mut page);
+    q.apply(&mut page, &s);
     page.edit_href = s
         .writer
         .is_some()
@@ -535,7 +583,7 @@ async fn instructions(
         true,
     );
     page.totals = format!("{} files", snap.catalog.instructions.len());
-    q.apply(&mut page);
+    q.apply(&mut page, &s);
     Ok(Html(
         InstructionsPage {
             page,
@@ -562,7 +610,7 @@ async fn instruction_detail(
         &scope,
         false,
     );
-    q.apply(&mut page);
+    q.apply(&mut page, &s);
     page.edit_href = s
         .writer
         .is_some()
@@ -580,7 +628,7 @@ async fn memory(
     let v = views::memory(&snap, &scope, &q.q, &q.kind, &q.host);
     let mut page = s.page(&headers, "/memory", "Memory", &snap, &scope, true);
     page.totals = format!("{} notes", v.total);
-    q.apply(&mut page);
+    q.apply(&mut page, &s);
     Ok(Html(MemoryPage { page, v }.render()?))
 }
 
@@ -594,7 +642,7 @@ async fn memory_detail(
     let scope = views::resolve_scope(&snap, &q.scope);
     let v = views::memory_detail(&snap, &scope, &name).ok_or(AppError::NotFound)?;
     let mut page = s.page(&headers, "/memory", v.name.clone(), &snap, &scope, false);
-    q.apply(&mut page);
+    q.apply(&mut page, &s);
     // Agents' own per-repo notes aren't in git, so only store notes can be edited.
     page.edit_href =
         (s.writer.is_some() && scope == Scope::Global).then(|| format!("/memory/{name}/edit"));
@@ -610,7 +658,7 @@ async fn hooks(
     let v = views::hooks(&snap);
     let mut page = s.page(&headers, "/hooks", "Hooks", &snap, &Scope::Global, false);
     page.totals = format!("{} in Atlas · {} outside", v.atlas.len(), v.found.len());
-    q.apply(&mut page);
+    q.apply(&mut page, &s);
     Ok(Html(HooksPage { page, v }.render()?))
 }
 
@@ -631,15 +679,29 @@ async fn machines(State(s): State<AppState>, headers: HeaderMap) -> Result<Respo
     machines_page(&s, &headers, None, None, None).await
 }
 
-/// The Machines page; `pair_command` shows a fresh pairing command once, `pair_target`
-/// optionally names the machine for the SSH variant, `ssh_result` how an install over SSH went.
-pub(crate) async fn machines_page(
+/// The machine list, polled every 10 seconds so a newly paired machine appears.
+async fn machines_list(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let (page, machines) = machines_data(&s, &headers).await?;
+    let builds = has_builds(&s);
+    Ok(Html(
+        MachinesList {
+            page,
+            machines,
+            builds,
+        }
+        .render()?,
+    )
+    .into_response())
+}
+
+/// The page frame and the machines, for the Machines page and its polled list.
+async fn machines_data(
     s: &AppState,
     headers: &HeaderMap,
-    pair_command: Option<String>,
-    pair_target: Option<String>,
-    ssh_result: Option<SshResult>,
-) -> Result<Response, AppError> {
+) -> Result<(Page, Vec<views::Machine>), AppError> {
     let snap = s.snapshot().await?;
     let mut page = s.page(
         headers,
@@ -655,11 +717,25 @@ pub(crate) async fn machines_page(
     );
     let others = s.known_machines();
     let machines = views::machines(&snap, &s.hub, &others, &clients, latest);
-    let paired = machines
+    // Paired isn't reporting: a machine counts once one of its clients has sent a report.
+    let reporting = machines
         .iter()
-        .filter(|m| m.hub || !m.clients.is_empty())
+        .filter(|m| m.hub || m.clients.iter().any(|c| c.reporting))
         .count();
-    page.totals = format!("{} machines · {paired} reporting", machines.len());
+    page.totals = format!("{} machines · {reporting} reporting", machines.len());
+    Ok((page, machines))
+}
+
+/// The Machines page; `pair_command` shows a fresh pairing command once, `pair_target`
+/// optionally names the machine for the SSH variant, `ssh_result` how an install over SSH went.
+pub(crate) async fn machines_page(
+    s: &AppState,
+    headers: &HeaderMap,
+    pair_command: Option<String>,
+    pair_target: Option<String>,
+    ssh_result: Option<SshResult>,
+) -> Result<Response, AppError> {
+    let (page, machines) = machines_data(s, headers).await?;
     let pair_target = pair_target.unwrap_or_else(|| "you@machine".to_owned());
     Ok(Html(
         MachinesPage {
@@ -668,6 +744,7 @@ pub(crate) async fn machines_page(
             pair_command,
             pair_target,
             ssh_result,
+            builds: has_builds(s),
         }
         .render()?,
     )
@@ -716,6 +793,21 @@ const STATIC: &[(&str, &str, &[u8])] = &[
         "favicon.png",
         "image/png",
         include_bytes!("../static/favicon.png"),
+    ),
+    (
+        "icon-192.png",
+        "image/png",
+        include_bytes!("../static/icon-192.png"),
+    ),
+    (
+        "icon-512.png",
+        "image/png",
+        include_bytes!("../static/icon-512.png"),
+    ),
+    (
+        "manifest.webmanifest",
+        "application/manifest+json",
+        include_bytes!("../static/manifest.webmanifest"),
     ),
     (
         "fonts/cinzel.woff2",

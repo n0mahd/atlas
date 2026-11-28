@@ -130,9 +130,19 @@ async fn hostile_content_cannot_script_the_page() {
     }
     let (_, _, list) = get(&app, "/skills", Some(OWNER)).await;
     assert!(
+        !list.contains("row-desc"),
+        "collapsed skill rows must not show descriptions"
+    );
+    let summary_start = list.find("<summary>").unwrap();
+    let summary_end = list[summary_start..].find("</summary>").unwrap() + summary_start;
+    assert!(
+        !list[summary_start..summary_end].contains("onerror=alert(1)"),
+        "description belongs in the drawer, not the collapsed row"
+    );
+    assert!(
         list.contains("&#60;img src=x onerror=alert(1)&#62;"),
         "description must be escaped: {}",
-        &list[list.find("entry-desc").unwrap_or(0)..][..200]
+        &list[list.find("drawer-desc").unwrap_or(0)..][..200]
     );
 }
 
@@ -170,6 +180,56 @@ async fn logo_and_favicon_are_served_as_png() {
         let (status, headers, _) = get(&app, path, Some(OWNER)).await;
         assert_eq!(status, StatusCode::OK, "{path}");
         assert_eq!(headers["content-type"], "image/png", "{path}");
+    }
+}
+
+/// Installing the hub as an app (a browser's "Install Atlas", or an app launcher entry)
+/// takes its name and icon from the web app manifest, so the page must link one, the CSP
+/// must let the browser load it, and every icon it lists must be a PNG of the stated size.
+#[tokio::test]
+async fn hub_is_installable_with_its_own_icon() {
+    let (_tmp, app) = app();
+    let (_, headers, page) = get(&app, "/", Some(OWNER)).await;
+    assert!(page.contains(r#"<link rel="manifest" href="/static/manifest.webmanifest">"#));
+    let csp = headers["content-security-policy"].to_str().unwrap();
+    assert!(csp.contains("manifest-src 'self'"), "{csp}");
+
+    let (status, headers, body) = get(&app, "/static/manifest.webmanifest", Some(OWNER)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "application/manifest+json");
+    let manifest: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(manifest["name"], "Atlas");
+    assert_eq!(manifest["start_url"], "/");
+    let icons = manifest["icons"].as_array().unwrap();
+    let sizes: Vec<&str> = icons.iter().map(|i| i["sizes"].as_str().unwrap()).collect();
+    assert!(
+        sizes.contains(&"192x192") && sizes.contains(&"512x512"),
+        "{sizes:?}"
+    );
+
+    for icon in icons {
+        let src = icon["src"].as_str().unwrap();
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get(src)
+                    .header("Tailscale-User-Login", OWNER)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "{src}");
+        assert_eq!(res.headers()["content-type"], "image/png", "{src}");
+        let png = to_bytes(res.into_body(), 4 << 20).await.unwrap();
+        // PNG IHDR: width and height are big-endian u32s at bytes 16..24.
+        let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
+        let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
+        assert_eq!(
+            format!("{width}x{height}"),
+            icon["sizes"].as_str().unwrap(),
+            "{src}"
+        );
     }
 }
 
