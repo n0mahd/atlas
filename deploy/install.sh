@@ -393,6 +393,7 @@ if ((write_config)); then
     say "public_url = \"$url\""
   } >"$config"
   say "Wrote $config. See deploy/hub.example.toml for the other settings."
+  say "Note: any process on this machine, another user's included, can open the hub through this machine's own Tailscale login ($login), so use a machine only you use, or give this machine a Tailscale tag or a separate login and leave it out of allowed_logins."
 elif [[ -n "$knowledge" && ! -d "$knowledge" ]]; then
   say "Warning: $config names $knowledge as your knowledge repo, but there is no such folder. The hub shows nothing until it exists."
 fi

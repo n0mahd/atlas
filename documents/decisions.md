@@ -766,5 +766,17 @@ What it doesn't stop: root, and a process of the hub's user that edits `hub.toml
 hub binary and restarts the hub, or writes to the repos directly. The account still has
 to be the owner's alone. Where tailscaled runs as the hub's own user (userspace mode),
 `serve_uid` must be that id and the check can't tell them apart; the hub warns at start.
+`serve_uid` can only be 0 or the hub's own user id, because the 0700 folder and 0600
+socket admit only those two; the hub refuses any other value at start.
 The e2e proxy runs as the test's user, so worlds set `serve_uid` to it. The security
 journey shows the default refusing a forged login sent straight to the socket.
+
+What it doesn't stop either: any process on the hub machine, another local user's
+included, opening the hub's own Tailscale address. That connection really comes through
+`tailscale serve`, which attaches the hub machine's own login, and the installer puts that
+login in `allowed_logins`; so the process can read the hub and, in the first-run window
+(decision 0018), enrol the first passkey. Writes after that still need a passkey. Two real
+mitigations, documented and printed by the installer when it writes the config: a hub
+machine only the owner uses, or a Tailscale tag or separate login for the hub machine that
+isn't in `allowed_logins`. A request carrying more than one login header, or a
+`Tailscale-Funnel-Request` header, has no login.

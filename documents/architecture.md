@@ -132,6 +132,13 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
 - Who can act is guarded by a tap too: once a passkey exists, adding another, removing
   one and creating a CLI token each need a fresh tap from an enrolled passkey, and an
   enrolment finishes only under the authority it started with (decision 0038).
+- The hub trusts its own machine's Tailscale login: the installer puts it in
+  `allowed_logins`. The peer-credential check stops a local process sending a made-up
+  login to the hub's socket; it doesn't stop any local process on the hub machine (another
+  local user included) opening the hub's own Tailscale address, where `tailscale serve`
+  attaches that login. Such a process can read the hub, and in the first-run window enrol
+  the first passkey. The mitigations are a hub machine only the owner uses, or a Tailscale
+  tag or separate login for the hub machine that isn't in `allowed_logins`.
 - GitHub is untrusted storage. The hub also reads public GitHub repos (no sign-in) when the
   owner checks skills installed with `npx skills` for updates; every file is checked
   against its git SHA and nothing fetched is run (decision 0030).
@@ -213,7 +220,7 @@ signatures/attestations automatically in the installers.
 |---|---|
 | Hub compromise | Not solved. An update needs a tap from the owner's passkey, which stops an attacker who only reads the hub's files or holds a session; but a hub that is taken over serves the page that asks for the tap and can misuse the next one, can withhold updates, and is trusted by any machine paired afterwards. Planned: signing in Local Atlas, signed atlasd builds, and MCP keys in a keystore that never shows them. |
 | Another tailnet device | Only listed Tailscale logins can read; changes need a passkey session; each machine has its own token. tailscaled replaces any login header a client sends. |
-| Another process on the hub machine | The login header counts only on connections from tailscaled's user id, so a process of the hub's user can't claim the owner's login on the socket. Not solved: that user can edit `hub.toml` (say, `serve_uid`) or the hub binary and restart the hub, and can write to the repos directly. The hub warns at start when `serve_uid` is its own user id. |
+| Another process on the hub machine | The login header counts only on connections from tailscaled's user id (root or the hub's own user; nothing else can open the socket), so a process of the hub's user can't claim the owner's login on the socket. Not solved: any local process, another user's included, can open the hub's own Tailscale address, where `tailscale serve` attaches the hub machine's login, which the installer allows; it can read the hub and, in the first-run window, enrol the first passkey (mitigation: a hub machine only the owner uses, or a tag or separate login for it outside `allowed_logins`). Also, the hub's user can edit `hub.toml` (say, `serve_uid`) or the hub binary and restart the hub, and can write to the repos directly. The hub warns at start when `serve_uid` is its own user id. |
 | Hub web process starting SSH sessions | Only behind a passkey session and CSRF; the target is checked strictly and passed after `--`, never through a shell (decision 0025). |
 | Poisoned content (skills, memory, hooks) | `Untrusted<Markdown>` and sanitised rendering keep it from running in the hub's pages. Nothing yet checks what the text tells an agent to do. Planned: a scanner that flags it. |
 | Secret leaks | Tokens are stored as hashes; secret-looking values in hook commands are masked on screen (`mask_secrets`). Planned: `Secret<T>`. Nothing yet stops a secret being typed into a file that goes to git. |

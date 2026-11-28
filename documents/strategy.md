@@ -80,7 +80,12 @@ Then the standing items:
   but it can't claim a login there. It can still edit `hub.toml` or the hub binary and
   restart the hub, or write to the repos directly, so that account is still trusted. When
   tailscaled runs as the hub's own user, the check can't tell them apart (the hub warns
-  at start).
+  at start). The check doesn't stop any process on the hub machine, another local user's
+  included, from opening the hub's own Tailscale address: `tailscale serve` attaches the
+  hub machine's login, which the installer puts in `allowed_logins`, so that process can
+  read the hub and, in the first-run window, enrol the first passkey. Mitigations: a hub
+  machine only the owner uses, or a Tailscale tag or separate login for it that isn't in
+  `allowed_logins`.
 - Passkey ceremonies, confirmation grants and a just-created CLI token waiting to be
   shown live in memory, so a hub restart in the middle of one means starting it again.
   Sessions are kept on disk (decision 0034) and name the passkey that opened them (decision 0038).

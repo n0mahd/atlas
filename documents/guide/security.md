@@ -11,7 +11,8 @@ short answer is only you, with your passkey, as long as the hub's own machine is
    `allowed_logins`. Other people's logins and tagged devices get a 403. That's enough
    to read. The hub takes the login only from Tailscale itself: on a connection to its
    socket from any other process, even one running as your account, the login doesn't
-   count.
+   count. But the hub machine's own login is allowed too, and anything running on that
+   machine can come in through Tailscale with it (see "What to keep in mind").
 2. **Your passkey.** Every change (saving, sending, pairing a machine) also needs a
    passkey session. Adding or removing a passkey, and creating a CLI token, each ask for
    a fresh tap from a passkey you already have, even when you're signed in. A passkey is
@@ -82,12 +83,23 @@ its token stops working.
 ## What to keep in mind
 
 - Anything running as your account on the hub machine can reach the hub's local socket,
-  but it can't sign in there as you: the hub believes the Tailscale login only on
-  connections from tailscaled (root), or from the user id in `serve_uid`. That account can
-  still change the hub's config or program and restart it, and can edit your repos
-  directly, so keep that machine's account to yourself. If you set `serve_uid` to your
-  own user id (tailscaled running as you), the check does nothing; the hub warns about
-  that when it starts.
+  but it can't sign in there as you by sending a made-up login: the hub believes the
+  Tailscale login only on connections from tailscaled (root), or from the user id in
+  `serve_uid`. That account can still change the hub's config or program and restart it,
+  and can edit your repos directly, so keep that machine's account to yourself.
+- **The hub machine's own login is let in.** Any process on the hub machine, another
+  user's included, can open the hub's own Tailscale address (`https://<hub>.ts.net:<port>`).
+  That connection comes from the hub machine, so `tailscale serve` attaches the hub
+  machine's Tailscale login, and the installer puts that login in `allowed_logins`. Such a
+  process can read everything the hub shows, and while no passkey exists (the first-run
+  window) it can enrol the first passkey. Changes after that still need your passkey.
+  Two ways to close it: use a hub machine that only you use, or sign the hub machine into
+  Tailscale with a tag or a separate login that isn't in `allowed_logins`.
+- `serve_uid` can be only `0` (tailscaled running as root, as the Tailscale packages run
+  it) or your own user id: the socket's folder and the socket itself let in only you and
+  root, and the hub refuses any other value when it starts. Your own user id means
+  tailscaled runs as you, and then the check does nothing; the hub warns about that when
+  it starts.
 - **Prebuilt releases and verification.** `deploy/get.sh` and `deploy/install.sh` check
   every downloaded file (the deploy archive, `atlas-hub` and each `atlasd` build) against
   `SHA256SUMS` fetched over the same HTTPS connection from the same GitHub release. That
