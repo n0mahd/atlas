@@ -1415,3 +1415,117 @@ fn a_skill_cannot_take_the_plugin_folder_name() {
         "no mcp.toml is an empty list"
     );
 }
+
+/// A made-up value shaped like a GitHub token; not a real credential.
+const FAKE_TOKEN: &str = "ghp_000000000000000000000000000000000000";
+
+#[test]
+fn a_server_holding_a_key_is_refused_and_the_key_is_never_repeated() {
+    let key = Key::new(1, "Laptop");
+    let toml = format!(
+        "version = 1\n[servers.leaky]\nkind = \"local\"\ncommand = \"gh-mcp\"\nenv = {{ GITHUB_TOKEN = \"{FAKE_TOKEN}\" }}\n\n[servers.flagged]\nkind = \"local\"\ncommand = \"x\"\nargs = [\"--api-key\", \"{FAKE_TOKEN}\"]\n\n[servers.fine]\nkind = \"local\"\ncommand = \"fine-mcp\"\n"
+    );
+    let mut w = mcp_world(&key, &toml);
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert!(
+        has(
+            &pass,
+            "MCP server leaky skipped: env GITHUB_TOKEN: This looks like a key or token. Atlas doesn't hold keys yet, so it can't go in mcp.toml."
+        ),
+        "{:?}",
+        pass.problems
+    );
+    assert!(
+        has(
+            &pass,
+            "MCP server flagged skipped: an argument: This looks like a key"
+        ),
+        "{:?}",
+        pass.problems
+    );
+    let report = serde_json::to_string(&pass.report).unwrap();
+    for text in pass
+        .problems
+        .iter()
+        .chain(&pass.lines)
+        .chain(std::iter::once(&report))
+    {
+        assert!(!text.contains(FAKE_TOKEN), "{text}");
+    }
+    for (path, entry) in harness_files(&w) {
+        assert!(!entry.contains(FAKE_TOKEN), "{}", path.display());
+    }
+    let codex = fs::read_to_string(w.home().join(".codex/config.toml")).unwrap();
+    assert!(
+        codex.contains("atlas:fine") && !codex.contains("leaky"),
+        "{codex}"
+    );
+}
+
+#[test]
+fn a_linked_mcp_toml_is_refused() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let remote = PathBuf::from(&w.sources[0].remote);
+    write(&remote.join("real-mcp.toml"), MCP);
+    symlink("real-mcp.toml", remote.join("mcp.toml")).unwrap();
+    recommit_knowledge(&mut w);
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(
+        has(&pass, "mcp.toml is a link, so this machine refuses it"),
+        "{:?}",
+        pass.problems
+    );
+    assert!(!w.home().join(".claude/skills/atlas-mcp").exists());
+    let codex = fs::read_to_string(w.home().join(".codex/config.toml")).unwrap_or_default();
+    assert!(!codex.contains("mcp_servers"), "{codex}");
+}
+
+#[test]
+fn a_command_through_a_link_in_the_copies_is_refused() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let remote = PathBuf::from(&w.sources[0].remote);
+    write(&remote.join("mcp/real/server.sh"), "#!/bin/sh\n");
+    symlink("real", remote.join("mcp/linked")).unwrap();
+    let copy = w.copy("knowledge");
+    let toml = format!(
+        "version = 1\n[servers.via-link]\nkind = \"local\"\ncommand = \"{0}/mcp/linked/server.sh\"\n\n[servers.direct]\nkind = \"local\"\ncommand = \"{0}/mcp/real/server.sh\"\n",
+        copy.display()
+    );
+    set_mcp(&mut w, &toml);
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(
+        has(
+            &pass,
+            "MCP server via-link refused: its command goes through a link inside Atlas's copies"
+        ),
+        "{:?}",
+        pass.problems
+    );
+    assert_eq!(pass.report.mcp_skipped, ["via-link"]);
+    let codex = fs::read_to_string(w.home().join(".codex/config.toml")).unwrap();
+    assert!(
+        codex.contains("atlas:direct") && !codex.contains("via-link"),
+        "{codex}"
+    );
+}
+
+#[test]
+fn the_report_names_servers_per_agent_for_the_grid() {
+    let key = Key::new(1, "Laptop");
+    let mut w = mcp_world(&key, MCP);
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    let by_kind = |k: HarnessKind| pass.report.harnesses.iter().find(|r| r.kind == k).unwrap();
+    assert_eq!(by_kind(HarnessKind::ClaudeCode).mcp_servers, ["cua"]);
+    assert_eq!(by_kind(HarnessKind::ClaudeCode).mcp_by_hand, ["cua"]);
+    assert_eq!(
+        by_kind(HarnessKind::Codex).mcp_servers,
+        ["codex-only", "cua"]
+    );
+    assert_eq!(pass.report.mcp_skipped, ["not-here"]);
+    // An older hub reading this report still parses it.
+    let json = serde_json::to_value(&pass.report).unwrap();
+    assert!(json["harnesses"][0]["mcp_servers"].is_array());
+}

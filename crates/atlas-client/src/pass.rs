@@ -133,8 +133,9 @@ pub fn run(
     let report = Report {
         release: next.last_applied,
         at: now,
-        harnesses: report::harnesses(&paths.home, &paths.sources),
+        harnesses: report::harnesses(&paths.home, &paths.sources, &out.mcp),
         problems: out.problems.clone(),
+        mcp_skipped: out.mcp.skipped.iter().cloned().collect(),
     };
     Pass {
         lines: out.lines,
@@ -153,6 +154,7 @@ struct Outcome {
     problems: Vec<String>,
     left_alone: Vec<String>,
     summary: Vec<String>,
+    mcp: plan::McpNotes,
 }
 
 /// Plans from the copies and, unless a dry run, applies. False when a change failed.
@@ -187,6 +189,7 @@ fn apply_release(
     let plan = plan::plan(&paths.home, &desired, &roots);
     out.problems.extend(plan.conflicts.iter().cloned());
     out.left_alone.extend(plan.conflicts.iter().cloned());
+    out.mcp = plan.mcp.clone();
 
     if dry_run {
         if plan.actions.is_empty() {

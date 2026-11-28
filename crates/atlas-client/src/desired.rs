@@ -210,6 +210,14 @@ fn mcp(knowledge: &Path, problems: &mut Vec<String>) -> Option<McpDesired> {
         }
         Ok(m) => m,
     };
+    if meta.file_type().is_symlink() {
+        // What runs must be what the owner checked: a link could point anywhere.
+        problems.push(
+            "mcp.toml is a link, so this machine refuses it; MCP servers left as they are"
+                .to_owned(),
+        );
+        return None;
+    }
     if !meta.is_file() || meta.len() > MAX_MCP_TOML {
         problems
             .push("mcp.toml isn't a small regular file; MCP servers left as they are".to_owned());

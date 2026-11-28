@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use atlas_core::catalog::mcp::{LocalServer, expand_home};
 use atlas_core::kernel::HarnessKind;
@@ -37,14 +37,37 @@ fn resolve(s: &LocalServer, home: &str) -> McpEntry {
     }
 }
 
+/// Whether `path` lies inside one of `roots` and passes through a link on the way there.
+fn through_link(path: &Path, roots: &[PathBuf]) -> bool {
+    if !path.is_absolute() {
+        return false;
+    }
+    roots.iter().any(|root| {
+        let Ok(rest) = path.strip_prefix(root) else {
+            return false;
+        };
+        let mut at = root.clone();
+        rest.components().any(|c| {
+            at.push(c);
+            fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink())
+        })
+    })
+}
+
 /// Plans every present harness's MCP file.
-pub(super) fn plan(plan: &mut Plan, home: &Path, harnesses: &[&Layout], desired: &McpDesired) {
+pub(super) fn plan(
+    plan: &mut Plan,
+    home: &Path,
+    harnesses: &[&Layout],
+    desired: &McpDesired,
+    roots: &[PathBuf],
+) {
     let home_str = home.to_string_lossy();
-    // A server whose `requires` path is missing here isn't set up on this machine.
     let usable: Vec<&LocalServer> = desired
         .servers
         .iter()
         .filter(|s| {
+            // A server whose `requires` path is missing here isn't set up on this machine.
             let missing = s
                 .requires
                 .iter()
@@ -54,8 +77,24 @@ pub(super) fn plan(plan: &mut Plan, home: &Path, harnesses: &[&Layout], desired:
                     "MCP server {} isn't set up on this machine: {r} is missing",
                     s.name
                 ));
+                plan.mcp.skipped.insert(s.name.to_string());
+                return false;
             }
-            missing.is_none()
+            // What runs must be what the owner checked: a path into Atlas's copies that
+            // goes through a link could run anything.
+            let resolved = resolve(s, &home_str);
+            let linked = std::iter::once(&resolved.command)
+                .chain(&resolved.args)
+                .any(|p| through_link(Path::new(p), roots));
+            if linked {
+                plan.conflicts.push(format!(
+                    "MCP server {} refused: its command goes through a link inside Atlas's copies, so this machine won't run it",
+                    s.name
+                ));
+                plan.mcp.skipped.insert(s.name.to_string());
+                return false;
+            }
+            true
         })
         .collect();
     for layout in harnesses {
@@ -103,6 +142,11 @@ fn harness_file(
                 if by_hand {
                     plan.conflicts
                         .push(by_hand_message(e.name.as_str(), &display(home, &other)));
+                    plan.mcp
+                        .by_hand
+                        .entry(kind)
+                        .or_default()
+                        .insert(e.name.to_string());
                 }
                 !by_hand
             });
@@ -120,6 +164,7 @@ fn harness_file(
         Ok(out) => {
             for name in out.hand_made {
                 plan.conflicts.push(by_hand_message(&name, &shown));
+                plan.mcp.by_hand.entry(kind).or_default().insert(name);
             }
             match out.change {
                 Change::Unchanged => {}
@@ -219,6 +264,11 @@ fn claude(plan: &mut Plan, home: &Path, entries: &[McpEntry]) {
                 "{} is also set up by hand in Claude Code; remove it there to avoid duplicates",
                 e.name
             ));
+            plan.mcp
+                .by_hand
+                .entry(HarnessKind::ClaudeCode)
+                .or_default()
+                .insert(e.name.to_string());
         }
     }
     let why = "Atlas's MCP plugin for Claude Code";

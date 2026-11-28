@@ -4,6 +4,50 @@
 use std::collections::BTreeSet;
 
 use atlas_core::catalog::mcp::{LocalServer, MCP_VERSION, McpError, McpServerDef};
+use atlas_core::catalog::secret::looks_secret;
+
+/// Puts `…` in place of every value of `table` (and every secret-looking word) in a
+/// parser's message, so a problem never repeats what the file holds: the toml crate's
+/// messages can quote the value they choked on.
+fn scrub(message: &str, table: Option<&toml::Value>) -> String {
+    fn strings<'v>(v: &'v toml::Value, out: &mut Vec<&'v str>) {
+        match v {
+            toml::Value::String(s) => out.push(s),
+            toml::Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
+            toml::Value::Table(t) => t.values().for_each(|x| strings(x, out)),
+            _ => {}
+        }
+    }
+    let mut values = Vec::new();
+    if let Some(t) = table {
+        strings(t, &mut values);
+    }
+    // Longest first, so a value inside another is replaced as part of the longer one.
+    values.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    let mut out = message.to_owned();
+    for v in values.into_iter().filter(|v| v.len() >= 3) {
+        out = out.replace(v, "…");
+    }
+    out.split(' ')
+        .map(|w| {
+            if looks_secret(w.trim_matches(|c: char| "\"'`,;()".contains(c))) {
+                "…"
+            } else {
+                w
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A server's name as it may be shown: a name that itself looks like a key isn't.
+fn shown_name(name: &str) -> String {
+    if looks_secret(name) {
+        "(a name that looks like a key)".to_owned()
+    } else {
+        name.to_owned()
+    }
+}
 
 /// What `mcp.toml` gave.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,17 +72,18 @@ pub struct McpFileError(pub String);
 /// The file as a whole isn't usable.
 pub fn parse_mcp(text: &str) -> Result<McpList, McpFileError> {
     let table: toml::Table =
-        toml::from_str(text).map_err(|e| McpFileError(e.message().to_owned()))?;
+        toml::from_str(text).map_err(|e| McpFileError(scrub(e.message(), None)))?;
     if let Some(key) = table.keys().find(|k| *k != "version" && *k != "servers") {
         return Err(McpFileError(format!(
-            "unknown key `{key}`; expected `version` and `servers`"
+            "unknown key `{}`; expected `version` and `servers`",
+            shown_name(key)
         )));
     }
     match table.get("version") {
         Some(toml::Value::Integer(MCP_VERSION)) => {}
-        Some(v) => {
+        Some(_) => {
             return Err(McpFileError(format!(
-                "version {v} isn't one this Atlas reads (expected {MCP_VERSION})"
+                "this version isn't one this Atlas reads (expected {MCP_VERSION})"
             )));
         }
         None => return Err(McpFileError("`version = 1` is missing".to_owned())),
@@ -54,7 +99,12 @@ pub fn parse_mcp(text: &str) -> Result<McpList, McpFileError> {
             Ok(s) => out.servers.push(s),
             Err(e) => {
                 out.skipped.insert(name.clone());
-                out.problems.push((name.clone(), e.to_string()));
+                // Atlas's own messages name fields, never values; a parser's may quote one.
+                let message = match e {
+                    McpError::Invalid(m) => scrub(&m, Some(value)),
+                    other => other.to_string(),
+                };
+                out.problems.push((shown_name(name), message));
             }
         }
     }
@@ -138,9 +188,63 @@ argz = ["y"]
             "{}",
             msg("later")
         );
-        assert!(msg("leaky").contains("secrets arrive with the gateway"));
+        assert!(
+            msg("leaky").contains("env TOKEN: This looks like a key or token."),
+            "{}",
+            msg("leaky")
+        );
         assert!(msg("typo").contains("argz"), "{}", msg("typo"));
         assert!(msg("Bad_Name").contains("invalid name"));
+    }
+
+    /// Made-up values shaped like credentials; none is real.
+    const FAKE: [&str; 4] = [
+        "ghp_000000000000000000000000000000000000",
+        "made-up-password-value",
+        "Zx8Qw3Lp0Rt7Yv2Nm5Kb9Hc4",
+        "sk-test0000000000000000",
+    ];
+
+    #[test]
+    fn no_problem_ever_repeats_a_value() {
+        let text = format!(
+            r#"version = 1
+[servers.a]
+kind = "local"
+command = "x"
+args = "{0}"
+
+[servers.b]
+kind = "local"
+command = "x"
+env = {{ GITHUB_TOKEN = "{1}" }}
+
+[servers.c]
+kind = "local"
+command = "x"
+args = ["--api-key", "{2}"]
+
+[servers.d]
+kind = "local"
+command = "x"
+timeout = "{3}"
+"#,
+            FAKE[0], FAKE[1], FAKE[2], FAKE[3]
+        );
+        let list = parse_mcp(&text).unwrap();
+        assert_eq!(list.servers.len(), 0);
+        assert_eq!(list.problems.len(), 4, "{:?}", list.problems);
+        for (name, message) in &list.problems {
+            for v in FAKE {
+                assert!(
+                    !message.contains(v) && !name.contains(v),
+                    "{name}: {message}"
+                );
+            }
+        }
+        let broken = format!("version = 1\nservers = {{ a = {} }}\n", FAKE[0]);
+        let e = parse_mcp(&broken).unwrap_err().to_string();
+        assert!(!e.contains(FAKE[0]), "{e}");
     }
 
     #[test]

@@ -411,6 +411,7 @@ mod tests {
             at,
             harnesses: Vec::new(),
             problems: problems.iter().map(|p| (*p).to_owned()).collect(),
+            mcp_skipped: Vec::new(),
         };
         let t = 1_000_000;
 

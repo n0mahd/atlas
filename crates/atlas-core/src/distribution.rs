@@ -146,6 +146,13 @@ pub struct HarnessReport {
     /// older clients.
     #[serde(default)]
     pub mcp_from_atlas: u32,
+    /// The names of those servers, for the MCP page's grid. Absent from older clients.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_servers: Vec<String>,
+    /// Atlas servers the owner also set up by hand in this harness, so they show as a
+    /// problem on the MCP page. Names only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_by_hand: Vec<String>,
 }
 
 /// What a client tells the hub after each run.
@@ -158,6 +165,10 @@ pub struct Report {
     pub harnesses: Vec<HarnessReport>,
     /// Things the client couldn't do, in words.
     pub problems: Vec<String>,
+    /// MCP servers this machine skipped: a `requires` path is missing, or it was refused.
+    /// Names only; absent from older clients.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_skipped: Vec<String>,
 }
 
 // ---------------------------------------------------------------- hub ↔ admin CLI messages

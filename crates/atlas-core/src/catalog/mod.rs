@@ -7,6 +7,7 @@ mod hook;
 pub mod mcp;
 mod memory;
 pub mod placement;
+pub mod secret;
 mod skill;
 
 pub use frontmatter::{Frontmatter, FrontmatterError, split_frontmatter};

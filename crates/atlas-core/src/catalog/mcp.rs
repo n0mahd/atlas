@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
+use super::secret::{REFUSAL, looks_secret, secret_env, secret_in_args};
 use crate::kernel::{HarnessKind, Slug};
 
 /// The file's path inside the knowledge repo.
@@ -86,10 +87,10 @@ pub enum McpError {
     NotYet(&'static str),
     #[error("{0}")]
     Invalid(String),
-    #[error(
-        "{0} holds a {{secret:...}} reference; secrets arrive with the gateway, and local servers can't use them"
-    )]
-    Secret(&'static str),
+    /// A value looks like a key or token. Names the field (an env name, "an argument"),
+    /// never the value.
+    #[error("{0}: {REFUSAL}")]
+    Secret(String),
 }
 
 impl McpKind {
@@ -111,10 +112,6 @@ fn is_env_name(k: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn has_secret(s: &str) -> bool {
-    s.contains("{secret:")
-}
-
 impl LocalServer {
     /// Checks one server.
     ///
@@ -130,17 +127,20 @@ impl LocalServer {
         if def.command.trim().is_empty() {
             return Err(McpError::Invalid("`command` is empty".to_owned()));
         }
-        if has_secret(&def.command) {
-            return Err(McpError::Secret("`command`"));
+        if looks_secret(&def.command) {
+            return Err(McpError::Secret("its command".to_owned()));
         }
-        if def.args.iter().any(|a| has_secret(a)) {
-            return Err(McpError::Secret("`args`"));
+        if secret_in_args(&def.args) {
+            return Err(McpError::Secret("an argument".to_owned()));
         }
-        if def.env.values().any(|v| has_secret(v)) {
-            return Err(McpError::Secret("`env`"));
+        if let Some((k, _)) = def.env.iter().find(|(k, v)| secret_env(k, v)) {
+            return Err(McpError::Secret(format!("env {k}")));
         }
-        if def.requires.iter().any(|r| has_secret(r)) {
-            return Err(McpError::Secret("`requires`"));
+        if def.requires.iter().any(|r| looks_secret(r)) {
+            return Err(McpError::Secret("a requires path".to_owned()));
+        }
+        if def.description.as_deref().is_some_and(looks_secret) {
+            return Err(McpError::Secret("its description".to_owned()));
         }
         let all = std::iter::once(&def.command)
             .chain(&def.args)
@@ -236,7 +236,10 @@ mod tests {
     fn secrets_and_other_kinds_are_refused() {
         let mut d = def("x");
         d.env.insert("KEY".into(), "{secret:api}".into());
-        assert_eq!(LocalServer::new("x", d), Err(McpError::Secret("`env`")));
+        assert_eq!(
+            LocalServer::new("x", d),
+            Err(McpError::Secret("env KEY".to_owned()))
+        );
         let mut d = def("x");
         d.kind = McpKind::Hub;
         assert!(

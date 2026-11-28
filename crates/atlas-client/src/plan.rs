@@ -80,6 +80,15 @@ pub struct Plan {
     pub actions: Vec<Action>,
     /// Things Atlas wanted to change but won't, because they aren't its own.
     pub conflicts: Vec<String>,
+    /// What the MCP part found, for the report.
+    pub mcp: McpNotes,
+}
+
+/// MCP servers skipped on this machine and set up by hand, by name, for the report.
+#[derive(Clone, Debug, Default)]
+pub struct McpNotes {
+    pub skipped: BTreeSet<String>,
+    pub by_hand: BTreeMap<HarnessKind, BTreeSet<String>>,
 }
 
 impl Plan {
@@ -213,7 +222,7 @@ pub fn plan(home: &Path, desired: &Desired, managed_roots: &[PathBuf]) -> Plan {
         }
     }
     if let Some(servers) = &desired.mcp {
-        mcp::plan(&mut plan, home, &harnesses, servers);
+        mcp::plan(&mut plan, home, &harnesses, servers, managed_roots);
     }
     plan
 }
