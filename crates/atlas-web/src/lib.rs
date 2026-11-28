@@ -374,8 +374,9 @@ async fn require_login(State(access): State<Arc<Access>>, req: Request, next: Ne
     match access.allows(&req) {
         Ok(true) => next.run(req).await,
         Err(Refused::NotTailscaled { uid }) => {
+            let uid = uid.map_or_else(|| "unknown".to_owned(), |u| u.to_string());
             tracing::warn!(
-                "refused a request from user id {uid:?}: only tailscaled (user id {}) can say who a request is from",
+                "refused a request from user id {uid}: only tailscaled (user id {}) can say who a request is from",
                 access.serve.uid()
             );
             (
