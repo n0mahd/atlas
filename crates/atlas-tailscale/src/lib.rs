@@ -24,6 +24,10 @@ use tokio::net::UnixListener;
 /// The header `tailscale serve` puts the peer's login in, such as `user@github`.
 pub const LOGIN_HEADER: &str = "tailscale-user-login";
 
+/// The header `tailscale serve` sets on a request that came in through Funnel, from the
+/// public internet rather than the tailnet.
+pub const FUNNEL_HEADER: &str = "tailscale-funnel-request";
+
 /// The process at the other end of a connection to the hub's socket, as the kernel
 /// reports it. Serve the router with
 /// `into_make_service_with_connect_info::<Peer>()` so every request carries one.
@@ -69,6 +73,10 @@ pub enum Refused {
     /// tailscaled sent no login: the peer is a tagged device, came through Funnel, or
     /// the header isn't text.
     NoLogin,
+    /// The request carries more than one login, so none of them can be believed.
+    SeveralLogins,
+    /// The request came in through Funnel, from outside the tailnet.
+    Funnel,
 }
 
 impl Serve {
@@ -100,10 +108,15 @@ impl Serve {
         if uid != Some(self.uid) {
             return Err(Refused::NotTailscaled { uid });
         }
-        headers
-            .get(LOGIN_HEADER)
-            .and_then(|v| v.to_str().ok())
-            .ok_or(Refused::NoLogin)
+        if headers.contains_key(FUNNEL_HEADER) {
+            return Err(Refused::Funnel);
+        }
+        let mut logins = headers.get_all(LOGIN_HEADER).iter();
+        let login = logins.next().ok_or(Refused::NoLogin)?;
+        if logins.next().is_some() {
+            return Err(Refused::SeveralLogins);
+        }
+        login.to_str().map_err(|_| Refused::NoLogin)
     }
 }
 

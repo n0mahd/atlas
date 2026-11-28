@@ -385,7 +385,7 @@ async fn require_login(State(access): State<Arc<Access>>, req: Request, next: Ne
             )
                 .into_response()
         }
-        Ok(false) | Err(Refused::NoLogin) => (
+        Ok(false) | Err(Refused::NoLogin | Refused::SeveralLogins | Refused::Funnel) => (
             StatusCode::FORBIDDEN,
             "Atlas is open only to its owner's Tailscale login.\n",
         )
