@@ -58,11 +58,11 @@ and file contents in `~/Knowledge`.
 - No screen-reader run (NVDA/VoiceOver); axe and accessible names stand in for it.
 - 200% zoom is emulated as half the CSS width, not real browser zoom. On a phone, 200% is
   ~206px, below WCAG's 320px floor, so it's skipped there.
-- Known product bugs, kept as `test.fail` with a `bug` annotation:
-  rail "Signed in" link named "Settings and passkeys" (2.5.3); gilt numerals and the active
-  MCP nav item under 4.5:1; `ul.agent-states` with `li role=img`; no Settings or sign-out
-  on phones; the top bar cuts MCP off at
-  320px.
+- Known product bugs, kept as `test.fail` with a `bug` annotation: gilt numerals under
+  4.5:1; `ul.agent-states` with `li role=img`; the Skills list's **All on / All off**
+  buttons named "Turn every skill in Global on/off" (2.5.3). Fixed and no longer marked:
+  the rail's Settings link name, Settings and sign-out on phones (the phone bar has both),
+  and the top bar at 320px (MCP left the nav).
 
 ## Gotchas
 - An axe test is marked as an expected failure only when every serious or critical

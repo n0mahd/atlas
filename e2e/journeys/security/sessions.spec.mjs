@@ -189,28 +189,16 @@ test("a cross-site form in the owner's own browser can't write", async ({ owner,
   await expect(owner.getByText("evil-site")).toHaveCount(0);
 });
 
-test("the owner can find Sign out on every width", async ({ owner }, info) => {
-  if (info.project.name === "phone") {
-    test.fail();
-    info.annotations.push({
-      type: "bug",
-      description: "No Sign out control at phone width: the rail footer (Sign out, Settings, Sign in to edit) is hidden below 720px.",
-    });
-  }
+test("the owner can find Sign out on every width", async ({ owner }) => {
   await owner.goto("/skills");
   await expect(owner.getByRole("button", { name: "Sign out", exact: true })).toBeVisible({ timeout: 3000 });
 });
 
-test("signing out ends the session: the old cookie replayed is refused", async ({ owner, world }, info) => {
+test("signing out ends the session: the old cookie replayed is refused", async ({ owner, world }) => {
   const { cookie, csrf } = await ownerSecrets(owner);
   await owner.goto("/settings");
   const out = owner.waitForResponse((r) => r.url().endsWith("/auth/signout"));
-  if (info.project.name === "phone") {
-    // The button is hidden at this width (see the test above): submit the same form it would.
-    await owner.locator('form[action="/auth/signout"]').evaluate((f) => f.submit());
-  } else {
-    await owner.getByRole("button", { name: "Sign out", exact: true }).click();
-  }
+  await owner.getByRole("button", { name: "Sign out", exact: true }).click();
   const cleared = await (await out).headerValue("set-cookie");
   expect(cleared).toMatch(/__Host-atlas=;.*Max-Age=0/);
   await expect(owner.locator('meta[name="atlas-csrf"]')).toHaveCount(0);
