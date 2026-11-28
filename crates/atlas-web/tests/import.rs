@@ -640,3 +640,30 @@ async fn tidy_up_can_keep_project_copy_and_remove_global() {
     assert!(!hub.knowledge.join("skills/same").exists());
     assert!(hub.shop.join(".agents/skills/same/SKILL.md").exists());
 }
+
+/// The page offers one choice per copy (keep here, keep in Global, keep both); a form
+/// that asks to drop both copies of one skill, as no page sends, must change nothing.
+#[tokio::test]
+async fn tidy_up_never_drops_both_copies_of_a_skill() {
+    let hub = hub();
+    write(
+        &hub.shop.join(".agents/skills/same/SKILL.md"),
+        "---\ndescription: project copy\n---\nProject body\n",
+    );
+    git(&hub.shop, &["add", "-A"]);
+    git(&hub.shop, &["commit", "-q", "-m", "add shop copy"]);
+    let k_before = commits(&hub.knowledge);
+    let s_before = commits(&hub.shop);
+    for fields in [
+        &[("drop", "shop/same"), ("drop_global", "shop/same")][..],
+        &[("d0", "keep-project:shop/same"), ("d1", "keep-global:shop/same")][..],
+    ] {
+        let (status, _, body) = post(&hub, "/skills/tidy", fields).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{fields:?}: {body}");
+        assert!(body.contains("Keep one copy of same"), "{body}");
+    }
+    assert_eq!(commits(&hub.knowledge), k_before);
+    assert_eq!(commits(&hub.shop), s_before);
+    assert!(hub.knowledge.join("skills/same/SKILL.md").exists());
+    assert!(hub.shop.join(".agents/skills/same/SKILL.md").exists());
+}

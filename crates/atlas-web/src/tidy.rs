@@ -384,6 +384,10 @@ pub(crate) async fn run(
     let mut dropped_private = BTreeSet::new();
     let mut dropped_public = BTreeSet::new();
     let mut on_items: Vec<(SkillHome, atlas_core::kernel::Slug, HarnessKind)> = Vec::new();
+    // Global copies chosen to go, and Global copies some project chose to keep (by
+    // dropping its own): one skill in both would be left with no copy at all.
+    let mut global_gone = BTreeSet::new();
+    let mut global_kept = BTreeSet::new();
     let mut plans_after = Vec::new();
     // Every ticked box must still name something; else the page was stale.
     let mut matched = 0;
@@ -395,6 +399,7 @@ pub(crate) async fn run(
         for d in o.duplicates.iter().filter(|d| d.project == project.name) {
             let id = format!("{pname}/{}", d.name);
             if p.drop.contains(&id) {
+                global_kept.insert((d.global.key(), d.name.clone()));
                 writes.push(Write::Remove {
                     rel: format!(".agents/skills/{}", d.name),
                 });
@@ -403,6 +408,7 @@ pub(crate) async fn run(
                 matched += 1;
             }
             if p.drop_global.contains(&id) {
+                global_gone.insert((d.global.key(), d.name.clone()));
                 match &d.global {
                     SkillHome::Private => {
                         if dropped_private.insert(d.name.clone()) {
@@ -504,6 +510,12 @@ pub(crate) async fn run(
     }
     if matched != p.drop.len() + p.drop_global.len() + p.share.len() + p.on.len() {
         return import::refuse(&headers, STALE);
+    }
+    if let Some((_, name)) = global_gone.intersection(&global_kept).next() {
+        return import::refuse(
+            &headers,
+            format!("Keep one copy of {name}; nothing changed."),
+        );
     }
     if !dropped_private.is_empty() {
         parts.push(format!(
