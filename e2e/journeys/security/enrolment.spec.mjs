@@ -30,7 +30,7 @@ async function otherDevice(browser, info, world) {
 test("first run: the allowed login creates the first passkey", async ({ owner, world }) => {
   await owner.goto("/signin");
   await expect(owner.getByText("Create the passkey that guards changes to this hub")).toBeVisible();
-  await expect(owner.getByText(/Open for \d+ more minutes/)).toBeVisible();
+  await expect(owner.getByText(/Open for \d+ min\./)).toBeVisible();
   await shot(owner, "first-run sign-in page");
   await enrolFirstRun(owner, world, "Owner laptop");
   await owner.goto("/settings");

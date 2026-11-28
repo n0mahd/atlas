@@ -1,8 +1,9 @@
 Folio IV · Hooks1 in Atlas · 0 outside
 Hooks
 IIn Atlas1
-no-rmBlock rm -rf
-before a tool runs
+no-rm
+Block rm -rf
+Whenbefore a tool runs
 ScopeGlobal
 ToolsBash
 Runscheck.sh · 10s

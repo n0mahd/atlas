@@ -37,6 +37,13 @@ commits `atlas/placements.toml` and, with "Send changes when I save" on, asks fo
 that sends it.
 
 ## Journeys
+`e2e/journeys/catalog/switches.spec.mjs` (Claude Code, Codex and Pi set up on the hub; a
+second project, notes):
+- a per-agent switch turns a skill off and back on for that agent, one commit each
+- turning every agent off asks first; Cancel changes nothing
+- Use in… only these projects records them; Globally takes it back
+- Use in… one project only moves the skill's folder into that project
+
 `e2e/journeys/distribute/placements.spec.mjs` and `e2e/journeys/harnesses/harnesses.spec.mjs`:
 - switches in placements.toml reach each agent's own setting; the owner's entries stay
 - a checkout of shop gets its project skill linked, kept out of git
@@ -45,18 +52,29 @@ that sends it.
 
 ## Evidence
 - Screenshots: Skills with a row open (switches), a skill page with a locked agent's ⓘ open.
-- Commits: `atlas/placements.toml` per switch ("Turn … off for … in Atlas").
+- Commits: `atlas/placements.toml` per switch ("Turn … off for … in Atlas"), touching
+  only that file, the `[global.<skill>]` table (`off = ["codex"]`,
+  `only-projects = ["notes"]`) gone again after turning back on or Globally, and
+  Knowledge's remote at that commit (sent). This project only: a commit in Knowledge
+  (folder gone) and one in shop (`.agents/skills/pdf-tools/SKILL.md`).
 - Files on the machine: the harness folders and switch files checked per agent.
 
 ## Gaps
-- The UI switches and "Use in…" are driven by HTTP tests through the router with real git
-  (`crates/atlas-web/tests/placement.rs`) and by the review-hub walkthrough; their browser
-  journeys are being written on branch `feature-map`.
+- Browser journeys drive the skill page's switches, the all-off question and Use in…
+  (global skill). Not driven in a browser (HTTP tests in
+  `crates/atlas-web/tests/placement.rs`): locked switches (needs OpenCode on the hub),
+  Only these projects on a project's own skill, the list row's switch and the section and
+  group All on / All off, and an unreadable placements.toml.
 
 ## Gotchas
 - The solver usually needs no switch in the home folders (an off agent just gets no link);
   only OpenCode, which reads Claude's and Codex's folders, needs its `permission.skill`.
   The journey checks the outcome per agent (`sees`: a readable link and no switch) rather
   than which mechanism atlasd picked.
+- Switch names are short: "Claude uses pdf-tools", not "Claude Code". Cancel on the
+  all-off question goes back with `?scope=global`. Switches show only for agents whose
+  home folder exists on the hub's machine (`agentsOnHub` in `e2e/lib/library.mjs`).
+- Adding OpenCode's `permission.skill` after the owner's last key puts a comma before
+  their comment; the atlasd journey allows exactly that change to their lines.
 - The all-agents switch posts plainly when it turns everything off, because it may ask
   first on a page of its own.

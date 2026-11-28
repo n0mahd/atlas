@@ -4,13 +4,10 @@
 
 import { test, expect, shot, addAuthenticator, watchConsole, allowConsole } from "../../lib/owner.mjs";
 import { hubCli } from "../../lib/world.mjs";
-import { isPhone, swapAuthenticator } from "../../lib/catalog.mjs";
+import { swapAuthenticator } from "../../lib/catalog.mjs";
 
 test.use({ enrol: false });
 test.describe.configure({ mode: "serial" });
-
-const PHONE_RAIL_BUG =
-  "Below 720px the rail hides .rail-foot (atlas.css `.rail-toggle, .rail-foot, .brand-word { display: none; }`), so on a phone Settings and Sign out are unreachable and Sign in is reachable only through an edit pencil.";
 
 const keyNames = (page) => page.locator("section.section", { has: page.locator("h2", { hasText: "Passkeys" }) }).locator("ul.rows .row-name");
 
@@ -38,7 +35,7 @@ test("first run: the owner creates the first passkey", async ({ owner, world }) 
   await expect(owner.locator(".signin-lede")).toHaveText(
     `Signed in to Tailscale as ${world.login}. Create the passkey that guards changes to this hub.`,
   );
-  await expect(owner.locator(".signin .editor-note")).toContainText(/Open for (29|30) more minutes/);
+  await expect(owner.locator(".signin .editor-note")).toContainText(/Open for (29|30) min\./);
   await shot(owner, "first run");
 
   await owner.getByPlaceholder(/Laptop, phone/).fill("Laptop");
@@ -56,20 +53,19 @@ test("first run: the owner creates the first passkey", async ({ owner, world }) 
   await signInHere(owner);
 });
 
-test("the rail offers Settings and Sign out, then Sign in", async ({ owner }, testInfo) => {
-  if (isPhone(testInfo)) {
-    test.info().annotations.push({ type: "bug", description: PHONE_RAIL_BUG });
-    test.fail();
-  }
+test("the rail offers Settings and Sign out, then Sign in", async ({ owner }) => {
+  // On desktop the visible label is the name; the phone bar shows icons, named by title.
+  const settings = owner.getByRole("link", { name: /^Settings( and passkeys)?$/ });
+  const signInLink = owner.getByRole("link", { name: /^Sign in (with a passkey )?to edit$/ });
   await owner.goto("/skills");
-  await expect(owner.getByRole("link", { name: "Settings and passkeys" })).toBeVisible();
+  await expect(settings).toBeVisible();
   await shot(owner, "rail signed in");
   await owner.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(owner.getByRole("link", { name: "Sign in with a passkey to edit" })).toBeVisible();
+  await expect(signInLink).toBeVisible();
   await shot(owner, "rail signed out");
-  await owner.getByRole("link", { name: "Sign in with a passkey to edit" }).click();
+  await signInLink.click();
   await signInHere(owner);
-  await expect(owner.getByRole("link", { name: "Settings and passkeys" })).toBeVisible();
+  await expect(settings).toBeVisible();
 });
 
 test("signed out, the owner reads everything but saves nothing", async ({ owner, world }) => {

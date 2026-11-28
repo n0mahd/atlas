@@ -31,8 +31,8 @@ test("the list shows every global skill, and the filter narrows it", async ({ ow
 
   // A row opens inline to show where the skill lives and a link to read it.
   const deploy = owner.locator("details.row", { hasText: "Ship the app to production" });
-  await deploy.locator("summary").click();
-  await expect(deploy.locator(".drawer")).toContainText("~/Knowledge/skills/deploy/SKILL.md · 1 more files");
+  await deploy.locator(":scope > summary").click();
+  await expect(deploy.locator(".drawer")).toContainText("~/Knowledge/skills/deploy/SKILL.md · 1 more file");
   await expect(deploy.getByRole("link", { name: "Read the skill" })).toHaveAttribute("href", "/skills/private/deploy");
   await shot(owner, "deploy row open");
 
@@ -73,7 +73,7 @@ test("Showing picks a project's skills; the machine picker lists unpaired machin
   await shot(owner, "skills for shop");
 
   const stock = owner.locator("details.row", { hasText: "Count stock" });
-  await stock.locator("summary").click();
+  await stock.locator(":scope > summary").click();
   await expect(stock.locator(".drawer")).toContainText("~/Projects/shop/.agents/skills/stock/SKILL.md");
 
   // An unknown project falls back to Global.
@@ -87,7 +87,7 @@ test("Showing picks a project's skills; the machine picker lists unpaired machin
 
 test("each kind of skill has its own page", async ({ owner }) => {
   await owner.goto("/skills");
-  await owner.locator("details.row", { hasText: "Ship the app" }).locator("summary").click();
+  await owner.locator("details.row", { hasText: "Ship the app" }).locator(":scope > summary").click();
   await owner.getByRole("link", { name: "Read the skill" }).first().click();
   await expect(owner).toHaveURL(/\/skills\/private\/deploy$/);
   await expect(title(owner)).toHaveText("deploy");
@@ -96,7 +96,7 @@ test("each kind of skill has its own page", async ({ owner }) => {
   const facts = owner.locator("dl.facts");
   await expect(facts).toContainText("Global, private");
   await expect(facts).toContainText("~/Knowledge/skills/deploy/SKILL.md");
-  await expect(owner.locator("pre.ink-block")).toContainText("scripts/run.sh");
+  await expect(owner.locator(".file-tree")).toContainText("scripts/run.sh");
   await shot(owner, "private skill page");
 
   await owner.goto("/skills/public/review");
@@ -210,7 +210,7 @@ test("a save refuses a file with uncommitted hand edits", async ({ owner, world 
 
   await owner.goto("/skills/private/pdf-tools");
   await openEditor(owner, "pdf-tools");
-  await saveText(owner, skillMd("pdf-tools", "Read and merge PDF files", "Edited in Atlas."));
+  await saveRefused(owner, skillMd("pdf-tools", "Read and merge PDF files", "Edited in Atlas."));
   await expect(owner.getByRole("alert")).toHaveText(
     "This file has uncommitted changes made outside Atlas. Commit or discard them first.",
   );
@@ -235,7 +235,7 @@ test("a save refuses a file that changed since the editor opened", async ({ owne
   handCommit(world, world.knowledge, "Hand edit pdf-tools", "skills/pdf-tools/SKILL.md");
   const handSha = lastCommit(world, world.knowledge).sha;
 
-  await saveText(owner, skillMd("pdf-tools", "Read and merge PDF files", "Stale copy edited in Atlas."));
+  await saveRefused(owner, skillMd("pdf-tools", "Read and merge PDF files", "Stale copy edited in Atlas."));
   await expect(owner.getByRole("alert")).toHaveText(
     "The file changed since you opened it. Your text is below; copy what you need and reload.",
   );
@@ -309,3 +309,9 @@ test("markdown in a skill renders inert: no script, handler or javascript: link"
 });
 
 const handText = (file) => fs.readFileSync(file, "utf8");
+
+/** Saves text the hub will refuse: the page script shows why in place, with no navigation. */
+async function saveRefused(page, text) {
+  await page.getByLabel("File text").fill(text);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+}
