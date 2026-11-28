@@ -2,12 +2,12 @@ use std::fs;
 use std::path::Path;
 
 use atlas_fs::Sources;
-use atlas_tailscale::{Peer, Serve};
-use atlas_web::{Access, AppState, router};
+use atlas_web::AppState;
 use axum::body::{Body, to_bytes};
-use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{Request, StatusCode};
 use tower::ServiceExt;
+
+mod serve;
 
 const OWNER: &str = "owner@github";
 
@@ -35,13 +35,10 @@ fn app() -> (tempfile::TempDir, axum::Router) {
         public_skills: None,
         projects: Vec::new(),
     };
-    // Every request arrives as if tailscaled (a stand-in user id) made the connection.
-    let tailscaled = 4242;
-    let app = router(
+    let app = serve::hub(
         AppState::new(sources, "test-hub", vec!["other-box".to_owned()], None),
-        Access::new(vec![OWNER.to_owned()], Serve::new(tailscaled)),
-    )
-    .layer(MockConnectInfo(Peer::with_uid(tailscaled)));
+        OWNER,
+    );
     (tmp, app)
 }
 
@@ -256,6 +253,7 @@ async fn machines_lists_amp_and_muse_but_not_herdr() {
     assert!(body.contains("Not set up here: Claude, Codex, OpenCode, Pi, Antigravity, Grok."));
     assert!(!body.contains("Herdr"), "Herdr runs agents; it is not one");
     let (_, _, hooks) = get(&app, "/hooks", Some(OWNER)).await;
+    let hooks = hooks.replace("<wbr>", "");
     assert!(hooks.contains("done.sh") && hooks.contains(".config/muse/settings.json"));
 }
 
@@ -272,5 +270,6 @@ async fn machines_lists_grok_build_with_its_hooks_folder() {
     assert!(body.contains("agent-name\">Grok<"), "Grok row missing");
     assert!(body.contains("1 hook"), "Grok's hooks folder not read");
     let (_, _, hooks) = get(&app, "/hooks", Some(OWNER)).await;
+    let hooks = hooks.replace("<wbr>", "");
     assert!(hooks.contains("grok-done.sh") && hooks.contains(".grok/hooks"));
 }

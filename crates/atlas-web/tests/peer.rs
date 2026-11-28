@@ -68,7 +68,10 @@ async fn a_login_from_tailscaleds_user_gets_in() {
     assert_eq!(status, 200, "{body}");
     let (status, body) = send(&socket, Some("stranger@github")).await;
     assert_eq!(status, 403);
-    assert!(body.contains("open only to its owner's Tailscale login"), "{body}");
+    assert!(
+        body.contains("open only to its owner's Tailscale login"),
+        "{body}"
+    );
     let (status, _) = send(&socket, None).await;
     assert_eq!(status, 403);
 }
@@ -79,11 +82,18 @@ async fn another_local_process_cannot_claim_the_owners_login() {
     // The hub as installed: tailscaled is root, and this test is a process of the
     // hub's own user sending the header `tailscale serve` would send.
     let socket = serve(tmp.path(), Serve::default());
-    assert_ne!(my_uid(&socket), Serve::DEFAULT_UID, "run the tests as a normal user");
+    assert_ne!(
+        my_uid(&socket),
+        Serve::DEFAULT_UID,
+        "run the tests as a normal user"
+    );
 
     let (status, body) = send(&socket, Some(OWNER)).await;
     assert_eq!(status, 403, "{body}");
-    assert!(body.contains("only requests that come through tailscale serve"), "{body}");
+    assert!(
+        body.contains("only requests that come through tailscale serve"),
+        "{body}"
+    );
 
     // Any other user id is refused the same way.
     let socket = serve(

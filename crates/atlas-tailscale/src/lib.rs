@@ -9,10 +9,11 @@
 //! What tells them apart is the kernel, not the request: the socket reports the user id
 //! of the process that connected (`SO_PEERCRED`), which a process can't fake. tailscaled
 //! runs as root and the hub as its own user, so [`Serve`] believes the header only on a
-//! connection from tailscaled's user (decision 00XX in `documents/decisions.md`).
+//! connection from tailscaled's user (`documents/decisions.md`, "The login header counts
+//! only on tailscaled's connections").
 //!
 //! Tailscale's `WhoIs` isn't used: it answers for whatever address it is given, and here
-//! that address would come from a header too. tailscaled already runs WhoIs on the real
+//! that address would come from a header too. tailscaled already runs `WhoIs` on the real
 //! connection when it sets the login.
 
 use axum::extract::connect_info::Connected;
@@ -90,7 +91,11 @@ impl Serve {
     ///
     /// # Errors
     /// [`Refused`] says why there is no login to go by.
-    pub fn login<'a>(&self, peer: Option<&Peer>, headers: &'a HeaderMap) -> Result<&'a str, Refused> {
+    pub fn login<'a>(
+        &self,
+        peer: Option<&Peer>,
+        headers: &'a HeaderMap,
+    ) -> Result<&'a str, Refused> {
         let uid = peer.and_then(Peer::uid);
         if uid != Some(self.uid) {
             return Err(Refused::NotTailscaled { uid });
