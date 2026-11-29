@@ -414,22 +414,19 @@ pub fn overview(
             });
         }
     }
-    let mut hook_problems = Vec::new();
-    for h in &c.hooks {
-        if let Some(m) = &h.manifest.machines {
-            match machines_problem(m, paired) {
-                Some(why) => hook_problems.push(ProblemRow {
-                    path: h.path.clone(),
-                    message: format!("{} {why}", h.name),
-                }),
-                None => notices.push(Notice {
-                    text: format!("{} runs only on {}", h.name, m.join(", ")),
-                    href: "/hooks".to_owned(),
-                    action: "Show",
-                }),
-            }
-        }
-    }
+    // A machine limit that holds a paired machine is the owner's choice working (the Hooks
+    // page shows it); only one that holds none is something to review.
+    let hook_problems: Vec<ProblemRow> = c
+        .hooks
+        .iter()
+        .filter_map(|h| {
+            let why = machines_problem(h.manifest.machines.as_deref()?, paired)?;
+            Some(ProblemRow {
+                path: h.path.clone(),
+                message: format!("{} {why}", h.name),
+            })
+        })
+        .collect();
     let empty = fresh && c.hooks.is_empty() && found_hooks == 0;
     Overview {
         repairs: crate::hook_repair::rows(&snap.outside, this_machine),
@@ -1675,8 +1672,9 @@ fn machines_problem(machines: &[String], paired: &[String]) -> Option<String> {
     });
     (!known).then(|| {
         format!(
-            "runs only on {}, which no paired machine is called",
-            machines.join(", ")
+            "runs only on {}, but no machine is paired as {}",
+            machines.join(", "),
+            machines.join(" or ")
         )
     })
 }

@@ -21,7 +21,7 @@
   "!" with "Calls <path>, outside Atlas" for a hook whose `run.sh` still calls a script in
   the home. Home's To Review offers **Bring its script in** for it (the script copied
   beside `run.sh`, which calls the copy; one commit), or **This machine only** when the
-  script can't be brought in from the hub's machine, and lists "<name> runs only on <m>".
+  script can't be brought in from the hub's machine. A healthy limit isn't listed there.
   Check before sending marks a new or changed hook whose script names paths outside its
   folder with the red "!" (`[data-outside]`).
   A `machines` limit naming no paired machine, or an empty one, shows as a problem on Home

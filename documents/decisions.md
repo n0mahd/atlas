@@ -1093,8 +1093,9 @@ matching tool call on that machine was blocked. Now:
   rewrites the command line (and adds the machine limit when the line names other paths).
   When the file can't be brought in from the hub's machine it offers **This machine only**
   instead, or says to pair this machine under the hub's name first when a limit is
-  needed and no paired machine has that name. Home also lists each hook limited to
-  machines ("<name> runs only on <m>"). `atlasd status` and `--dry-run` show every hook
+  needed and no paired machine has that name. A healthy limit is the owner's choice and
+  isn't listed; one naming no paired machine is ("<name> runs only on X, but no machine
+  is paired as X"), as is an empty list. `atlasd status` and `--dry-run` show every hook
   skipped on the machine.
 
 What this can't see: paths a script opens while it runs, files a carried script imports or

@@ -319,8 +319,8 @@ async fn other_paths_on_the_command_line_are_named_and_keep_it_here() {
     assert!(page.contains(&format!("{MACHINE} only")), "{page}");
     let home = get(&hub, "/").await;
     assert!(
-        home.contains(&format!("guard runs only on {MACHINE}")),
-        "{home}"
+        !home.contains("runs only on"),
+        "a healthy limit is nothing to review: {home}"
     );
 }
 
@@ -476,12 +476,7 @@ async fn a_script_not_on_this_machine_is_offered_this_machine_only() {
     assert_eq!(m.machines, Some(vec![MACHINE.to_owned()]));
     let home = get(&hub, "/").await;
     assert!(!home.contains("data-repair"), "{home}");
-    assert!(
-        home.contains(&format!(
-            "app-store-compliance-guard runs only on {MACHINE}"
-        )),
-        "{home}"
-    );
+    assert!(!home.contains("runs only on"), "{home}");
     // Asked again, it is refused and nothing changes.
     let before = commits(&hub.knowledge);
     let (status, _, _) = post(
@@ -673,13 +668,12 @@ async fn this_machine_only_needs_this_machine_paired() {
         "{home}"
     );
     assert!(
-        home.contains("elsewhere runs only on old-box, which no paired machine is called"),
+        home.contains("elsewhere runs only on old-box, but no machine is paired as old-box"),
         "{home}"
     );
-    assert!(home.contains("laptop-only runs only on LAPTOP"), "{home}");
     assert!(
-        !home.contains("laptop-only runs only on LAPTOP, which"),
-        "{home}"
+        !home.contains("laptop-only"),
+        "a limit to a paired machine (any case) is fine: {home}"
     );
     let hooks = get(&hub, "/hooks").await;
     assert!(
@@ -687,7 +681,7 @@ async fn this_machine_only_needs_this_machine_paired() {
         "{hooks}"
     );
     assert!(
-        hooks.contains("It runs only on old-box, which no paired machine is called."),
+        hooks.contains("It runs only on old-box, but no machine is paired as old-box."),
         "{hooks}"
     );
 }
