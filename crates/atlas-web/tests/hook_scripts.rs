@@ -263,7 +263,7 @@ async fn bring_in_carries_the_script_and_calls_it_from_its_folder() {
     let m = read_manifest(k, "guard");
     assert_eq!(m.machines, None, "it runs on every machine");
     assert_eq!(m.replaces.as_deref(), Some(command));
-    assert!(git(k, &["status", "--porcelain"]).is_empty());
+    assert_eq!(git(k, &["status", "--porcelain"]), "");
     assert!(git(k, &["log", "-1", "--format=%B"]).contains("Atlas-Change: hub"));
 
     // The copy runs from run.sh wherever the folder sits, with nothing in the home.

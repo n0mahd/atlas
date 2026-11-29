@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 
@@ -13,7 +14,7 @@ use common::{Key, World, signed, write};
 fn hook(command: &str, machines: Option<&str>) -> (String, String) {
     let mut toml = "description = \"Wrapped\"\nevent = \"pre-tool-use\"\nmatcher = \"Bash\"\nrun = \"run.sh\"\n".to_owned();
     if let Some(m) = machines {
-        toml.push_str(&format!("machines = [\"{m}\"]\n"));
+        let _ = writeln!(toml, "machines = [\"{m}\"]");
     }
     (
         toml,

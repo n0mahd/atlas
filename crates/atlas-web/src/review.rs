@@ -1153,8 +1153,14 @@ mod tests {
             names_outside(shell),
             vec!["~/work".to_owned(), "/etc/x.conf".to_owned()]
         );
-        assert!(names_outside("#!/usr/bin/env python3\nopen('/etc/x')\n").is_empty());
-        assert!(names_outside("#!/bin/sh\npython3 \"$(dirname \"$0\")/x.py\"\n").is_empty());
+        assert_eq!(
+            names_outside("#!/usr/bin/env python3\nopen('/etc/x')\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            names_outside("#!/bin/sh\npython3 \"$(dirname \"$0\")/x.py\"\n"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
