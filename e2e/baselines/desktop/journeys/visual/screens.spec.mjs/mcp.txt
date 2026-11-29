@@ -1,12 +1,12 @@
-Folio VI · MCP0 servers · 0 machines
 MCP
+0 servers · 0 machines
 On
 Skipped
 Problem
 Not for this agent
-Keyswith the gateway
-Add a server
+KeysWith the gateway
 IIn Atlas0
+Add a server
 No MCP servers in Atlas yetHow to add one
 Add one here, bring one in from below, or write it in mcp.toml in your knowledge repo:
 mcp.toml
