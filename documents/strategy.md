@@ -143,6 +143,18 @@ Then the standing items:
 - Hub-run servers run as the hub's user with access to its files. Sandboxing them (a
   separate user, or bwrap, landlock or `systemd-run` with the state folder out of reach,
   and no network but what the server needs) would contain one that misbehaves.
+- The gateway's message checks are spread across a few places; one strict validator (a
+  string method, a reply carrying a result or an error and nothing else) would replace
+  them. Until then a message without a string method passes as a reply, notifications
+  pass with any params, a bodiless GET or DELETE carries the `Mcp-*` headers unchecked,
+  integers wider than 64 bits are rewritten as floats, and a failing answer loses the
+  server's own error text.
+- A hub-run server's command is checked where it resolves on PATH, but the hub then
+  starts it by name; starting the exact resolved path (and skipping relative PATH
+  entries) would make the check and the start agree. A child's private folder stays
+  behind when the server is stopped rather than exiting.
+- A JSON-RPC error inside a successful answer is passed on as the server wrote it; a
+  server that repeats its key there would show it to the agent.
 - A hub-run server that uses a key keeps the old value until it restarts; replacing a key
   should restart the servers that use it, and stopping one should end its whole process
   group, not only the child.
