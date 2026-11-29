@@ -404,12 +404,14 @@ pub struct StrayNotes {
     pub notes: usize,
 }
 
-/// A Global hook in Atlas whose `run.sh` only calls a script outside Atlas: brought in
-/// before hooks carried their scripts, so other machines lack the script.
+/// A Global hook in Atlas whose one-line `run.sh` names something outside its folder: a
+/// script (brought in before hooks carried their scripts) or other local paths, which other
+/// machines may lack.
 #[derive(Clone, Debug)]
 pub struct WrappedHook {
     pub name: Slug,
-    /// The script it calls, as shown (`~/.claude/hooks/x.py`).
+    /// The first thing outside its folder it names, as shown (`~/.claude/hooks/x.py`):
+    /// its script when it runs one.
     pub script: String,
     /// What bringing the script in would write; `carry.file` is None when it can't be
     /// brought in from this machine, and `carry.machine_only` says why.
@@ -1006,22 +1008,19 @@ fn hooks(ctx: &Ctx, catalog: &Catalog, harnesses: &[HarnessView], out: &mut Outs
     }
 }
 
-/// Global hooks whose one-line `run.sh` runs a file outside their folder.
+/// Global hooks whose one-line `run.sh` names anything outside their folder: a script it
+/// runs, or other local paths (which other machines may lack).
 fn wrapped(ctx: &Ctx, catalog: &Catalog, out: &mut Outside) {
     for h in catalog.hooks.iter().filter(|h| h.scope == Scope::Global) {
         let (Some(line), Some(read)) = (h.script_line.as_deref(), h.command()) else {
             continue;
         };
-        let Some(script) = read
-            .script
-            .as_ref()
-            .filter(|s| !matches!(s.path, atlas_core::catalog::hook_command::PathAt::Own(_)))
-        else {
+        let Some(first) = read.outside().into_iter().next() else {
             continue;
         };
         out.wrapped.push(WrappedHook {
             name: h.name.clone(),
-            script: script.path.shown(),
+            script: first,
             carry: crate::hook_carry::carry(&ctx.sources.home, line),
             machines: h.manifest.machines.clone(),
         });

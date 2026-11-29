@@ -39,21 +39,13 @@ pub fn carry(home: &Path, command: &str) -> Carry {
         file: None,
         machine_only: None,
         also: read.also.clone(),
-        script: read
-            .script
-            .as_ref()
-            .filter(|s| !matches!(s.path, PathAt::Own(_)))
-            .map(|s| s.path.shown()),
+        script: read.scripts_outside().next().map(|s| s.path.shown()),
     };
     if let Some(why) = &read.unclear {
         out.machine_only = Some(format!("its command can't be read for sure: {why}"));
         return out;
     }
-    if let Some(script) = read
-        .script
-        .as_ref()
-        .filter(|s| !matches!(s.path, PathAt::Own(_)))
-    {
+    if let Some(script) = read.script().filter(|s| !matches!(s.path, PathAt::Own(_))) {
         match read_script(home, &script.path) {
             Ok(file) => {
                 let name = file.rel.to_string_lossy().into_owned();
@@ -86,14 +78,19 @@ fn resolve(home: &Path, path: &PathAt) -> Option<PathBuf> {
 }
 
 /// Copies the script at `path` for a hook's folder: a regular file (not a link, not a
-/// folder) inside the home folder, text, at most [`SCRIPT_MAX`]; its execute bit kept.
-/// The copy is named after the file ([`copy_name`]).
+/// folder) inside the home folder and not in a place for keys (`~/.ssh`, `.env`, `*.pem`,
+/// ...), text, at most [`SCRIPT_MAX`], holding nothing that looks like a secret, and using
+/// no file beside it; its execute bit kept. The copy is named after the file
+/// ([`copy_name`]).
 ///
 /// # Errors
 /// Why it can't be copied, in a few words naming the path.
 pub fn read_script(home: &Path, path: &PathAt) -> Result<TreeFile, String> {
     let shown = path.shown();
     let at = resolve(home, path).ok_or_else(|| format!("{shown} is already in its folder"))?;
+    if key_place(&at) {
+        return Err(format!("{shown} is in a place for keys and passwords"));
+    }
     let meta =
         std::fs::symlink_metadata(&at).map_err(|_| format!("{shown} is not on this machine"))?;
     if meta.file_type().is_symlink() {
@@ -110,6 +107,9 @@ pub fn read_script(home: &Path, path: &PathAt) -> Result<TreeFile, String> {
     if !real.starts_with(&real_home) {
         return Err(format!("{shown} is outside your home folder"));
     }
+    if key_place(&real) {
+        return Err(format!("{shown} is in a place for keys and passwords"));
+    }
     if meta.len() > SCRIPT_MAX {
         return Err(format!("{shown} is larger than 256 KB"));
     }
@@ -120,8 +120,22 @@ pub fn read_script(home: &Path, path: &PathAt) -> Result<TreeFile, String> {
     if bytes.len() as u64 > SCRIPT_MAX {
         return Err(format!("{shown} is larger than 256 KB"));
     }
-    if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
+    let Ok(text) = std::str::from_utf8(&bytes).map(str::to_owned) else {
         return Err(format!("{shown} isn't text"));
+    };
+    if text.contains('\0') {
+        return Err(format!("{shown} isn't text"));
+    }
+    // The same check Bring in holds the command to: nothing secret goes in git.
+    if atlas_core::catalog::secret::holds_secret(&text) {
+        return Err(format!(
+            "{shown} holds what looks like a secret; secrets never go in git"
+        ));
+    }
+    if let Some(beside) = sibling_used(&real, &text) {
+        return Err(format!(
+            "{shown} uses {beside} beside it, which isn't carried"
+        ));
     }
     let base = real
         .file_name()
@@ -131,6 +145,72 @@ pub fn read_script(home: &Path, path: &PathAt) -> Result<TreeFile, String> {
         rel: PathBuf::from(copy_name(base)),
         bytes,
         executable: executable(&meta),
+    })
+}
+
+/// Whether a path is somewhere keys and passwords are kept: under `.ssh`, `.gnupg` or
+/// `.aws`, or a `.env*`, `*.pem` or `*.key` file.
+fn key_place(path: &Path) -> bool {
+    let dirs = path
+        .components()
+        .any(|c| matches!(c.as_os_str().to_str(), Some(".ssh" | ".gnupg" | ".aws")));
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let ext = Path::new(&name).extension().and_then(|e| e.to_str());
+    dirs || name.starts_with(".env") || matches!(ext, Some("pem" | "key"))
+}
+
+/// The first file beside `script` that its text uses: named in full (`. ./lib.sh`,
+/// `open("rules.json")`), or by its stem on an import line (`import guardlib`,
+/// `from guardlib import x`, `require("./guardlib")`). Such a script breaks without it,
+/// so it isn't carried alone.
+fn sibling_used(script: &Path, text: &str) -> Option<String> {
+    let dir = script.parent()?;
+    let own = script.file_name()?;
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .take(1000)
+        .filter(|e| e.file_name() != own)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file() || t.is_symlink()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    names.into_iter().find(|name| names_sibling(text, name))
+}
+
+/// Whether `text` uses the file called `name`, in full or by stem on an import line.
+fn names_sibling(text: &str, name: &str) -> bool {
+    if text.contains(name) {
+        return true;
+    }
+    let Some((stem, _)) = name.split_once('.') else {
+        return false;
+    };
+    if stem.is_empty() {
+        return false;
+    }
+    text.lines().any(|line| {
+        let t = line.trim_start();
+        let importing = t.starts_with("import ")
+            || t.starts_with("from ")
+            || t.contains("require(")
+            || t.contains("require_relative")
+            || t.starts_with("use ")
+            || t.starts_with("source ")
+            || t.starts_with(". ");
+        importing && whole_word(t, stem)
+    })
+}
+
+/// Whether `word` appears in `text` with no letter, digit or `_` on either side.
+fn whole_word(text: &str, word: &str) -> bool {
+    let ident = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    text.match_indices(word).any(|(i, _)| {
+        !ident(text[..i].chars().next_back()) && !ident(text[i + word.len()..].chars().next())
     })
 }
 
@@ -245,5 +325,68 @@ mod tests {
         let plain = carry(&home, "echo done");
         assert!(plain.file.is_none() && plain.machine_only.is_none());
         assert_eq!(plain.command, "echo done");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn secrets_key_files_and_scripts_using_files_beside_them_stay_here() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(home.join(".claude/hooks")).unwrap();
+        let refused = |command: &str| carry(&home, command).machine_only.unwrap();
+        std::fs::write(
+            home.join(".claude/hooks/notify.sh"),
+            "#!/bin/sh\ncurl -s -H \"Authorization: Bearer ghp_abcdefghijklmnop1234567890\" https://api.example/n\n",
+        )
+        .unwrap();
+        let c = carry(&home, "bash ~/.claude/hooks/notify.sh");
+        assert!(c.file.is_none());
+        assert_eq!(
+            c.machine_only.as_deref(),
+            Some(
+                "~/.claude/hooks/notify.sh holds what looks like a secret; secrets never go in git"
+            )
+        );
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::write(home.join(".ssh/id_ed25519"), "not a key\n").unwrap();
+        assert_eq!(
+            refused("python3 ~/.ssh/id_ed25519"),
+            "~/.ssh/id_ed25519 is in a place for keys and passwords"
+        );
+        std::fs::write(home.join("deploy.pem"), "x\n").unwrap();
+        assert_eq!(
+            refused("python3 ~/deploy.pem"),
+            "~/deploy.pem is in a place for keys and passwords"
+        );
+        std::fs::write(home.join(".env.local"), "x\n").unwrap();
+        assert_eq!(
+            refused("bash ~/.env.local"),
+            "~/.env.local is in a place for keys and passwords"
+        );
+        let lib = home.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("guard.py"), "import guardlib\nguardlib.main()\n").unwrap();
+        std::fs::write(lib.join("guardlib.py"), "def main(): pass\n").unwrap();
+        std::fs::write(lib.join("check.sh"), "#!/bin/sh\n. ./common.sh\n").unwrap();
+        std::fs::write(lib.join("common.sh"), "x=1\n").unwrap();
+        std::fs::write(lib.join("alone.py"), "import os\nprint(os.name)\n").unwrap();
+        assert_eq!(
+            refused("python3 ~/lib/guard.py"),
+            "~/lib/guard.py uses guardlib.py beside it, which isn't carried"
+        );
+        assert_eq!(
+            refused("bash ~/lib/check.sh"),
+            "~/lib/check.sh uses common.sh beside it, which isn't carried"
+        );
+        assert!(carry(&home, "python3 ~/lib/alone.py").file.is_some());
+
+        // An interpreter in a venv under the home is itself something to keep here.
+        let venv = format!("{}/.venv/bin/python ~/lib/alone.py", home.display());
+        let c = carry(&home, &venv);
+        assert!(c.file.is_some(), "the script still comes along");
+        assert_eq!(
+            c.machine_only,
+            Some(format!("it also names {}/.venv/bin/python", home.display()))
+        );
     }
 }
