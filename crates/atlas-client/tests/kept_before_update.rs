@@ -292,3 +292,50 @@ fn a_run_while_another_runs_changes_nothing() {
     w.apply(1, &key);
     assert!(w.home().join(".claude/skills/alpha").exists());
 }
+
+/// A config write keeps its copy of the file as it is first, then re-checks the bytes it
+/// was planned from, then writes: a file saved in between is kept, and left as it is.
+#[test]
+fn a_config_file_is_kept_before_it_is_checked_again() {
+    use atlas_client::keep::Keeper;
+    use atlas_client::plan::Action;
+    use atlas_client::{apply, desired, plan};
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    w.apply(1, &key);
+    let h = w.home().to_path_buf();
+    let settings = h.join(".claude/settings.json");
+    // In its own layout: Atlas's write lays the whole file out again, so it keeps a copy.
+    fs::write(&settings, "{\"model\": \"opus\"}").unwrap();
+    let d = desired::read(Some(&w.copy("knowledge")), Some(&w.copy("public-skills")));
+    let planned = plan::plan(&h, &d, std::slice::from_ref(&w.paths.sources));
+    assert!(
+        planned
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::WriteFile { path, .. } if *path == settings) && a.keeps()),
+        "{:?}",
+        planned.actions
+    );
+    let saved = "{\"model\": \"opus\", \"theme\": \"dark\"}";
+    fs::write(&settings, saved).unwrap();
+    let applied = apply::apply(&planned, &h, &Keeper::new(&w.paths.replaced, &h, 1));
+    assert!(
+        applied
+            .failed
+            .iter()
+            .any(|f| f.contains("~/.claude/settings.json")),
+        "{:?}",
+        applied.failed
+    );
+    assert_eq!(
+        fs::read_to_string(&settings).unwrap(),
+        saved,
+        "left as it is"
+    );
+    assert_eq!(
+        kept_holding(&w.paths.replaced, saved.as_bytes()).len(),
+        1,
+        "the copy came before the check"
+    );
+}
