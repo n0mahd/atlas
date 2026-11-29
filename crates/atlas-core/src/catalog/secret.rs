@@ -95,7 +95,11 @@ fn classes(value: &str) -> (bool, bool, bool) {
 /// Long and random-looking: letters and digits mixed, nothing but key characters.
 fn high_entropy(token: &str) -> bool {
     let len = token.chars().count();
-    if len < 20 || !token.chars().all(|c| c.is_ascii_alphanumeric() || "-_+=.".contains(c)) {
+    if len < 20
+        || !token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_+=.".contains(c))
+    {
         return false;
     }
     let (digit, lower, upper) = classes(token);
@@ -199,6 +203,7 @@ pub fn looks_secret(value: &str) -> bool {
         || lower.contains("basic ")
         || lower.starts_with("token ")
         || lower.contains("webhook")
+        || lower.contains("://hooks.")
         || header(v)
         || named_pairs(v)
         || base64_blob(v)
@@ -347,10 +352,25 @@ mod tests {
     fn masked_args_keep_the_shape() {
         assert_eq!(
             mask_args(&args(&[
-                "mcp", "--api-key", "abc", "--token=xyz", "--token=", "--port", "80", "-k", "abc"
+                "mcp",
+                "--api-key",
+                "abc",
+                "--token=xyz",
+                "--token=",
+                "--port",
+                "80",
+                "-k",
+                "abc"
             ])),
             [
-                "mcp", "--api-key", HIDDEN, "--token=••••", "--token=••••", "--port", "80", "-k",
+                "mcp",
+                "--api-key",
+                HIDDEN,
+                "--token=••••",
+                "--token=••••",
+                "--port",
+                "80",
+                "-k",
                 HIDDEN
             ]
         );
@@ -363,8 +383,14 @@ mod tests {
         assert!(secret_env("DB_PW", "hunter2"));
         assert!(secret_env("MY_CREDS", "hunter2"));
         assert!(secret_env("HEADERS", "x"));
-        assert!(secret_env("PLAIN", "ghp_000000000000000000000000000000000000"));
-        assert!(secret_env("QWxhZGRpbjpvcGVuIHNlc2FtZQ", ""), "a key pasted as a name");
+        assert!(secret_env(
+            "PLAIN",
+            "ghp_000000000000000000000000000000000000"
+        ));
+        assert!(
+            secret_env("QWxhZGRpbjpvcGVuIHNlc2FtZQ", ""),
+            "a key pasted as a name"
+        );
         assert!(!secret_env("API_KEY_FILE", "~/.config/key.pem"));
         assert!(!secret_env("TOKEN_LIMIT", ""));
         assert!(!secret_env("CUA_TELEMETRY_ENABLED", "0"));

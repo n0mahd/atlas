@@ -104,11 +104,17 @@ impl McpKind {
     }
 }
 
+/// Whether any `/`- or `=`-separated part of a value is `..`.
+fn climbs(value: &str) -> bool {
+    value.split(['/', '=', '\\']).any(|p| p == "..")
+}
+
 fn is_env_name(k: &str) -> bool {
     let mut chars = k.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+    k.len() <= 128
+        && chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
@@ -120,12 +126,28 @@ impl LocalServer {
     /// a `{secret:...}` reference, an env name isn't a shell name, or a `requires` path
     /// isn't absolute or under the home.
     pub fn new(name: &str, def: McpServerDef) -> Result<Self, McpError> {
-        let name = Slug::new(name).map_err(|e| McpError::Invalid(e.to_string()))?;
+        // Errors name the field, never what it holds: a value may be a key.
+        let name = Slug::new(name).map_err(|_| {
+            McpError::Invalid(
+                "its name must be lowercase a-z, 0-9 and single hyphens, up to 64 characters"
+                    .to_owned(),
+            )
+        })?;
         if def.kind != McpKind::Local {
             return Err(McpError::NotYet(def.kind.id()));
         }
         if def.command.trim().is_empty() {
             return Err(McpError::Invalid("`command` is empty".to_owned()));
+        }
+        // Env names first: a name that is itself key-like must not be quoted below.
+        if def.env.keys().any(|k| !is_env_name(k)) {
+            return Err(McpError::Invalid(
+                "an env name must be letters, digits and _, not starting with a digit, up to 128 characters"
+                    .to_owned(),
+            ));
+        }
+        if def.env.keys().any(|k| looks_secret(k)) {
+            return Err(McpError::Secret("an env name".to_owned()));
         }
         if looks_secret(&def.command) {
             return Err(McpError::Secret("its command".to_owned()));
@@ -144,27 +166,27 @@ impl LocalServer {
         }
         let all = std::iter::once(&def.command)
             .chain(&def.args)
-            .chain(def.env.keys())
             .chain(def.env.values())
             .chain(&def.requires);
-        if all.into_iter().any(|s| s.contains('\0')) {
+        if all.clone().any(|s| s.contains('\0')) {
             return Err(McpError::Invalid(
                 "a value holds a NUL character".to_owned(),
             ));
         }
-        if let Some(bad) = def.env.keys().find(|k| !is_env_name(k)) {
-            return Err(McpError::Invalid(format!(
-                "env name {bad:?} must be letters, digits and _, not starting with a digit"
-            )));
+        // A path that climbs with `..` could end anywhere; only paths written out in full.
+        if all.into_iter().any(|s| climbs(s)) {
+            return Err(McpError::Invalid(
+                "a path holds a `..` part; write the path out in full".to_owned(),
+            ));
         }
-        if let Some(bad) = def
+        if def
             .requires
             .iter()
-            .find(|r| !(r.starts_with('/') || r.starts_with("~/") || r.starts_with("$HOME/")))
+            .any(|r| !(r.starts_with('/') || r.starts_with("~/") || r.starts_with("$HOME/")))
         {
-            return Err(McpError::Invalid(format!(
-                "requires path {bad:?} must be absolute or start with ~/ or $HOME/"
-            )));
+            return Err(McpError::Invalid(
+                "a requires path must be absolute or start with ~/ or $HOME/".to_owned(),
+            ));
         }
         Ok(Self {
             name,
@@ -263,6 +285,36 @@ mod tests {
         let mut d = def("x");
         d.requires.push("$HOME/bin/x".into());
         assert!(LocalServer::new("x", d).is_ok());
+    }
+
+    #[test]
+    fn refusals_name_the_field_never_the_value() {
+        // Made up; shaped like a pasted base64 key.
+        let pasted = "QWxhZGRpbjpvcGVuIHNlc2FtZQ";
+        let mut d = def("x");
+        d.env.insert(pasted.into(), String::new());
+        let e = LocalServer::new("x", d).unwrap_err().to_string();
+        assert!(e.starts_with("an env name: This looks like a key"), "{e}");
+        let mut d = def("x");
+        d.requires.push(format!("bin/{pasted}"));
+        let e = LocalServer::new("x", d).unwrap_err().to_string();
+        assert!(!e.contains(pasted), "{e}");
+        let e = LocalServer::new(pasted, def("x")).unwrap_err().to_string();
+        assert!(!e.contains(pasted), "{e}");
+        let mut d = def("x");
+        d.env.insert(format!("{pasted}=="), String::new());
+        let e = LocalServer::new("x", d).unwrap_err().to_string();
+        assert!(!e.contains(pasted), "{e}");
+    }
+
+    #[test]
+    fn paths_that_climb_are_refused() {
+        for v in ["~/a/../Knowledge/x.sh", "..", "--root=../x", "a/.."] {
+            let mut d = def("x");
+            d.args.push(v.into());
+            assert!(LocalServer::new("x", d).is_err(), "{v}");
+        }
+        assert!(LocalServer::new("x", def("~/.local/bin/x..y")).is_ok());
     }
 
     #[test]

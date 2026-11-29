@@ -194,7 +194,7 @@ argz = ["y"]
             msg("leaky")
         );
         assert!(msg("typo").contains("argz"), "{}", msg("typo"));
-        assert!(msg("Bad_Name").contains("invalid name"));
+        assert!(msg("Bad_Name").contains("its name must be lowercase"));
     }
 
     /// Made-up values shaped like credentials; none is real.
