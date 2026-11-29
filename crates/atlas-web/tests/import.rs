@@ -133,6 +133,10 @@ fn hub_with(public: bool) -> Hub {
           {"type":"command","command":"python3 ~/.claude/hooks/no-worktrees.py","timeout":10},
           {"type":"command","command":"API_KEY=abc123 notify.sh"}]}]}}"#,
     );
+    write(
+        &home.join(".claude/hooks/no-worktrees.py"),
+        "import sys\nsys.exit(0)\n",
+    );
     let notes = atlas_harness_memory(&home, &shop);
     write(
         &notes.join("new.md"),
@@ -473,11 +477,17 @@ async fn a_hook_becomes_a_valid_hook_toml_and_script() {
     let k = &hub.knowledge;
     let script = k.join("hooks/no-worktrees/run.sh");
     let text = fs::read_to_string(&script).unwrap();
+    // The script it ran comes along, and run.sh calls the copy beside it.
     assert!(
         text.starts_with("#!/bin/sh\n")
-            && text.ends_with("python3 ~/.claude/hooks/no-worktrees.py\n")
+            && text.ends_with("python3 \"$(dirname \"$0\")/no-worktrees.py\"\n"),
+        "{text}"
     );
     assert!(fs::metadata(&script).unwrap().permissions().mode() & 0o111 != 0);
+    assert_eq!(
+        fs::read_to_string(k.join("hooks/no-worktrees/no-worktrees.py")).unwrap(),
+        "import sys\nsys.exit(0)\n"
+    );
     let sources = Sources {
         home: hub.home.clone(),
         knowledge: k.clone(),

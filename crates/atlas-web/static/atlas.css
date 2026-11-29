@@ -645,6 +645,8 @@ details[open] > summary .chev::before { transform: rotate(45deg); }
 .inline-form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; }
 .drawer-note { margin: 0; font-size: 13px; color: var(--ink-soft); }
 .drawer-note.warn, .choice-note.warn { color: var(--oxblood); }
+.problem-line { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 13px; color: var(--oxblood); overflow-wrap: anywhere; }
+.problem-line .row-flag-icon { padding-top: 1px; }
 .row-flag.quiet { color: var(--muted); }
 .row.static .inline-form { flex: none; }
 .row.static .icon-button { width: 28px; height: 28px; font-size: 15px; line-height: 1; }

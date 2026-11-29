@@ -53,6 +53,8 @@ pub(crate) fn done_text(code: &str) -> Option<String> {
             "kept" => "It stays outside Atlas and isn't offered again.",
             "hook" => "After the next update, atlasd's own entry takes the hand-made one's place.",
             "hook-deleted" => "Removed from Atlas; atlasd takes it off your machines with the next update.",
+            "script" => "Its script is in Atlas now, so the next update carries it to your machines.",
+            "machine" => "From the next update it runs on this machine only.",
             "notes" => "Once every note there is in Atlas, atlasd links Claude Code's folder to Atlas's.",
             "theirs" => "Atlas now holds this machine's copy.",
             _ => return None,
@@ -379,6 +381,10 @@ pub struct HookRow {
     pub flag: String,
     pub name: String,
     pub importable: bool,
+    /// The script it runs, which Bring in copies into its folder.
+    pub carries: String,
+    /// Why it would run on this machine only, when it would.
+    pub machine_only: String,
 }
 
 #[derive(Debug, Default)]
@@ -420,6 +426,13 @@ pub(crate) fn hooks_outside(snap: &Snapshot) -> HooksOutside {
                 importable: flag.is_none(),
                 flag: flag.unwrap_or_default(),
                 name: h.name.clone(),
+                carries: h
+                    .carry
+                    .file
+                    .as_ref()
+                    .and(h.carry.script.clone())
+                    .unwrap_or_default(),
+                machine_only: h.carry.machine_only.clone().unwrap_or_default(),
             }
         })
         .collect();
@@ -600,7 +613,7 @@ pub(crate) fn destination(
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct ItemForm {
     #[serde(default)]
-    csrf: String,
+    pub(crate) csrf: String,
     #[serde(default)]
     key: String,
     /// For a skill: `private` or the project it was found in.
@@ -633,7 +646,7 @@ pub(crate) async fn fresh(s: &AppState) -> Result<Arc<Snapshot>, AppError> {
     s.snapshot().await
 }
 
-async fn commit(
+pub(crate) async fn commit(
     s: &AppState,
     headers: &HeaderMap,
     csrf: &str,
@@ -1006,7 +1019,15 @@ pub(crate) async fn bring_all_notes(
 }
 
 /// The writes for one hook: `hooks/<name>/hook.toml` and its script.
-fn hook_writes(snap: &Snapshot, hook: &OutsideHook, name: &str) -> Result<Vec<Write>, String> {
+/// When the command runs a script in the home folder, the script is copied in beside
+/// `run.sh`, which calls the copy; a command that names anything else that can't be carried
+/// is limited to `machine` (the hub's).
+fn hook_writes(
+    snap: &Snapshot,
+    hook: &OutsideHook,
+    name: &str,
+    machine: &str,
+) -> Result<Vec<Write>, String> {
     if let Some(reason) = hook_blocked(hook) {
         return Err(format!("{reason}; Atlas doesn't bring it in."));
     }
@@ -1022,19 +1043,21 @@ fn hook_writes(snap: &Snapshot, hook: &OutsideHook, name: &str) -> Result<Vec<Wr
             "Atlas has a hook called {slug} already; pick another name."
         ));
     }
-    let manifest = outside::hook_manifest(hook)?;
+    let manifest = outside::hook_manifest(hook, machine)?;
     let file = |rel: &str, text: String, executable: bool| library::TreeFile {
         rel: PathBuf::from(rel),
         bytes: text.into_bytes(),
         executable,
     };
+    let mut files = vec![
+        file("hook.toml", manifest, false),
+        file(outside::HOOK_SCRIPT, outside::hook_script(hook), true),
+    ];
+    files.extend(hook.carry.file.clone());
     Ok(vec![Write::Tree {
         rel: format!("hooks/{slug}"),
         tree: Tree {
-            files: vec![
-                file("hook.toml", manifest, false),
-                file(outside::HOOK_SCRIPT, outside::hook_script(hook), true),
-            ],
+            files,
             skipped: Vec::new(),
         },
         replace: false,
@@ -1067,7 +1090,7 @@ pub(crate) async fn bring_hook(
     } else {
         f.name.trim().to_owned()
     };
-    let writes = match hook_writes(&snap, hook, &name) {
+    let writes = match hook_writes(&snap, hook, &name, &s.hub) {
         Ok(w) => w,
         Err(m) => return refuse(&headers, m),
     };
@@ -1103,7 +1126,7 @@ pub(crate) async fn bring_all_hooks(
         .iter()
         .filter(|h| !h.kept && hook_blocked(h).is_none())
     {
-        match hook_writes(&snap, hook, &hook.name) {
+        match hook_writes(&snap, hook, &hook.name, &s.hub) {
             Ok(w) => writes.extend(w),
             Err(m) => return refuse(&headers, m),
         }

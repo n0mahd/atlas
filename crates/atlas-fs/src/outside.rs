@@ -335,6 +335,9 @@ pub struct OutsideHook {
     /// A free folder name for it under `hooks/`.
     pub name: String,
     pub kept: bool,
+    /// What its folder in Atlas gets: the script it runs, copied, and whether it can run
+    /// on this machine only (decision "A hook brought into Atlas carries its script").
+    pub carry: crate::hook_carry::Carry,
 }
 
 impl OutsideHook {
@@ -401,12 +404,28 @@ pub struct StrayNotes {
     pub notes: usize,
 }
 
+/// A Global hook in Atlas whose `run.sh` only calls a script outside Atlas: brought in
+/// before hooks carried their scripts, so other machines lack the script.
+#[derive(Clone, Debug)]
+pub struct WrappedHook {
+    pub name: Slug,
+    /// The script it calls, as shown (`~/.claude/hooks/x.py`).
+    pub script: String,
+    /// What bringing the script in would write; `carry.file` is None when it can't be
+    /// brought in from this machine, and `carry.machine_only` says why.
+    pub carry: crate::hook_carry::Carry,
+    /// Its `machines` limit, if it has one.
+    pub machines: Option<Vec<String>>,
+}
+
 /// Everything outside Atlas on this machine, as of one look.
 #[derive(Clone, Debug, Default)]
 pub struct Outside {
     pub skills: Vec<OutsideSkill>,
     pub built_in: Vec<BuiltIn>,
     pub hooks: Vec<OutsideHook>,
+    /// Hooks in Atlas that still call a script outside it.
+    pub wrapped: Vec<WrappedHook>,
     pub memory: Vec<ProjectNotes>,
     pub stray_memory: Vec<StrayNotes>,
     pub claude_only: Vec<ClaudeOnly>,
@@ -523,6 +542,7 @@ pub fn scan(
     skills(&ctx, catalog, &mut out);
     built_in(&ctx, &mut out);
     hooks(&ctx, catalog, harnesses, &mut out);
+    wrapped(&ctx, catalog, &mut out);
     memory(&ctx, &mut out);
     projects(&ctx, catalog, harnesses, placements, &mut out);
     out
@@ -980,8 +1000,31 @@ fn hooks(ctx: &Ctx, catalog: &Catalog, harnesses: &[HarnessView], out: &mut Outs
                 owner,
                 atlas_event: atlas_event(&f.event),
                 name,
+                carry: crate::hook_carry::carry(&ctx.sources.home, &f.command),
             });
         }
+    }
+}
+
+/// Global hooks whose one-line `run.sh` runs a file outside their folder.
+fn wrapped(ctx: &Ctx, catalog: &Catalog, out: &mut Outside) {
+    for h in catalog.hooks.iter().filter(|h| h.scope == Scope::Global) {
+        let (Some(line), Some(read)) = (h.script_line.as_deref(), h.command()) else {
+            continue;
+        };
+        let Some(script) = read
+            .script
+            .as_ref()
+            .filter(|s| !matches!(s.path, atlas_core::catalog::hook_command::PathAt::Own(_)))
+        else {
+            continue;
+        };
+        out.wrapped.push(WrappedHook {
+            name: h.name.clone(),
+            script: script.path.shown(),
+            carry: crate::hook_carry::carry(&ctx.sources.home, line),
+            machines: h.manifest.machines.clone(),
+        });
     }
 }
 
@@ -1150,14 +1193,15 @@ fn projects(
 // ---------------------------------------------------------------- what an import writes
 
 /// The script of an imported hook: the hand-made command, run by `sh` as the harness ran
-/// it (`sh -c`), with the same input and working folder.
+/// it (`sh -c`), with the same input and working folder. When the command's script was
+/// carried into the folder, the command calls that copy, by a path relative to `run.sh`.
 #[must_use]
 pub fn hook_script(hook: &OutsideHook) -> String {
     format!(
         "#!/bin/sh\n# Brought into Atlas from {} ({}).\n{}\n",
         hook.config,
         hook.event,
-        hook.command.trim()
+        hook.carry.command.trim()
     )
 }
 
@@ -1165,12 +1209,13 @@ pub fn hook_script(hook: &OutsideHook) -> String {
 pub const HOOK_SCRIPT: &str = "run.sh";
 
 /// `hook.toml` for an imported hook (decision 0011): its event in Atlas's words, matcher
-/// and timeout carried, limited to the agent it came from, and `replaces` naming the
-/// hand-made entry so atlasd's managed one takes its place.
+/// and timeout carried, limited to the agent it came from, `replaces` naming the
+/// hand-made entry so atlasd's managed one takes its place, and limited to `machine` (the
+/// hub's) when its command names something that can't be carried.
 ///
 /// # Errors
 /// The hook's event has no Atlas name, or the file wouldn't read back as a manifest.
-pub fn hook_manifest(hook: &OutsideHook) -> Result<String, String> {
+pub fn hook_manifest(hook: &OutsideHook, machine: &str) -> Result<String, String> {
     let event = hook
         .atlas_event
         .ok_or_else(|| format!("Atlas has no {} event", hook.event))?;
@@ -1197,8 +1242,17 @@ pub fn hook_manifest(hook: &OutsideHook) -> Result<String, String> {
         hook.kind.id(),
         q(&hook.command)
     );
+    if hook.carry.machine_only.is_some() {
+        text.push_str(&machines_line(machine));
+    }
     toml::from_str::<HookManifest>(&text).map_err(|e| e.message().to_owned())?;
     Ok(text)
+}
+
+/// `machines = ["<name>"]`, the line that limits a hook to one machine.
+#[must_use]
+pub fn machines_line(machine: &str) -> String {
+    format!("machines = [{}]\n", toml::Value::String(machine.to_owned()))
 }
 
 /// The store's `memory/projects/<project>/index.md` after bringing in `files` from
@@ -1335,6 +1389,7 @@ mod tests {
             atlas_event: atlas_event(event),
             name: "x".into(),
             kept: false,
+            carry: crate::hook_carry::carry(Path::new("/nonexistent-home"), command),
         }
     }
 
@@ -1344,7 +1399,7 @@ mod tests {
             "python3 \"~/.claude/hooks/a b.py\" --flag='x'",
             "PreToolUse",
         );
-        let text = hook_manifest(&hook).unwrap();
+        let text = hook_manifest(&hook, "box").unwrap();
         let m: HookManifest = toml::from_str(&text).unwrap();
         assert_eq!(m.event, HookEvent::PreToolUse);
         assert_eq!(m.matcher.as_deref(), Some("Bash"));
@@ -1352,9 +1407,13 @@ mod tests {
         assert_eq!(m.timeout, Some(10));
         assert_eq!(m.harnesses, Some(vec![HarnessKind::ClaudeCode]));
         assert_eq!(m.replaces.as_deref(), Some(hook.command.as_str()));
+        // A quoted `~` isn't expanded by sh, so the command can't be carried anywhere else.
+        assert_eq!(m.machines, Some(vec!["box".to_owned()]));
         assert!(hook_script(&hook).starts_with("#!/bin/sh\n"));
         assert!(hook_script(&hook).ends_with("--flag='x'\n"));
-        assert!(hook_manifest(&found("x", "Notification")).is_err());
+        assert!(hook_manifest(&found("x", "Notification"), "box").is_err());
+        let plain = hook_manifest(&found("echo done", "Stop"), "box").unwrap();
+        assert!(!plain.contains("machines"), "{plain}");
         assert!(found("x", "Notification").blocked().is_some());
         assert!(found("x", "Stop").blocked().is_none());
     }
