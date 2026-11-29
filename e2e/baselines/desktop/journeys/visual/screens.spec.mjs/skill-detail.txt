@@ -1,4 +1,3 @@
-Folio I · Skills
 deploy
 Ship the app to production
 deploy

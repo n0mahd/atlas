@@ -1,0 +1,5 @@
+Delete 2 notes?
+user-tz memory/user-tz.mdverify-outcomes memory/verify-outcomes.md
+Delete 2 notes
+Cancel
+One git commit, so git can undo it.
