@@ -1701,7 +1701,11 @@ fn a_dry_run_names_every_destructive_step() {
     // As atlasd's own checkout would record it, so the copy holds no edits of its own.
     git(
         &copies,
-        &["update-ref", "refs/atlas/applied", w.sources[0].commit.as_str()],
+        &[
+            "update-ref",
+            "refs/atlas/applied",
+            w.sources[0].commit.as_str(),
+        ],
     );
     let dry = w.run(&next, true);
     for line in [

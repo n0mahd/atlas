@@ -336,7 +336,9 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         let keeper = Keeper::new(&root, &home, 0);
-        let copy = keeper.file(&home.join(".codex/config.toml"), b"x", false).unwrap();
+        let copy = keeper
+            .file(&home.join(".codex/config.toml"), b"x", false)
+            .unwrap();
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&copy), 0o600);
         assert_eq!(mode(&root), 0o700);
