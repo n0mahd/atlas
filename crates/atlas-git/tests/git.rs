@@ -690,8 +690,7 @@ fn a_checkout_holds_the_committed_bytes_whatever_the_attributes_say() {
     sh(&copy, &["config", "filter.lfs.process", ""]);
     repo.fetch_commit(&head).unwrap();
     repo.checkout_detached(&head, |_| Ok(())).unwrap();
-    assert_eq!(
-        fs::read_to_string(copy.join("mcp.toml")).unwrap(),
-        "version = 1\n"
-    );
+    // Exactly the blob the commit holds (where git-lfs is installed, its pointer).
+    let blob = sh(&src, &["cat-file", "-p", "HEAD:mcp.toml"]);
+    assert_eq!(fs::read_to_string(copy.join("mcp.toml")).unwrap(), blob);
 }
