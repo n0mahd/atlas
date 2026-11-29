@@ -257,6 +257,12 @@ impl LocalServer {
                 "a value uses `$NAME`, `${…}`, `{env:…}` or `{file:…}`, which the agent fills in when it starts the server; write the value out in full (only a leading `$HOME/` is allowed)".to_owned(),
             ));
         }
+        // Pi runs an env value that starts with `!` as a shell command.
+        if def.env.values().any(|v| v.starts_with('!')) {
+            return Err(McpError::Invalid(
+                "an env value starts with `!`, which some agents run as a shell command; write the value out in full".to_owned(),
+            ));
+        }
         // A path that climbs with `..` could end anywhere; only paths written out in full.
         if all.into_iter().any(|s| climbs(s)) {
             return Err(McpError::Invalid(
@@ -421,6 +427,19 @@ mod tests {
         assert_eq!(expand_home("$HOMEDIR/x", h), "$HOMEDIR/x");
         assert_eq!(expand_home("a/~/b", h), "a/~/b");
         assert_eq!(expand_home("--dir=~/x", h), "--dir=~/x");
+    }
+
+    #[test]
+    fn an_env_value_some_agents_run_as_a_command_is_refused() {
+        let mut d = def("x");
+        d.env.insert("E".into(), "!echo hi".into());
+        assert!(matches!(
+            LocalServer::new("x", d),
+            Err(McpError::Invalid(_))
+        ));
+        let mut d = def("x");
+        d.env.insert("E".into(), "a!b".into());
+        assert!(LocalServer::new("x", d).is_ok());
     }
 
     #[test]

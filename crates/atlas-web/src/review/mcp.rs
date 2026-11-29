@@ -95,7 +95,9 @@ pub(crate) fn escaped(value: &str, quotes: bool) -> String {
 
 /// A value as shown: quoted, and marked when the agent fills it in.
 fn shown(value: &str) -> String {
-    if filled_in(value) {
+    if value.starts_with('!') {
+        format!("{} (run as a shell command by some agents)", quoted(value))
+    } else if filled_in(value) {
         format!("{} (filled in by the agent)", quoted(value))
     } else {
         quoted(value)

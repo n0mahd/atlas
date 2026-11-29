@@ -388,7 +388,12 @@ fn pem(value: &str) -> bool {
 /// credential. Content digests and UUIDs on their own don't count.
 #[must_use]
 pub fn looks_secret(value: &str) -> bool {
-    let v = without_digests(value.trim());
+    // Any whitespace separates pieces, not only spaces: a key on its own line counts.
+    let spaced: String = value
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .collect();
+    let v = without_digests(spaced.trim());
     let v = v.as_str();
     if v.is_empty() {
         return false;
@@ -502,7 +507,10 @@ impl Line {
         if a.starts_with("--") || a.len() < 3 {
             return None;
         }
-        let (flag, rest) = a.split_at(2);
+        // Two bytes may end inside a wide first character (an em dash, a quote mark).
+        let (Some(flag), Some(rest)) = (a.get(..2), a.get(2..)) else {
+            return None;
+        };
         let start = if rest.starts_with('=') { 3 } else { 2 };
         let value = &a[start..];
         let secret = match flag {
@@ -593,6 +601,24 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_wide_first_character_is_judged_not_split() {
+        for a in ["—headless", "-€x", "“x”", "＄HOME", "日本語"] {
+            assert!(!secret_in_args(&args(&[a])), "{a}");
+            assert!(!secret_in_command(Some("npx"), &args(&[a])), "{a}");
+            let _ = looks_secret(a);
+        }
+    }
+
+    #[test]
+    fn a_key_on_its_own_line_counts() {
+        assert!(looks_secret(
+            "notes\nghp_000000000000000000000000000000000000"
+        ));
+        assert!(looks_secret("a\tsk-test0000000000000000"));
+        assert!(looks_secret("x\u{a0}sk-test0000000000000000"));
     }
 
     // Every value here is made up and only shaped like the real formats.
