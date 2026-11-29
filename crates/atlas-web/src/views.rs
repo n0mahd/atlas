@@ -375,7 +375,11 @@ pub struct Notice {
 }
 
 #[must_use]
-pub fn overview(snap: &Snapshot, paired: &[String]) -> Overview {
+pub fn overview(
+    snap: &Snapshot,
+    paired: &[String],
+    this_machine: &Result<String, String>,
+) -> Overview {
     let c = &snap.catalog;
     let global = c
         .skills
@@ -428,7 +432,7 @@ pub fn overview(snap: &Snapshot, paired: &[String]) -> Overview {
     }
     let empty = fresh && c.hooks.is_empty() && found_hooks == 0;
     Overview {
-        repairs: crate::hook_repair::rows(&snap.outside),
+        repairs: crate::hook_repair::rows(&snap.outside, this_machine),
         tiles: if empty {
             Vec::new()
         } else {

@@ -32,20 +32,33 @@ pub struct RepairRow {
     pub name: String,
     /// The script it calls from outside Atlas.
     pub script: String,
-    /// `script` (Bring its script in) or `machine` (This machine only).
+    /// `script` (Bring its script in), `machine` (This machine only), or `pair` (no button:
+    /// this machine must be paired under the hub's name first).
     pub action: &'static str,
     /// Why it can't be brought in, for `machine`; empty otherwise.
     pub why: String,
 }
 
 /// What To Review offers for each wrapped hook. A hook whose script can't be brought in
-/// and that is limited to machines already needs nothing.
+/// and that is limited to machines already needs nothing. When the fix needs a machine
+/// limit and no paired machine has the hub's name (`machine` is Err), the row says to pair
+/// first (`pair`) instead of offering a button that would be refused.
 #[must_use]
-pub fn rows(outside: &Outside) -> Vec<RepairRow> {
+pub fn rows(outside: &Outside, machine: &Result<String, String>) -> Vec<RepairRow> {
     outside
         .wrapped
         .iter()
         .filter_map(|w| {
+            let needs_limit =
+                w.machines.is_none() && (w.carry.file.is_none() || w.carry.machine_only.is_some());
+            if let (true, Err(why)) = (needs_limit, machine) {
+                return Some(RepairRow {
+                    name: w.name.to_string(),
+                    script: w.script.clone(),
+                    action: "pair",
+                    why: why.clone(),
+                });
+            }
             if w.carry.file.is_some() {
                 Some(RepairRow {
                     name: w.name.to_string(),

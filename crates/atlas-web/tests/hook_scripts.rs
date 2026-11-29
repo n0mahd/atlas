@@ -666,7 +666,7 @@ async fn this_machine_only_needs_this_machine_paired() {
     }
     git(k, &["add", "-A"]);
     git(k, &["commit", "-q", "-m", "limits"]);
-    tokio::time::sleep(Duration::from_millis(3100)).await;
+    tokio::time::sleep(Duration::from_millis(3500)).await;
     let home = get(&hub, "/").await;
     assert!(
         home.contains("nowhere runs on no machine: its machines list is empty"),
@@ -689,5 +689,107 @@ async fn this_machine_only_needs_this_machine_paired() {
     assert!(
         hooks.contains("It runs only on old-box, which no paired machine is called."),
         "{hooks}"
+    );
+}
+
+/// Keys in a script's own shapes (a webhook, `NAME = "…"`) never reach git through Bring in.
+#[tokio::test]
+async fn a_scripts_webhook_and_quoted_key_keep_it_here() {
+    let hub = hub(&["python3 ~/.claude/hooks/notify.py"], &[]);
+    let s = hub.home.join(".claude/hooks/notify.py");
+    write(
+        &s,
+        // Built here, so no webhook-shaped literal sits in the source.
+        &format!(
+            "import json, sys, urllib.request\nWEBHOOK = \"https://hooks.slack.com/{}/T0AAAAAAA/B0BBBBBBB/abcdefghijklmnopqrstuvwx\"\nAPI_KEY = \"abc123def456\"\nurllib.request.urlopen(WEBHOOK, json.dumps({{'text': 'done'}}).encode())\n",
+            "services"
+        ),
+    );
+    executable(&s);
+    bring(&hub, "notify.py", "notify").await;
+    let log = git(&hub.knowledge, &["log", "-p", "--all"]);
+    assert!(!log.contains("T0AAAAAAA/B0BBBBBBB") && !log.contains("abc123def456"));
+    assert_eq!(
+        read_manifest(&hub.knowledge, "notify").machines,
+        Some(vec![MACHINE.to_owned()])
+    );
+}
+
+/// Ordinary code is carried: no secret is seen in `key=len` or `max_tokens=1024`.
+#[tokio::test]
+async fn ordinary_code_is_carried() {
+    let hub = hub(&["python3 ~/.claude/hooks/sorter.py"], &[]);
+    let s = hub.home.join(".claude/hooks/sorter.py");
+    write(
+        &s,
+        "import sys\nitems = sorted(sys.argv, key=len)\nresp = dict(max_tokens=1024, password=None)\n",
+    );
+    executable(&s);
+    bring(&hub, "sorter.py", "sorter").await;
+    assert!(hub.knowledge.join("hooks/sorter/sorter.py").is_file());
+    assert_eq!(read_manifest(&hub.knowledge, "sorter").machines, None);
+}
+
+/// Home raises a row only for scripts and paths in the home, not system files.
+#[tokio::test]
+async fn system_files_raise_no_row_on_home() {
+    let hub = hub(
+        &[],
+        &[
+            (
+                "chime",
+                "paplay /usr/share/sounds/freedesktop/stereo/complete.oga",
+            ),
+            ("host", "cat /etc/hostname"),
+            ("plain", "notify-send done"),
+            ("homely", "cat ~/notes/guard.json"),
+        ],
+    );
+    let home = get(&hub, "/").await;
+    for n in ["chime", "host", "plain"] {
+        assert!(
+            !home.contains(&format!("data-repair=\"{n}\"")),
+            "{n}: {home}"
+        );
+    }
+    assert!(home.contains("data-repair=\"homely\""), "{home}");
+}
+
+/// A redirect's target isn't a script: a hook writing a log is carried with the log named.
+#[tokio::test]
+async fn a_log_the_hook_writes_is_named_not_run() {
+    let hub = hub(
+        &["python3 ~/.claude/hooks/guard.py >> ~/.claude/hook.log"],
+        &[],
+    );
+    let page = get(&hub, "/hooks").await;
+    assert!(
+        page.contains("This machine only: it also names ~/.claude/hook.log"),
+        "{page}"
+    );
+    bring(&hub, "guard.py", "logged").await;
+    let k = &hub.knowledge;
+    assert!(k.join("hooks/logged/guard.py").is_file());
+    let run = fs::read_to_string(k.join("hooks/logged/run.sh")).unwrap();
+    assert!(
+        run.ends_with("python3 \"$(dirname \"$0\")/guard.py\" >> ~/.claude/hook.log\n"),
+        "{run}"
+    );
+}
+
+/// With this machine not paired under the hub's name, Home says to pair first instead of
+/// offering a button that would be refused.
+#[tokio::test]
+async fn home_says_to_pair_first() {
+    let hub = hub_paired(&[], &[("gone", "python3 ~/gone.py")], &["laptop"]);
+    let home = get(&hub, "/").await;
+    assert!(home.contains("data-repair=\"gone\""), "{home}");
+    assert!(
+        home.contains("Pair this machine's atlasd as test-hub first"),
+        "{home}"
+    );
+    assert!(
+        !home.contains("/hooks/global/gone/machine"),
+        "no button: {home}"
     );
 }

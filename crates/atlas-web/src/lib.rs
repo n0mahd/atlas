@@ -732,7 +732,7 @@ async fn overview(
     Ok(Html(
         OverviewPage {
             page,
-            v: views::overview(&snap, &s.paired_machines()),
+            v: views::overview(&snap, &s.paired_machines(), &s.this_machine()),
             waiting,
             can_send,
         }
