@@ -2517,6 +2517,31 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn names_that_differ_only_in_case_need_a_look() {
+        let hub = SendHub::new();
+        write_mcp(&hub.knowledge, "version = 1\n");
+        hub.send_all().await;
+        std::fs::remove_file(hub.knowledge.join("mcp.toml")).unwrap();
+        std::fs::write(
+            hub.knowledge.join("Mcp.toml"),
+            "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(hub.knowledge.join("Hooks/guard")).unwrap();
+        std::fs::write(hub.knowledge.join("Hooks/guard/hook.toml"), "x").unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "case"]);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        for text in [
+            "Mcp.toml differs from mcp.toml only in case, so your machines will leave their MCP servers as they are.",
+            "Hooks differs from hooks only in case, so your machines will skip every hook.",
+        ] {
+            assert!(page.contains(text), "{text}: {page}");
+        }
+    }
+
+    #[tokio::test]
     async fn an_mcp_toml_too_large_to_show_needs_a_look() {
         let hub = SendHub::new();
         hub.send_all().await;

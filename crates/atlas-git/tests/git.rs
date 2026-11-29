@@ -620,3 +620,30 @@ fn reads_what_changed_between_two_commits() {
         "only full ids"
     );
 }
+
+#[test]
+fn a_checkout_holds_the_committed_bytes_whatever_the_attributes_say() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    fs::create_dir_all(&src).unwrap();
+    sh(&src, &["init", "-q", "-b", "main"]);
+    sh(&src, &["config", "user.name", "T"]);
+    sh(&src, &["config", "user.email", "t@example.invalid"]);
+    fs::write(src.join(".gitattributes"), "mcp.toml filter=lfs\n").unwrap();
+    fs::write(src.join("mcp.toml"), "version = 1\n").unwrap();
+    sh(&src, &["add", "-A"]);
+    sh(&src, &["commit", "-qm", "one"]);
+    let head = sh(&src, &["rev-parse", "HEAD"]).trim().to_owned();
+
+    let copy = tmp.path().join("copy");
+    let repo = Repo::clone_or_open(src.to_str().unwrap(), &copy).unwrap();
+    // The copy's own config defines a smudge filter that would rewrite the file.
+    sh(&copy, &["config", "filter.lfs.smudge", "sed s/1/2/"]);
+    sh(&copy, &["config", "filter.lfs.process", ""]);
+    repo.fetch_commit(&head).unwrap();
+    repo.checkout_detached(&head).unwrap();
+    assert_eq!(
+        fs::read_to_string(copy.join("mcp.toml")).unwrap(),
+        "version = 1\n"
+    );
+}

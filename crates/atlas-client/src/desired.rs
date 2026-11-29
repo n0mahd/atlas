@@ -157,7 +157,7 @@ fn is_executable(_: &fs::Metadata) -> bool {
     true
 }
 
-fn hook(dir: &Path, name: &str) -> Result<HookSpec, String> {
+fn hook(dir: &Path, name: &str, committed: &Committed) -> Result<HookSpec, String> {
     let slug = Slug::new(name).map_err(|e| e.to_string())?;
     let file = dir.join("hook.toml");
     atlas_fs::library::installable_file(&file, dir)
@@ -166,6 +166,11 @@ fn hook(dir: &Path, name: &str) -> Result<HookSpec, String> {
         return Err("hook.toml is larger than 64 KiB".to_owned());
     }
     let text = fs::read_to_string(&file).map_err(|e| e.to_string())?;
+    committed.check(
+        &format!("hooks/{name}/hook.toml"),
+        text.as_bytes(),
+        MAX_HOOK_TOML,
+    )?;
     let manifest: HookManifest = toml::from_str(&text).map_err(|e| e.message().to_owned())?;
     let run = manifest.run.as_str();
     if run.is_empty() || run.contains('/') || run.starts_with('.') {
@@ -192,6 +197,12 @@ fn hook(dir: &Path, name: &str) -> Result<HookSpec, String> {
             link.display()
         ));
     }
+    let script_bytes = fs::read(&script).map_err(|e| e.to_string())?;
+    committed.check(
+        &format!("hooks/{name}/{run}"),
+        &script_bytes,
+        atlas_fs::library::MAX_BYTES,
+    )?;
     if !is_executable(&meta) {
         return Err(format!(
             "its script {run} isn't executable (mark it with chmod +x and commit)"
@@ -210,8 +221,53 @@ fn hook(dir: &Path, name: &str) -> Result<HookSpec, String> {
     })
 }
 
+/// The commit a copy is checked out at, when it is a git checkout (every copy atlasd
+/// makes is), so files that run can be held to the exact bytes the update pins.
+struct Committed(Option<(atlas_git::Repo, String)>);
+
+impl Committed {
+    fn of(dir: &Path) -> Self {
+        Self(
+            atlas_git::Repo::open(dir)
+                .ok()
+                .and_then(|r| r.head().ok().map(|(commit, _)| (r, commit))),
+        )
+    }
+
+    /// Ok when `bytes` (read from `rel` on disk) are exactly what the commit holds there.
+    fn check(&self, rel: &str, bytes: &[u8], max: u64) -> Result<(), String> {
+        let Some((repo, commit)) = &self.0 else {
+            return Ok(());
+        };
+        match repo.file_at(commit, rel, max) {
+            Ok(Some(blob)) if blob == bytes => Ok(()),
+            _ => Err(format!(
+                "{rel} on disk isn't exactly what the update pins, so this machine refuses it"
+            )),
+        }
+    }
+}
+
+/// A name at the top of the knowledge copy that is `want` in another case, which a disk
+/// that ignores case would read as `want`.
+fn case_variant(knowledge: &Path, want: &str) -> Option<String> {
+    fs::read_dir(knowledge)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .find(|n| n != want && n.eq_ignore_ascii_case(want))
+}
+
 /// `mcp.toml` in the knowledge copy. Each bad server is reported and skipped.
 fn mcp(knowledge: &Path, problems: &mut Vec<String>) -> Option<McpDesired> {
+    if case_variant(knowledge, MCP_FILE).is_some() {
+        problems.push(
+            "the update holds a file named like mcp.toml in another case, so this machine refuses MCP servers; they stay as they are"
+                .to_owned(),
+        );
+        return None;
+    }
     let file = knowledge.join(MCP_FILE);
     let meta = match fs::symlink_metadata(&file) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(McpDesired::default()),
@@ -236,11 +292,21 @@ fn mcp(knowledge: &Path, problems: &mut Vec<String>) -> Option<McpDesired> {
             .push("mcp.toml isn't a regular file of at most 256 KiB, so this machine refuses it; MCP servers left as they are".to_owned());
         return None;
     }
-    let text = match fs::read_to_string(&file) {
+    let text = match fs::read_to_string(&file)
+        .map_err(|e| e.to_string())
+        .and_then(|t| {
+            Committed::of(knowledge)
+                .check(
+                    MCP_FILE,
+                    t.as_bytes(),
+                    atlas_core::catalog::mcp::MCP_MAX_BYTES,
+                )
+                .map(|()| t)
+        }) {
         Ok(t) => t,
         Err(e) => {
             problems.push(format!(
-                "mcp.toml can't be read ({e}); MCP servers left as they are"
+                "mcp.toml was refused ({e}); MCP servers left as they are"
             ));
             return None;
         }
@@ -313,6 +379,13 @@ pub fn read(knowledge: Option<&Path>, public_skills: Option<&Path>) -> Desired {
     d.agents = agents_in(&knowledge.join("agents"), &mut d.problems);
     d.mcp = mcp(knowledge, &mut d.problems);
     let hooks_dir = knowledge.join("hooks");
+    if case_variant(knowledge, "hooks").is_some() {
+        d.problems.push(
+            "the update holds a folder named like hooks in another case, so machines will skip every hook"
+                .to_owned(),
+        );
+        return d;
+    }
     if fs::symlink_metadata(&hooks_dir).is_ok_and(|m| m.file_type().is_symlink()) {
         d.problems
             .push("the hooks folder is a link, so machines will skip every hook".to_owned());
@@ -335,8 +408,9 @@ pub fn read(knowledge: Option<&Path>, public_skills: Option<&Path>) -> Desired {
         }
     }
     entries.sort();
+    let committed = Committed::of(knowledge);
     for name in entries {
-        match hook(&hooks_dir.join(&name), &name) {
+        match hook(&hooks_dir.join(&name), &name, &committed) {
             Ok(spec) => d.hooks.push(spec),
             Err(e) => d.problems.push(format!("hook {name} skipped: {e}")),
         }

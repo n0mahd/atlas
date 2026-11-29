@@ -453,10 +453,20 @@ impl Repo {
         if self.pristine_at(commit) {
             return Ok(());
         }
+        // The working tree holds the committed bytes: no smudge filter (LFS or any other)
+        // and no attributes file outside the repo get to change them.
         self.git(
             &[
                 "-c",
                 "advice.detachedHead=false",
+                "-c",
+                "filter.lfs.smudge=",
+                "-c",
+                "filter.lfs.process=",
+                "-c",
+                "filter.lfs.required=false",
+                "-c",
+                "core.attributesFile=/dev/null",
                 "checkout",
                 "--quiet",
                 "--force",

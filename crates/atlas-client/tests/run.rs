@@ -1751,3 +1751,92 @@ fn a_skill_holding_files_an_agent_starts_by_itself_is_not_installed() {
         );
     }
 }
+
+/// A knowledge copy as atlasd keeps it: a git checkout of `files`.
+fn committed_copy(dir: &Path, files: &[(&str, &str)]) {
+    fs::create_dir_all(dir).unwrap();
+    git(dir, &["init", "--quiet"]);
+    for (path, text) in files {
+        write(&dir.join(path), text);
+    }
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "--quiet", "-m", "copy"]);
+}
+
+#[test]
+fn files_that_run_must_be_exactly_what_the_update_pins() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = tmp.path().join("k");
+    committed_copy(
+        &k,
+        &[
+            (
+                "mcp.toml",
+                "version = 1\n[servers.a]\nkind = \"local\"\ncommand = \"a\"\n",
+            ),
+            ("hooks/guard/hook.toml", HOOK),
+            ("hooks/guard/run.sh", "#!/bin/sh\nexit 0\n"),
+        ],
+    );
+    fs::set_permissions(
+        k.join("hooks/guard/run.sh"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let d = atlas_client::desired::read(Some(&k), None);
+    assert_eq!(
+        d.mcp.as_ref().map(|m| m.servers.len()),
+        Some(1),
+        "{:?}",
+        d.problems
+    );
+    assert_eq!(d.hooks.len(), 1, "{:?}", d.problems);
+    // The bytes on disk change after checkout (a filter, or a hand edit): refused.
+    write(
+        &k.join("mcp.toml"),
+        "version = 1\n[servers.b]\nkind = \"local\"\ncommand = \"b\"\n",
+    );
+    write(&k.join("hooks/guard/run.sh"), "#!/bin/sh\necho other\n");
+    let d = atlas_client::desired::read(Some(&k), None);
+    assert!(d.mcp.is_none(), "MCP servers stay as they are");
+    assert!(d.hooks.is_empty());
+    for words in [
+        "mcp.toml on disk isn't exactly what the update pins",
+        "hooks/guard/run.sh on disk isn't exactly what the update pins",
+    ] {
+        assert!(
+            d.problems.iter().any(|p| p.contains(words)),
+            "{words}: {:?}",
+            d.problems
+        );
+    }
+}
+
+#[test]
+fn names_in_another_case_are_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = tmp.path().join("k");
+    committed_copy(
+        &k,
+        &[
+            ("Mcp.toml", "version = 1\n"),
+            ("Hooks/guard/hook.toml", HOOK),
+        ],
+    );
+    let d = atlas_client::desired::read(Some(&k), None);
+    assert!(d.mcp.is_none());
+    assert!(
+        d.problems
+            .iter()
+            .any(|p| p.contains("named like mcp.toml in another case")),
+        "{:?}",
+        d.problems
+    );
+    assert!(
+        d.problems
+            .iter()
+            .any(|p| p.contains("named like hooks in another case")),
+        "{:?}",
+        d.problems
+    );
+}

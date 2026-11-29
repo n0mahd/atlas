@@ -42,6 +42,8 @@ enum Runs {
     Hook(String),
     /// `hooks` itself (a link there would move every hook).
     HooksFolder,
+    /// `mcp.toml` or `hooks` in another case, which a disk that ignores case reads as them.
+    CaseVariant(String),
     /// A file in a skill's folder that an agent would start by itself (a plugin manifest,
     /// MCP servers, hooks).
     SkillStarts(String),
@@ -78,6 +80,13 @@ fn classify(source: &SourceId, path: &str) -> Kind {
     match (source, parts.as_slice()) {
         (SourceId::Knowledge, ["hooks"]) => Kind::Runs(Runs::HooksFolder),
         (SourceId::Knowledge, [atlas_core::catalog::MCP_FILE]) => Kind::Runs(Runs::Mcp),
+        // Matched ignoring case too: some disks do.
+        (SourceId::Knowledge, [first, ..])
+            if first.eq_ignore_ascii_case(atlas_core::catalog::MCP_FILE)
+                || first.eq_ignore_ascii_case("hooks") =>
+        {
+            Kind::Runs(Runs::CaseVariant((*first).to_owned()))
+        }
         (SourceId::Knowledge, ["hooks", name, ..]) => Kind::Runs(Runs::Hook((*name).to_owned())),
         (SourceId::Knowledge, ["skills", name, rest @ ..])
         | (SourceId::PublicSkills, [name, rest @ ..])
@@ -352,6 +361,7 @@ pub(crate) fn review(sources: &Sources, previous: Option<&Manifest>, next: &Mani
         };
         let mut hooks: BTreeSet<String> = BTreeSet::new();
         let mut starting: BTreeSet<String> = BTreeSet::new();
+        let mut variants: BTreeSet<String> = BTreeSet::new();
         let mut acted: Vec<(Acted, String)> = Vec::new();
         for c in &changed {
             match classify(&src.id, &c.path) {
@@ -365,6 +375,11 @@ pub(crate) fn review(sources: &Sources, previous: Option<&Manifest>, next: &Mani
                 }
                 Kind::Runs(Runs::SkillStarts(name)) => {
                     starting.insert(name);
+                }
+                Kind::Runs(Runs::CaseVariant(name)) => {
+                    if variants.insert(name.clone()) {
+                        out.hooks.push(case_variant(&name));
+                    }
                 }
                 Kind::Runs(Runs::Mcp) => {
                     out.mcp
@@ -587,6 +602,25 @@ impl HookChange {
             not_runnable: false,
             link: String::new(),
         }
+    }
+}
+
+/// `mcp.toml` or `hooks` written in another case: a disk that ignores case would read it as
+/// the real one, so machines refuse it, and it needs a look.
+fn case_variant(name: &str) -> HookChange {
+    let (what, effect) = if name.eq_ignore_ascii_case("hooks") {
+        ("hooks", "your machines will skip every hook")
+    } else {
+        (
+            "mcp.toml",
+            "your machines will leave their MCP servers as they are",
+        )
+    };
+    HookChange {
+        name: name.to_owned(),
+        new: true,
+        link: format!("{name} differs from {what} only in case, so {effect}."),
+        ..HookChange::blank()
     }
 }
 
