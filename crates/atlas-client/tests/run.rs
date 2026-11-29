@@ -1246,7 +1246,7 @@ fn servers_missing_here_or_for_the_gateway_are_skipped_and_reported() {
     assert!(
         has(
             &pass,
-            "MCP server not-here isn't set up on this machine: $HOME/missing/tool is missing"
+            "MCP server not-here isn't set up on this machine: a path it requires is missing"
         ),
         "{:?}",
         pass.problems

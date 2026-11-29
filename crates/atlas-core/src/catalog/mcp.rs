@@ -137,6 +137,9 @@ impl LocalServer {
                     .to_owned(),
             )
         })?;
+        if looks_secret(name.as_str()) {
+            return Err(McpError::Secret("its name".to_owned()));
+        }
         if def.kind != McpKind::Local {
             return Err(McpError::NotYet(def.kind.id()));
         }
@@ -290,6 +293,11 @@ mod tests {
         assert_eq!(
             LocalServer::new("x", d),
             Err(McpError::Secret("env KEY".to_owned()))
+        );
+        // A made-up key shaped as a valid name is refused by field, not quoted.
+        assert_eq!(
+            LocalServer::new("k3j4h5g6f7d8s9a0q1w2e3r4", def("x")),
+            Err(McpError::Secret("its name".to_owned()))
         );
         let mut d = def("x");
         d.kind = McpKind::Hub;

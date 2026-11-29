@@ -165,10 +165,11 @@ pub(super) fn plan(
             let missing = s
                 .requires
                 .iter()
-                .find(|r| !Path::new(&expand_home(r, &home_str)).exists());
-            if let Some(r) = missing {
+                .any(|r| !Path::new(&expand_home(r, &home_str)).exists());
+            if missing {
+                // The path isn't repeated: a report is no place for what an entry holds.
                 plan.conflicts.push(format!(
-                    "MCP server {} isn't set up on this machine: {r} is missing",
+                    "MCP server {} isn't set up on this machine: a path it requires is missing",
                     s.name
                 ));
                 plan.mcp.skipped.insert(s.name.to_string());

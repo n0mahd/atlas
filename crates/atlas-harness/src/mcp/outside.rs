@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use atlas_core::catalog::secret::{
-    looks_secret, mask_args, secret_env, secret_in_args, secret_name,
+    key_like_name, looks_secret, mask_args, secret_env, secret_in_args, secret_name,
 };
 use atlas_core::kernel::HarnessKind;
 use serde_json::{Map, Value};
@@ -104,7 +104,12 @@ fn found(
             key_held,
             command: String::new(),
             args: Vec::new(),
-            env: env.into_keys().map(|k| (k, String::new())).collect(),
+            // A name that is itself key-like isn't shown either.
+            env: env
+                .into_keys()
+                .filter(|k| !key_like_name(k))
+                .map(|k| (k, String::new()))
+                .collect(),
             shown: if remote {
                 shown
             } else {
@@ -314,6 +319,15 @@ mod tests {
         assert_eq!(got[0].env["LEVEL"], "info");
         assert!(got[1].key_held && got[1].env["GITHUB_TOKEN"].is_empty());
         assert!(got[2].remote && got[2].key_held);
+        assert!(!format!("{got:?}").contains(FAKE));
+    }
+
+    #[test]
+    fn a_key_pasted_as_an_env_name_is_held_and_not_kept() {
+        let text =
+            format!(r#"{{"mcpServers": {{"x": {{"command": "x", "env": {{"{FAKE}": "1"}}}}}}}}"#);
+        let got = outside_servers(HarnessKind::ClaudeCode, ".claude.json", text.as_bytes());
+        assert!(got[0].key_held && got[0].env.is_empty());
         assert!(!format!("{got:?}").contains(FAKE));
     }
 

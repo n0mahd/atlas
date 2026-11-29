@@ -78,10 +78,29 @@ pub fn secret_name(name: &str) -> bool {
     NAME_HINTS.iter().any(|h| upper.contains(h))
 }
 
+/// A part of a `/`-separated value that looks random rather than named: 12 characters or
+/// more mixing upper and lower case, with a digit or at 16 characters or more.
+fn random_segment(value: &str) -> bool {
+    value.split('/').any(|seg| {
+        let (digit, lower, upper) = classes(seg);
+        seg.len() >= 12
+            && seg
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+=_-".contains(c))
+            && lower
+            && upper
+            && (digit || seg.len() >= 16)
+    })
+}
+
 /// A value that is plainly a path, not a credential (`~/.config/x/key.pem` is where a key
-/// lives, not the key).
+/// lives, not the key). One starting with `/` counts only when it doesn't look like base64
+/// (no `+` or `=`, no random-looking part), since a base64 key can start with `/` too.
 fn is_path(value: &str) -> bool {
-    value.starts_with('/') || value.starts_with("~/") || value.starts_with("$HOME/")
+    if value.starts_with("~/") || value.starts_with("$HOME/") {
+        return true;
+    }
+    value.starts_with('/') && !value.contains(['+', '=']) && !random_segment(value)
 }
 
 fn classes(value: &str) -> (bool, bool, bool) {
@@ -92,7 +111,8 @@ fn classes(value: &str) -> (bool, bool, bool) {
     )
 }
 
-/// Long and random-looking: letters and digits mixed, nothing but key characters.
+/// Long and random-looking: letters and digits mixed, nothing but key characters; or
+/// lowercase letters and digits only, 20 characters or more, with at least four of each.
 fn high_entropy(token: &str) -> bool {
     let len = token.chars().count();
     if len < 20
@@ -103,7 +123,16 @@ fn high_entropy(token: &str) -> bool {
         return false;
     }
     let (digit, lower, upper) = classes(token);
-    digit && (lower || upper) && ((lower && upper) || len >= 32)
+    if digit && (lower || upper) && ((lower && upper) || len >= 32) {
+        return true;
+    }
+    let digits = token.chars().filter(char::is_ascii_digit).count();
+    let letters = token.chars().filter(char::is_ascii_lowercase).count();
+    token
+        .chars()
+        .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
+        && digits >= 4
+        && letters >= 4
 }
 
 /// Hexadecimal of 20 characters or more (a hash-shaped key).
@@ -125,9 +154,15 @@ fn jwt(token: &str) -> bool {
         })
 }
 
-/// Base64 of 24 characters or more, `/` and `+` included, that isn't a path.
+/// Base64 of 24 characters or more, `/` and `+` included (a leading `/` too), that isn't a
+/// path under the home or a dotted name.
 fn base64_blob(value: &str) -> bool {
-    if value.len() < 24 || is_path(value) || value.starts_with('.') {
+    if value.len() < 24
+        || value.starts_with("~/")
+        || value.starts_with("$HOME/")
+        || value.contains('.')
+        || is_path(value)
+    {
         return false;
     }
     if !value
@@ -163,9 +198,14 @@ fn url_userinfo(value: &str) -> bool {
         .is_some_and(|(user, _)| !user.is_empty())
 }
 
-/// A URL query parameter or `name=value` pair whose name says it is a credential.
+/// A URL query parameter or `name=value` pair whose name says it is a credential. Spaces
+/// around `=` don't matter.
 fn named_pairs(value: &str) -> bool {
-    value
+    let mut tight = value.to_owned();
+    while tight.contains(" =") || tight.contains("= ") {
+        tight = tight.replace(" =", "=").replace("= ", "=");
+    }
+    tight
         .split(['?', '&', ';', ' ', ','])
         .filter_map(|p| p.split_once('='))
         .any(|(k, v)| {
@@ -186,10 +226,16 @@ fn header(value: &str) -> bool {
     })
 }
 
+/// A PEM private key (`-----BEGIN … PRIVATE KEY-----`).
+fn pem(value: &str) -> bool {
+    value.contains("-----BEGIN") && value.contains("PRIVATE KEY")
+}
+
 /// Whether a value on its own looks like a key or token: a known prefix, a JWT, long hex,
-/// base64 or random-looking text in any part of it; a `Bearer` or `Basic` credential;
-/// credentials in a URL; a webhook URL; an Atlas `{secret:...}` reference; or a header,
-/// query parameter or `name=value` whose name says it is a credential.
+/// base64 or random-looking text in any part of it; a PEM private key; a `Bearer` or
+/// `Basic` credential; credentials in a URL; a webhook URL; an Atlas `{secret:...}`
+/// reference; or a header, query parameter or `name=value` whose name says it is a
+/// credential.
 #[must_use]
 pub fn looks_secret(value: &str) -> bool {
     let v = value.trim();
@@ -198,6 +244,7 @@ pub fn looks_secret(value: &str) -> bool {
     }
     let lower = v.to_ascii_lowercase();
     if v.contains("{secret:")
+        || pem(v)
         || url_userinfo(v)
         || lower.contains("bearer ")
         || lower.contains("basic ")
@@ -234,24 +281,62 @@ pub fn secret_env(name: &str, value: &str) -> bool {
         || (secret_name(name) && !value.trim().is_empty() && !is_path(value))
 }
 
-/// Whether `a` is a flag whose next argument is its value and a credential.
-fn credential_flag(a: &str) -> bool {
-    SHORT_FLAGS.contains(&a) || (a.starts_with('-') && !a.contains('=') && secret_name(a))
+/// The flag a value follows, and so how the value is judged.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum After {
+    Nothing,
+    /// `-k`, `-p` or a flag named for a credential: the value is the credential (a plain
+    /// number counts too, except after `-p`, which is a port as often as a password).
+    Credential {
+        port_like: bool,
+    },
+    /// `-u`: `user:password`.
+    User,
+    /// A bare `Bearer`, `Basic` or `Token`: the token comes next.
+    Scheme,
 }
 
-/// Whether the value following a credential flag is one to hide: anything but another flag,
-/// a path or a plain number (`-p 9222`).
-fn hides_after_flag(a: &str) -> bool {
-    !a.starts_with('-') && !is_path(a) && !a.chars().all(|c| c.is_ascii_digit())
+fn after(a: &str) -> After {
+    let lower = a.to_ascii_lowercase();
+    if a == "-u" || a == "--user" {
+        After::User
+    } else if matches!(lower.as_str(), "bearer" | "basic" | "token")
+        || lower.ends_with(": bearer")
+        || lower.ends_with(": basic")
+    {
+        After::Scheme
+    } else if SHORT_FLAGS.contains(&a) {
+        After::Credential {
+            port_like: a == "-p",
+        }
+    } else if a.starts_with('-') && !a.contains('=') && secret_name(a) {
+        After::Credential { port_like: false }
+    } else {
+        After::Nothing
+    }
+}
+
+/// Whether the value following `flag` is one to hide.
+fn hides(flag: After, a: &str) -> bool {
+    match flag {
+        After::Nothing => false,
+        _ if a.starts_with('-') => false,
+        After::Credential { port_like } => {
+            !is_path(a) && (!port_like || !a.chars().all(|c| c.is_ascii_digit()))
+        }
+        After::User => a.split_once(':').is_some_and(|(_, pw)| !pw.is_empty()),
+        After::Scheme => !a.trim().is_empty(),
+    }
 }
 
 /// Whether a command line holds a key: any argument that looks secret, the value after a
-/// credential flag (`--api-key VALUE`, `-k VALUE`), or a credential flag's `=value`.
+/// credential flag (`--api-key VALUE`, `-k VALUE`, `-u user:pass`, `Bearer TOKEN`), or a
+/// credential flag's `=value`.
 #[must_use]
 pub fn secret_in_args(args: &[String]) -> bool {
-    let mut after_flag = false;
+    let mut flag = After::Nothing;
     for a in args {
-        if looks_secret(a) || (after_flag && hides_after_flag(a)) {
+        if looks_secret(a) || hides(flag, a) {
             return true;
         }
         if let Some((name, value)) = a.strip_prefix('-').and_then(|f| f.split_once('='))
@@ -261,7 +346,7 @@ pub fn secret_in_args(args: &[String]) -> bool {
         {
             return true;
         }
-        after_flag = credential_flag(a);
+        flag = after(a);
     }
     false
 }
@@ -271,10 +356,10 @@ pub fn secret_in_args(args: &[String]) -> bool {
 #[must_use]
 pub fn mask_args(args: &[String]) -> Vec<String> {
     let mut out = Vec::with_capacity(args.len());
-    let mut after_flag = false;
+    let mut flag = After::Nothing;
     for a in args {
-        if after_flag && hides_after_flag(a) {
-            after_flag = false;
+        if hides(flag, a) {
+            flag = After::Nothing;
             out.push(HIDDEN.to_owned());
             continue;
         }
@@ -285,7 +370,7 @@ pub fn mask_args(args: &[String]) -> Vec<String> {
             _ if looks_secret(a) => out.push(HIDDEN.to_owned()),
             _ => out.push(a.clone()),
         }
-        after_flag = credential_flag(a);
+        flag = after(a);
     }
     out
 }
@@ -330,6 +415,12 @@ mod tests {
             "0a1b2c3d4e5f0a1b2c3d4e",
             "token:ghp_000000000000000000000000000000000000",
             "/home/u/keys/sk-test0000000000000000.txt",
+            // A base64 key can start with `/`.
+            "/K7MDENGbPxRfiCYEXAMPLEKEYwJalrXUtnFEMIab",
+            "/abc+def/ghiJKL012mnoPQR345stu=",
+            "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAabc\n-----END RSA PRIVATE KEY-----",
+            "Password = hunter2",
+            "k3j4h5g6f7d8s9a0q1w2e3r4",
         ] {
             assert!(looks_secret(v), "{v}");
         }
@@ -356,6 +447,10 @@ mod tests {
             "Desktop automation",
             "Playwright over CDP: the machine's own browser",
             "node_modules/.bin/server.js",
+            "/usr/local/lib/node_modules/server/index.js",
+            "/opt/homebrew/bin/server",
+            "verbose-logging-enabled",
+            "playwright-mcp-server-v2",
             "/home/u/worlds/desktop-w0-2942060-1795924099423/bin/docs-mcp",
             "~/cache/0a1b2c3d4e5f0a1b2c3d4e5f0a1b2c3d4e5f0a1b/x",
         ] {
@@ -413,6 +508,11 @@ mod tests {
         assert!(!key_like_name("CUA_TELEMETRY_ENABLED"));
         assert!(!key_like_name("Path"));
         assert!(!secret_env("API_KEY_FILE", "~/.config/key.pem"));
+        assert!(secret_env(
+            "AWS_SECRET_ACCESS_KEY",
+            "/K7MDENG/bPxRfiCYEXAMPLEKEYwJalrXUtnFEMIab"
+        ));
+        assert!(!secret_env("KEY_FILE", "/etc/ssl/private/server.pem"));
         assert!(!secret_env("TOKEN_LIMIT", ""));
         assert!(!secret_env("CUA_TELEMETRY_ENABLED", "0"));
         assert!(!secret_env("LEVEL", "info"));
@@ -428,6 +528,11 @@ mod tests {
             &["-k", "abc123"],
             &["-p", "hunter2"],
             &["--key-file-contents", "abc"],
+            &["--password", "48213977"],
+            &["-u", "admin:hunter2"],
+            &["-H", "Authorization: Bearer", "abc"],
+            &["Bearer", "abc"],
+            &["--api-key", "/K7MDENGbPxRfiCYEXAMPLEKEYwJalrXUtnFEMIab"],
         ] {
             assert!(secret_in_args(&args(a)), "{a:?}");
         }
@@ -437,6 +542,8 @@ mod tests {
             &["--auth", "--verbose"],
             &["--port", "9222"],
             &["-p", "9222"],
+            &["-u", "admin"],
+            &["--key-file", "/etc/ssl/private/server.pem"],
             &["--stdio"],
         ] {
             assert!(!secret_in_args(&args(a)), "{a:?}");
