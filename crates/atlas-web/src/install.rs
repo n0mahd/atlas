@@ -400,6 +400,8 @@ mod tests {
     }
 
     /// Without a terminal (as over SSH) nothing is asked and the script goes on to apply.
+    // `setsid` (util-linux) leaves no controlling terminal; macOS has no such command.
+    #[cfg(target_os = "linux")]
     #[test]
     fn without_a_terminal_it_does_not_ask() {
         let text = script();
@@ -438,8 +440,15 @@ mod tests {
             ("y\n", "start=yes"),
         ] {
             // `script` gives the snippet a terminal of its own and types `typed` into it.
+            // util-linux's and BSD's `script` take their arguments differently.
+            let shell = format!("sh {}", question.display());
+            let args: Vec<&str> = if cfg!(target_os = "macos") {
+                vec!["-q", "/dev/null", "sh", question.to_str().unwrap()]
+            } else {
+                vec!["-qec", &shell, "/dev/null"]
+            };
             let mut child = Command::new("script")
-                .args(["-qec", &format!("sh {}", question.display()), "/dev/null"])
+                .args(&args)
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .spawn()
