@@ -2699,6 +2699,38 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn removing_a_case_variant_mcp_toml_needs_a_look() {
+        let hub = SendHub::new();
+        std::fs::write(hub.knowledge.join("MCP.toml"), "version = 1\n").unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "variant"]);
+        hub.send_all().await;
+        git(&hub.knowledge, &["rm", "-q", "MCP.toml"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "gone"]);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(page.contains("MCP.toml is removed."), "{page}");
+    }
+
+    #[tokio::test]
+    async fn inline_code_is_left_to_the_owner() {
+        let hub = SendHub::new();
+        write_mcp(
+            &hub.knowledge,
+            "version = 1\n[servers.shell]\nkind = \"local\"\ncommand = \"sh\"\nargs = [\"-c\", \"exec x\"]\n\n[servers.plain]\nkind = \"local\"\ncommand = \"/usr/bin/true\"\n",
+        );
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert_eq!(
+            page.matches("<span class=\"row-flag\">Runs shell code: check it yourself</span>")
+                .count(),
+            1,
+            "{page}"
+        );
+        assert_eq!(page.matches("Starts with your agents").count(), 1, "{page}");
+    }
+
+    #[tokio::test]
     async fn links_in_mcp_are_flagged() {
         use std::os::unix::fs::symlink;
         let hub = SendHub::new();

@@ -149,7 +149,7 @@ pub(super) fn plan(
     home: &Path,
     harnesses: &[&Layout],
     desired: &McpDesired,
-    roots: &[PathBuf],
+    unpinned: &atlas_fs::mcp::Unpinned,
 ) -> (BTreeMap<PathBuf, Step>, Vec<Pending>) {
     let home_str = home.to_string_lossy();
     let usable: Vec<&LocalServer> = desired
@@ -171,9 +171,9 @@ pub(super) fn plan(
                 return false;
             }
             // What runs must be what the owner checked, and files in a repo can change
-            // without that showing: slice 1 runs nothing from Atlas's copies or the
-            // owner's knowledge checkout.
-            let from_repo = atlas_fs::mcp::runs_from(&paths_named(s, &home_str), roots);
+            // without that showing: slice 1 runs nothing from Atlas's copies or any
+            // checkout of the knowledge or public skills repo.
+            let from_repo = unpinned.holds(&paths_named(s, &home_str));
             if from_repo {
                 plan.conflicts.push(format!(
                     "MCP server {} refused: it runs files from a repo, which machines don't run MCP servers from yet; install them on the machine and point to them there",

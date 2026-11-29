@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use atlas_core::catalog::secret::{
-    key_like_name, looks_secret, mask_args, secret_env, secret_in_args, secret_name,
+    key_like_name, looks_secret, mask_command, secret_env, secret_in_command, secret_name,
 };
 use atlas_core::kernel::HarnessKind;
 use serde_json::{Map, Value};
@@ -83,7 +83,7 @@ fn found(
 ) -> Found {
     let key_held = needs_token
         || looks_secret(&command)
-        || secret_in_args(&args)
+        || secret_in_command(Some(&command), &args)
         || env.iter().any(|(k, v)| secret_env(k, v))
         || headers
             .iter()
@@ -91,7 +91,7 @@ fn found(
         || url.is_some_and(looks_secret);
     let remote = url.is_some() && command.is_empty();
     let mut shown = std::iter::once(command.clone())
-        .chain(mask_args(&args))
+        .chain(mask_command(Some(&command), &args))
         .collect::<Vec<_>>()
         .join(" ");
     if remote {

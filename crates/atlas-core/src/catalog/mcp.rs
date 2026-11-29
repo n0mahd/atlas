@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
-use super::secret::{REFUSAL, key_like_name, looks_secret, secret_env, secret_in_args};
+use super::secret::{REFUSAL, key_like_name, looks_secret, secret_env, secret_in_command};
 use crate::kernel::{HarnessKind, Slug};
 
 /// The file's path inside the knowledge repo.
@@ -113,18 +113,60 @@ fn climbs(value: &str) -> bool {
     pieces(value).any(|piece| piece.split(['/', '\\']).any(|p| p == ".."))
 }
 
-/// What a value is cut into to find the paths in it: whitespace, `=`, `:`, `;`, `,` and
-/// quotes, so `--root=~/x`, `PYTHONPATH=~/a:~/b` and `sh -c "exec ~/x"` each give `~/x`.
+/// What a value is cut into to find the paths in it: whitespace, `=`, `:`, `;`, `,`,
+/// quotes and shell punctuation, so `--root=~/x`, `PYTHONPATH=~/a:~/b` and
+/// `sh -c "true|exec ~/x"` each give `~/x`. A leading `@` (`curl -d @file`) goes too.
 fn pieces(value: &str) -> impl Iterator<Item = &str> {
     value
-        .split(|c: char| c.is_whitespace() || "=:;,\"'`()".contains(c))
+        .split(|c: char| c.is_whitespace() || "=:;,\"'`()|&<>{}".contains(c))
+        .map(|p| p.trim_start_matches('@'))
         .filter(|p| !p.is_empty())
 }
 
-/// Text an agent fills in when it starts a server (`${VAR}`, `{env:VAR}`, `{file:path}`):
-/// what would run then isn't what the owner was shown.
-fn filled_in(value: &str) -> bool {
-    value.contains("${") || value.contains("{env:") || value.contains("{file:")
+/// `%XX` escapes decoded (`file:///x/%4Bnowledge`), or None when there are none.
+fn percent_decoded(piece: &str) -> Option<String> {
+    if !piece.contains('%') {
+        return None;
+    }
+    let bytes = piece.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| char::from(b).to_digit(16);
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
+        {
+            out.push(u8::try_from(h * 16 + l).unwrap_or(b'?'));
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Text an agent fills in when it starts a server (`$VAR`, `${VAR}`, `{env:VAR}`,
+/// `{file:path}`): what would run then isn't what the owner was shown. A leading `$HOME/`
+/// is the one exception, since atlasd writes the home in itself.
+#[must_use]
+pub fn filled_in(value: &str) -> bool {
+    if value.contains("${") || value.contains("{env:") || value.contains("{file:") {
+        return true;
+    }
+    let rest = if value == "$HOME" {
+        ""
+    } else {
+        value.strip_prefix("$HOME/").unwrap_or(value)
+    };
+    rest.char_indices().any(|(i, c)| {
+        c == '$'
+            && rest[i + 1..]
+                .chars()
+                .next()
+                .is_some_and(|n| n.is_ascii_alphabetic() || n == '_')
+    })
 }
 
 fn is_env_name(k: &str) -> bool {
@@ -185,7 +227,7 @@ impl LocalServer {
         if looks_secret(&def.command) {
             return Err(McpError::Secret("its command".to_owned()));
         }
-        if secret_in_args(&def.args) {
+        if secret_in_command(Some(&def.command), &def.args) {
             return Err(McpError::Secret("an argument".to_owned()));
         }
         if let Some((k, _)) = def.env.iter().find(|(k, v)| secret_env(k, v)) {
@@ -212,7 +254,7 @@ impl LocalServer {
             .any(|v| filled_in(v))
         {
             return Err(McpError::Invalid(
-                "a value uses `${…}`, `{env:…}` or `{file:…}`, which the agent fills in when it starts the server; write the value out in full".to_owned(),
+                "a value uses `$NAME`, `${…}`, `{env:…}` or `{file:…}`, which the agent fills in when it starts the server; write the value out in full (only a leading `$HOME/` is allowed)".to_owned(),
             ));
         }
         // A path that climbs with `..` could end anywhere; only paths written out in full.
@@ -254,8 +296,10 @@ impl LocalServer {
 
 /// What MCP servers may not run from: every path named anywhere in the command, the
 /// arguments and the env values, once expanded with `home`, for a caller to test against
-/// the repo folders it knows. `--root=~/x`, `PYTHONPATH=~/a:~/b` and `sh -c "exec ~/x"`
-/// all count. A command named on the PATH can't be followed this way.
+/// the repos it knows. `--root=~/x`, `PYTHONPATH=~/a:~/b` and `sh -c "exec ~/x"` all count;
+/// a relative piece counts as inside `home` (where agents usually start servers), and a
+/// `%XX`-escaped one counts decoded too. A command named on the PATH can't be followed
+/// this way.
 #[must_use]
 pub fn paths_named(server: &LocalServer, home: &str) -> Vec<String> {
     paths_in(
@@ -270,12 +314,69 @@ pub fn paths_named(server: &LocalServer, home: &str) -> Vec<String> {
 /// [`paths_named`] for values not yet checked as a server (the hub's review of a file).
 #[must_use]
 pub fn paths_in<'v>(values: impl IntoIterator<Item = &'v str>, home: &str) -> Vec<String> {
-    values
-        .into_iter()
-        .flat_map(pieces)
-        .map(|v| expand_home(v, home))
-        .filter(|v| v.starts_with('/'))
-        .collect()
+    let home = home.trim_end_matches('/');
+    let mut out = Vec::new();
+    for piece in values.into_iter().flat_map(pieces) {
+        for p in std::iter::once(piece.to_owned()).chain(percent_decoded(piece)) {
+            let p = expand_home(&p, home);
+            if p.starts_with('/') {
+                out.push(format!("/{}", p.trim_start_matches('/')));
+            } else if !p.starts_with(['-', '$', '~']) {
+                out.push(format!("{home}/{p}"));
+            }
+        }
+    }
+    out
+}
+
+/// When the command is a shell or interpreter given code inline (`sh -c`, `node -e`,
+/// `python -c`, `perl -e`, `deno eval`, …) or `env` changing folder first, what the owner
+/// is told: Atlas doesn't read that code, so it is the owner's to judge. `env` is looked
+/// through to the command it starts.
+#[must_use]
+pub fn inline_code(command: &str, args: &[String]) -> Option<&'static str> {
+    const SHELL: &str = "Runs shell code: check it yourself";
+    const CODE: &str = "Runs inline code: check it yourself";
+    let base = command.rsplit('/').next().unwrap_or(command);
+    let short = |a: &str, letters: &str| {
+        a.starts_with('-') && !a.starts_with("--") && a[1..].chars().any(|c| letters.contains(c))
+    };
+    let flags = || {
+        args.iter()
+            .map(String::as_str)
+            .take_while(|a| a.starts_with('-'))
+    };
+    let python = base == "python"
+        || base
+            .strip_prefix("python")
+            .is_some_and(|v| v.chars().all(|c| c.is_ascii_digit() || c == '.'));
+    match base {
+        "sh" | "bash" | "zsh" | "dash" | "fish" | "ksh" | "ash" | "mksh" | "busybox" => {
+            args.iter().any(|a| short(a, "c")).then_some(SHELL)
+        }
+        "node" | "nodejs" | "bun" => flags()
+            .any(|a| {
+                short(a, "ep") || matches!(a, "--eval" | "--print") || a.starts_with("--eval=")
+            })
+            .then_some(CODE),
+        "deno" => args.first().is_some_and(|a| a == "eval").then_some(CODE),
+        "perl" | "ruby" => flags().any(|a| short(a, "eE")).then_some(CODE),
+        _ if python => flags().any(|a| short(a, "c")).then_some(CODE),
+        "env" => {
+            if args
+                .iter()
+                .any(|a| a == "-C" || a.starts_with("--chdir") || (short(a, "C")))
+            {
+                return Some("Changes folder before it runs: check it yourself");
+            }
+            // What `env` starts: the first argument that is neither a flag nor NAME=value.
+            let at = args
+                .iter()
+                .position(|a| !a.starts_with('-') && !a.contains('='))?;
+            inline_code(&args[at], &args[at + 1..])
+        }
+        _ => None,
+    }
 }
 
 /// `~/rest` or `$HOME/rest` (or exactly `~` / `$HOME`) with the login's home put in front.
@@ -405,11 +506,16 @@ mod tests {
 
     #[test]
     fn values_an_agent_fills_in_are_refused() {
+        assert!(!filled_in("$HOME/bin/x") && !filled_in("$HOME") && !filled_in("$5 a month"));
         for v in [
             "${HOME}/x.js",
             "{env:HOME}/x.js",
             "{file:~/k}",
             "--root=${X}",
+            "--require /home/$USER/Knowledge/bin/x.js",
+            "/opt:$HOME/Knowledge/lib",
+            "/home/$LOGNAME/x.so",
+            "$_x",
         ] {
             let mut d = def("node");
             d.args.push(v.into());
@@ -424,7 +530,11 @@ mod tests {
     #[test]
     fn every_path_in_args_and_env_is_named() {
         let mut d = def("sh");
-        d.args = vec!["-c".into(), "exec ~/K/x --root=$HOME/a".into()];
+        d.args = vec![
+            "-c".into(),
+            "exec ~/K/x --root=~/a|node Knowledge/bin/y.js".into(),
+            "file:///opt/%4Bnowledge/z.mjs".into(),
+        ];
         d.env.insert("PYTHONPATH".into(), "~/p:/opt/q".into());
         d.env
             .insert("NODE_OPTIONS".into(), "--require '~/r.js'".into());
@@ -436,8 +546,38 @@ mod tests {
             "/home/u/p",
             "/opt/q",
             "/home/u/r.js",
+            "/home/u/Knowledge/bin/y.js",
+            "/opt/Knowledge/z.mjs",
         ] {
             assert!(got.iter().any(|p| p == want), "{want}: {got:?}");
+        }
+    }
+
+    #[test]
+    fn inline_code_is_named_for_the_owner() {
+        let a = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        for (c, l) in [
+            ("sh", &["-c", "exec x"][..]),
+            ("/bin/bash", &["-lc", "x"]),
+            ("node", &["-e", "x"]),
+            ("node", &["--eval=x"]),
+            ("python3", &["-c", "x"]),
+            ("python3.12", &["-c", "x"]),
+            ("perl", &["-e", "x"]),
+            ("deno", &["eval", "x"]),
+            ("env", &["-C", "/tmp", "node", "x.js"]),
+            ("env", &["A=1", "sh", "-c", "x"]),
+        ] {
+            assert!(inline_code(c, &a(l)).is_some(), "{c} {l:?}");
+        }
+        for (c, l) in [
+            ("node", &["/usr/lib/x/server.js", "-e"][..]),
+            ("npx", &["-y", "x"]),
+            ("python3", &["-m", "srv"]),
+            ("bash", &["/opt/x.sh"]),
+            ("env", &["A=1", "node", "x.js"]),
+        ] {
+            assert!(inline_code(c, &a(l)).is_none(), "{c} {l:?}");
         }
     }
 

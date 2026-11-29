@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use atlas_core::kernel::Slug;
 use atlas_core::release::{ProjectRef, remote_key};
+use atlas_fs::gitconfig::parse_config;
 use atlas_harness::instructions::{EXCLUDE_BEGIN, EXCLUDE_END, exclude_with};
 
 /// At most this many entries are looked at across all project roots.
@@ -56,49 +57,6 @@ fn read_small(path: &Path, max: u64) -> Option<Vec<u8>> {
         .read_to_end(&mut bytes)
         .ok()?;
     Some(bytes)
-}
-
-/// The values of a git config file, keyed `section.key` or `section.subsection.key`
-/// (section and key in lower case). Enough for `remote.origin.url` and
-/// `extensions.objectformat`; includes and conditional includes aren't followed.
-fn parse_config(text: &str) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    let mut section = String::new();
-    for raw in text.lines() {
-        let line = raw.trim();
-        if line.starts_with('[') {
-            let Some(end) = line.find(']') else { continue };
-            let inner = &line[1..end];
-            section = match inner.split_once(char::is_whitespace) {
-                Some((name, sub)) => {
-                    let sub = sub.trim().trim_matches('"');
-                    format!("{}.{sub}", name.to_ascii_lowercase())
-                }
-                None => inner.to_ascii_lowercase(),
-            };
-            continue;
-        }
-        if line.is_empty() || line.starts_with(['#', ';']) || section.is_empty() {
-            continue;
-        }
-        let (key, value) = line.split_once('=').unwrap_or((line, "true"));
-        // A comment starts at `#` or `;` outside quotes; quotes themselves go.
-        let mut clean = String::new();
-        let mut quoted = false;
-        for c in value.trim().chars() {
-            match c {
-                '"' => quoted = !quoted,
-                '#' | ';' if !quoted => break,
-                c => clean.push(c),
-            }
-        }
-        let value = clean.trim();
-        out.insert(
-            format!("{section}.{}", key.trim().to_ascii_lowercase()),
-            value.to_owned(),
-        );
-    }
-    out
 }
 
 /// A repo's `.git/config`, when `dir` is a checkout with its own `.git` folder (worktrees
@@ -418,17 +376,6 @@ mod tests {
             origin(&root.join("other")).as_deref(),
             Some("git@git.example:me/other.git")
         );
-    }
-
-    #[test]
-    fn config_values_are_read_like_git_reads_them() {
-        let c = parse_config(
-            "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = \"git@h:o/r.git\" # mine\n\
-             \tfetch = +refs/heads/*:refs/remotes/origin/*\n[Extensions]\n\tobjectFormat = sha256\n",
-        );
-        assert_eq!(c["remote.origin.url"], "git@h:o/r.git");
-        assert_eq!(c["extensions.objectformat"], "sha256");
-        assert_eq!(c["core.bare"], "false");
     }
 
     #[test]

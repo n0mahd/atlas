@@ -7,6 +7,7 @@
 
 mod catalog;
 pub mod edit;
+pub mod gitconfig;
 mod harness;
 pub mod library;
 pub mod lock;

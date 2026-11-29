@@ -389,7 +389,17 @@ fn machine(
                 .map(|s| s.remote.as_str()),
         )
     };
-    plan::Machine { checkouts, memory }
+    let store_remotes = manifest
+        .sources
+        .iter()
+        .filter(|s| matches!(s.id, SourceId::Knowledge | SourceId::PublicSkills))
+        .map(|s| s.remote.clone())
+        .collect();
+    plan::Machine {
+        checkouts,
+        memory,
+        store_remotes,
+    }
 }
 
 /// "a, b and c".

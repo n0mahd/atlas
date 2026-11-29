@@ -271,6 +271,9 @@ pub struct Machine {
     pub checkouts: Vec<Checkout>,
     /// Where Claude Code's per-repo memory folders link to.
     pub memory: MemoryStore,
+    /// The knowledge and public skills repos' remotes, from the update: an MCP server may
+    /// not run files from any checkout of them.
+    pub store_remotes: Vec<String>,
 }
 
 /// The folder Claude Code's per-repo memory folders become links into.
@@ -456,7 +459,8 @@ pub fn plan_machine(
             if let MemoryStore::At(knowledge) = &machine.memory {
                 repos.push(knowledge.clone());
             }
-            mcp::plan(&mut plan, home, &harnesses, servers, &repos)
+            let unpinned = atlas_fs::mcp::Unpinned::new(repos, machine.store_remotes.clone());
+            mcp::plan(&mut plan, home, &harnesses, servers, &unpinned)
         }
         None => Default::default(),
     };

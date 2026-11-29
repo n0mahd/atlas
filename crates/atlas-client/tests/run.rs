@@ -1542,8 +1542,13 @@ fn a_server_running_files_from_a_repo_is_refused() {
     let linked = w.home().join("bin/linked");
     fs::create_dir_all(w.home().join("bin")).unwrap();
     symlink(&copy, &linked).unwrap();
+    // The owner's own checkout of the knowledge repo, under another name.
+    git(
+        w.home(),
+        &["clone", "-q", remote.to_str().unwrap(), "notes"],
+    );
     let toml = format!(
-        "version = 1\n[servers.in-copy]\nkind = \"local\"\ncommand = \"{0}/mcp/real/server.sh\"\n\n[servers.as-arg]\nkind = \"local\"\ncommand = \"node\"\nargs = [\"--root={0}/mcp\"]\n\n[servers.adopted]\nkind = \"local\"\ncommand = \"{1}\"\n\n[servers.in-env]\nkind = \"local\"\ncommand = \"node\"\nenv = {{ NODE_OPTIONS = \"--require {0}/mcp/real/x.js\" }}\n\n[servers.in-shell]\nkind = \"local\"\ncommand = \"sh\"\nargs = [\"-c\", \"exec ~/knowledge/bin/x\"]\n\n[servers.by-link]\nkind = \"local\"\ncommand = \"{2}/mcp/real/server.sh\"\n\n[servers.elsewhere]\nkind = \"local\"\ncommand = \"/usr/bin/true\"\n",
+        "version = 1\n[servers.in-copy]\nkind = \"local\"\ncommand = \"{0}/mcp/real/server.sh\"\n\n[servers.as-arg]\nkind = \"local\"\ncommand = \"node\"\nargs = [\"--root={0}/mcp\"]\n\n[servers.adopted]\nkind = \"local\"\ncommand = \"{1}\"\n\n[servers.in-env]\nkind = \"local\"\ncommand = \"node\"\nenv = {{ NODE_OPTIONS = \"--require {0}/mcp/real/x.js\" }}\n\n[servers.in-shell]\nkind = \"local\"\ncommand = \"sh\"\nargs = [\"-c\", \"exec ~/knowledge/bin/x\"]\n\n[servers.by-link]\nkind = \"local\"\ncommand = \"{2}/mcp/real/server.sh\"\n\n[servers.other-name]\nkind = \"local\"\ncommand = \"~/notes/mcp/real/server.sh\"\n\n[servers.relative]\nkind = \"local\"\ncommand = \"node\"\nargs = [\"notes/mcp/x.js\"]\n\n[servers.elsewhere]\nkind = \"local\"\ncommand = \"/usr/bin/true\"\n",
         copy.display(),
         adopted.display(),
         linked.display()
@@ -1551,7 +1556,14 @@ fn a_server_running_files_from_a_repo_is_refused() {
     set_mcp(&mut w, &toml);
     let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
     let refused = [
-        "adopted", "as-arg", "by-link", "in-copy", "in-env", "in-shell",
+        "adopted",
+        "as-arg",
+        "by-link",
+        "in-copy",
+        "in-env",
+        "in-shell",
+        "other-name",
+        "relative",
     ];
     for name in refused {
         assert!(

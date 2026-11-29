@@ -866,19 +866,36 @@ the rest by hand.
   a look and is refused. A skill folder holding a plugin manifest, MCP servers or a hooks
   file (`.claude-plugin/`, `.mcp.json`, `hooks/hooks.json`, any case) is shown in full on
   the check page and not installed (`atlas_harness::skills::starts_by_itself`, applied in
-  `atlas_fs::library::installable_folder`). A server may not run files from the knowledge
-  repo (the hub's checkout, a machine's copy, an adopted folder, the owner's checkout, and
-  `~/Knowledge` by name), may not use `..` in a path, and names its command as a PATH name
-  or a full path. Every path-like piece of the command, each argument and each env value is
-  checked (split on spaces, `=`, `:`, `;`, `,` and quotes), ignoring case and following
-  links as far as the path exists. Values an agent fills in when it starts a server
-  (`${…}`, `{env:…}`, `{file:…}`) are refused, so what runs is what the owner was shown.
-  What this can't see: where a command named on the PATH resolves, and what a program
-  loads by itself once it runs.
+  `atlas_fs::library::installable_folder`). A server may not run files that live in a
+  checkout of the knowledge or public skills repo: a path is unpinned when any folder above
+  it (links followed) is a git checkout, worktrees included, whose remote is one of those
+  repos (the hub reads both remotes from its own checkouts; machines take them from the
+  update's sources; `atlas_fs::mcp::Unpinned`, with `atlas_fs::gitconfig` reading `.git`
+  without running git), whatever the folder is called. The folders known by name (the
+  hub's checkout, a machine's copy, adopted folders, the owner's checkout, `~/Knowledge`)
+  are a cheap first pass, ignoring case. A server may not use `..` in a path, and names its
+  command as a PATH name or a full path. Every path-like piece of the command, each argument
+  and each env value is checked (split on spaces, `=`, `:`, `;`, `,`, quotes and shell
+  punctuation; a relative piece counts as inside the home, where agents start servers; a
+  `%XX`-escaped one counts decoded too). Values an agent fills in when it starts a server
+  (`$NAME`, `${…}`, `{env:…}`, `{file:…}`; Pi expands a bare `$NAME`) are refused, except a
+  leading `$HOME/`, which atlasd writes in itself, so what runs is what the owner was shown.
+  Atlas doesn't parse shells or inline code: a server whose command is a shell or
+  interpreter given code inline (`sh -c`, `node -e`, `python -c`, `perl -e`, `deno eval`,
+  or `env -C`) is marked on the check page with the problem mark and "Runs shell code:
+  check it yourself" (or inline code, or a folder change), and is the owner's to judge.
+  What this can't see: what shells and inline code do, relative paths outside the home,
+  file URLs escaped other than `%XX`, where a command named on the PATH resolves, and what
+  a program loads by itself once it runs.
 - **Keys stay out of git and pages**: the detector splits each value on URL and header
   punctuation, judges headers, URL parameters and `name=value` by the name, and knows JWTs,
   base64, hex, PEM private keys and the values after credential flags (`-k`, `-p`, `-u`,
-  `Bearer`); env and server names are checked too. Before Knowledge is pushed or an update
+  `Bearer`, or written onto them: `-kVALUE`, `--user=u:pw`); env and server names are
+  checked too. Names are judged by whole words (`--keyboard-layout`, `GIT_AUTHOR_NAME` and
+  `NODE_TLS_REJECT_UNAUTHORIZED` aren't credentials); `auth`, `session` and `cookie(s)`
+  followed by a plain word (`--auth none`) set a mode. `-p` isn't a password for `npx`,
+  `uvx`, `docker` and the like. Content digests (`@sha256:…`), commit ids and UUIDs on their
+  own aren't keys. Comments in `mcp.toml` are checked too. Before Knowledge is pushed or an update
   sent, `mcp.toml` is checked in every commit the push would carry (all of them when the
   branch tracks nothing), and the send stops if any value looks like a key or the history
   can't be read; one in an earlier commit asks the owner to rewrite that commit. Format

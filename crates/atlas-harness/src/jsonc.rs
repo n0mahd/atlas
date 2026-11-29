@@ -109,8 +109,10 @@ pub(crate) fn strip(text: &str) -> String {
         let c = b[i];
         if in_string {
             if c == b'\\' && i + 1 < b.len() {
-                out.push_str(&text[i..i + 2]);
-                i += 2;
+                // The backslash and the whole character after it, however many bytes.
+                let next = text[i + 1..].chars().next().map_or(0, char::len_utf8);
+                out.push_str(&text[i..=i + next]);
+                i += 1 + next;
                 continue;
             }
             if c == b'"' {
@@ -648,6 +650,12 @@ mod tests {
             Kind::Object(o) => o,
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_backslash_before_a_wide_character_is_stepped_over_whole() {
+        assert_eq!(strip("{\"x\\é\": 1}"), "{\"x\\é\": 1}");
+        assert_eq!(strip("\"\\"), "\"\\");
     }
 
     #[test]

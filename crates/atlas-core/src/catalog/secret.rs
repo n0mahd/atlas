@@ -43,39 +43,158 @@ const PREFIXES: [&str; 20] = [
 ];
 
 /// Words in a name (env variable, header, flag, URL parameter) that say its value is a
-/// credential. Matched anywhere in the name, ignoring case.
-const NAME_HINTS: [&str; 17] = [
+/// credential. A name is cut into words (`GITHUB_API_TOKEN`, `x-api-key`, `apiKey`) and a
+/// word must be one of these, so `--keyboard-layout` or `GIT_AUTHOR_NAME` don't count.
+const STRONG_WORDS: [&str; 33] = [
     "KEY",
+    "KEYS",
+    "APIKEY",
+    "ACCESSKEY",
+    "SECRETKEY",
+    "PRIVATEKEY",
     "TOKEN",
+    "TOKENS",
+    "AUTHTOKEN",
+    "ACCESSTOKEN",
+    "APITOKEN",
     "SECRET",
+    "SECRETS",
     "PASSWORD",
+    "PASSWORDS",
     "PASSWD",
     "PASS",
+    "PWD",
     "PW",
-    "AUTH",
+    "PIN",
+    "PASSPHRASE",
     "CRED",
+    "CREDS",
+    "CREDENTIAL",
+    "CREDENTIALS",
     "BEARER",
-    "SESSION",
-    "COOKIE",
+    "AUTHORIZATION",
     "SIGNATURE",
     "SIG",
     "WEBHOOK",
     "HEADERS",
-    "PRIVATE",
+    "PAT",
+    "OTP",
 ];
+
+/// Endings that make a run-together word a credential name (`DBPASSWORD`, `GHTOKEN`).
+const STRONG_ENDINGS: [&str; 5] = ["PASSWORD", "PASSWD", "SECRET", "TOKEN", "APIKEY"];
+
+/// Words that name a credential only sometimes: `--auth none`, `--session default` and
+/// `--cookies-from-browser chrome` set a mode. A plain word after them isn't a key.
+const WEAK_WORDS: [&str; 6] = ["AUTH", "SESSION", "COOKIE", "COOKIES", "PRIVATE", "SID"];
 
 /// Short flags whose next argument is usually a key or password (`-k`, `-p`).
 const SHORT_FLAGS: [&str; 2] = ["-k", "-p"];
 
+/// Commands for which `-p` is something else (a package, a Python version, a port).
+const P_NOT_PASSWORD: [&str; 11] = [
+    "npx", "uvx", "uv", "docker", "podman", "nerdctl", "pnpm", "pnpx", "bunx", "pipx", "node",
+];
+
 /// Characters a value is split on before each part is judged.
 const SPLIT: [char; 9] = ['/', '?', '&', '=', ':', ',', ';', ' ', '#'];
 
+/// How strongly a name says its value is a credential.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Hint {
+    Strong,
+    Weak,
+}
+
+/// The words of a name, upper case: split on anything not a letter or digit, and where a
+/// lower-case letter meets an upper-case one (`apiKey`).
+fn words(name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    let mut prev_lower = false;
+    for c in name.chars() {
+        if !c.is_ascii_alphanumeric() {
+            if !word.is_empty() {
+                out.push(std::mem::take(&mut word));
+            }
+            prev_lower = false;
+            continue;
+        }
+        if c.is_ascii_uppercase() && prev_lower && !word.is_empty() {
+            out.push(std::mem::take(&mut word));
+        }
+        prev_lower = c.is_ascii_lowercase();
+        word.push(c.to_ascii_uppercase());
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+
+fn hint(name: &str) -> Option<Hint> {
+    let words = words(name);
+    if words.iter().any(|w| {
+        STRONG_WORDS.contains(&w.as_str()) || STRONG_ENDINGS.iter().any(|e| w.ends_with(e))
+    }) {
+        Some(Hint::Strong)
+    } else if words.iter().any(|w| WEAK_WORDS.contains(&w.as_str())) {
+        Some(Hint::Weak)
+    } else {
+        None
+    }
+}
+
 /// Whether a name (env variable, header, command-line flag, URL parameter) says its value
-/// is a key. `API_KEY`, `x-api-key`, `--auth-token`, `Authorization`, `DB_PW` all do.
+/// is a key. `API_KEY`, `x-api-key`, `--auth-token`, `Authorization`, `DB_PW` all do;
+/// `--keyboard-layout` and `NODE_TLS_REJECT_UNAUTHORIZED` don't.
 #[must_use]
 pub fn secret_name(name: &str) -> bool {
-    let upper = name.trim_start_matches('-').to_ascii_uppercase();
-    NAME_HINTS.iter().any(|h| upper.contains(h))
+    hint(name).is_some()
+}
+
+/// A plain word (`none`, `default`, `chrome`): a mode, not a key.
+fn plain_word(value: &str) -> bool {
+    let v = value.trim();
+    !v.is_empty()
+        && v.len() <= 20
+        && v.chars()
+            .all(|c| c.is_ascii_alphabetic() || c == '-' || c == '_')
+        && !v.chars().skip(1).any(|c| c.is_ascii_uppercase())
+}
+
+/// Whether a value under a credential name is where a key lives rather than the key: a
+/// path under the home, or an absolute one with a `.` or several parts, none of them
+/// random-looking (`/run/secrets/db`, `/etc/ssl/x.pem`; not `/hunter2`).
+fn path_shaped(value: &str) -> bool {
+    let random = |seg: &str| {
+        let chars: Vec<char> = seg.chars().collect();
+        let humps = chars
+            .windows(2)
+            .filter(|w| w[0].is_ascii_lowercase() && w[1].is_ascii_uppercase())
+            .count();
+        let (digit, lower, upper) = classes(seg);
+        humps >= 2 || (digit && lower && upper && seg.len() >= 6)
+    };
+    if value.starts_with("~/") || value.starts_with("$HOME/") {
+        return true;
+    }
+    if !is_path(value) {
+        return false;
+    }
+    let segs: Vec<&str> = value.split('/').filter(|s| !s.is_empty()).collect();
+    (value.contains('.') || segs.len() >= 2) && !segs.iter().any(|s| random(s))
+}
+
+/// Whether `value` under the name `name` is a credential: a credential name with a
+/// literal value that isn't a path (or, under a weak name, isn't a plain word).
+fn secret_pair(name: &str, value: &str) -> bool {
+    match hint(name) {
+        None => false,
+        Some(_) if value.trim().is_empty() || path_shaped(value.trim()) => false,
+        Some(Hint::Weak) => !plain_word(value),
+        Some(Hint::Strong) => true,
+    }
 }
 
 /// A part of a `/`-separated value that looks random rather than named: 12 characters or
@@ -181,10 +300,41 @@ fn known_prefix(token: &str) -> bool {
         .any(|x| token.starts_with(x) && token.len() > x.len() + 6)
 }
 
+/// A UUID (`8-4-4-4-12` hex): an id, not a key, unless a credential name says so.
+fn uuid(token: &str) -> bool {
+    let parts: Vec<&str> = token.split('-').collect();
+    parts.len() == 5
+        && parts
+            .iter()
+            .zip([8, 4, 4, 4, 12])
+            .all(|(p, n)| p.len() == n && p.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
 /// One token on its own.
 fn token_secret(token: &str) -> bool {
     let t = token.trim_matches(|c: char| "\"'`()[]{}<>".contains(c));
-    !t.is_empty() && (known_prefix(t) || jwt(t) || long_hex(t) || high_entropy(t))
+    !t.is_empty() && !uuid(t) && (known_prefix(t) || jwt(t) || long_hex(t) || high_entropy(t))
+}
+
+/// `value` without content digests and commit ids (`@sha256:<hex>`, `sha256:<hex>`,
+/// `repo@<hex>`), which are hex by nature and name what runs, not who may run it.
+fn without_digests(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    loop {
+        let at = ["sha256:", "sha512:", "@"]
+            .iter()
+            .filter_map(|m| rest.find(m).map(|i| (i, m.len())))
+            .min();
+        let Some((i, len)) = at else {
+            out.push_str(rest);
+            return out;
+        };
+        out.push_str(&rest[..i + len]);
+        let after = &rest[i + len..];
+        let hex = after.chars().take_while(char::is_ascii_hexdigit).count();
+        rest = if hex >= 7 { &after[hex..] } else { after };
+    }
 }
 
 /// `scheme://user:password@host`: credentials in a URL.
@@ -210,7 +360,8 @@ fn named_pairs(value: &str) -> bool {
         .filter_map(|p| p.split_once('='))
         .any(|(k, v)| {
             let k = k.rsplit(['/', ':']).next().unwrap_or(k);
-            secret_name(k) && !v.trim().is_empty()
+            let v = v.trim_matches(|c: char| "\"'`".contains(c));
+            secret_pair(k, v)
         })
 }
 
@@ -221,8 +372,7 @@ fn header(value: &str) -> bool {
         !name.is_empty()
             && !name.contains(['/', ' '])
             && !v.starts_with("//")
-            && secret_name(name)
-            && !v.trim().is_empty()
+            && secret_pair(name, v)
     })
 }
 
@@ -235,10 +385,11 @@ fn pem(value: &str) -> bool {
 /// base64 or random-looking text in any part of it; a PEM private key; a `Bearer` or
 /// `Basic` credential; credentials in a URL; a webhook URL; an Atlas `{secret:...}`
 /// reference; or a header, query parameter or `name=value` whose name says it is a
-/// credential.
+/// credential. Content digests and UUIDs on their own don't count.
 #[must_use]
 pub fn looks_secret(value: &str) -> bool {
-    let v = value.trim();
+    let v = without_digests(value.trim());
+    let v = v.as_str();
     if v.is_empty() {
         return false;
     }
@@ -276,9 +427,7 @@ pub fn key_like_name(name: &str) -> bool {
 /// value, or a credential name with a literal value that isn't a path.
 #[must_use]
 pub fn secret_env(name: &str, value: &str) -> bool {
-    key_like_name(name)
-        || looks_secret(value)
-        || (secret_name(name) && !value.trim().is_empty() && !is_path(value))
+    key_like_name(name) || looks_secret(value) || secret_pair(name, value)
 }
 
 /// The flag a value follows, and so how the value is judged.
@@ -289,6 +438,7 @@ enum After {
     /// number counts too, except after `-p`, which is a port as often as a password).
     Credential {
         port_like: bool,
+        weak: bool,
     },
     /// `-u`: `user:password`.
     User,
@@ -296,23 +446,77 @@ enum After {
     Scheme,
 }
 
-fn after(a: &str) -> After {
-    let lower = a.to_ascii_lowercase();
-    if a == "-u" || a == "--user" {
-        After::User
-    } else if matches!(lower.as_str(), "bearer" | "basic" | "token")
-        || lower.ends_with(": bearer")
-        || lower.ends_with(": basic")
-    {
-        After::Scheme
-    } else if SHORT_FLAGS.contains(&a) {
-        After::Credential {
-            port_like: a == "-p",
+/// How a command line is read: whether `-p` may be a password for this command.
+#[derive(Clone, Copy)]
+struct Line {
+    p_password: bool,
+}
+
+impl Line {
+    fn of(command: Option<&str>) -> Self {
+        let base = command.map_or("", |c| c.rsplit('/').next().unwrap_or(c));
+        Self {
+            p_password: !P_NOT_PASSWORD.contains(&base),
         }
-    } else if a.starts_with('-') && !a.contains('=') && secret_name(a) {
-        After::Credential { port_like: false }
-    } else {
-        After::Nothing
+    }
+
+    fn after(self, a: &str) -> After {
+        let lower = a.to_ascii_lowercase();
+        let scheme = |v: &str| matches!(v.trim(), "bearer" | "basic" | "token");
+        if a == "-u" || a == "--user" {
+            After::User
+        } else if scheme(&lower) || lower.split_once(':').is_some_and(|(_, v)| scheme(v)) {
+            After::Scheme
+        } else if SHORT_FLAGS.contains(&a) && (a != "-p" || self.p_password) {
+            After::Credential {
+                port_like: a == "-p",
+                weak: false,
+            }
+        } else if a.starts_with("--") && !a.contains('=') {
+            match hint(a) {
+                Some(h) => After::Credential {
+                    port_like: false,
+                    weak: h == Hint::Weak,
+                },
+                None => After::Nothing,
+            }
+        } else {
+            After::Nothing
+        }
+    }
+
+    /// A value written onto its flag (`-kVALUE`, `-k=VALUE`, `-uuser:pw`, `--user=user:pw`,
+    /// `--token=VALUE`): where the value starts, when it is a credential. An empty
+    /// `--token=` holds nothing.
+    fn attached(self, a: &str) -> Option<usize> {
+        if let Some((name, value)) = a.split_once('=')
+            && name.starts_with("--")
+        {
+            let secret = if name == "--user" {
+                value.split_once(':').is_some_and(|(_, pw)| !pw.is_empty())
+            } else {
+                secret_pair(name, value)
+            };
+            return secret.then_some(name.len() + 1);
+        }
+        if a.starts_with("--") || a.len() < 3 {
+            return None;
+        }
+        let (flag, rest) = a.split_at(2);
+        let start = if rest.starts_with('=') { 3 } else { 2 };
+        let value = &a[start..];
+        let secret = match flag {
+            "-k" => value.len() >= 4 && !is_path(value),
+            "-p" => {
+                self.p_password
+                    && value.len() >= 4
+                    && !is_path(value)
+                    && !value.chars().all(|c| c.is_ascii_digit())
+            }
+            "-u" => value.split_once(':').is_some_and(|(_, pw)| !pw.is_empty()),
+            _ => false,
+        };
+        secret.then_some(start)
     }
 }
 
@@ -321,8 +525,10 @@ fn hides(flag: After, a: &str) -> bool {
     match flag {
         After::Nothing => false,
         _ if a.starts_with('-') => false,
-        After::Credential { port_like } => {
-            !is_path(a) && (!port_like || !a.chars().all(|c| c.is_ascii_digit()))
+        After::Credential { port_like, weak } => {
+            !path_shaped(a)
+                && (!port_like || !a.chars().all(|c| c.is_ascii_digit()))
+                && (!weak || !plain_word(a))
         }
         After::User => a.split_once(':').is_some_and(|(_, pw)| !pw.is_empty()),
         After::Scheme => !a.trim().is_empty(),
@@ -330,31 +536,33 @@ fn hides(flag: After, a: &str) -> bool {
 }
 
 /// Whether a command line holds a key: any argument that looks secret, the value after a
-/// credential flag (`--api-key VALUE`, `-k VALUE`, `-u user:pass`, `Bearer TOKEN`), or a
-/// credential flag's `=value`.
+/// credential flag (`--api-key VALUE`, `-k VALUE`, `-u user:pass`, `Bearer TOKEN`), or one
+/// written onto its flag (`--token=VALUE`, `-kVALUE`). `-p` counts unless the command uses
+/// it for something else (`npx`, `uvx`, `docker`, …); without a command it counts.
 #[must_use]
-pub fn secret_in_args(args: &[String]) -> bool {
+pub fn secret_in_command(command: Option<&str>, args: &[String]) -> bool {
+    let line = Line::of(command);
     let mut flag = After::Nothing;
     for a in args {
-        if looks_secret(a) || hides(flag, a) {
+        if looks_secret(a) || hides(flag, a) || line.attached(a).is_some() {
             return true;
         }
-        if let Some((name, value)) = a.strip_prefix('-').and_then(|f| f.split_once('='))
-            && secret_name(name)
-            && !is_path(value)
-            && !value.is_empty()
-        {
-            return true;
-        }
-        flag = after(a);
+        flag = line.after(a);
     }
     false
 }
 
-/// The arguments with every secret one replaced by [`HIDDEN`]: secret-looking values, the
-/// value after a credential flag, and a credential flag's `=value` (even an empty one).
+/// [`secret_in_command`] without knowing the command.
 #[must_use]
-pub fn mask_args(args: &[String]) -> Vec<String> {
+pub fn secret_in_args(args: &[String]) -> bool {
+    secret_in_command(None, args)
+}
+
+/// The arguments with every secret one replaced by [`HIDDEN`]: secret-looking values, the
+/// value after a credential flag, and a value written onto its flag (the flag stays).
+#[must_use]
+pub fn mask_command(command: Option<&str>, args: &[String]) -> Vec<String> {
+    let line = Line::of(command);
     let mut out = Vec::with_capacity(args.len());
     let mut flag = After::Nothing;
     for a in args {
@@ -363,16 +571,20 @@ pub fn mask_args(args: &[String]) -> Vec<String> {
             out.push(HIDDEN.to_owned());
             continue;
         }
-        match a.strip_prefix('-').and_then(|f| f.split_once('=')) {
-            Some((name, value)) if secret_name(name) && !is_path(value) => {
-                out.push(format!("-{name}={HIDDEN}"));
-            }
-            _ if looks_secret(a) => out.push(HIDDEN.to_owned()),
-            _ => out.push(a.clone()),
+        match line.attached(a) {
+            Some(start) => out.push(format!("{}{HIDDEN}", &a[..start])),
+            None if looks_secret(a) => out.push(HIDDEN.to_owned()),
+            None => out.push(a.clone()),
         }
-        flag = after(a);
+        flag = line.after(a);
     }
     out
+}
+
+/// [`mask_command`] without knowing the command.
+#[must_use]
+pub fn mask_args(args: &[String]) -> Vec<String> {
+    mask_command(None, args)
 }
 
 #[cfg(test)]
@@ -477,13 +689,134 @@ mod tests {
                 "--api-key",
                 HIDDEN,
                 "--token=••••",
-                "--token=••••",
+                "--token=",
                 "--port",
                 "80",
                 "-k",
                 HIDDEN
             ]
         );
+    }
+
+    /// Real servers and flags that hold no key: none may be refused.
+    #[test]
+    fn real_servers_pass() {
+        let cases: &[(&str, &[&str])] = &[
+            (
+                "npx",
+                &[
+                    "-y",
+                    "@modelcontextprotocol/server-filesystem",
+                    "~/Documents",
+                ],
+            ),
+            ("uvx", &["mcp-server-git", "--repository", "~/code/x"]),
+            (
+                "docker",
+                &[
+                    "run",
+                    "-i",
+                    "--rm",
+                    "-e",
+                    "GITHUB_PERSONAL_ACCESS_TOKEN",
+                    "ghcr.io/x/y@sha256:0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+                ],
+            ),
+            (
+                "npx",
+                &[
+                    "@playwright/mcp@latest",
+                    "--cdp-endpoint",
+                    "http://127.0.0.1:9222",
+                ],
+            ),
+            ("node", &["/usr/lib/x/server.js"]),
+            (
+                "npx",
+                &[
+                    "-p",
+                    "@modelcontextprotocol/server-everything",
+                    "mcp-server-everything",
+                ],
+            ),
+            ("uvx", &["-p", "3.12", "mcp-server-x"]),
+            ("docker", &["run", "-i", "--rm", "-p", "8080:8080", "img"]),
+            ("x", &["--keyboard-layout", "us"]),
+            ("x", &["--auth", "none"]),
+            ("x", &["--session", "default"]),
+            ("x", &["--design", "y"]),
+            ("x", &["--cookies-from-browser", "chrome"]),
+            ("npx", &["x", "--oauth-callback-port", "3334"]),
+            (
+                "npx",
+                &["x", "--workspace", "0f8fad5b-d9cb-469f-a165-70867728950e"],
+            ),
+            (
+                "uvx",
+                &[
+                    "--from",
+                    "git+https://github.com/org/repo@0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d",
+                    "srv",
+                ],
+            ),
+            ("x", &["--passive"]),
+            ("uvx", &["mcp-server-fetch", "--user-agent=MyAgent/1.0"]),
+        ];
+        for (command, list) in cases {
+            assert!(
+                !secret_in_command(Some(command), &args(list)),
+                "{command} {list:?}"
+            );
+        }
+        for (name, value) in [
+            ("GIT_AUTHOR_NAME", "Atlas Bot"),
+            ("NODE_TLS_REJECT_UNAUTHORIZED", "0"),
+            ("AWS_PROFILE", "default"),
+            ("KUBECONFIG", "~/.kube/config"),
+        ] {
+            assert!(!secret_env(name, value), "{name}");
+        }
+    }
+
+    #[test]
+    fn attached_and_scoped_values() {
+        for a in [
+            &["-k=abc123"][..],
+            &["-kabc123"],
+            &["-pabc123"],
+            &["-uadmin:hunter2"],
+            &["--user=admin:hunter2"],
+            &["--auth", "Zx8Qw3Lp"],
+            &["--api-key", "ABCD1234EFGH5678IJKL90"],
+            &["--license-key", "0f8fad5b-d9cb-469f-a165-70867728950e"],
+            &["-H", "Authorization:   Bearer", "abc"],
+        ] {
+            assert!(secret_in_args(&args(a)), "{a:?}");
+        }
+        // `-p` is a password for a database client, not for npx.
+        assert!(secret_in_command(Some("mysql"), &args(&["-p", "hunter2"])));
+        assert!(!secret_in_command(
+            Some("/usr/bin/npx"),
+            &args(&["-p", "hunter2"])
+        ));
+        assert!(!secret_in_args(&args(&["-p3000"])));
+        assert_eq!(
+            mask_args(&args(&["-kabc123", "--user=admin:pw", "--token="])),
+            ["-k••••", "--user=••••", "--token="]
+        );
+        assert!(secret_env(
+            "API_TOKEN",
+            "0f8fad5b-d9cb-469f-a165-70867728950e"
+        ));
+        assert!(!looks_secret("0f8fad5b-d9cb-469f-a165-70867728950e"));
+        // Under a credential name, a key that starts with `/` isn't a path.
+        assert!(secret_env(
+            "AWS_SECRET_ACCESS_KEY",
+            "/K7MDENG/bPxRfiCY/EXAMPLEKEY/wJalrXUtnF"
+        ));
+        assert!(secret_env("DB_PASSWORD", "/hunter2"));
+        assert!(secret_in_args(&args(&["--password", "/hunter2"])));
+        assert!(!secret_env("DB_PASSWORD_FILE", "/run/secrets/db"));
     }
 
     #[test]

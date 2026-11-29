@@ -7,8 +7,9 @@
 //! named, not shown. Such a server is refused by every machine anyway.
 
 use atlas_core::catalog::MCP_FILE;
+use atlas_core::catalog::mcp::filled_in;
 use atlas_core::catalog::mcp::{MCP_MAX_BYTES, paths_in};
-use atlas_core::catalog::secret::{HIDDEN, looks_secret, mask_args, secret_env};
+use atlas_core::catalog::secret::{HIDDEN, looks_secret, mask_command, secret_env};
 use atlas_fs::Sources;
 use atlas_git::Repo;
 
@@ -26,6 +27,9 @@ pub(crate) struct McpChange {
     pub diff: Vec<DiffLine>,
     /// Why machines will skip or refuse it, in words.
     pub notes: Vec<String>,
+    /// A few words when it runs code Atlas doesn't read (a shell's or interpreter's
+    /// inline code), shown with the problem mark: the owner judges it.
+    pub flag: String,
 }
 
 fn strings(v: Option<&toml::Value>) -> Vec<String> {
@@ -72,7 +76,8 @@ pub(crate) fn quoted(value: &str) -> String {
 pub(crate) fn escaped(value: &str, quotes: bool) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
-        let bidi = matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+        // Direction marks, zero-width and other invisible format characters.
+        let bidi = matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}');
         match c {
             '"' if quotes => out.push_str("\\\""),
             '\\' if quotes => out.push_str("\\\\"),
@@ -86,11 +91,6 @@ pub(crate) fn escaped(value: &str, quotes: bool) -> String {
         }
     }
     out
-}
-
-/// Whether the agent fills the value in itself (`${VAR}`, `{env:…}`, `{file:…}`).
-fn filled_in(value: &str) -> bool {
-    value.contains("${") || value.contains("{env:") || value.contains("{file:")
 }
 
 /// A value as shown: quoted, and marked when the agent fills it in.
@@ -109,7 +109,7 @@ fn facts(t: &toml::Table) -> Vec<(String, String)> {
         out.push(("Kind".to_owned(), kind));
     }
     out.push(("Runs".to_owned(), shown(&text(t.get("command")))));
-    let args = mask_args(&strings(t.get("args")));
+    let args = mask_command(Some(&text(t.get("command"))), &strings(t.get("args")));
     if !args.is_empty() {
         let list: Vec<String> = args
             .iter()
@@ -208,7 +208,7 @@ fn from_repo(t: &toml::Table, sources: &Sources) -> bool {
         );
     }
     let paths = paths_in(values.iter().map(String::as_str), &home);
-    atlas_fs::mcp::runs_from(&paths, &atlas_fs::mcp::repo_roots(sources))
+    atlas_fs::mcp::Unpinned::for_hub(sources).holds(&paths)
 }
 
 /// The servers `head` adds or changes against `base` (none: every server is new).
@@ -274,6 +274,11 @@ pub(crate) fn changes(
             description: escaped(&text(t.get("description")), false),
             ..McpChange::default()
         };
+        if let Some(words) =
+            atlas_core::catalog::mcp::inline_code(&text(t.get("command")), &strings(t.get("args")))
+        {
+            words.clone_into(&mut change.flag);
+        }
         let f = facts(&t);
         match before.get(name).and_then(toml::Value::as_table) {
             Some(old) if !change.new => {
@@ -338,6 +343,10 @@ headers = { Authorization = "Bearer made-up" }
         assert_eq!(quoted("a b"), "\"a b\"");
         assert_eq!(quoted("x\ny"), "\"x\\ny\"");
         assert_eq!(quoted("a\u{202E}b"), "\"a\\u{202E}b\"");
+        assert_eq!(
+            quoted("K\u{200B}n\u{2060}o\u{FEFF}w"),
+            "\"K\\u{200B}n\\u{2060}o\\u{FEFF}w\""
+        );
         assert_eq!(quoted("say \"hi\""), "\"say \\\"hi\\\"\"");
         assert_eq!(
             escaped("Notes \u{2066}x\u{2069}", false),
@@ -354,7 +363,8 @@ headers = { Authorization = "Bearer made-up" }
             "kind = \"local\"\ncommand = \"x\"\nargs = [\"--token=\", \"${HOME}\"]\nenv = { A = \"{env:B}\" }\n",
         );
         let shown = as_lines(&facts(&t));
-        assert!(shown.contains("--token=••••"), "{shown}");
+        // An empty value holds nothing, so it shows as empty.
+        assert!(shown.contains("\"--token=\","), "{shown}");
         assert!(
             shown.contains("\"${HOME}\" (filled in by the agent)"),
             "{shown}"

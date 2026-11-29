@@ -385,7 +385,8 @@ pub(crate) fn review(sources: &Sources, previous: Option<&Manifest>, next: &Mani
                 }
                 Kind::Runs(Runs::CaseVariant(name)) => {
                     if variants.insert(name.clone()) {
-                        out.hooks.push(case_variant(&name));
+                        let removed = c.change == atlas_git::Change::Deleted;
+                        out.hooks.push(case_variant(&name, removed));
                     }
                 }
                 Kind::Runs(Runs::Mcp) => {
@@ -614,7 +615,7 @@ impl HookChange {
 
 /// `mcp.toml` or `hooks` written in another case: a disk that ignores case would read it as
 /// the real one, so machines refuse it, and it needs a look.
-fn case_variant(name: &str) -> HookChange {
+fn case_variant(name: &str, removed: bool) -> HookChange {
     let (what, effect) = if name.eq_ignore_ascii_case("hooks") {
         ("hooks", "your machines will skip every hook")
     } else {
@@ -623,10 +624,18 @@ fn case_variant(name: &str) -> HookChange {
             "your machines will leave their MCP servers as they are",
         )
     };
+    // Removed, it still needs a look: a disk that ignores case read it as the real one.
+    let link = if removed {
+        format!(
+            "{name} is removed. A disk that ignores case read it as {what}, so check what your machines will run now."
+        )
+    } else {
+        format!("{name} differs from {what} only in case, so {effect}.")
+    };
     HookChange {
         name: name.to_owned(),
         new: true,
-        link: format!("{name} differs from {what} only in case, so {effect}."),
+        link,
         ..HookChange::blank()
     }
 }

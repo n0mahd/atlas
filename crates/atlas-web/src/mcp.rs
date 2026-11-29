@@ -16,7 +16,7 @@ use askama::Template;
 use atlas_core::catalog::MCP_FILE;
 use atlas_core::catalog::edit::RepoKind;
 use atlas_core::catalog::mcp::{HarnessFilter, LocalServer};
-use atlas_core::catalog::secret::{HIDDEN, mask_args, secret_env};
+use atlas_core::catalog::secret::{HIDDEN, mask_command, secret_env};
 use atlas_core::kernel::{HarnessKind, Scope};
 use atlas_fs::mcp::{OutsideServer, ServerInput};
 use axum::Form;
@@ -181,13 +181,17 @@ fn current(s: &AppState) -> (String, String) {
 /// and direction-changing characters escaped, a key-like argument hidden.
 fn runs(server: &LocalServer) -> String {
     std::iter::once(quoted(&server.command))
-        .chain(mask_args(&server.args).iter().map(|a| {
-            if a.contains(HIDDEN) {
-                a.clone()
-            } else {
-                quoted(a)
-            }
-        }))
+        .chain(
+            mask_command(Some(&server.command), &server.args)
+                .iter()
+                .map(|a| {
+                    if a.contains(HIDDEN) {
+                        a.clone()
+                    } else {
+                        quoted(a)
+                    }
+                }),
+        )
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -591,10 +595,8 @@ fn runs_from_repo(s: &AppState, name: &str, input: &ServerInput) -> bool {
         return false;
     };
     let home = s.sources.home.to_string_lossy();
-    atlas_fs::mcp::runs_from(
-        &atlas_core::catalog::mcp::paths_named(&server, &home),
-        &atlas_fs::mcp::repo_roots(&s.sources),
-    )
+    atlas_fs::mcp::Unpinned::for_hub(&s.sources)
+        .holds(&atlas_core::catalog::mcp::paths_named(&server, &home))
 }
 
 /// Turns the file's text into its new text, or says why not.

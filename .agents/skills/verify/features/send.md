@@ -38,6 +38,11 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
   does a history git can't read. Rust: `distribute::tests`
   `an_mcp_toml_holding_a_key_is_never_pushed_or_sent`,
   `a_knowledge_history_that_cant_be_read_is_never_pushed_or_sent`.
+- A server whose command is a shell or interpreter given inline code (`sh -c`, `node -e`,
+  `python -c`, `perl -e`, `deno eval`, `env -C`) gets the problem mark and "Runs shell
+  code: check it yourself" (Atlas doesn't read that code). Removing `MCP.toml` in another
+  case needs a look. Rust: `distribute::tests` `inline_code_is_left_to_the_owner`,
+  `removing_a_case_variant_mcp_toml_needs_a_look`.
 - Settings → Updates lists "Update N · date · passkey name", newest first.
 - `/releases` redirects to Settings → Updates.
 

@@ -4,6 +4,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use atlas_core::release::remote_key;
+
 use atlas_core::catalog::mcp::{LocalServer, MCP_VERSION, McpError, McpServerDef};
 use atlas_core::catalog::secret::looks_secret;
 
@@ -149,22 +151,87 @@ fn server(name: &str, value: &toml::Value) -> Result<LocalServer, McpError> {
         Some("remote") => return Err(McpError::NotYet("remote")),
         _ => {}
     }
-    let def: McpServerDef = value
-        .clone()
-        .try_into()
-        .map_err(|e: toml::de::Error| McpError::Invalid(e.message().to_owned()))?;
+    let def: McpServerDef = value.clone().try_into().map_err(|e: toml::de::Error| {
+        // The parser's type errors quote the value; say what is wrong without it.
+        let m = e.message();
+        McpError::Invalid(
+            if m.starts_with("invalid type") || m.starts_with("invalid value") {
+                "a setting has the wrong type (text, a list or a table where another belongs)"
+                    .to_owned()
+            } else {
+                m.to_owned()
+            },
+        )
+    })?;
     LocalServer::new(name, def)
 }
 
-/// The folders a server may not run files from, as the hub knows them: its own checkout,
-/// the knowledge folder by its usual name, and where atlasd keeps its copies on a machine.
-#[must_use]
-pub fn repo_roots(sources: &crate::Sources) -> Vec<PathBuf> {
-    vec![
-        sources.knowledge.clone(),
-        sources.home.join("Knowledge"),
-        sources.home.join(".local/share/atlas/sources"),
-    ]
+/// What a server may not run files from: files that live in a checkout of the knowledge
+/// or public skills repo (decided by the checkout's remote, whatever the folder is
+/// called), and, as a cheap first pass, the folders known by name.
+#[derive(Clone, Debug, Default)]
+pub struct Unpinned {
+    roots: Vec<PathBuf>,
+    /// [`remote_key`]s of the knowledge and public skills repos.
+    remotes: Vec<String>,
+}
+
+impl Unpinned {
+    /// `roots` are folders known to hold the repos; `remotes` the repos' remotes.
+    #[must_use]
+    pub fn new(roots: Vec<PathBuf>, remotes: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            roots,
+            remotes: remotes
+                .into_iter()
+                .map(|r| remote_key(&r))
+                .filter(|k| !k.is_empty())
+                .collect(),
+        }
+    }
+
+    /// As the hub knows it: its own checkouts (and their remotes), the knowledge folder by
+    /// its usual name, and where atlasd keeps its copies on a machine.
+    #[must_use]
+    pub fn for_hub(sources: &crate::Sources) -> Self {
+        let mut roots = vec![
+            sources.knowledge.clone(),
+            sources.home.join("Knowledge"),
+            sources.home.join(".local/share/atlas/sources"),
+        ];
+        let mut remotes = crate::gitconfig::remotes(&sources.knowledge);
+        if let Some(p) = &sources.public_skills {
+            roots.push(p.clone());
+            remotes.extend(crate::gitconfig::remotes(p));
+        }
+        Self::new(roots, remotes)
+    }
+
+    /// Whether any of `paths` is unpinned: inside a known folder, or inside a checkout
+    /// whose remote is one of the repos'. Every existing folder above a path (links
+    /// followed) is looked at.
+    #[must_use]
+    pub fn holds(&self, paths: &[String]) -> bool {
+        if runs_from(paths, &self.roots) {
+            return true;
+        }
+        if self.remotes.is_empty() {
+            return false;
+        }
+        let mut seen = std::collections::BTreeMap::new();
+        paths.iter().any(|p| {
+            let p = Path::new(p);
+            [p.to_path_buf(), resolved(p)].iter().any(|p| {
+                p.ancestors().any(|dir| {
+                    *seen.entry(dir.to_path_buf()).or_insert_with(|| {
+                        crate::gitconfig::remotes(dir)
+                            .iter()
+                            .any(|r| self.remotes.contains(&remote_key(r)))
+                    })
+                })
+            })
+        })
+    }
 }
 
 /// Whether any of `paths` lies in one of `roots`. Case doesn't count (a file system may not
@@ -331,11 +398,40 @@ timeout = "{3}"
     }
 
     #[test]
+    fn keys_in_comments_and_broken_files_count() {
+        let fake = "ghp_000000000000000000000000000000000000";
+        for text in [
+            format!("version = 1\n# env = {{ GITHUB_TOKEN = \"{fake}\" }}\n"),
+            "version = 1\n[servers.a] # token: abc123\nkind = \"local\"\ncommand = \"x\"\n".to_owned(),
+            "version = 1\n# args = [\"--api-key\", \"abc123\"]\n".to_owned(),
+            "version = 1\n[servers.a]\nkind = \"local\"\ncommand = \"x\"\nargs = [\"--token\", \"abc123\"\n".to_owned(),
+            "version = 1\n[servers.a]\ncommand = \"mysql\"\nargs = [\"-p\", \"hunter2\"]\n".to_owned(),
+        ] {
+            assert!(holds_key(&text), "{text}");
+        }
+        for text in [
+            "version = 1\n# no keys: they stay on their machine\n[servers.a]\nkind = \"local\" # runs here\ncommand = \"npx\"\nargs = [\"-p\", \"pkg\", \"bin\"]\n",
+            "version = 1\n[servers.a]\ncommand = \"x\" # see \"#notes\"\ndescription = \"a # b\"\n",
+        ] {
+            assert!(!holds_key(text), "{text}");
+        }
+    }
+
+    #[test]
     fn numbers_are_never_repeated_and_count_as_keys_under_a_credential_name() {
         // Made-up numbers in places a password or PIN would go.
         let text = "version = 1\n[servers.a]\nkind = \"local\"\ncommand = \"x\"\nenv = { DB_PASSWORD = 48213977 }\n\n[servers.b]\nkind = \"local\"\ncommand = \"x\"\nargs = [\"--pin\", 731904]\n\n[servers.c]\nkind = \"local\"\ncommand = \"x\"\ntimeout = 2026-11-29T10:00:00Z\n";
         let list = parse_mcp(text).unwrap();
         assert_eq!(list.problems.len(), 3, "{:?}", list.problems);
+        // A type error is said in fixed words, naming no value.
+        assert!(
+            list.problems
+                .iter()
+                .take(2)
+                .all(|(_, m)| m.contains("a setting has the wrong type")),
+            "{:?}",
+            list.problems
+        );
         for (_, message) in &list.problems {
             for v in ["48213977", "731904", "2026-11-29"] {
                 assert!(!message.contains(v), "{message}");
@@ -368,11 +464,12 @@ timeout = "{3}"
 }
 
 /// Whether `mcp.toml`'s text holds anything that looks like a key or token, in any server
-/// (gateway kinds and broken ones included) or anywhere else in the file. A file that isn't
-/// TOML is judged line by line.
+/// (gateway kinds and broken ones included), anywhere else in the file, or in a comment. A
+/// file that isn't TOML is judged line by line, and its quoted strings as one command line
+/// (so `["--token", "abc123"` still counts).
 #[must_use]
 pub fn holds_key(text: &str) -> bool {
-    use atlas_core::catalog::secret::{secret_env, secret_in_args, secret_name};
+    use atlas_core::catalog::secret::{secret_env, secret_in_args, secret_in_command, secret_name};
     /// A string or a number as text (a PIN or password can be written as a number).
     fn plain(v: &toml::Value) -> Option<String> {
         match v {
@@ -381,26 +478,92 @@ pub fn holds_key(text: &str) -> bool {
             _ => None,
         }
     }
-    fn walk(v: &toml::Value) -> bool {
+    fn walk(v: &toml::Value, command: Option<&str>) -> bool {
         match v {
             toml::Value::String(s) => looks_secret(s),
             toml::Value::Array(a) => {
                 let args: Vec<String> = a.iter().filter_map(plain).collect();
-                secret_in_args(&args) || a.iter().any(walk)
+                secret_in_command(command, &args) || a.iter().any(|x| walk(x, None))
             }
-            toml::Value::Table(t) => t.iter().any(|(k, v)| {
-                looks_secret(k)
-                    || v.as_str().is_some_and(|s| secret_env(k, s))
-                    || (v.is_integer() || v.is_float()) && secret_name(k)
-                    || walk(v)
-            }),
+            toml::Value::Table(t) => {
+                let command = t.get("command").and_then(toml::Value::as_str);
+                t.iter().any(|(k, v)| {
+                    looks_secret(k)
+                        || v.as_str().is_some_and(|s| secret_env(k, s))
+                        || (v.is_integer() || v.is_float()) && secret_name(k)
+                        || match v {
+                            // `-p` is read by the command its arguments go to.
+                            toml::Value::Array(_) if k == "args" => walk(v, command),
+                            _ => walk(v, None),
+                        }
+                })
+            }
             _ => false,
         }
     }
-    match toml::from_str::<toml::Table>(text) {
-        Ok(t) => walk(&toml::Value::Table(t)),
-        Err(_) => text.lines().any(looks_secret),
+    let in_comments = comments(text).iter().any(|c| {
+        looks_secret(c)
+            || secret_in_args(&quoted_strings(c))
+            || toml::from_str::<toml::Table>(c.trim())
+                .is_ok_and(|t| walk(&toml::Value::Table(t), None))
+    });
+    if in_comments {
+        return true;
     }
+    match toml::from_str::<toml::Table>(text) {
+        Ok(t) => walk(&toml::Value::Table(t), None),
+        Err(_) => text.lines().any(looks_secret) || secret_in_args(&quoted_strings(text)),
+    }
+}
+
+/// The text after `#` on each line, outside quoted strings.
+fn comments(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut quote: Option<char> = None;
+        let mut escaped = false;
+        for (i, c) in line.char_indices() {
+            match quote {
+                Some('"') if escaped => escaped = false,
+                Some('"') if c == '\\' => escaped = true,
+                Some(q) if c == q => quote = None,
+                None if c == '"' || c == '\'' => quote = Some(c),
+                None if c == '#' => {
+                    out.push(line[i + 1..].to_owned());
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// The quoted strings in `text`, in order (`"…"` with `\` escapes kept as written, `'…'`).
+fn quoted_strings(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '"' && c != '\'' {
+            continue;
+        }
+        let mut s = String::new();
+        let mut escaped = false;
+        for d in chars.by_ref() {
+            if c == '"' && escaped {
+                s.push(d);
+                escaped = false;
+            } else if c == '"' && d == '\\' {
+                escaped = true;
+            } else if d == c || d == '\n' {
+                break;
+            } else {
+                s.push(d);
+            }
+        }
+        out.push(s);
+    }
+    out
 }
 
 // ---------------------------------------------------------------- servers outside Atlas
