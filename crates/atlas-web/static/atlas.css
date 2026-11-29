@@ -964,34 +964,33 @@ form.row.static { margin: 0; }
 }
 @media (max-width: 520px) {
   .rail .label, :root[data-rail="collapsed"] .rail .label { display: none; }
-  .nav a, :root[data-rail="collapsed"] .nav a, .rail .foot-link, .rail .foot-button { min-width: 34px; height: 46px; }
+  .nav a, :root[data-rail="collapsed"] .nav a, .rail .foot-link, .rail .foot-button { min-width: 30px; height: 46px; padding: 0 3px; }
   .nav { justify-content: space-around; }
   /* The whole top bar, theme switch included, fits from 390px wide (no sideways scroll). */
-  .rail .theme-switch, :root[data-rail="collapsed"] .rail .theme-switch { grid-template-columns: repeat(3, 24px); }
+  .rail .theme-switch, :root[data-rail="collapsed"] .rail .theme-switch { grid-template-columns: repeat(3, 24px); margin: 0; }
 }
 @media (max-width: 389px) {
   .rail, :root[data-rail="collapsed"] .rail { padding: 0 4px; gap: 2px; }
-  .nav a, :root[data-rail="collapsed"] .nav a, .rail .foot-link, .rail .foot-button { min-width: 26px; padding: 0 2px; }
+  .nav a, :root[data-rail="collapsed"] .nav a, .rail .foot-link, .rail .foot-button { min-width: 22px; padding: 0 1px; }
   /* Fits at 320px: buttons stay 24px wide, the gaps between them go. */
   .rail .theme-switch, :root[data-rail="collapsed"] .rail .theme-switch { gap: 0; padding: 1px; margin: 0; }
 }
 
 /* ------------------------------------------------------------ MCP servers */
 
-.mcp-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
-.mcp-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.mcp-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 14px; }
 .keys-off { display: inline-flex; align-items: center; gap: 8px; }
-.keys-off .button-plain:disabled { opacity: 0.45; cursor: not-allowed; border-style: dashed; }
+.keys-off .button-plain:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-icon { width: 14px; height: 14px; }
-.keys-when { font-style: italic; font-size: 14px; color: var(--muted); }
-.legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.keys-when { font-size: 12.5px; color: var(--muted); }
+.legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-family: var(--ui); font-size: 12.5px; color: var(--muted); }
 .legend li { display: inline-flex; align-items: center; gap: 5px; }
-.kind { flex: none; display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.kind { flex: none; display: inline-flex; align-items: center; gap: 5px; font-family: var(--ui); font-size: 12px; color: var(--muted); white-space: nowrap; }
 .kind-icon { width: 14px; height: 14px; display: block; }
 .chip-icon { width: 13px; height: 13px; color: var(--gilt); }
-.except { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 15px; color: var(--icon); }
+.except { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 7px; color: var(--icon); }
 .except .mark { color: var(--icon); }
-.st-icon { width: 13px; height: 13px; display: block; stroke: var(--ground-deep); }
+.st-icon { width: 13px; height: 13px; display: block; stroke: var(--surface); }
 .st.ok .st-icon { fill: var(--verdigris); }
 .st.skipped .st-icon { fill: var(--muted); }
 .st.warn .st-icon { fill: var(--oxblood); }
@@ -1001,30 +1000,29 @@ form.row.static { margin: 0; }
 .grid-wrap { max-width: 100%; overflow-x: auto; }
 .mcp-grid { border-collapse: collapse; font-family: var(--mono); font-size: 11.5px; color: var(--ink); margin: 10px 0 6px; }
 .mcp-grid th, .mcp-grid td { height: 30px; padding: 0; border-bottom: 1px solid var(--hair); }
-.mcp-grid thead th, .mcp-grid thead td { border-bottom: 1px solid var(--ink); height: 28px; }
+.mcp-grid thead th, .mcp-grid thead td { border-bottom: 1px solid var(--hair-strong); height: 28px; }
 .mcp-grid thead th, .mcp-grid td { width: 40px; text-align: center; }
 .mcp-grid thead .mark { color: var(--icon); vertical-align: middle; }
 .mcp-grid tbody th { text-align: left; font-weight: 400; padding-right: 18px; white-space: nowrap; }
 .mcp-grid tbody th .badge { margin-left: 4px; font-size: 9px; padding: 0 4px; }
 .mcp-grid td .st-icon { margin: 0 auto; }
-.mcp-grid td.none::before { content: ""; display: block; width: 8px; margin: 0 auto; border-top: 1px dotted var(--hair); }
+.mcp-grid td.none::before { content: ""; display: block; width: 8px; margin: 0 auto; border-top: 1px dotted var(--hair-strong); }
 .mcp-grid tbody tr:last-child th, .mcp-grid tbody tr:last-child td { border-bottom: 0; }
-.mono-name { font-family: var(--mono); font-size: 14px; }
+.mono-name { font-family: var(--mono); font-size: 13.5px; }
 .mcp-form { display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
-.mcp-form textarea.search { width: 100%; height: auto; min-height: 5.4em; padding-block: 8px; resize: vertical; font-family: var(--mono); font-size: 13px; line-height: 1.5; text-transform: none; letter-spacing: normal; }
+.mcp-form textarea.search { width: 100%; height: auto; min-height: 5.4em; padding-block: 8px; resize: vertical; font-family: var(--mono); font-size: 13px; line-height: 1.5; }
 .mcp-form input.mono { font-family: var(--mono); font-size: 13px; }
-.field-note { margin: -6px 0 0; font-size: 14px; font-style: italic; color: var(--muted); }
-.agents-pick { border: 0; margin: 0; padding: 0; gap: 8px; }
+.agents-pick { border: 0; margin: 0; padding: 0; gap: 10px; }
 .agents-pick legend { padding: 0; margin-bottom: 6px; }
-.choice-row { display: flex; flex-wrap: wrap; gap: 8px 18px; font-family: var(--serif); font-size: 15px; letter-spacing: normal; text-transform: none; color: var(--ink); }
-.choice-row label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.choice-row input { accent-color: var(--ink); }
+.agents-pick .tabs { align-self: flex-start; }
+.agent-picks { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.agent-picks .mark { color: var(--icon); }
 a.button-ink, a.button-plain { text-decoration: none; }
-.bring-in { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 10px 0 2px; }
-.bring-in-note { font-size: 14px; font-style: italic; color: var(--muted); }
-.agent-choice .mark { color: var(--icon); }
+.drawer-foot .confirm-remove[open] { flex-basis: 100%; }
 @media (max-width: 720px) {
   .row > summary .kind { order: 3; }
+  /* An agent's mark leads the name: leave room for it, so the chevron stays on the first line. */
+  #outside-atlas .row > summary .row-main { flex-basis: calc(100% - 64px); }
   .mcp-grid thead th, .mcp-grid td { width: 34px; }
   .mcp-grid tbody th { padding-right: 10px; }
 }

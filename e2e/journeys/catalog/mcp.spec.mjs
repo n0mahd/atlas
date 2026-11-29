@@ -1,7 +1,8 @@
 // MCP servers (decision 00XX, MCP slice 1): the owner adds a server on the MCP page, looks
 // at it on "Check before sending" and sends it; a key is refused in plain words; servers
 // the hub machine's agents have outside Atlas are listed, one brought in and one with a key
-// left where it is. Screenshots at 1280, 390 and 320 wide (light) on top of the usual ones.
+// left where it is. Screenshots at 1280 and 390 wide in light and dark, and 320 in light,
+// on top of the usual ones.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -11,18 +12,29 @@ import { atlasd, pair } from "../../lib/harnesses.mjs";
 
 /** Made up, shaped like a GitHub token; not a real credential. */
 const FAKE = "ghp_000000000000000000000000000000000000";
-const WIDTHS = [1280, 390, 320];
+const VIEWS = [
+  [1280, "light"],
+  [1280, "dark"],
+  [390, "light"],
+  [390, "dark"],
+  [320, "light"],
+];
 
-/** One screenshot per width, then back to the project's own size. */
+/** One screenshot per width and scheme, then back to the project's own size and light. */
 async function shots(page, label) {
   const before = page.viewportSize();
-  for (const width of WIDTHS) {
+  for (const [width, scheme] of VIEWS) {
     await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: scheme });
+    // No hover, and colour transitions done, so a shot shows the scheme as it rests.
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(300);
     await page.evaluate(() => document.fonts.ready);
     const scroll = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(scroll, `${label} at ${width}px scrolls sideways`).toBeLessThanOrEqual(0);
-    await shot(page, `${label} ${width}`);
+    await shot(page, `${label} ${width} ${scheme}`);
   }
+  await page.emulateMedia({ colorScheme: "light" });
   await page.setViewportSize(before);
 }
 
@@ -45,15 +57,15 @@ test("the owner adds an MCP server, checks it and sends it", async ({ owner }, i
   await owner.getByLabel("Name", { exact: true }).fill("browser");
   await owner.getByLabel("Description").fill("Playwright over CDP: the machine's own browser");
   await owner.getByLabel("Command", { exact: true }).fill("npx");
-  await owner.getByLabel("Arguments, one per line").fill("@playwright/mcp\n--cdp-endpoint\nhttp://127.0.0.1:9222");
-  await owner.getByLabel("Env, one NAME=value per line").fill("BROWSER_PROFILE=work");
+  await owner.getByLabel("Arguments", { exact: true }).fill("@playwright/mcp\n--cdp-endpoint\nhttp://127.0.0.1:9222");
+  await owner.getByLabel("Env", { exact: true }).fill("BROWSER_PROFILE=work");
   await owner.getByLabel("All except").check();
   await owner.getByLabel("Antigravity", { exact: true }).check();
   await shots(owner, "mcp add form");
 
   // A key is refused in place, in plain words, and never repeated (the refusal is a 409).
   allowConsole(owner, /status of 409 \(Conflict\)/);
-  await owner.getByLabel("Env, one NAME=value per line").fill(`BROWSER_PROFILE=work\nGITHUB_TOKEN=${FAKE}`);
+  await owner.getByLabel("Env", { exact: true }).fill(`BROWSER_PROFILE=work\nGITHUB_TOKEN=${FAKE}`);
   await owner.getByRole("button", { name: "Save" }).click();
   const refusal = owner.locator("form.mcp-form [data-error]");
   await expect(refusal).toHaveText("This looks like a key or token. Atlas doesn't hold keys yet, so it can't go in mcp.toml.");
@@ -62,7 +74,7 @@ test("the owner adds an MCP server, checks it and sends it", async ({ owner }, i
 
   // Save sends: the check before sending shows the new server.
   manualReview(owner);
-  await owner.getByLabel("Env, one NAME=value per line").fill("BROWSER_PROFILE=work");
+  await owner.getByLabel("Env", { exact: true }).fill("BROWSER_PROFILE=work");
   await owner.getByRole("button", { name: "Save" }).click();
   await owner.waitForURL(/\/send\/review\//);
   const row = owner.locator('[data-mcp="browser"]');
@@ -74,7 +86,7 @@ test("the owner adds an MCP server, checks it and sends it", async ({ owner }, i
   await owner.waitForURL((u) => u.pathname === "/mcp" && u.searchParams.has("sent"));
   manualReview(owner, false);
 
-  await owner.locator('[data-key="browser"] summary').click();
+  await owner.locator('[data-key="browser"] > summary').click();
   await expect(owner.locator('[data-key="browser"] .facts')).toContainText('BROWSER_PROFILE = "work"');
   await shots(owner, "mcp list");
 });
@@ -93,11 +105,11 @@ test("servers outside Atlas: one brought in, one with a key left on its machine"
   );
   await owner.goto("/mcp");
   const outside = owner.locator("#outside-atlas");
-  await outside.locator('[data-key="claude-code/github"] summary').click();
+  await outside.locator('[data-key="claude-code/github"] > summary').click();
   await expect(outside).toContainText("Stays on this machine: it needs a key, and Atlas does not hold keys yet");
   await expect(outside).toContainText("GITHUB_TOKEN");
   expect(await owner.content()).not.toContain(FAKE);
-  await outside.locator('[data-key="codex/docs"] summary').click();
+  await outside.locator('[data-key="codex/docs"] > summary').click();
   await expect(outside.getByRole("button", { name: "Bring in" })).toHaveCount(1);
   await shots(owner, "mcp outside atlas");
 
@@ -121,7 +133,7 @@ test("servers outside Atlas: one brought in, one with a key left on its machine"
   expect(Object.keys(plugin.mcpServers).sort()).toEqual(["browser", "docs"]);
   expect(fs.readFileSync(path.join(laptop.home, ".codex/config.toml"), "utf8")).toContain("[mcp_servers.docs] # atlas:docs");
   await owner.goto("/mcp");
-  await owner.locator('[data-key="browser"] summary').click();
+  await owner.locator('[data-key="browser"] > summary').click();
   const grid = owner.locator('[data-key="browser"] table.mcp-grid');
   await expect(grid.locator('td[title="Claude Code on laptop: on"]')).toHaveCount(1);
   await expect(grid.locator('td[title="Codex on laptop: on"]')).toHaveCount(1);

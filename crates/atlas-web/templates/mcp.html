@@ -7,15 +7,19 @@
     <li class="st warn">{{ v.st_warn|safe }}<span>Problem</span></li>
     <li class="st off">{{ v.st_off|safe }}<span>Not for this agent</span></li>
   </ul>
-  <span class="mcp-actions">
-    <span class="keys-off" title="The keystore arrives with the gateway"><button class="button-plain button-sm" type="button" disabled aria-describedby="keys-when">{{ v.lock|safe }}Keys</button><span id="keys-when" class="keys-when">with the gateway</span></span>
-    {% if page.signed_in %}<a class="button-ink button-sm" href="/mcp/new">Add a server</a>{% endif %}
-  </span>
+  <span class="keys-off" title="The keystore arrives with the gateway"><button class="button-plain button-small" type="button" disabled aria-describedby="keys-when">{{ v.lock|safe }}Keys</button><span id="keys-when" class="keys-when">With the gateway</span></span>
 </div>
+{% for p in v.problems %}<p class="marginalia warn-note">{{ p }}</p>{% endfor %}
 <div class="sections">
-  <section class="section" id="in-atlas">
-    <div class="section-head"><span class="num">I</span><h2>In Atlas</h2><span class="count">{{ v.servers.len() }}</span></div>
-    {% for p in v.problems %}<p class="marginalia warn-note">{{ p }}</p>{% endfor %}
+  <section class="section" id="in-atlas" data-fold="mcp-atlas">
+    <div class="section-head is-collapsible">
+      <button class="section-toggle" type="button" data-fold-toggle aria-expanded="true">
+        <span class="num" aria-hidden="true">I</span><h2>In Atlas</h2><span class="count">{{ v.servers.len() }}</span>
+      </button>
+      {% if page.signed_in %}<a class="head-action button-ink button-small" href="/mcp/new">Add a server</a>{% endif %}
+      <button class="section-chev-btn" type="button" data-fold-toggle aria-expanded="true" aria-label="Collapse or expand In Atlas"><span class="chev" aria-hidden="true"></span></button>
+    </div>
+    <div class="section-body">
     {% if v.servers.is_empty() %}
     <details class="row help" open>
       <summary><span class="row-main"><span class="row-name">No MCP servers in Atlas yet</span><span class="row-desc">How to add one</span></span><span class="chev" aria-hidden="true"></span></summary>
@@ -41,18 +45,20 @@ harnesses = { except = ["antigravity"] }   # or { only = [...] }</pre>
           <summary>
             <span class="row-main"><span class="row-name">{{ r.name }}</span>{% if !r.description.is_empty() %}<span class="row-desc">{{ r.description }}</span>{% endif %}</span>
             {% if !r.meta.is_empty() %}<span class="row-meta">{{ r.meta }}</span>{% endif %}
-            {% if !r.flag.is_empty() %}<span class="row-flag">{{ r.flag }}</span>{% endif %}
-            <span class="kind" title="Local: runs on each machine">{{ v.k_local|safe }}<span>Local</span></span>
+            {% if !r.flag.is_empty() %}<span class="row-flag-icon" role="img" aria-label="{{ r.flag }}" title="{{ r.flag }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>{% endif %}
+            <span class="kind" title="Runs on each machine">{{ v.k_local|safe }}<span>Local</span></span>
             {% if r.mode == "only" %}<span class="marks">{% for m in r.marks %}<span class="mark" role="img" aria-label="{{ m.name }}" title="{{ m.name }}">{{ m.icon|safe }}</span>{% endfor %}</span>
             {% else %}<span class="marks all"><span class="mark" role="img" aria-label="{% if r.mode == "except" %}Every agent but some{% else %}Every agent{% endif %}" title="{% if r.mode == "except" %}Every agent but some{% else %}Every agent{% endif %}">{{ v.all_agents|safe }}</span></span>{% endif %}
             <span class="chev" aria-hidden="true"></span>
           </summary>
           <div class="drawer">
+            {% for n in r.notes %}<p class="marginalia warn-note">{{ n }}</p>{% endfor %}
             <dl class="facts">
               <dt>Runs</dt><dd class="mono">{{ r.runs }}</dd>
               {% if !r.env.is_empty() %}<dt>Env</dt><dd><ul class="chips">{% for e in r.env %}<li class="chip">{{ v.key|safe }}<span class="chip-name">{{ e.0 }} = {{ e.1 }}</span></li>{% endfor %}</ul></dd>{% endif %}
               {% if !r.needs.is_empty() %}<dt>Needs</dt><dd class="mono">{{ r.needs }}</dd>{% endif %}
               <dt>Agents</dt><dd>{% if r.mode == "all" %}Every agent{% else %}<span class="except">{% if r.mode == "only" %}Only{% else %}All except{% endif %} {% for m in r.marks %}<span class="mark" role="img" aria-label="{{ m.name }}" title="{{ m.name }}">{{ m.icon|safe }}</span>{% endfor %}</span>{% endif %}</dd>
+              <dt>File</dt><dd class="mono">mcp.toml · [servers.{{ r.name }}]</dd>
             </dl>
             {% if !r.grid.is_empty() %}
             <div class="grid-wrap">
@@ -62,28 +68,38 @@ harnesses = { except = ["antigravity"] }   # or { only = [...] }</pre>
             </table>
             </div>
             {% else %}
-            <p class="marginalia">No machine has reported yet.</p>
+            <p class="drawer-note muted">No machine has reported yet.</p>
             {% endif %}
-            {% for n in r.notes %}<p class="marginalia warn-note">{{ n }}</p>{% endfor %}
+            {% if page.signed_in %}
             <div class="drawer-foot">
-              <span class="mono muted">mcp.toml · [servers.{{ r.name }}]</span>
-              {% if page.signed_in %}<span class="ledger-actions">
-                <a class="link-cap" href="/mcp/{{ r.name }}/edit">Edit</a>
-                <form class="inline-form" method="post" action="/mcp/{{ r.name }}/remove" data-send-on-save>
+              <a class="button-plain button-small" href="/mcp/{{ r.name }}/edit">Edit</a>
+              <details class="confirm-remove">
+                <summary class="button-plain button-small warn-btn">Remove</summary>
+                <form method="post" action="/mcp/{{ r.name }}/remove" class="confirm-box" data-send-on-save>
                   <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="base" value="{{ v.base }}">
-                  <button class="button-plain button-sm" type="submit">Remove</button>
+                  <span class="confirm-text">Remove <strong>{{ r.name }}</strong> from mcp.toml? Git keeps the history, and atlasd removes it from your machines.</span>
+                  <button class="button-ink button-small danger" type="submit">Remove</button>
+                  <p class="marginalia warn-note" data-error hidden role="alert"></p>
                 </form>
-              </span>{% endif %}
+              </details>
             </div>
+            {% endif %}
           </div>
         </details>
       </li>
       {% endfor %}
     </ul>
     {% endif %}
+    </div>
   </section>
-  <section class="section" id="outside-atlas">
-    <div class="section-head"><span class="num">II</span><h2>Outside Atlas</h2><span class="count">{{ v.outside.len() }}</span></div>
+  <section class="section" id="outside-atlas" data-fold="mcp-outside">
+    <div class="section-head is-collapsible">
+      <button class="section-toggle" type="button" data-fold-toggle aria-expanded="true">
+        <span class="num" aria-hidden="true">II</span><h2>Outside Atlas</h2><span class="count">{{ v.outside.len() }}</span>
+      </button>
+      <button class="section-chev-btn" type="button" data-fold-toggle aria-expanded="true" aria-label="Collapse or expand Outside Atlas"><span class="chev" aria-hidden="true"></span></button>
+    </div>
+    <div class="section-body">
     {% if !page.signed_in %}
     <p class="empty">Sign in to see the servers agents on {{ page.hub }} have of their own.</p>
     {% else if v.outside.is_empty() %}
@@ -97,7 +113,7 @@ harnesses = { except = ["antigravity"] }   # or { only = [...] }</pre>
             <span class="mark lead" role="img" aria-label="{{ o.agent.name }}" title="{{ o.agent.name }}">{{ o.agent.icon|safe }}</span>
             <span class="row-main"><span class="row-name mono-name">{{ o.name }}</span></span>
             <span class="row-meta">{{ o.machine }}</span>
-            {% if o.also_in_atlas %}<span class="row-flag">Also in Atlas</span>{% else if !o.stays.is_empty() %}<span class="row-flag">Stays here</span>{% endif %}
+            {% if o.also_in_atlas %}<span class="row-flag quiet">Also in Atlas</span>{% else if !o.stays.is_empty() %}<span class="row-flag quiet">Stays here</span>{% endif %}
             <span class="chev" aria-hidden="true"></span>
           </summary>
           <div class="drawer">
@@ -107,16 +123,18 @@ harnesses = { except = ["antigravity"] }   # or { only = [...] }</pre>
               <dt>File</dt><dd class="mono">{{ o.file }}</dd>
             </dl>
             {% if !o.stays.is_empty() %}
-            <p class="marginalia">{{ o.stays }}.</p>
+            <p class="drawer-note">{{ o.stays }}.</p>
             {% else if o.also_in_atlas %}
-            <p class="marginalia">A server of this name is already in Atlas. Remove this copy in {{ o.agent.name }} to avoid duplicates.</p>
+            <p class="drawer-note">A server of this name is already in Atlas. Remove this copy in {{ o.agent.name }} to avoid duplicates.</p>
             {% else if page.signed_in %}
-            <form class="bring-in" method="post" action="/mcp/bring-in" data-send-on-save>
-              <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="base" value="{{ v.base }}">
-              <input type="hidden" name="agent" value="{{ o.agent.id }}"><input type="hidden" name="file" value="{{ o.file }}"><input type="hidden" name="name" value="{{ o.name }}">
-              <button class="button-plain button-sm" type="submit">Bring in</button>
-              <span class="bring-in-note">Adds it to mcp.toml for every agent; this copy stays until you remove it.</span>
-            </form>
+            <p class="drawer-note">Brought in, it goes in mcp.toml for every agent, from an update you sign; this copy stays until you remove it.</p>
+            <div class="row-actions">
+              <form class="inline-form" method="post" action="/mcp/bring-in" data-send-on-save>
+                <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="base" value="{{ v.base }}">
+                <input type="hidden" name="agent" value="{{ o.agent.id }}"><input type="hidden" name="file" value="{{ o.file }}"><input type="hidden" name="name" value="{{ o.name }}">
+                <button class="button-ink button-small" type="submit">Bring in</button>
+              </form>
+            </div>
             {% endif %}
           </div>
         </details>
@@ -124,6 +142,7 @@ harnesses = { except = ["antigravity"] }   # or { only = [...] }</pre>
       {% endfor %}
     </ul>
     {% endif %}
+    </div>
   </section>
 </div>
 {% endblock %}
