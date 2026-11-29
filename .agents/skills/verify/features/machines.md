@@ -31,11 +31,12 @@ watches what each machine reports, and manages machines from a workstation CLI
 - **Forget / remove**: removing a machine from its row opens a plain form confirmation
   (`confirm=1`) before forgetting the machine and unpairing its clients. Tracking a machine
   before pairing remains available through the CLI and `POST /machines/add`.
-- **Unpair** a client (×, with confirmation): its token stops working; its files stay.
-- **Status**: running head pluralises ("1 machine" vs "N machines"); per machine "N paired",
+- **Unpair** a client (labelled **Unpair**, with confirmation): its token stops working; its files stay.
+- **Status**: the title count pluralises ("1 machine" vs "N machines"); per machine "N paired",
   per client "Update N, up to date · seen just now" or "Update N, 1 behind", problems it
   reported, and one row per harness present (skills from Atlas / outside, instructions
-  linked or imported, hooks, subagents). Before a machine has applied its first update,
+  linked or imported, hooks, subagents). Only agents are listed: T3 Code and Herdr, which
+  host agents, never show as rows or under "Not set up here". Before a machine has applied its first update,
   agent rows show outside skills and separate/missing instructions in normal ink, not warn.
 - **Install script** `GET /install`: the hub's address and each build's SHA-256 filled in;
   `/install/atlasd-linux-<arch>` (GET) serves `<state>/dist/atlasd-linux-<arch>`; no build
@@ -56,8 +57,8 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
 - `e2e/journeys/distribute/machines.spec.mjs`: Add a machine shows one install command
   that works once (Other ways closed until opened: the `ssh you@machine '…'` variant and
   the SSH form) · Removing a machine asks first, then forgets it · Unpair a client: its
-  token stops working (after its confirmation) · Removing a paired machine also unpairs
-  its clients
+  token stops working (after its confirmation) · T3 Code and Herdr host agents but aren't
+  listed as agents · Removing a paired machine also unpairs its clients
 - `e2e/journeys/distribute/install.spec.mjs`: before a build is published, /install says so ·
   the script carries the hub's address and the build's checksum · running the script
   installs, pairs and sets up the timer on a fresh machine
@@ -100,9 +101,9 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
 ## Gotchas
 - The SSH form and the ssh variant only exist after **Add a machine** (or a failed SSH
   install): they live in the closed **Other ways** row, so open its summary first.
-- Remove and Unpair are `<details class="confirm-remove">`: the × summary (named
-  "Remove <machine>" / "Unpair <user> on <machine>") opens a box whose own **Remove** /
-  **Unpair** button posts.
+- Remove and Unpair are `<details class="confirm-remove">`: the labelled **Remove** /
+  **Unpair** summary (named "Remove <machine>" / "Unpair <user> on <machine>") opens a box
+  whose own **Remove** / **Unpair** button posts.
 - `machine().atlasd(...)` in `world.mjs` is synchronous and blocks the event loop the proxy
   runs on: any atlasd command that talks to the hub then times out ("error sending request").
   Use the async `atlasd(m, args)` in `e2e/lib/distribute.mjs`. Same for running the install

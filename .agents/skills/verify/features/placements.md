@@ -15,8 +15,9 @@
 
 ## Sub-features
 - Per-agent switches: one switch per skill on its collapsed row (all agents) and one per
-  agent in its drawer and on its page. Turning two or more agents off at once asks first.
-  An agent that reads the same folder as another and has no setting of its own shows a
+  agent in its drawer and on its page. Every switch toggles in place: one press is one
+  commit (and, with Send on save, one passkey tap), back on the same list or page with the
+  row left open; there is no "Turn X off?" page any more. An agent that reads the same folder as another and has no setting of its own shows a
   locked switch with the reason behind an ⓘ.
 - atlasd: an agent a skill is off for gets no link, or, when it reads a folder that must
   hold the skill for others, its own setting: Claude Code `skillOverrides`, Codex
@@ -40,7 +41,9 @@ that sends it.
 `e2e/journeys/catalog/switches.spec.mjs` (Claude Code, Codex and Pi set up on the hub; a
 second project, notes):
 - a per-agent switch turns a skill off and back on for that agent, one commit each
-- turning every agent off asks first; Cancel changes nothing
+- turning every agent off toggles directly without another page
+- on the Skills list, a row's switch toggles in place: no confirm page, one commit
+- a per-agent switch in a Skills row's drawer toggles in place and keeps the row open
 - Use in… only these projects records them; Globally takes it back
 - Use in… one project only moves the skill's folder into that project
 
@@ -63,21 +66,23 @@ second project, notes):
 - Files on the machine: the harness folders and switch files checked per agent.
 
 ## Gaps
-- Browser journeys drive the skill page's switches, the all-off question and Use in…
-  (global skill). Not driven in a browser (HTTP tests in
-  `crates/atlas-web/tests/placement.rs`): locked switches (needs OpenCode on the hub),
-  Only these projects on a project's own skill, the list row's switch and the section and
-  group All on / All off, and an unreadable placements.toml.
+- Browser journeys drive the skill page's switches, the list row's all-agents switch, a
+  drawer's per-agent switch and Use in… (global skill). Not driven in a browser (HTTP
+  tests in `crates/atlas-web/tests/placement.rs`): locked switches (needs OpenCode on the
+  hub), Only these projects on a project's own skill, the section and group All on / All
+  off, and an unreadable placements.toml.
 
 ## Gotchas
 - The solver usually needs no switch in the home folders (an off agent just gets no link);
   only OpenCode, which reads Claude's and Codex's folders, needs its `permission.skill`.
   The journey checks the outcome per agent (`sees`: a readable link and no switch) rather
   than which mechanism atlasd picked.
-- Switch names are short: "Claude uses pdf-tools", not "Claude Code". Cancel on the
-  all-off question goes back with `?scope=global`. Switches show only for agents whose
+- Switch names are short: "Claude uses pdf-tools", not "Claude Code". A switch on the
+  list comes back to `/skills?scope=global&open=private%2Fdeploy&turned=…`: match `open=`
+  URL-encoded. A row's drawer also holds Use in…'s `<summary>`, so open the row with
+  `:scope > summary`. Switches show only for agents whose
   home folder exists on the hub's machine (`agentsOnHub` in `e2e/lib/library.mjs`).
 - Adding OpenCode's `permission.skill` after the owner's last key puts a comma before
   their comment; the atlasd journey allows exactly that change to their lines.
-- The all-agents switch posts plainly when it turns everything off, because it may ask
-  first on a page of its own.
+- The all-agents switch on a list row sits outside the row's `<details>` (`form.row-switch`),
+  so it works with the row closed.
