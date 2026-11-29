@@ -255,6 +255,19 @@ Then the standing items:
   at all, or refused, is still open.
 - Reading a script to carry opens it by path after checking it, not with a no-follow,
   non-blocking open, so a file swapped for a link or a FIFO in between is read as found.
+- The script secret check and the check for files beside a carried script are best-effort
+  guards, kept to the corpus in `crates/atlas-core/tests/script_secrets.rs`. Shapes known
+  to get past them: keys passed positionally or through a library call
+  (`Client("…", "…")`, `server.login(…)`, `TeleBot("…")`, `HTTPBasicAuth`,
+  `setdefault`, argparse `default=`, `config.get(…, "…")`), a key in a CLI flag with a
+  space (`--api-key VALUE`) or after `docker login -p`, `redis-cli -a`, `sudo -S`,
+  base64-encoded credentials, short or word-only passwords (`letmein`, passphrases with
+  spaces), keys of providers without a known prefix (`gsk_`, `tk_`, `pypi-`, `o.`), keys
+  in a heredoc's INI body, an unquoted YAML value holding a `.`, a ruby `=>` hash, a
+  bcrypt hash and a public key line (taken for keys). For files beside a script: a 2-letter
+  module (`from db import x`), `require('./config')` resolving to `config.json`, a script
+  run after `cd`, globs (`*.sh`), names built from `$0`, `joinpath`, names held in a
+  variable, and a `.env` beside it.
 - A carried script's use of files beside it is found by name and by import lines only:
   a package folder beside it (`import rules` with `rules/__init__.py`) and imports by
   string (`importlib.import_module("guardlib")`) aren't seen, so such a script is carried
