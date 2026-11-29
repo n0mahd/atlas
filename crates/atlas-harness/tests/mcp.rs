@@ -393,3 +393,27 @@ fn codex_rewriting_its_file_drops_the_marks_and_atlas_still_knows_its_tables() {
     assert_eq!(out.hand_made, ["notes"]);
     assert_eq!(out.change, Change::Unchanged);
 }
+
+#[test]
+fn a_broken_file_is_reported_by_place_never_by_what_it_holds() {
+    // Made up, shaped like a GitHub token.
+    let fake = "ghp_000000000000000000000000000000000000";
+    let toml = format!("[mcp_servers.x]\nbearer_token = {fake}\n");
+    let e = render_mcp(Codex, Some(toml.as_bytes()), &[], &none())
+        .unwrap_err()
+        .to_string();
+    assert!(e.starts_with("the file isn't valid TOML at line 2"), "{e}");
+    assert!(!e.contains(fake), "{e}");
+    let json = format!("{{\"mcpServers\": {{\"x\": {fake}}}}}");
+    for kind in [Pi, Antigravity] {
+        let e = render_mcp(kind, Some(json.as_bytes()), &[], &none())
+            .unwrap_err()
+            .to_string();
+        assert!(e.starts_with("the file isn't valid JSON at line 1"), "{e}");
+        assert!(!e.contains(fake), "{e}");
+    }
+    let e = render_mcp(OpenCode, Some(json.as_bytes()), &[], &none())
+        .unwrap_err()
+        .to_string();
+    assert!(!e.contains(fake), "{e}");
+}

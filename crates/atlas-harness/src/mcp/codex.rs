@@ -154,7 +154,9 @@ pub(super) fn render(
         Some(bytes) => std::str::from_utf8(bytes)?,
         None => "",
     };
-    let mut doc: DocumentMut = text.parse()?;
+    let mut doc: DocumentMut = text
+        .parse()
+        .map_err(|e| crate::change::toml_error(text, &e))?;
     match doc.get(KEY) {
         None | Some(Item::Table(_)) => {}
         Some(_) => return Err(shape(KEY, "[mcp_servers.<name>] tables")),
