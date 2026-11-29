@@ -152,7 +152,7 @@ Then the standing items:
   ordinary long value can be refused; the owner renames or moves it.
 - The MCP checks read text, so they have known edges, all within the decision's "What this
   can't see": the key detector reads comments line by line (not after a multi-line
-  string's close); a repo is recognised by its common remote URL forms (not host aliases,
+  string's close, and an unquoted flag and value inside a comment); a repo is recognised by its common remote URL forms (not host aliases,
   `insteadOf` rewrites or checkouts with no `.git` folder); inline code is flagged only
   when the shell or interpreter is the command itself (not behind a wrapper such as
   `timeout` or `xargs`, or in a `data:` URL); and the check page escapes control and bidi
