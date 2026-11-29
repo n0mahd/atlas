@@ -872,25 +872,32 @@ anything saved in it, a kill before the checkout left skills unreadable until th
 stepped in, and an old tree left for the owner repeated its notice every minute without
 reaching the hub. Now:
 
-- **A failed checkout keeps its new tree's saves.** Before the new tree goes, every file in
-  it that differs from the commit being checked out is kept through the Keeper (and named in
-  the run's output); if that fails, the new tree is moved aside instead of removed.
+- **A failed checkout keeps its new tree's saves.** Before the new tree goes it is sealed,
+  every file in it that differs from the commit being checked out (hashed in batches) is
+  kept through the Keeper and named in the run's output, and it is listed again to keep
+  anything that changed meanwhile; a tree still holding `.git` is never removed. If keeping
+  fails, the new tree is moved aside under an `.atlas-unkept-` name instead, and reported as
+  holding something atlasd couldn't keep.
 - **An interrupted checkout is undone.** While a checkout is unfinished, the old index
-  (`index.atlas-old`) and where HEAD pointed (`HEAD.atlas-old`) stay in `.git`. Finding them,
-  the next pass, reachable hub or not, keeps anything saved in the new tree, puts HEAD and
-  the index back, moves `.git` into the old tree, removes the new one and puts the old one
-  back, so neither a missing skill nor the hub's change taken for an edit remains.
+  (`index.atlas-old`) stays in `.git`, beside `atlas-undo`, which records where HEAD and
+  `refs/atlas/applied` were and the name of the old tree being replaced. Finding them, the
+  next pass, reachable hub or not, keeps anything saved in the new tree, puts HEAD, the
+  recorded commit and the index back, moves `.git` into that very old tree (never another
+  one left beside the copy), removes the new one and puts the old one back, so neither a
+  missing skill nor the hub's change taken for an edit remains.
 - **What is left is said once and reported.** An old tree left for the owner is printed the
   first time (a `<tree>.reported` marker beside it records that) and carried in the
   report's problems on every pass while it lasts, so the hub shows it, with a quoted
   `chmod -R u+w '<dir>' && rm -rf '<dir>'`.
 - **Older copies.** A reflog entry counts as atlasd's checkout only when its subject ends in
   `to <its own full id>`; without one, the baseline is the merge-base of HEAD and the commit
-  about to be checked out, then HEAD.
+  about to be checked out, or that commit itself when they share no history (the hub's was
+  rewritten), then HEAD.
 - **A held lock reaches the hub.** Three runs in a row that find atlasd's lock held say so in
   the report (a small counter beside `state.json`, written only by such runs and removed by
   the next run that takes the lock).
 - **Install.** A "no" on macOS also removes an earlier install's `LaunchAgents` plist; a
-  script stopped part way after pairing (Ctrl-C at the question, a failing step) starts an
-  earlier timer or agent again and says so.
+  script stopped part way after pairing (Ctrl-C, a hang-up, a failing step) starts an
+  earlier timer or agent again and says so, says plainly when that fails, and names a
+  `LaunchAgents` plist that would start atlasd at the next login.
 

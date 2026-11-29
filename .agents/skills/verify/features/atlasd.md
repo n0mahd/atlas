@@ -29,8 +29,9 @@ the entries it manages in each present harness (decisions 0020, 0023, 0026, 0028
   to hide (assume-unchanged, skip-worktree), a commit in a copy an older atlasd made, and a
   save into the old tree during the update are kept too; a mode-only change isn't an edit.
   A copy partly removed by hand refuses with the command that finishes removing it. A
-  failed checkout keeps what was saved in its new tree; an interrupted checkout is undone at
-  the next pass (offline too); an old tree left for the owner is said once and carried in
+  failed checkout keeps what was saved in its sealed new tree; an interrupted checkout is
+  undone at the next pass (offline too) into the very tree it replaced, the recorded commit
+  included; an old tree left for the owner is said once and carried in
   every report with a quoted `chmod -R u+w … && rm -rf …`; three busy runs in a row reach
   the report.
 - A settings file saved between planning and writing is left as it is ("it changed since
