@@ -288,7 +288,12 @@ fn outside_rows(s: &AppState, hub: &str, names: &[&str]) -> Vec<OutsideRow> {
         .collect()
 }
 
-pub(crate) fn view(s: &AppState, snap: &crate::views::Snapshot, hub: &str) -> McpView {
+pub(crate) fn view(
+    s: &AppState,
+    snap: &crate::views::Snapshot,
+    hub: &str,
+    signed_in: bool,
+) -> McpView {
     let clients = s
         .writer
         .as_ref()
@@ -346,7 +351,12 @@ pub(crate) fn view(s: &AppState, snap: &crate::views::Snapshot, hub: &str) -> Mc
         })
         .collect();
     let names: Vec<&str> = servers.iter().map(|r| r.name.as_str()).collect();
-    let outside = outside_rows(s, hub, &names);
+    // What the hub's own agents hold is shown only with a passkey session.
+    let outside = if signed_in {
+        outside_rows(s, hub, &names)
+    } else {
+        Vec::new()
+    };
     let problems = snap
         .catalog
         .problems
@@ -385,7 +395,7 @@ pub(crate) async fn page(
 ) -> Result<Html<String>, AppError> {
     let snap = s.snapshot().await?;
     let mut page = s.page(&headers, "/mcp", "MCP", &snap, &Scope::Global, false);
-    let v = view(&s, &snap, &page.hub);
+    let v = view(&s, &snap, &page.hub, page.signed_in);
     let plural =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     page.totals = format!(
@@ -615,11 +625,30 @@ async fn change_file(
     commit_change(s, headers, csrf, repos, apply).await
 }
 
+/// The session and CSRF token are checked before anything in the form is read.
+fn authorised(s: &AppState, headers: &HeaderMap, form: &[(String, String)]) -> Option<Response> {
+    let ok = s
+        .writer
+        .as_ref()
+        .is_some_and(|w| w.authorised(headers, field(form, "csrf")));
+    (!ok).then(|| {
+        let e = if s.writer.is_none() {
+            ChangeError::ReadOnly
+        } else {
+            ChangeError::Forbidden
+        };
+        e.into_response(headers)
+    })
+}
+
 pub(crate) async fn save(
     State(s): State<AppState>,
     headers: HeaderMap,
     Form(form): Form<Vec<(String, String)>>,
 ) -> Result<Response, AppError> {
+    if let Some(no) = authorised(&s, &headers, &form) {
+        return Ok(no);
+    }
     let name = field(&form, "name").trim().to_owned();
     let old = field(&form, "old").trim().to_owned();
     let refuse = |msg: String| ChangeError::Refused(msg).into_response(&headers);
@@ -681,11 +710,13 @@ pub(crate) async fn remove(
 /// machine.
 fn home_relative(value: &str, home: &str) -> String {
     let home = home.trim_end_matches('/');
-    match value.strip_prefix(home) {
+    let one = |v: &str| match v.strip_prefix(home) {
         Some(rest) if rest.starts_with('/') => format!("~{rest}"),
         Some("") => "~".to_owned(),
-        _ => value.to_owned(),
-    }
+        _ => v.to_owned(),
+    };
+    // `--dir=/home/u/x` too: each `=`-separated part.
+    value.split('=').map(one).collect::<Vec<_>>().join("=")
 }
 
 /// Copies a server an agent has outside Atlas into `mcp.toml`. The server is read again
@@ -695,6 +726,9 @@ pub(crate) async fn bring_in(
     headers: HeaderMap,
     Form(form): Form<Vec<(String, String)>>,
 ) -> Result<Response, AppError> {
+    if let Some(no) = authorised(&s, &headers, &form) {
+        return Ok(no);
+    }
     let refuse = |msg: &str| ChangeError::Refused(msg.to_owned()).into_response(&headers);
     let (agent_id, file, name) = (
         field(&form, "agent"),
@@ -986,6 +1020,48 @@ mod tests {
             );
         }
         assert_eq!(mcp_toml(&hub), "");
+    }
+
+    #[tokio::test]
+    async fn the_outside_list_needs_a_session_and_bring_in_checks_it_first() {
+        let hub = SendHub::new();
+        std::fs::create_dir_all(hub.home.join(".codex")).unwrap();
+        std::fs::write(
+            hub.home.join(".codex/config.toml"),
+            "[mcp_servers.docs]\ncommand = \"docs-mcp\"\n",
+        )
+        .unwrap();
+        let signed_out = Request::get("/mcp")
+            .header("tailscale-user-login", LOGIN)
+            .body(Body::empty())
+            .unwrap();
+        let (status, body) = call(&hub.app, signed_out).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            body.contains("Sign in to see the servers agents on"),
+            "{body}"
+        );
+        assert!(
+            !body.contains("docs-mcp") && !body.contains(">docs<"),
+            "{body}"
+        );
+        let wrong = "csrf=wrong&base=x&agent=codex&file=~/.codex/config.toml&name=docs";
+        let (status, _) = call(&hub.app, post(&hub, "/mcp/bring-in", wrong)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(mcp_toml(&hub), "");
+    }
+
+    #[test]
+    fn home_paths_become_tilde_paths_inside_flags_too() {
+        assert_eq!(super::home_relative("/home/u/x", "/home/u"), "~/x");
+        assert_eq!(
+            super::home_relative("--dir=/home/u/x", "/home/u"),
+            "--dir=~/x"
+        );
+        assert_eq!(
+            super::home_relative("/home/user2/x", "/home/u"),
+            "/home/user2/x"
+        );
     }
 
     #[tokio::test]

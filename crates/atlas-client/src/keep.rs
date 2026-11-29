@@ -104,6 +104,7 @@ impl Keeper {
                 Ok(_) => {}
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     write(&candidate)?;
+                    private(&at).map_err(|e| e.to_string())?;
                     return Ok(at);
                 }
                 Err(e) => return Err(e.to_string()),
@@ -131,13 +132,38 @@ impl Keeper {
     /// there, so copies never land somewhere else.
     fn ready_root(&self) -> Result<(), String> {
         match fs::symlink_metadata(&self.root) {
-            Ok(m) if m.is_dir() => Ok(()),
+            // Private every time, not only when made: copies can hold what the owner's
+            // files held.
+            Ok(m) if m.is_dir() => {
+                fs::set_permissions(&self.root, fs::Permissions::from_mode(0o700))
+                    .map_err(|e| e.to_string())
+            }
             Ok(_) => Err(format!("{} isn't a folder", self.root.display())),
             Err(e) if e.kind() == io::ErrorKind::NotFound => fs::create_dir_all(&self.root)
                 .and_then(|()| fs::set_permissions(&self.root, fs::Permissions::from_mode(0o700)))
                 .map_err(|e| e.to_string()),
             Err(e) => Err(e.to_string()),
         }
+    }
+}
+
+/// Makes a kept copy readable by its owner only: files 0600 (0700 when executable),
+/// folders 0700, all the way down. Links are left alone.
+fn private(path: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if meta.is_dir() {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        for entry in fs::read_dir(path)? {
+            private(&entry?.path())?;
+        }
+        Ok(())
+    } else {
+        // The owner's bits only, execute kept (a copy must show what the file was).
+        let mode = (meta.permissions().mode() & 0o700) | 0o600;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
     }
 }
 
@@ -159,6 +185,20 @@ fn utc_date(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copies_are_private_and_their_folder_stays_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let root = home.join("replaced");
+        fs::create_dir_all(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        let keeper = Keeper::new(&root, &home, 0);
+        let copy = keeper.file(&home.join(".codex/config.toml"), b"x").unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&copy), 0o600);
+        assert_eq!(mode(&root), 0o700);
+    }
 
     #[test]
     fn dates_are_utc_days() {

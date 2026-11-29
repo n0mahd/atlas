@@ -387,6 +387,21 @@ fn codex_rewriting_its_file_drops_the_marks_and_atlas_still_knows_its_tables() {
     )
     .unwrap();
     assert_eq!(out.hand_made, ["notes"]);
+    // A setting the owner added (`enabled = false`) makes it theirs, even if listed.
+    let disabled = rewritten.replace(
+        "args = [\"--root\", \"/home/u/notes\"]\n",
+        "args = [\"--root\", \"/home/u/notes\"]\nenabled = false\n",
+    );
+    let out = render_mcp_known(
+        Codex,
+        Some(disabled.as_bytes()),
+        std::slice::from_ref(&notes),
+        &none(),
+        &known,
+    )
+    .unwrap();
+    assert_eq!(out.hand_made, ["notes"]);
+    assert_eq!(out.change, Change::Unchanged);
     // A table the owner changed after Codex's rewrite is theirs, even if listed.
     let changed = rewritten.replace("notes-mcp", "my-notes");
     let out = render_mcp_known(Codex, Some(changed.as_bytes()), &[notes], &none(), &known).unwrap();

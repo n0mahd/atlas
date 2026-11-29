@@ -91,7 +91,9 @@ pub fn claude_plugin(
         .collect();
     let wanted = pretty(&json!({ "mcpServers": list }))?;
     let servers_change = current != Some(wanted.as_slice());
-    let version = version_of(manifest).max(1) + u64::from(servers_change && manifest.is_some());
+    let version = version_of(manifest)
+        .max(1)
+        .saturating_add(u64::from(servers_change && manifest.is_some()));
     let wanted_manifest = pretty(&json!({
         "name": CLAUDE_PLUGIN,
         "description": DESCRIPTION,

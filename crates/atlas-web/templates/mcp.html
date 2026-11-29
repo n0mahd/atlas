@@ -84,7 +84,9 @@ harnesses = { except = ["antigravity"] }   # or { only = [...] }</pre>
   </section>
   <section class="section" id="outside-atlas">
     <div class="section-head"><span class="num">II</span><h2>Outside Atlas</h2><span class="count">{{ v.outside.len() }}</span></div>
-    {% if v.outside.is_empty() %}
+    {% if !page.signed_in %}
+    <p class="empty">Sign in to see the servers agents on {{ page.hub }} have of their own.</p>
+    {% else if v.outside.is_empty() %}
     <p class="empty">No agent on {{ page.hub }} has servers of its own.</p>
     {% else %}
     <ul class="rows">

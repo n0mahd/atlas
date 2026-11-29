@@ -39,6 +39,13 @@ fn is_ours(name: &str, item: &Item) -> bool {
 /// The fingerprint of a table as Codex holds it (see [`super::fingerprint`]).
 fn fingerprint_of(name: &str, item: &Item) -> Option<String> {
     let t = item.as_table_like()?;
+    // The whole table counts: one with a setting Atlas doesn't write (`enabled`, a
+    // timeout) was changed by the owner, so it is theirs.
+    if t.iter()
+        .any(|(k, _)| !matches!(k, "command" | "args" | "env"))
+    {
+        return None;
+    }
     let command = t.get("command")?.as_str()?.to_owned();
     let args = t
         .get("args")
