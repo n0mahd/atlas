@@ -34,7 +34,8 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
 - Atlas's local copies (files and folders) are read-only between checkouts, and a copy is
   updated only after everything in it that differs from the commit last checked out there
   (working tree, index or a commit made in it) is kept; if it can't be kept, the copy stays
-  as it was. One pass at a time changes them.
+  as it was. One pass at a time changes them, and each pass first puts back a copy an
+  interrupted update left aside, whether or not the hub can be reached.
   Enforced by `crates/atlas-client/tests/copies.rs`, `kept_before_update.rs`,
   `nothing_lost.rs` and `crates/atlas-git/tests/git.rs`.
 - A pass with nothing to do writes nothing (decision 0042). Enforced by
@@ -142,6 +143,10 @@ Then the standing items:
   `settings.local.json`, OpenCode saving an `opencode.json`), Atlas's "off" entries read as
   the owner's and stay off. Not yet checked against those rewrites; the fix would be
   atlasd remembering what it wrote.
+- Updating one of atlasd's copies renames the old tree aside and checks out a fresh one in
+  its place, so for that moment (about 20 ms, seconds with thousands of files) links into it
+  point at nothing. Checking out into a hidden staging folder and renaming it into place
+  would remove that gap.
 - The rule for what may be installed from a repo is written twice over two inputs: atlasd
   checks files on disk (`atlas_fs::library::{installable_file, installable_folder,
   links_in}`), the hub's check before sending checks git tree entries (`atlas-web::review`).

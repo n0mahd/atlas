@@ -40,11 +40,12 @@ watches what each machine reports, and manages machines from a workstation CLI
   agents are listed: T3 Code and Herdr, which host agents, never show as rows or under
   "Not set up here". Before a machine has applied its first update,
   agent rows show outside skills and separate/missing instructions in normal ink, not warn.
-- **Install script** `GET /install`: it stops an earlier install's timer or launchd agent
-  before pairing; after pairing it prints the first run's plan (`atlasd run --dry-run`);
+- **Install script** `GET /install`: once pairing succeeded it stops an earlier install's
+  timer or launchd agent (a failed download or pairing leaves it running); then it prints the first run's plan (`atlasd run --dry-run`);
   when `/dev/tty` can be opened it asks "Apply this now, and keep this machine up
   to date from here on? [Y/n]" once (read from `/dev/tty`), and "n" leaves atlasd paired
-  with the timer or agent not started; without a terminal (SSH, the journeys) it applies
+  with the timer or agent not started (on macOS its plist goes to
+  `~/.local/share/atlas/atlasd.plist`, not `~/Library/LaunchAgents`); without a terminal (SSH, the journeys) it applies
   as before. The hub's address and each build's SHA-256 are filled in;
   `/install/atlasd-linux-<arch>` (GET) serves `<state>/dist/atlasd-linux-<arch>`; no build
   yet → "This hub has no atlasd builds to hand out yet."; other names 404.

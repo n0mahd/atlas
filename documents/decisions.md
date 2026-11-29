@@ -831,3 +831,38 @@ both. Each delete is one commit through `atlas-web::change`, which now also puts
 git had nothing to record; a note, a hook or a copy Tidy up drops that holds anything git
 ignores is refused, since its deletion couldn't be undone; a hook delete takes only a hook
 Atlas lists; Tidy up refuses a choice that leaves a skill with no copy. Hooks already brought in are no longer offered under Outside Atlas.
+
+## 00XX · 2026-11-29 · Updating a copy survives any step failing or being interrupted
+Decision 0053 checks out a fresh tree only after keeping the old one's differences. This
+closes the rest of the ways an update could lose a save, keep a false edit, or leave a copy
+missing:
+
+- **Nothing cleaned after a fresh checkout.** The new tree is brand new, so `git clean` is
+  gone; a save made through a link before the tree is sealed stays, and the next pass keeps it.
+- **Nothing hidden.** The old index is set aside before the checkout (so no entry's
+  assume-unchanged or skip-worktree flag and no sparse pattern carries over;
+  `core.sparseCheckout` is off for it), and entries git was told to hide are compared with
+  the base by their bytes. A copy with such entries is never taken as untouched.
+- **Rollback is whole.** A failure after `git checkout` puts HEAD and the index back as they
+  were before the tree goes back, and every `*.lock` in a copy's `.git` (refs too) older than
+  five minutes is removed.
+- **Recovery first, always.** Each pass takes the lock (waiting up to two seconds for a pass
+  that is just letting go) and puts back any copy an interrupted update left aside before it
+  fetches, so it happens while the hub is unreachable or its update is refused too. An old
+  tree whose `.git` had already moved is no longer removed by recovery: something may have
+  been saved into it, so it is reported for the owner.
+- **Late saves.** The old tree is listed when it is moved aside and again after the fresh
+  checkout; anything new or changed in it is kept before it is made writable and removed.
+- **Older copies.** A copy with no `refs/atlas/applied` (made by an older atlasd) is compared
+  with the commit its newest `git checkout` moved to, from HEAD's reflog, before HEAD itself,
+  so a commit made in it isn't missed. atlasd's `state.json` never recorded commits.
+- **What counts as an edit.** The same bytes with only another mode are not an edit.
+- **A copy partly removed by hand** (its folders are read-only, so `rm -rf` stops half way)
+  refuses with the command that finishes removing it.
+- **Retention by days kept, not the clock.** Kept copies stay for the newest 90 day folders,
+  so a clock that jumps removes nothing; the size cap never removes older days to make room
+  for a newest day that is over the cap by itself.
+- **Install.** An earlier timer or launchd agent is stopped only once pairing succeeded, so a
+  failed re-install leaves it running. A "no" on macOS writes the agent's plist outside
+  `~/Library/LaunchAgents` and prints the command that moves it there.
+
