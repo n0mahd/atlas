@@ -790,3 +790,48 @@ async fn home_says_to_pair_first() {
         "no button: {home}"
     );
 }
+
+/// A script that sources a file beside it with no extension isn't carried alone.
+#[tokio::test]
+async fn a_script_sourcing_a_file_beside_it_stays_here() {
+    let hub = hub(&["sh ~/.claude/hooks/check.sh"], &[]);
+    let dir = hub.home.join(".claude/hooks");
+    write(
+        &dir.join("check.sh"),
+        "#!/bin/sh\n. \"$(dirname \"$0\")/common\"\necho ok\n",
+    );
+    executable(&dir.join("check.sh"));
+    write(&dir.join("common"), "x=1\n");
+    let page = get(&hub, "/hooks").await;
+    assert!(page.contains("uses common beside it"), "{page}");
+    bring(&hub, "check.sh", "check").await;
+    let k = &hub.knowledge;
+    assert!(
+        !k.join("hooks/check/check.sh").exists(),
+        "not carried alone"
+    );
+    assert_eq!(
+        read_manifest(k, "check").machines,
+        Some(vec![MACHINE.to_owned()])
+    );
+}
+
+/// A key named by its name but shaped as hex or a UUID still never reaches git.
+#[tokio::test]
+async fn a_hex_key_in_a_script_keeps_it_here() {
+    let hub = hub(&["python3 ~/.claude/hooks/notify.py"], &[]);
+    let s = hub.home.join(".claude/hooks/notify.py");
+    write(
+        &s,
+        "import os\nTWILIO_AUTH_TOKEN = \"0123456789abcdef0123456789abcdef\"\nprint(1)\n",
+    );
+    executable(&s);
+    let page = get(&hub, "/hooks").await;
+    assert!(
+        page.contains("notify.py line 2 looks like a secret"),
+        "{page}"
+    );
+    bring(&hub, "notify.py", "notify").await;
+    let log = git(&hub.knowledge, &["log", "-p", "--all"]);
+    assert!(!log.contains("0123456789abcdef0123456789abcdef"));
+}
