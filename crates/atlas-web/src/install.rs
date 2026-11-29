@@ -421,6 +421,9 @@ mod tests {
     }
 
     /// At a terminal the question is asked once, and the answer is read from it.
+    // Driven through util-linux's `script`; BSD's, run without a terminal of its own (as
+    // over SSH), doesn't give the snippet one the same way.
+    #[cfg(target_os = "linux")]
     #[test]
     fn at_a_terminal_it_asks_and_no_means_no() {
         use std::io::Write as _;
@@ -440,15 +443,9 @@ mod tests {
             ("y\n", "start=yes"),
         ] {
             // `script` gives the snippet a terminal of its own and types `typed` into it.
-            // util-linux's and BSD's `script` take their arguments differently.
             let shell = format!("sh {}", question.display());
-            let args: Vec<&str> = if cfg!(target_os = "macos") {
-                vec!["-q", "/dev/null", "sh", question.to_str().unwrap()]
-            } else {
-                vec!["-qec", &shell, "/dev/null"]
-            };
             let mut child = Command::new("script")
-                .args(&args)
+                .args(["-qec", &shell, "/dev/null"])
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .spawn()
