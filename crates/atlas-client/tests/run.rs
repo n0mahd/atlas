@@ -1491,31 +1491,34 @@ fn a_linked_mcp_toml_is_refused() {
 }
 
 #[test]
-fn a_command_through_a_link_in_the_copies_is_refused() {
+fn a_server_running_files_from_a_repo_is_refused() {
     let key = Key::new(1, "Laptop");
     let mut w = World::new(&key);
     let remote = PathBuf::from(&w.sources[0].remote);
     write(&remote.join("mcp/real/server.sh"), "#!/bin/sh\n");
-    symlink("real", remote.join("mcp/linked")).unwrap();
     let copy = w.copy("knowledge");
+    let adopted = w.adopt.join("server.sh");
     let toml = format!(
-        "version = 1\n[servers.via-link]\nkind = \"local\"\ncommand = \"{0}/mcp/linked/server.sh\"\n\n[servers.direct]\nkind = \"local\"\ncommand = \"{0}/mcp/real/server.sh\"\n",
-        copy.display()
+        "version = 1\n[servers.in-copy]\nkind = \"local\"\ncommand = \"{0}/mcp/real/server.sh\"\n\n[servers.as-arg]\nkind = \"local\"\ncommand = \"node\"\nargs = [\"--root={0}/mcp\"]\n\n[servers.adopted]\nkind = \"local\"\ncommand = \"{1}\"\n\n[servers.elsewhere]\nkind = \"local\"\ncommand = \"/usr/bin/true\"\n",
+        copy.display(),
+        adopted.display()
     );
     set_mcp(&mut w, &toml);
     let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
-    assert!(
-        has(
-            &pass,
-            "MCP server via-link refused: its command goes through a link inside Atlas's copies"
-        ),
-        "{:?}",
-        pass.problems
-    );
-    assert_eq!(pass.report.mcp_skipped, ["via-link"]);
+    for name in ["in-copy", "as-arg", "adopted"] {
+        assert!(
+            has(
+                &pass,
+                &format!("MCP server {name} refused: it runs files from a repo")
+            ),
+            "{name}: {:?}",
+            pass.problems
+        );
+    }
+    assert_eq!(pass.report.mcp_skipped, ["adopted", "as-arg", "in-copy"]);
     let codex = fs::read_to_string(w.home().join(".codex/config.toml")).unwrap();
     assert!(
-        codex.contains("atlas:direct") && !codex.contains("via-link"),
+        codex.contains("atlas:elsewhere") && !codex.contains("in-copy"),
         "{codex}"
     );
 }

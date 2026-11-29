@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use atlas_core::catalog::mcp::{LocalServer, expand_home};
+use atlas_core::catalog::mcp::{LocalServer, expand_home, paths_named};
 use atlas_core::kernel::HarnessKind;
 use atlas_harness::mcp::{
     CLAUDE_PLUGIN_DIR, ClaudePlugin, Known, McpEntry, PLUGIN_FILES, claude_plugin,
@@ -124,21 +124,9 @@ fn resolve(s: &LocalServer, home: &str) -> McpEntry {
     }
 }
 
-/// Whether `path` lies inside one of `roots` and passes through a link on the way there.
-fn through_link(path: &Path, roots: &[PathBuf]) -> bool {
-    if !path.is_absolute() {
-        return false;
-    }
-    roots.iter().any(|root| {
-        let Ok(rest) = path.strip_prefix(root) else {
-            return false;
-        };
-        let mut at = root.clone();
-        rest.components().any(|c| {
-            at.push(c);
-            fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink())
-        })
-    })
+/// Whether `path` lies inside one of `roots` (written in full: `..` is refused earlier).
+fn inside(path: &Path, roots: &[PathBuf]) -> bool {
+    path.is_absolute() && roots.iter().any(|root| path.starts_with(root))
 }
 
 /// What a step found when `edit_config` ran it, read back by [`finish`].
@@ -186,15 +174,15 @@ pub(super) fn plan(
                 plan.mcp.skipped.insert(s.name.to_string());
                 return false;
             }
-            // What runs must be what the owner checked: a path into Atlas's copies that
-            // goes through a link could run anything.
-            let resolved = resolve(s, &home_str);
-            let linked = std::iter::once(&resolved.command)
-                .chain(&resolved.args)
-                .any(|p| through_link(Path::new(p), roots));
-            if linked {
+            // What runs must be what the owner checked, and files in a repo can change
+            // without that showing: slice 1 runs nothing from Atlas's copies or the
+            // owner's knowledge checkout.
+            let from_repo = paths_named(s, &home_str)
+                .iter()
+                .any(|p| inside(Path::new(p), roots));
+            if from_repo {
                 plan.conflicts.push(format!(
-                    "MCP server {} refused: its command goes through a link inside Atlas's copies, so this machine won't run it",
+                    "MCP server {} refused: it runs files from a repo, which machines don't run MCP servers from yet; install them on the machine and point to them there",
                     s.name
                 ));
                 plan.mcp.skipped.insert(s.name.to_string());

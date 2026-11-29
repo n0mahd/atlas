@@ -2584,16 +2584,15 @@ pub(crate) mod tests {
         let hub = SendHub::new();
         std::fs::create_dir_all(hub.knowledge.join("mcp/real")).unwrap();
         std::fs::write(hub.knowledge.join("mcp/real/server.sh"), "echo\n").unwrap();
-        symlink("real", hub.knowledge.join("mcp/linked")).unwrap();
         let toml = format!(
-            "version = 1\n[servers.via-link]\nkind = \"local\"\ncommand = \"{}/mcp/linked/server.sh\"\n\n[servers.machine-copy]\nkind = \"local\"\ncommand = \"~/.local/share/atlas/sources/knowledge/mcp/linked/server.sh\"\n\n[servers.direct]\nkind = \"local\"\ncommand = \"~/Knowledge/mcp/real/server.sh\"\n",
+            "version = 1\n[servers.hub-checkout]\nkind = \"local\"\ncommand = \"{}/mcp/real/server.sh\"\n\n[servers.machine-copy]\nkind = \"local\"\ncommand = \"~/.local/share/atlas/sources/knowledge/mcp/real/server.sh\"\n\n[servers.as-arg]\nkind = \"local\"\ncommand = \"node\"\nargs = [\"--root=~/Knowledge/mcp\"]\n\n[servers.elsewhere]\nkind = \"local\"\ncommand = \"/usr/bin/true\"\n",
             hub.knowledge.display()
         );
         write_mcp(&hub.knowledge, &toml);
         let opts = hub.start("").await;
         let (_, page) = review_page(&hub, &opts).await;
-        let note = "Its command goes through a link in the knowledge repo, so your machines will refuse it.";
-        assert_eq!(page.matches(note).count(), 2, "{page}");
+        let note = "It runs files from the knowledge repo, which machines don&#39;t run MCP servers from yet, so your machines will refuse it.";
+        assert_eq!(page.matches(note).count(), 3, "{page}");
 
         // mcp.toml itself a link.
         let hub = SendHub::new();

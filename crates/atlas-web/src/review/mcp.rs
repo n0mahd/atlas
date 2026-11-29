@@ -14,7 +14,7 @@ use atlas_core::catalog::secret::{HIDDEN, looks_secret, mask_args, secret_env};
 use atlas_fs::Sources;
 use atlas_git::Repo;
 
-use super::{DiffLine, LINK, is_link, line_diff};
+use super::{DiffLine, is_link, line_diff};
 
 /// Where atlasd keeps its copy of the knowledge repo on a machine, under the home.
 const MACHINE_COPY: &str = ".local/share/atlas/sources/knowledge";
@@ -206,25 +206,16 @@ fn in_repo(expanded: &str, sources: &Sources) -> Option<String> {
     })
 }
 
-/// Whether the command or an argument reaches into the repo through a link at `commit`.
-fn through_link(repo: &Repo, commit: &str, t: &toml::Table, sources: &Sources) -> bool {
+/// Whether the command or an argument names a file in the knowledge repo (the hub's
+/// checkout or a machine's copy), which machines refuse.
+fn from_repo(t: &toml::Table, sources: &Sources) -> bool {
     let home = sources.home.to_string_lossy();
     let mut values = vec![text(t.get("command"))];
     values.extend(strings(t.get("args")));
-    values.iter().any(|v| {
-        let expanded = expand_home(v, &home);
-        let Some(rel) = in_repo(&expanded, sources) else {
-            return false;
-        };
-        let mut at = String::new();
-        rel.split('/').filter(|p| !p.is_empty()).any(|part| {
-            if !at.is_empty() {
-                at.push('/');
-            }
-            at.push_str(part);
-            repo.mode_at(commit, &at).ok().flatten().as_deref() == Some(LINK)
-        })
-    })
+    values
+        .iter()
+        .flat_map(|v| std::iter::once(v.clone()).chain(v.split('=').skip(1).map(str::to_owned)))
+        .any(|v| in_repo(&expand_home(&v, &home), sources).is_some())
 }
 
 /// The servers `head` adds or changes against `base` (none: every server is new).
@@ -303,9 +294,9 @@ pub(crate) fn changes(
                 .filter(|(n, _)| n == name)
                 .map(|(_, m)| format!("Your machines will skip it: {m}")),
         );
-        if through_link(repo, head, &t, sources) {
+        if from_repo(&t, sources) {
             change.notes.push(
-                "Its command goes through a link in the knowledge repo, so your machines will refuse it."
+                "It runs files from the knowledge repo, which machines don't run MCP servers from yet, so your machines will refuse it."
                     .to_owned(),
             );
         }

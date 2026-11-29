@@ -366,7 +366,13 @@ pub fn plan_machine(
     // MCP servers: Claude Code's plugin now; a step for each other agent's file, which
     // joins the skill switches when they share it (Codex's config.toml, OpenCode's .jsonc).
     let (mut mcp_steps, pending) = match &desired.mcp {
-        Some(servers) => mcp::plan(&mut plan, home, &harnesses, servers, managed),
+        Some(servers) => {
+            let mut repos = managed.to_vec();
+            if let MemoryStore::At(knowledge) = &machine.memory {
+                repos.push(knowledge.clone());
+            }
+            mcp::plan(&mut plan, home, &harnesses, servers, &repos)
+        }
         None => Default::default(),
     };
     for (file, slot) in std::mem::take(&mut slots.0) {

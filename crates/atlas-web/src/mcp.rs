@@ -536,6 +536,34 @@ fn input_of(form: &[(String, String)]) -> Result<ServerInput, String> {
     })
 }
 
+/// What the page says when a server would run files from the knowledge repo.
+const FROM_REPO: &str = "A server can't run files from the knowledge repo yet. Install them on each machine and point to them there.";
+
+/// Whether `input` names a file in the knowledge repo (the hub's checkout or a machine's
+/// copy of it).
+fn runs_from_repo(s: &AppState, name: &str, input: &ServerInput) -> bool {
+    let def = atlas_core::catalog::mcp::McpServerDef {
+        kind: atlas_core::catalog::mcp::McpKind::Local,
+        command: input.command.clone(),
+        args: input.args.clone(),
+        env: BTreeMap::new(),
+        requires: Vec::new(),
+        harnesses: None,
+        description: None,
+    };
+    let Ok(server) = LocalServer::new(name, def) else {
+        return false;
+    };
+    let home = s.sources.home.to_string_lossy();
+    let copy = s.sources.home.join(".local/share/atlas/sources");
+    atlas_core::catalog::mcp::paths_named(&server, &home)
+        .iter()
+        .any(|p| {
+            let p = std::path::Path::new(p);
+            p.starts_with(&s.sources.knowledge) || p.starts_with(&copy)
+        })
+}
+
 /// Turns the file's text into its new text, or says why not.
 type EditText = Box<dyn FnOnce(&str) -> Result<String, String> + Send>;
 
@@ -590,6 +618,9 @@ pub(crate) async fn save(
     // Checked here first, so the refusal never waits on git.
     if let Err(e) = atlas_fs::mcp::check_server(&name, &input) {
         return Ok(refuse(e.0));
+    }
+    if runs_from_repo(&s, &name, &input) {
+        return Ok(refuse(FROM_REPO.to_owned()));
     }
     let old_name = (!old.is_empty()).then(|| old.clone());
     let edit_name = name.clone();
@@ -695,6 +726,9 @@ pub(crate) async fn bring_in(
     };
     if let Err(e) = atlas_fs::mcp::check_server(name, &input) {
         return Ok(refuse(&e.0));
+    }
+    if runs_from_repo(&s, name, &input) {
+        return Ok(refuse(FROM_REPO));
     }
     let new_name = name.to_owned();
     let outcome = change_file(
@@ -904,6 +938,36 @@ mod tests {
             assert!(!body.contains(FAKE));
         }
         assert_eq!(mcp_toml(&hub), "", "nothing written");
+    }
+
+    #[tokio::test]
+    async fn a_server_running_files_from_the_repo_is_refused() {
+        let hub = SendHub::new();
+        let inside = format!("{}/mcp/server.sh", hub.knowledge.display());
+        for fields in [
+            vec![("name", "x"), ("command", inside.as_str()), ("mode", "all")],
+            vec![
+                ("name", "x"),
+                ("command", "node"),
+                ("args", "--root=~/Knowledge/mcp"),
+                ("mode", "all"),
+            ],
+            vec![
+                ("name", "x"),
+                ("command", "~/.local/share/atlas/sources/knowledge/x.sh"),
+                ("mode", "all"),
+            ],
+        ] {
+            let (status, body) =
+                call(&hub.app, post(&hub, "/mcp/save", &form(&hub, &fields))).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{body}");
+            assert!(
+                body.contains("can&#39;t run files from the knowledge repo yet")
+                    || body.contains("can't run files from the knowledge repo yet"),
+                "{body}"
+            );
+        }
+        assert_eq!(mcp_toml(&hub), "");
     }
 
     #[tokio::test]

@@ -143,6 +143,18 @@ impl LocalServer {
         if def.command.trim().is_empty() {
             return Err(McpError::Invalid("`command` is empty".to_owned()));
         }
+        // A command is a name looked up on the machine's PATH or a path written in full,
+        // never one relative to wherever the agent happens to start it.
+        if def.command.contains('/')
+            && !(def.command.starts_with('/')
+                || def.command.starts_with("~/")
+                || def.command.starts_with("$HOME/"))
+        {
+            return Err(McpError::Invalid(
+                "`command` must be a name on the machine's PATH or a full path (/…, ~/… or $HOME/…)"
+                    .to_owned(),
+            ));
+        }
         // Env names first: a name that is itself key-like must not be quoted below.
         if def.env.keys().any(|k| !is_env_name(k)) {
             return Err(McpError::Invalid(
@@ -212,6 +224,19 @@ impl LocalServer {
             Some(HarnessFilter::Except(l)) => !l.contains(&kind),
         }
     }
+}
+
+/// What MCP servers may not run from: what each part of the command and arguments names,
+/// once expanded with `home`, for a caller to test against the repo folders it knows.
+/// `--root=~/x` gives `~/x` expanded too.
+#[must_use]
+pub fn paths_named(server: &LocalServer, home: &str) -> Vec<String> {
+    std::iter::once(&server.command)
+        .chain(&server.args)
+        .flat_map(|v| std::iter::once(v.as_str()).chain(v.split('=').skip(1)))
+        .map(|v| expand_home(v, home))
+        .filter(|v| v.starts_with('/'))
+        .collect()
 }
 
 /// `~/rest` or `$HOME/rest` (or exactly `~` / `$HOME`) with the login's home put in front.
@@ -309,6 +334,16 @@ mod tests {
         d.env.insert(format!("{pasted}=="), String::new());
         let e = LocalServer::new("x", d).unwrap_err().to_string();
         assert!(!e.contains(pasted), "{e}");
+    }
+
+    #[test]
+    fn a_command_is_a_name_or_a_full_path() {
+        for c in ["mcp/server.sh", "./server.sh", "node_modules/.bin/x"] {
+            assert!(LocalServer::new("x", def(c)).is_err(), "{c}");
+        }
+        for c in ["npx", "/usr/bin/x", "~/bin/x", "$HOME/bin/x"] {
+            assert!(LocalServer::new("x", def(c)).is_ok(), "{c}");
+        }
     }
 
     #[test]
