@@ -817,6 +817,7 @@ pub fn read(command: &str) -> CommandLine {
     };
     // Simple commands: the words between operators (harmless redirects aside).
     let mut joined = false;
+    let mut heredoc = false;
     let mut simple: Vec<Vec<&Word>> = vec![Vec::new()];
     let mut targets: Vec<(Redirect, &Word)> = Vec::new();
     let mut i = 0;
@@ -828,6 +829,12 @@ pub fn read(command: &str) -> CommandLine {
                 // The word after a redirection is its target, never a program.
                 if let (Some(kind), Some(Tok::Word(w))) = (redirect(op), toks.get(i + 1)) {
                     targets.push((kind, w));
+                    i += 1;
+                } else if matches!(
+                    op.trim_start_matches(|c: char| c.is_ascii_digit()),
+                    "<<" | "<<-"
+                ) {
+                    heredoc = true;
                     i += 1;
                 } else {
                     joined = true;
@@ -847,6 +854,9 @@ pub fn read(command: &str) -> CommandLine {
         words: Vec::new(),
         out,
     };
+    if heredoc {
+        r.note("a here-document (<<EOF), whose lines a one-line command can't hold".to_owned());
+    }
     for (kind, w) in targets {
         r.target(kind, w);
     }
@@ -977,6 +987,7 @@ python3 ~/x.py &>/dev/null ⟹ by:~/x.py ; - ; ok
 python3 ~/x.py <<< '{}' ⟹ by:~/x.py ; - ; ok
 python3 ~/x.py <<<~/in.json ⟹ by:~/x.py ; ~/in.json ; ok
 python3 ~/x.py 2>&1 | tee ~/log ⟹ by:~/x.py ; ~/log ; unclear
+python3 ~/x.py <<EOF ⟹ by:~/x.py ; - ; unclear
 python3 'unclosed ⟹ - ; - ; unclear
 "#;
 
@@ -1109,6 +1120,13 @@ python3 'unclosed ⟹ - ; - ; unclear
         assert!(out.also_at.is_empty(), "a log needn't exist: {out:?}");
         let inp = read("python3 ~/x.py < ~/.claude/in.json");
         assert_eq!(inp.also_at, vec![PathAt::Home(".claude/in.json".into())]);
+        let doc = read("python3 ~/x.py <<-'EOF'");
+        assert!(
+            doc.unclear
+                .as_deref()
+                .is_some_and(|w| w.contains("here-document")),
+            "{doc:?}"
+        );
         let null = read("python3 ~/x.py &>/dev/null");
         assert!(null.also.is_empty() && null.unclear.is_none(), "{null:?}");
     }

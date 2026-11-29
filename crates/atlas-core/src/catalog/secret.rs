@@ -633,13 +633,25 @@ pub fn mask_secrets(command: &str) -> String {
 
 /// Whether a script's text holds a key, token or password (decision "A hook brought into
 /// Atlas carries its script"): the one detector for whole scripts Bring in would put in
-/// git. It looks for the shapes keys come in, in any language: a known token prefix
-/// ([`PREFIXES`]) with enough after it, a Slack webhook, a private key block, a password in
-/// a URL (`//user:pw@`), a Telegram bot token, a literal after `Bearer`, and a literal
-/// assigned to a secret-named key (`API_KEY = "…"`, `"token": "…"`, `PASSWORD=…`,
-/// `const token = '…'`). It leaves alone references (`$TOKEN`, `os.environ[…]`,
-/// `process.env.X`), `None`/`null`/empty values, numbers, plain words, hex digests and
-/// UUIDs, so ordinary code (`key=len`, `max_tokens=1024`, `password=None`) is carried.
+/// git. It looks for the shapes keys come in, in any language:
+/// - a key's own shape anywhere: a known prefix with a random-looking rest ([`PREFIXES`]),
+///   an AWS key id, a JWT, a private key block (PEM or PGP), a webhook URL (Slack, Discord,
+///   any URL with a token after `webhook`), a password in a URL, a Telegram bot token;
+/// - a credential after `Bearer`, `Basic` or `Authorization: token`, after `curl -u`, after
+///   `-p` for `mysql` and `sshpass`, in a header written in a string (`"X-Api-Key: …"`),
+///   and the password of `auth=("user", "…")`;
+/// - a literal assigned to a key-named name in any language and format (`API_KEY = "…"`,
+///   `"token": "…"`, `PASSWORD=…`, `password: str = "…"`, `api_key: …` in YAML), and a
+///   literal fallback (`os.getenv("PW", "…")`, `process.env.X || "…"`), with strings
+///   joined by `+` or across lines read as one.
+///
+/// It leaves alone what isn't a key: references and expansions (`os.environ[…]`,
+/// `process.env.X`, `${X}`, `$(…)`, `$NAME`, and in a shell script `"…$name…"`), empty,
+/// `None` and plain-word values, placeholders (`YOUR_API_KEY`, `changeme`), names of
+/// environment variables, paths, URLs, regular expressions, numbers, digests, hex and UUIDs
+/// under hash-, id- or session-named keys, names that only describe a key (`KEY_PATH`,
+/// `TOKEN_URL`, `token_re`, `cache_key`), and comments and prose (where only a key's own
+/// shape counts).
 #[must_use]
 pub fn secret_in_script(text: &str) -> bool {
     secret_line(text).is_some()
@@ -649,7 +661,6 @@ pub fn secret_in_script(text: &str) -> bool {
 /// on, so a refusal can say where without repeating the line.
 #[must_use]
 pub fn secret_line(text: &str) -> Option<usize> {
-    let pem = text.contains("PRIVATE KEY-----");
     // In a shell script, `$name` inside double quotes is an expansion, not a literal.
     let shell = text.lines().next().is_some_and(|l| {
         l.starts_with("#!")
@@ -657,38 +668,143 @@ pub fn secret_line(text: &str) -> Option<usize> {
                 .iter()
                 .any(|s| l.split(['/', ' ']).any(|w| w == *s))
     });
-    text.lines()
-        .position(|l| (pem && l.contains("-----BEGIN")) || secret_in_line(l, shell))
-        .map(|i| i + 1)
+    logical_lines(text)
+        .into_iter()
+        .find(|(_, l)| secret_in_line(l, shell))
+        .map(|(n, _)| n)
+}
+
+/// The lines of `text` with their numbers, a string continued on the next line
+/// (`("abc"` then `"def")`) joined to its first line, and strings joined by `+` read as one.
+fn logical_lines(text: &str) -> Vec<(usize, String)> {
+    let mut out: Vec<(usize, String)> = Vec::new();
+    let mut open = false;
+    for (i, raw) in text.lines().enumerate() {
+        let line = raw.trim_end_matches('\r');
+        let t = line.trim_start();
+        let continues = open && t.starts_with(['"', '\'']);
+        if continues && let Some((_, last)) = out.last_mut() {
+            let q = t.chars().next().unwrap_or('"');
+            if last.ends_with(q) {
+                last.pop();
+                last.push_str(&t[1..]);
+            } else {
+                last.push_str(t);
+            }
+        } else {
+            out.push((i + 1, line.to_owned()));
+        }
+        open = out.last().is_some_and(|(_, l)| {
+            let l = l.trim_end();
+            l.ends_with(['"', '\'']) && l.contains('(') && !l.contains(')')
+        });
+    }
+    for (_, l) in &mut out {
+        for joint in ["\" + \"", "' + '", "\"+\"", "'+'"] {
+            *l = l.replace(joint, "");
+        }
+    }
+    out
 }
 
 fn secret_in_line(line: &str, shell: bool) -> bool {
-    line.contains("hooks.slack.com/services/")
-        || password_in_url(line)
+    let t = line.trim_start();
+    let comment = (t.starts_with('#') && !t.starts_with("#!"))
+        || t.starts_with("//")
+        || t.starts_with("/*")
+        || t.starts_with("* ")
+        || t.starts_with("-- ");
+    // A key's own shape counts anywhere, comments and prose included.
+    let shaped = private_key_line(line)
+        || webhook_url(line)
         || bot_token(line)
-        || bearer_literal(line)
-        || token_words(line).any(known_token)
+        || token_words(line).any(|w| known_token(w) || jwt(w));
+    if shaped || comment {
+        return shaped;
+    }
+    password_in_url(line)
+        || scheme_literal(line)
+        || command_credential(line)
+        || auth_tuple(line, shell)
         || assigned_literal(line, shell)
 }
 
-/// Runs of characters a token is made of.
-fn token_words(line: &str) -> impl Iterator<Item = &str> {
-    line.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
-        .filter(|w| !w.is_empty())
+/// A private key's own first line: `-----BEGIN … PRIVATE KEY…-----` (PEM, OpenSSH, PGP).
+fn private_key_line(line: &str) -> bool {
+    line.contains("-----BEGIN") && line.contains("PRIVATE KEY")
 }
 
-/// A word starting with a known key prefix and holding enough after it to be a key.
+/// A webhook URL: Slack's or Discord's, or any URL with a random-looking part after a
+/// `webhook` part (the part is the token).
+fn webhook_url(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    if lower.contains("hooks.slack.com/services/") || lower.contains("/api/webhooks/") {
+        return true;
+    }
+    lower.match_indices("://").any(|(i, _)| {
+        let url = &line[i..];
+        let end = url
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`'))
+            .unwrap_or(url.len());
+        let parts: Vec<&str> = url[..end].split('/').collect();
+        parts.iter().enumerate().any(|(k, p)| {
+            p.to_ascii_lowercase().contains("webhook")
+                && parts[k + 1..].iter().any(|t| {
+                    t.len() >= 8
+                        && t.bytes().any(|b| b.is_ascii_digit())
+                        && t.bytes().any(|b| b.is_ascii_alphabetic())
+                })
+        })
+    })
+}
+
+/// The words of a line a token is made of, without the names of variables (`$npm_x`).
+fn token_words(line: &str) -> impl Iterator<Item = &str> {
+    let b = line.as_bytes();
+    let mut words = Vec::new();
+    let mut start = None;
+    for (i, c) in line
+        .char_indices()
+        .chain(std::iter::once((line.len(), ' ')))
+    {
+        let part = c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+        match (part, start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                let variable =
+                    s > 0 && (b[s - 1] == b'$' || (b[s - 1] == b'{' && s > 1 && b[s - 2] == b'$'));
+                if !variable {
+                    words.push(&line[s..i]);
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    words.into_iter()
+}
+
+/// A word starting with a known key prefix and a random-looking rest (a digit run, an
+/// upper-case letter or 24 characters or more, and not a run of `_`-joined words), or an
+/// AWS key id (`AKIA` and 16 upper-case letters and digits).
 fn known_token(word: &str) -> bool {
     let word = word.trim_end_matches('.');
     PREFIXES.iter().any(|p| {
-        word.strip_prefix(p).is_some_and(|rest| {
-            (rest.len() >= 10 && rest.bytes().any(|b| b.is_ascii_digit()))
-                || (matches!(*p, "AKIA" | "ASIA")
-                    && rest.len() == 16
-                    && rest
-                        .bytes()
-                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
-        })
+        let Some(rest) = word.strip_prefix(p) else {
+            return false;
+        };
+        if matches!(*p, "AKIA" | "ASIA") {
+            return rest.len() == 16
+                && rest
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+        }
+        let digit_run = rest
+            .as_bytes()
+            .windows(3)
+            .any(|w| w.iter().all(u8::is_ascii_digit));
+        let random = digit_run || rest.bytes().any(|b| b.is_ascii_uppercase()) || rest.len() >= 24;
+        rest.len() >= 12 && random && rest.matches('_').count() <= 1
     })
 }
 
@@ -724,51 +840,219 @@ fn bot_token(line: &str) -> bool {
     })
 }
 
-/// A literal right after the word `Bearer` (not `$TOKEN`, `{token}` or a closing quote).
-fn bearer_literal(line: &str) -> bool {
+/// A credential after `Bearer` (any literal of 6 characters or more), or after `Basic` or
+/// `Authorization: token` (one that looks like a key), never `$TOKEN`, `{token}` or the
+/// closing quote of `"Bearer " + token`.
+fn scheme_literal(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
-    lower.match_indices("bearer").any(|(i, w)| {
-        let rest = &line[i + w.len()..];
-        if !rest.starts_with([' ', '\t']) {
-            return false;
-        }
-        let value: String = rest
-            .trim_start()
+    let value_at = |at: usize| -> String {
+        line[at..]
             .chars()
             .take_while(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '`' | ','))
-            .collect();
-        value.len() >= 6 && !value.starts_with(['$', '{', '<', '%', '+'])
+            .collect()
+    };
+    let usable = |v: &str| !v.starts_with(['$', '{', '<', '%', '+']);
+    let keyish = |v: &str| {
+        usable(v)
+            && v.len() >= 8
+            && (v.bytes().any(|b| b.is_ascii_digit()) || v.len() >= 20 || v.contains('='))
+    };
+    let bearer = lower.match_indices("bearer ").any(|(i, w)| {
+        let v = value_at(i + w.len());
+        v.len() >= 6 && usable(&v)
+    });
+    let basic = lower
+        .match_indices("basic ")
+        .any(|(i, w)| keyish(&value_at(i + w.len())));
+    let token = lower.match_indices("authorization:").any(|(i, w)| {
+        let rest = lower[i + w.len()..].trim_start();
+        let skipped = lower.len() - rest.len();
+        rest.starts_with("token ") && keyish(&value_at(skipped + "token ".len()))
+    });
+    bearer || basic || token
+}
+
+/// The words of a shell command line, quotes taken off.
+fn shell_words(line: &str) -> Vec<&str> {
+    line.split_whitespace()
+        .map(|w| w.trim_matches(['"', '\'']))
+        .collect()
+}
+
+/// A literal password on a command line: `curl -u user:pass` (`--user`), `mysql -pPASS`,
+/// `sshpass -p PASS`.
+fn command_credential(line: &str) -> bool {
+    let words = shell_words(line);
+    let literal = |v: &str| v.len() >= 4 && !v.contains('$') && !v.starts_with(['{', '<']);
+    let user_pass = |v: &str| v.split_once(':').is_some_and(|(_, pw)| literal(pw));
+    let base = |w: &str| w.rsplit('/').next().unwrap_or(w).to_owned();
+    let mysql = words.iter().any(|w| base(w).starts_with("mysql"));
+    let sshpass = words.iter().any(|w| base(w) == "sshpass");
+    words.iter().enumerate().any(|(i, w)| {
+        let next = words.get(i + 1).copied().unwrap_or("");
+        match *w {
+            "-u" | "--user" => user_pass(next),
+            "-p" if sshpass => literal(next),
+            _ if w.starts_with("--user=") => user_pass(&w["--user=".len()..]),
+            _ if mysql && w.starts_with("-p") && w.len() > 2 => literal(&w[2..]),
+            _ => false,
+        }
     })
 }
 
-/// Whether a shell would expand `$name` in `v` (a `$` before a letter or `_`, not the
-/// second `$` of `$$`).
-fn expands_a_name(v: &str) -> bool {
+/// The password of `auth=("user", "password")` (Python's requests and the like).
+fn auth_tuple(line: &str, shell: bool) -> bool {
+    let tight: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+    tight.match_indices("auth=(").any(|(i, w)| {
+        let rest = &tight[i + w.len()..];
+        let literals = quoted_literals(rest);
+        literals.len() >= 2 && literal_value(literals[1].1, Some(literals[1].0), shell, &[])
+    })
+}
+
+/// The quoted strings in `text`, with their quote character.
+fn quoted_literals(text: &str) -> Vec<(char, &str)> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find(['"', '\'', '`']) {
+        let q = rest[i..].chars().next().unwrap_or('"');
+        let after = &rest[i + 1..];
+        let Some(end) = after.find(q) else { break };
+        out.push((q, &after[..end]));
+        rest = &after[end + 1..];
+    }
+    out
+}
+
+/// Last words of a name that describe a key rather than hold one (`KEY_PATH`, `TOKEN_URL`,
+/// `token_re`, `API_KEY_VAR`).
+const DESCRIBES: [&str; 27] = [
+    "RE", "REGEX", "PATTERN", "GLOB", "VAR", "ENV", "NAME", "NAMES", "FIELD", "PATH", "FILE",
+    "DIR", "URL", "URI", "ENDPOINT", "PREFIX", "LEN", "LENGTH", "SIZE", "COUNT", "TYPE", "FORMAT",
+    "FMT", "PROMPT", "LABEL", "ID", "ARN",
+];
+
+/// Words that make a `…_key` name a lookup key rather than a credential (`cache_key`).
+const LOOKUP: [&str; 16] = [
+    "CACHE",
+    "SORT",
+    "PRIMARY",
+    "FOREIGN",
+    "HOT",
+    "DICT",
+    "MAP",
+    "LOOKUP",
+    "PARTITION",
+    "ROUTING",
+    "OBJECT",
+    "ROW",
+    "LOCALE",
+    "IDEMPOTENCY",
+    "DEDUP",
+    "UNIQUE",
+];
+
+/// Words that make hex or a UUID under a name an id or a digest, not a key.
+const ID_LIKE: [&str; 13] = [
+    "HASH", "SHA", "SHA1", "SHA256", "SHA512", "DIGEST", "CHECKSUM", "ID", "SESSION", "UUID",
+    "GUID", "ETAG", "COMMIT",
+];
+
+/// Whether `name` says its value is a credential, for an assignment in a script: a strong
+/// name ([`hint`]), but not one that only describes a key ([`DESCRIBES`]), a lookup key
+/// ([`LOOKUP`]), nor one of the short words that alone usually mean something else: `key`
+/// (`sorted(xs, key=len)`), `pat` (a pattern; `github_pat` still counts), `pin`, `sig`,
+/// `headers`.
+fn secret_key_name(name: &str) -> bool {
+    const ALONE: [&str; 6] = ["KEY", "KEYS", "HEADERS", "PAT", "PIN", "SIG"];
+    let words = words(name);
+    let Some(last) = words.last() else {
+        return false;
+    };
+    hint(name) == Some(Hint::Strong)
+        && !matches!(words.as_slice(), [w] if ALONE.contains(&w.as_str()))
+        && !DESCRIBES.contains(&last.as_str())
+        && !words.iter().any(|w| LOOKUP.contains(&w.as_str()))
+}
+
+/// Whether a shell would expand something in `v` (`$NAME`, `$1`, `$$`, `$@`), not counting
+/// an escaped `\$`.
+fn expands_in_shell(v: &str) -> bool {
     let b = v.as_bytes();
     (0..b.len()).any(|i| {
         b[i] == b'$'
-            && b.get(i + 1)
-                .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
-            && (i == 0 || b[i - 1] != b'$')
+            && (i == 0 || b[i - 1] != b'\\')
+            && b.get(i + 1).is_some_and(|c| {
+                c.is_ascii_alphanumeric()
+                    || matches!(c, b'_' | b'@' | b'*' | b'#' | b'?' | b'!' | b'$')
+            })
     })
 }
 
-/// Whether a value assigned to a secret-named key is a literal key rather than a
-/// reference, a placeholder or ordinary data. `quote` is the quote it sat in, if any;
-/// `shell` says the script is a shell script.
-fn literal_value(value: &str, quote: Option<char>, shell: bool) -> bool {
+/// Whether `v` names an environment variable in any language's way: `$NAME`, `${…}`,
+/// `$(…)`, an upper-case `$NAME` inside a string.
+fn expands_anywhere(v: &str) -> bool {
+    let b = v.as_bytes();
+    v.contains("${")
+        || v.contains("$(")
+        || (0..b.len()).any(|i| {
+            b[i] == b'$'
+                && (i == 0 || b[i - 1] != b'\\')
+                && b.get(i + 1)
+                    .is_some_and(|c| c.is_ascii_uppercase() || *c == b'_')
+                && b[i + 1..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || **c == b'_')
+                    .all(|c| !c.is_ascii_lowercase())
+        })
+}
+
+/// A value that is plainly a placeholder for a key (`YOUR_API_KEY`, `changeme`, `xxxx`).
+fn placeholder(v: &str) -> bool {
+    let lower = v.to_ascii_lowercase();
+    let filler = v.len() >= 4 && v.chars().all(|c| c == v.chars().next().unwrap_or(' '));
+    filler
+        || [
+            "your",
+            "replace",
+            "changeme",
+            "change_me",
+            "change-me",
+            "placeholder",
+            "xxxx",
+            "todo",
+            "dummy",
+            "redacted",
+            "_here",
+            "-here",
+        ]
+        .iter()
+        .any(|p| lower.contains(p))
+}
+
+/// A regular expression rather than a value (`^…`, `[^…]`, `(?…)`, `[A-Za-z0-9]{36}`).
+fn regex_shaped(v: &str) -> bool {
+    v.starts_with('^')
+        || ["[^", "(?", ")?", "\\\"", "\\d", "\\w", "\\s"]
+            .iter()
+            .any(|r| v.contains(r))
+        || (v.contains('[')
+            && ["]{", "]+", "]*", "A-Z", "a-z", "0-9"]
+                .iter()
+                .any(|r| v.contains(r)))
+}
+
+/// Whether a value assigned to a key-named name is a literal key rather than a reference,
+/// a placeholder or ordinary data. `quote` is the quote it sat in, if any; `shell` says
+/// the script is a shell script; `name` holds the name's words (upper case).
+fn literal_value(value: &str, quote: Option<char>, shell: bool, name: &[String]) -> bool {
     let v = value.trim();
     let lower = v.to_ascii_lowercase();
-    // An expansion (`$X`, `${X}`, `$(…)`, and in a shell script `"…$name…"`), a template,
-    // or a regular expression (`^…`, `[^`, `(?`, `)?`, an escaped quote) isn't a literal
-    // key. A `$` elsewhere is just a character (`Pa$$w0rd`, `Summer2024$`).
-    let reference = v.starts_with(['$', '{', '<', '%', '@', '^'])
-        || v.contains("${")
-        || v.contains("$(")
-        || (shell && quote != Some('\'') && expands_a_name(v))
+    let reference = v.starts_with(['{', '<', '%', '@'])
         || v.contains("{{")
-        || ["[^", "(?", ")?", "\\\""].iter().any(|r| v.contains(r))
-        || (quote.is_none() && v.contains(['.', '(', '[', '{']));
+        || expands_anywhere(v)
+        || (shell && quote != Some('\'') && expands_in_shell(v))
+        || (quote.is_none() && (v.starts_with('$') || v.contains(['.', '(', '[', '{'])));
     let plain = v.len() < 6
         || v.chars().any(char::is_whitespace)
         || v.bytes()
@@ -778,59 +1062,35 @@ fn literal_value(value: &str, quote: Option<char>, shell: bool) -> bool {
             lower.as_str(),
             "none" | "null" | "nil" | "true" | "false" | "undefined"
         );
-    let digest = v.len() >= 32 && v.bytes().all(|b| b.is_ascii_hexdigit());
-    let uuid = v.len() == 36
-        && v.bytes().enumerate().all(|(i, b)| {
-            if matches!(i, 8 | 13 | 18 | 23) {
-                b == b'-'
-            } else {
-                b.is_ascii_hexdigit()
-            }
-        });
-    !(reference || plain || digest || uuid)
+    let env_name = v.contains('_')
+        && v.bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+    let elsewhere =
+        v.contains("://") || path_shaped(v) || v.starts_with("./") || v.starts_with("../");
+    let digest = ["sha1:", "sha256:", "sha512:", "md5:"]
+        .iter()
+        .any(|d| lower.starts_with(d));
+    let id_named = name.iter().any(|w| ID_LIKE.contains(&w.as_str()));
+    let hex = v.len() >= 32 && v.bytes().all(|b| b.is_ascii_hexdigit());
+    let id = (hex || uuid(v)) && id_named;
+    !(reference
+        || plain
+        || placeholder(v)
+        || env_name
+        || elsewhere
+        || digest
+        || id
+        || regex_shaped(v))
 }
 
-/// Whether `name` says its value is a credential, for an assignment in a script: a strong
-/// name, but not one of the short words that alone usually mean something else: `key`
-/// (`sorted(xs, key=len)`), `pat` (a pattern; `github_pat` still counts), `pin`, `sig`,
-/// `headers`.
-fn secret_key_name(name: &str) -> bool {
-    const ALONE: [&str; 6] = ["KEY", "KEYS", "HEADERS", "PAT", "PIN", "SIG"];
-    let words = words(name);
-    hint(name) == Some(Hint::Strong)
-        && !matches!(words.as_slice(), [w] if ALONE.contains(&w.as_str()))
-}
-
-/// The value after an assignment operator at `at` (`=`, `:=` or `:`), if `line` holds a
-/// literal there: quoted, or unquoted and written shell-style (`NAME=value`).
-fn literal_after(line: &str, at: usize, op: usize, shell_style: bool, shell: bool) -> bool {
-    let b = line.as_bytes();
-    let mut k = at + op;
-    while matches!(b.get(k), Some(b' ' | b'\t')) {
-        k += 1;
-    }
-    let rest = &line[k.min(line.len())..];
-    match rest.chars().next() {
-        Some(q @ ('"' | '\'' | '`')) => {
-            let inner = &rest[1..];
-            let end = inner.find(q).unwrap_or(inner.len());
-            literal_value(&inner[..end], Some(q), shell)
-        }
-        Some(_) if shell_style => {
-            let end = rest
-                .find(|c: char| c.is_whitespace() || matches!(c, ',' | ')' | ';' | '}'))
-                .unwrap_or(rest.len());
-            literal_value(&rest[..end], None, shell)
-        }
-        _ => false,
-    }
-}
-
-/// `name = "literal"`, `name: 'literal'`, `"name": "literal"` or `NAME=literal`, where the
-/// name says its value is a credential (`API_KEY`, `token`, `aws_secret_access_key`).
+/// A literal assigned to a key-named name: quoted (`API_KEY = "…"`, `"token": "…"`,
+/// `password: str = "…"`), unquoted shell-style (`NAME=value`) or as YAML (`api_key: v`),
+/// in a header written in a string (`"X-Api-Key: v"`), or as a fallback default
+/// (`os.getenv("PW", "…")`, `process.env.X || "…"`).
 fn assigned_literal(line: &str, shell: bool) -> bool {
     let b = line.as_bytes();
     let ident = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-');
+    let first_word = line.trim_start().trim_start_matches("- ");
     let mut i = 0;
     while i < b.len() {
         if !ident(b[i]) {
@@ -841,27 +1101,97 @@ fn assigned_literal(line: &str, shell: bool) -> bool {
         while i < b.len() && ident(b[i]) {
             i += 1;
         }
+        let name = &line[start..i];
+        if !secret_key_name(name) {
+            continue;
+        }
+        let words = words(name);
+        let opened = start > 0 && matches!(b[start - 1], b'"' | b'\'');
         let mut j = i;
-        if matches!(b.get(j), Some(b'"' | b'\'')) {
+        let closed = matches!(b.get(j), Some(b'"' | b'\''));
+        if closed {
             j += 1;
         }
         let spaced = matches!(b.get(j), Some(b' ' | b'\t'));
         while matches!(b.get(j), Some(b' ' | b'\t')) {
             j += 1;
         }
-        let op = match (b.get(j), b.get(j + 1)) {
-            (Some(b'='), Some(b'=')) | (Some(b':'), Some(b':')) => 0,
-            (Some(b':'), Some(b'=')) => 2,
-            (Some(b'=' | b':'), _) => 1,
-            _ => 0,
+        let (op, at) = match (b.get(j), b.get(j + 1)) {
+            (Some(b'='), Some(b'=')) | (Some(b':'), Some(b':')) => continue,
+            (Some(b':'), Some(b'=')) => (2, j),
+            (Some(b'='), _) if j > 0 && matches!(b[j - 1], b'!' | b'<' | b'>') => continue,
+            (Some(b'=' | b':'), _) => (1, j),
+            _ => continue,
         };
-        if op == 0 || !secret_key_name(&line[start..i]) {
-            continue;
-        }
-        let shell_style = !spaced && b.get(j) == Some(&b'=');
-        if literal_after(line, j, op, shell_style, shell) {
+        // `password: str = "…"`: a type between the name and `=`.
+        let (op, at) = match typed(line, at, op) {
+            Some(eq) => (1, eq),
+            None => (op, at),
+        };
+        let colon = b[at] == b':';
+        let header = colon && opened && !closed;
+        let yaml = colon && !opened && first_word.starts_with(name);
+        let shell_style = !spaced && b[at] == b'=';
+        if value_after(line, at + op, shell, &words, (shell_style || yaml, header)) {
             return true;
         }
+    }
+    false
+}
+
+/// Where the `=` of a typed declaration is (`name: str = …`, `secret: string = …`), when
+/// `at` is the `:` after a name.
+fn typed(line: &str, at: usize, op: usize) -> Option<usize> {
+    if op != 1 || line.as_bytes()[at] != b':' {
+        return None;
+    }
+    let rest = &line[at + 1..];
+    let ty = rest.trim_start();
+    let type_len = ty.find(|c: char| {
+        !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '[' | ']' | '|' | ' ' | ','))
+    })?;
+    let after = &ty[type_len..];
+    (type_len > 0 && after.starts_with('=') && !after.starts_with("=="))
+        .then(|| line.len() - after.len())
+}
+
+/// Whether the value starting at `at` is a literal: a quoted string; unquoted when written
+/// shell-style or as YAML; a header's value up to its string's end; or a quoted fallback
+/// after `getenv(`, `.get(`, `||`, `??` or ` or `.
+fn value_after(
+    line: &str,
+    at: usize,
+    shell: bool,
+    name: &[String],
+    (bare, header): (bool, bool),
+) -> bool {
+    let rest = line[at.min(line.len())..].trim_start();
+    // `API_KEY = ("abc" "def")`: a parenthesised string.
+    let rest = rest.strip_prefix('(').map_or(rest, str::trim_start);
+    let first = rest.chars().next();
+    if header {
+        let end = rest.find(['"', '\'']).unwrap_or(rest.len());
+        return literal_value(&rest[..end], Some('"'), shell, name);
+    }
+    if let Some(q @ ('"' | '\'' | '`')) = first {
+        let inner = &rest[1..];
+        let end = inner.find(q).unwrap_or(inner.len());
+        return literal_value(&inner[..end], Some(q), shell, name);
+    }
+    let fallback = ["getenv(", ".get(", "||", "??", " or ", "fetch("]
+        .iter()
+        .any(|m| rest.contains(m));
+    if fallback {
+        let end = rest.find([';', '#']).unwrap_or(rest.len());
+        return quoted_literals(&rest[..end])
+            .last()
+            .is_some_and(|(q, v)| literal_value(v, Some(*q), shell, name));
+    }
+    if bare && first.is_some() {
+        let end = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, ',' | ')' | ';' | '}'))
+            .unwrap_or(rest.len());
+        return literal_value(&rest[..end], None, shell, name);
     }
     false
 }
