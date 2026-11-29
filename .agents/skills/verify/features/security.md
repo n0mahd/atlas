@@ -89,6 +89,7 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 - Problems: the front page's **To Review**; hooks show **Script missing**.
 
 ## Journeys
+- `e2e/journeys/security/gateway.spec.mjs` (MCP part 2; desktop only): a machine's gateway token reaches only the servers its `machines` list allows and only their `tools`, and each key goes only to its own server (with positive controls); an unsent edit to mcp.toml is never served (a repointed address gets no request, so no key; a new server isn't reachable); the use log holds no arguments or results, and no key is in any file, git history or page; no token, a made-up one or an atlasd token is refused at the gateway, and a gateway token can't fetch updates.
 - `e2e/journeys/security/mcp.spec.mjs` (MCP slice 1; desktop only, nothing depends on the width): a key typed into the MCP form reaches no file, commit or log; a key held by a server set up by hand stays in that one file after Send and an atlasd run; a server written into mcp.toml outside Atlas is shown on "Check before sending" before it can be signed, with a right-to-left override shown as `\u{202E}`; a server pushed while the check page is open is not sent, and waits for its own look.
 - `e2e/journeys/security/identity.spec.mjs`: no Tailscale login: every route is refused; a login that differs from an allowed one is refused; the socket is closed to other users.
 - `e2e/journeys/security/stranger.spec.mjs`: a login not in allowed_logins is refused on every route; a browser can't forge the owner's login through the proxy.
