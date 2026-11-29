@@ -210,6 +210,10 @@ pub fn looks_secret(value: &str) -> bool {
     {
         return true;
     }
+    if is_path(v) {
+        // Folder names are often long and numbered: in a path only key shapes count.
+        return v.split(SPLIT).any(|t| known_prefix(t) || jwt(t));
+    }
     v.split(SPLIT).any(token_secret)
 }
 
@@ -325,6 +329,7 @@ mod tests {
             "QWxhZGRpbjpvcGVu/IHNlc2Ft+ZQ00==",
             "0a1b2c3d4e5f0a1b2c3d4e",
             "token:ghp_000000000000000000000000000000000000",
+            "/home/u/keys/sk-test0000000000000000.txt",
         ] {
             assert!(looks_secret(v), "{v}");
         }
@@ -351,6 +356,8 @@ mod tests {
             "Desktop automation",
             "Playwright over CDP: the machine's own browser",
             "node_modules/.bin/server.js",
+            "/home/u/worlds/desktop-w0-2942060-1795924099423/bin/docs-mcp",
+            "~/cache/0a1b2c3d4e5f0a1b2c3d4e5f0a1b2c3d4e5f0a1b/x",
         ] {
             assert!(!looks_secret(v), "{v}");
         }
