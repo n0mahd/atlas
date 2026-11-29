@@ -1168,3 +1168,30 @@ Builds on MCP slice 1 (0055) and the gateway decisions above.
   Settings (a segmented control), and every top-bar target is at least 32px wide down to
   320px.
 
+## 00XX · 2026-11-29 · What the gateway passes on, and what a hub-run server can reach
+- **Methods**: POST carries messages and gets every check; the message forwarded is the
+  one that was checked, written out again from what was parsed (a key given twice counts
+  once, as read). GET (the server's own stream) and DELETE (the end of a session) pass
+  only without a body. Any other method, or another spelling of one, gets 405 and a line
+  in the use log.
+- **A `tools` list bounds the whole server**: with one set, only `initialize`,
+  `server/discover`, `ping`, `notifications/*`, replies to the server, `tools/list` and
+  the listed tools' `tools/call` pass. Resources, prompts, completions and any other
+  method are answered with JSON-RPC -32601. Without a `tools` list every method passes.
+- **Upstream answers**: a failing answer (not 2xx) comes back as its status only.
+- **Hub-run servers run on the hub, as the hub's user, with access to the hub's files**:
+  its state folder (keystore identity, sessions, tokens, updates) included. The check page
+  says so for every `kind = "hub"` server: "The hub, with access to the hub's files". Only
+  run servers you would trust with the hub. Each starts in an empty private folder, with a
+  cleared environment holding only `HOME`, `PATH` and its own `env`. The hub runs no
+  command that lives in or names a file in a checkout of the knowledge or public skills
+  repo (by path, and where the command resolves on the PATH), checked when servers load
+  and again just before each start; slice 1's refusals of values an agent or shell fills
+  in apply to hub servers too, and the check page flags inline shell code for them.
+- **Keys**: the keystore refuses a key name that itself looks like a key, from the page
+  and the CLI; a remote server's `header` goes through the secret detector; the push check
+  counts only a remote server's own `key` and `header` as names.
+- **Gateway tokens**: a token file that can't be read refuses every token and issues none.
+- **Reloads** of the signed servers run one at a time, and servers from an older update
+  never replace a newer one's.
+

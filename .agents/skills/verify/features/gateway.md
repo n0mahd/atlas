@@ -18,6 +18,7 @@ signed update's `mcp.toml`.
 - **Tokens**: atlasd asks `POST /api/gateway/token` with its client token and gets an
   `atg_…` token (rotated on each call, stored as a hash). A revoked client gets 403 until
   it is paired again. Unpairing or removing the machine drops its token.
+- **Methods**: POST is checked in full and forwarded as read; GET and DELETE pass only without a body; anything else gets 405. With a `tools` list only the handshake, discovery, ping, notifications and allowed tools pass (others get -32601).
 - **Scope and allowlist**: `machines` limits who may use a server (403), `tools` filters
   `tools/list` and refuses `tools/call` with JSON-RPC -32602; `Mcp-Method`/`Mcp-Name`
   headers must agree with the body.

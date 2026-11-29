@@ -140,6 +140,17 @@ Then the standing items:
 - Frontmatter is parsed with `serde_yaml_ng`, which sits on `unsafe-libyaml`, now
   unmaintained (RUSTSEC-2024-0449, ignored in `deny.toml` with its reason). A YAML parser
   in safe Rust would remove the ignore.
+- Hub-run servers run as the hub's user with access to its files. Sandboxing them (a
+  separate user, or bwrap, landlock or `systemd-run` with the state folder out of reach,
+  and no network but what the server needs) would contain one that misbehaves.
+- A hub-run server that uses a key keeps the old value until it restarts; replacing a key
+  should restart the servers that use it, and stopping one should end its whole process
+  group, not only the child.
+- The gateway has no per-token rate or concurrency limit and no upstream timeout beyond
+  the connect timeout; the use log keeps the last 500 entries, so a flood can push older
+  ones out. The stdio bridge has no limit on calls waiting for one child.
+- `crates/atlas-gateway/tests/expose_sites.rs` matches `.expose()` as text; a call written
+  another way (a method path, a line break) would get past it.
 - Codex and Antigravity get no hub or remote servers: they take a bearer token only inline
   or from their environment, and Atlas writes tokens only by file reference. A stdio bridge
   in atlasd (`atlasd mcp-proxy <server>`, reading the token file itself) would reach them.

@@ -86,6 +86,11 @@ way. It sends a key only to the server it belongs to, at the address in your sig
 update, and it starts a server that needs a key on the hub itself, again only from a
 signed update.
 
+A server of `kind = "hub"` runs on the hub itself, as the hub's account, with access to the
+hub's files, the keystore included. The check before sending says so for each one. Add
+only hub servers you would trust with the hub; one that needs files on a machine stays a
+`local` server without a key.
+
 Each tool call through the gateway shows in **Settings → MCP gateway use**: when, which
 machine, which server and tool, and whether it was let through, never what was sent or
 returned. A server's `tools` list limits which tools agents can call, and its `machines`

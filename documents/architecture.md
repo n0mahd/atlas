@@ -165,7 +165,11 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
   `Secret<T>`, and the gateway adds each one only to requests for its own server, at the
   URL in the signed config (no redirects), or to its hub-run server's environment. Agents
   hold only a reference to their machine's gateway token file, which the owner can revoke
-  with a passkey tap. Setting, replacing or removing a key, and moving one in from an
+  with a passkey tap.
+- A hub-run server (`kind = "hub"`) runs on the hub as the hub's user, with access to the
+  hub's files, its state folder and keystore identity included. It starts only from a
+  signed update the owner was shown, never from a file in the knowledge or public skills
+  repo; the check page says where it runs. Run only servers you would trust with the hub. Setting, replacing or removing a key, and moving one in from an
   agent's file, each need a fresh tap; the page never holds a key.
 
 ## Types that carry security rules
