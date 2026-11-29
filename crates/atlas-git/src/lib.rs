@@ -632,7 +632,6 @@ impl Repo {
                     LOCAL_TIMEOUT,
                 )
             })
-            .and_then(|_| self.git(&["clean", "-ffdxq"], LOCAL_TIMEOUT))
             .and_then(|_| self.git(&["update-ref", APPLIED, commit], LOCAL_TIMEOUT));
         if done.is_err() {
             match head {
