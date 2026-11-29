@@ -492,22 +492,23 @@ fn what_only_git_holds_in_a_copy_is_offered_too() {
     std::fs::write(copy.join("staged"), "staged only").unwrap();
     git(&["add", "staged"]);
     std::fs::remove_file(copy.join("staged")).unwrap();
-    // A name that isn't UTF-8.
+    // A name that isn't UTF-8, where the file system allows one (macOS's don't).
     let odd = copy.join(std::ffi::OsStr::from_bytes(b"notes-\xff.md"));
-    std::fs::write(&odd, "odd").unwrap();
+    let odd_made = std::fs::write(&odd, "odd").is_ok();
+    assert!(odd_made || cfg!(target_os = "macos"));
 
     let offered = Offered::default();
     repo.checkout_detached(&first, offer(&offered)).unwrap();
     let mut got = offered.borrow().clone();
     got.sort();
-    assert_eq!(
-        got,
-        [
-            (b"a".to_vec(), b"committed".to_vec()),
-            (b"notes-\xff.md".to_vec(), b"odd".to_vec()),
-            (b"staged".to_vec(), b"staged only".to_vec()),
-        ]
-    );
+    let mut want = vec![
+        (b"a".to_vec(), b"committed".to_vec()),
+        (b"staged".to_vec(), b"staged only".to_vec()),
+    ];
+    if odd_made {
+        want.insert(1, (b"notes-\xff.md".to_vec(), b"odd".to_vec()));
+    }
+    assert_eq!(got, want);
     assert_eq!(std::fs::read_to_string(copy.join("a")).unwrap(), "one");
     assert_eq!(
         run_git(&copy, &["rev-parse", "HEAD"]),

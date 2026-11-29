@@ -83,7 +83,8 @@ fn what_was_committed_or_staged_in_a_copy_is_kept() {
     );
 }
 
-/// N2: a file whose name isn't UTF-8.
+/// N2: a file whose name isn't UTF-8 (Linux: macOS's file systems refuse such names).
+#[cfg(target_os = "linux")]
 #[test]
 fn a_file_whose_name_isnt_utf8_is_kept() {
     let key = Key::new(1, "Laptop");
