@@ -1,10 +1,11 @@
-// Hooks: read-only. Atlas's own hooks with their manifest facts, and hooks an agent on the
-// hub machine has of its own, listed as outside Atlas.
+// Hooks: Atlas's own hooks with their manifest facts, hooks an agent on the hub machine has
+// of its own, listed as outside Atlas, and deleting an Atlas hook from its drawer.
 
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect, shot } from "../../lib/owner.mjs";
-import { SNAPSHOT_TTL_MS } from "../../lib/catalog.mjs";
+import { SNAPSHOT_TTL_MS, lastCommit } from "../../lib/catalog.mjs";
+import { press, remoteHead } from "../../lib/library.mjs";
 
 const section = (page, name) => page.locator("section.section", { has: page.locator("h2", { hasText: name }) });
 
@@ -62,4 +63,43 @@ test("a hand-made agent hook shows outside Atlas", async ({ owner, world }) => {
     fs.rmSync(claude, { recursive: true, force: true });
     await owner.waitForTimeout(SNAPSHOT_TTL_MS);
   }
+});
+
+test("signed out, an Atlas hook has no Delete hook", async ({ browser, world }, info) => {
+  const context = await browser.newContext({ ...info.project.use, baseURL: world.url });
+  const page = await context.newPage();
+  try {
+    await page.goto("/hooks");
+    await expect(page.locator("header.masthead h1")).toHaveText("Hooks");
+    await expect(page.locator("details.row", { hasText: "no-rm" })).toHaveCount(1);
+    await expect(page.locator("summary", { hasText: "Delete hook" })).toHaveCount(0);
+    await expect(page.locator('form[action$="/delete"]')).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
+// Last in the file: it deletes the seed's only hook.
+test("Delete hook in its drawer removes it from Atlas in one commit", async ({ owner, world }) => {
+  const before = lastCommit(world, world.knowledge).sha;
+  await owner.goto("/hooks");
+  const row = section(owner, "In Atlas").locator("details.row", { hasText: "no-rm" });
+  await row.locator("summary").first().click();
+  const ask = row.locator("details.confirm-remove");
+  await ask.locator("summary", { hasText: "Delete hook" }).click();
+  await expect(ask.locator(".confirm-text")).toContainText("Delete no-rm?");
+  await shot(owner, "delete hook asked");
+  // A change to hooks goes through Check before sending (autoReview confirms it).
+  await press(owner, ask.getByRole("button", { name: "Delete", exact: true }), /\/hooks\?.*sent=1/);
+  await expect(owner.locator(".flash")).toContainText("Removed from Atlas");
+  await expect(section(owner, "In Atlas").locator("details.row", { hasText: "no-rm" })).toHaveCount(0);
+  await expect(owner.locator(".title-totals")).toContainText("0 in Atlas");
+  await shot(owner, "hook deleted");
+
+  const commit = lastCommit(world, world.knowledge);
+  expect(commit.sha).not.toBe(before);
+  expect(commit.subject).toBe("Delete hook no-rm in Atlas");
+  expect(commit.files.sort()).toEqual(["hooks/no-rm/check.sh", "hooks/no-rm/hook.toml"]);
+  expect(fs.existsSync(path.join(world.knowledge, "hooks/no-rm"))).toBe(false);
+  expect(remoteHead(world, "Knowledge"), "the change was sent").toBe(commit.sha);
 });

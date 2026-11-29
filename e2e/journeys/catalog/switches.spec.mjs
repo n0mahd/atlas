@@ -71,6 +71,52 @@ test("turning every agent off toggles directly without another page", async ({ o
   expect(tomlTable(placements(world), "global.deploy")).toBe("");
 });
 
+test("on the Skills list, a row's switch toggles in place: no confirm page, one commit", async ({ owner, world }) => {
+  await owner.goto("/skills");
+  const rowSwitch = (skill) => owner.locator("#results li", { has: owner.locator(".row-name", { hasText: skill }) }).getByRole("switch", { name: `Every agent uses ${skill}` });
+  await expect(rowSwitch("pdf-tools")).toHaveAttribute("aria-checked", "true");
+  const before = lastCommit(world, world.knowledge).sha;
+
+  await press(owner, rowSwitch("pdf-tools"), /\/skills\?.*turned=off.*agent=all/);
+  // Back on the list itself, not a "Turn pdf-tools off?" step.
+  expect(new URL(owner.url()).pathname).toBe("/skills");
+  await expect(owner.locator("header.masthead h1")).toHaveText("Skills");
+  await expect(owner.getByRole("button", { name: "Turn off" })).toHaveCount(0);
+  await expect(rowSwitch("pdf-tools")).toHaveAttribute("aria-checked", "false");
+  await expect(rowSwitch("deploy")).toHaveAttribute("aria-checked", "true");
+  await shot(owner, "pdf-tools off on the list");
+  let commit = lastCommit(world, world.knowledge);
+  expect(commit.sha).not.toBe(before);
+  expect(commit.subject).toBe("Turn pdf-tools off for every agent in Atlas");
+  expect(commit.files).toEqual(["atlas/placements.toml"]);
+  for (const id of ["claude-code", "codex", "pi"]) expect(tomlTable(placements(world), "global.pdf-tools")).toContain(`"${id}"`);
+  expect(remoteHead(world, "Knowledge"), "the change was sent").toBe(commit.sha);
+
+  await press(owner, rowSwitch("pdf-tools"), /\/skills\?.*turned=on.*agent=all/);
+  await expect(rowSwitch("pdf-tools")).toHaveAttribute("aria-checked", "true");
+  commit = lastCommit(world, world.knowledge);
+  expect(commit.subject).toBe("Turn pdf-tools on for every agent in Atlas");
+  expect(tomlTable(placements(world), "global.pdf-tools")).toBe("");
+});
+
+test("a per-agent switch in a Skills row's drawer toggles in place and keeps the row open", async ({ owner, world }) => {
+  await owner.goto("/skills");
+  const row = owner.locator("#results details.row", { hasText: "deploy" });
+  await row.locator("summary").click();
+  await press(owner, sw(owner, "Codex", "deploy"), /\/skills\?.*open=private\/deploy.*turned=off.*agent=codex/);
+  expect(new URL(owner.url()).pathname).toBe("/skills");
+  await expect(owner.locator("#results details.row[open]", { hasText: "deploy" })).toHaveCount(1);
+  await expect(sw(owner, "Codex", "deploy")).toHaveAttribute("aria-checked", "false");
+  await expect(sw(owner, "Claude", "deploy")).toHaveAttribute("aria-checked", "true");
+  await shot(owner, "deploy off for Codex on the list");
+  expect(lastCommit(world, world.knowledge).subject).toBe("Turn deploy off for Codex in Atlas");
+  expect(tomlTable(placements(world), "global.deploy")).toMatch(/^off = \["codex"\]$/m);
+
+  await press(owner, sw(owner, "Codex", "deploy"), /turned=on.*agent=codex/);
+  await expect(sw(owner, "Codex", "deploy")).toHaveAttribute("aria-checked", "true");
+  expect(tomlTable(placements(world), "global.deploy")).toBe("");
+});
+
 test("Use in… only these projects records them; Globally takes it back", async ({ owner, world }) => {
   await owner.goto("/skills/private/deploy");
   await owner.getByText("Use in…").click();

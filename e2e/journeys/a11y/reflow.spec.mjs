@@ -3,9 +3,9 @@
 // width as half of it; on a phone 200% would be ~206px, below the 320px WCAG floor.
 
 import { test, expect, shot } from "../../lib/owner.mjs";
-import { SCREENS, settle } from "../../lib/screens.mjs";
+import { SCREENS, settle, screensSeed } from "../../lib/screens.mjs";
 
-test.use({ worldOptions: { purpose: "a11y" } });
+test.use({ worldOptions: { purpose: "a11y", seedWith: screensSeed } });
 
 /** Visible controls that stick out past the left or right edge of the window. */
 const clipped = (page) =>
