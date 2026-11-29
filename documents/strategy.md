@@ -168,6 +168,12 @@ Then the standing items:
   say so when a command resolves to a shim.
 - A folder named in a hub server's arguments is shown whole; a socket inside it (not named
   itself) stays reachable through the read-only mount.
+- The hub-run walls compare paths after following links, so they can't see a second mount
+  of the same folder, a hard link, or a case-folding filesystem. They also assume an
+  absolute `HOME` (systemd always sets one); a hub started by hand with a relative one
+  starts no hub server rather than a walled one. The hub keeps bubblewrap's path as
+  given, so a link to it is followed at every start; keeping the resolved path, and
+  moving a server's old home aside before wiping it, are one-line changes.
 - The gateway's message checks are spread across a few places; one strict validator (a
   string method, a reply carrying a result or an error and nothing else) would replace
   them. Until then a message without a string method passes as a reply, notifications
