@@ -135,7 +135,7 @@ impl Drop for World {
     /// Atlas's copies are sealed read-only; give their folders the write bit back so the
     /// temp folder can be removed.
     fn drop(&mut self) {
-        let mut dirs = vec![self._tmp.path().to_path_buf()];
+        let mut dirs = vec![self.paths.home.clone()];
         while let Some(d) = dirs.pop() {
             let Ok(m) = fs::symlink_metadata(&d) else {
                 continue;
@@ -566,6 +566,7 @@ fn a_run_with_nothing_new_leaves_the_copies_alone_but_restores_a_drifted_one() {
     // The copy's files are read-only; one made writable and edited is kept, then put right.
     let skill = w.copy("knowledge/skills/alpha/SKILL.md");
     fs::set_permissions(&skill, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::set_permissions(skill.parent().unwrap(), fs::Permissions::from_mode(0o755)).unwrap();
     write(&skill, "edited by hand\n");
     write(&w.copy("knowledge/skills/alpha/stray.md"), "x\n");
     let pass = w.run(&release, false);

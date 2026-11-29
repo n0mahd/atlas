@@ -17,6 +17,13 @@ use atlas_fs::library::{Tree, read_tree, write_file, write_tree};
 
 /// How many copies of one path one day can hold.
 const MAX_SUFFIX: u32 = 1000;
+/// Copies older than this many days are removed the next time a copy is kept.
+pub const RETENTION_DAYS: u64 = 90;
+/// When the copies hold more than this, the oldest days (never today's) are removed the
+/// next time a copy is kept.
+pub const MAX_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+/// Edits kept on this many most recent days are reported ([`Keeper::recent_under`]).
+pub const RECENT_DAYS: u64 = 7;
 /// At most this many entries are looked at to list kept copies.
 const MAX_LOOKED: usize = 5000;
 
@@ -26,6 +33,9 @@ pub struct Keeper {
     root: PathBuf,
     home: PathBuf,
     date: String,
+    now: u64,
+    /// Old copies were pruned this pass.
+    pruned: std::cell::Cell<bool>,
 }
 
 impl Keeper {
@@ -37,6 +47,8 @@ impl Keeper {
             root: root.to_path_buf(),
             home: home.to_path_buf(),
             date: utc_date(now),
+            now,
+            pruned: std::cell::Cell::new(false),
         }
     }
 
@@ -56,14 +68,28 @@ impl Keeper {
     ///
     /// # Errors
     /// The copy couldn't be written; the caller then leaves the original alone.
-    pub fn file(&self, original: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    pub fn file(&self, original: &Path, bytes: &[u8], executable: bool) -> Result<PathBuf, String> {
+        let mode = |m: &fs::Metadata| m.permissions().mode() & 0o111 != 0;
         self.place(
             original,
             |at| {
-                fs::symlink_metadata(at).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
-                    && fs::read(at).is_ok_and(|b| b == bytes)
+                fs::symlink_metadata(at).is_ok_and(|m| {
+                    m.is_file() && m.len() == bytes.len() as u64 && mode(&m) == executable
+                }) && fs::read(at).is_ok_and(|b| b == bytes)
             },
-            |rel| write_file(&self.root, rel, bytes).map_err(|e| e.to_string()),
+            |rel| {
+                write_file(&self.root, rel, bytes).map_err(|e| e.to_string())?;
+                if executable {
+                    let at = self.root.join(rel);
+                    let m = fs::symlink_metadata(&at).map_err(|e| e.to_string())?;
+                    if m.is_file() {
+                        let x = m.permissions().mode() | 0o111;
+                        fs::set_permissions(&at, fs::Permissions::from_mode(x))
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
+                Ok(())
+            },
         )
     }
 
@@ -98,8 +124,9 @@ impl Keeper {
         same: impl Fn(&Path) -> bool,
         write: impl Fn(&str) -> Result<(), String>,
     ) -> Result<PathBuf, String> {
-        let rel = self.rel(original)?;
+        let rel = self.rel(original);
         self.ready_root()?;
+        self.prune();
         for n in 0..=MAX_SUFFIX {
             let candidate = if n == 0 {
                 rel.clone()
@@ -131,27 +158,72 @@ impl Keeper {
         }
     }
 
-    /// The copy's path inside the root: the date, then [`Self::inside`].
-    fn rel(&self, original: &Path) -> Result<String, String> {
+    /// The copy's path inside the root: the date, then [`Self::inside`], with any byte of
+    /// a name that isn't UTF-8 written as `%XX`.
+    fn rel(&self, original: &Path) -> String {
+        use std::os::unix::ffi::OsStrExt as _;
         let rel = Path::new(&self.date).join(self.inside(original));
-        rel.to_str()
-            .map(str::to_owned)
-            .ok_or_else(|| "its path isn't UTF-8".to_owned())
+        let mut out = String::new();
+        for chunk in rel.as_os_str().as_bytes().utf8_chunks() {
+            out.push_str(chunk.valid());
+            for b in chunk.invalid() {
+                use std::fmt::Write as _;
+                let _ = write!(out, "%{b:02X}");
+            }
+        }
+        out
     }
 
-    /// The copies kept on any day of files that were inside the folder `original`, each
-    /// with the path it was kept from: newest day first, at most `max`. Read only; links
-    /// aren't followed.
-    #[must_use]
-    pub fn kept_under(&self, original: &Path, max: usize) -> Vec<(PathBuf, PathBuf)> {
-        let inside = self.inside(original);
-        let mut days: Vec<String> = fs::read_dir(&self.root)
+    /// Removes days older than [`RETENTION_DAYS`], then the oldest days while the copies
+    /// hold more than [`MAX_TOTAL_BYTES`]; never today's. Once per pass, only when a copy
+    /// is about to be kept.
+    fn prune(&self) {
+        if self.pruned.replace(true) {
+            return;
+        }
+        let cutoff = utc_date(self.now.saturating_sub(RETENTION_DAYS * 86_400));
+        let mut days = self.days();
+        days.sort_unstable();
+        let mut sizes: Vec<(String, u64)> = Vec::new();
+        for day in days {
+            let dir = self.root.join(&day);
+            if day < cutoff {
+                let _ = fs::remove_dir_all(&dir);
+            } else if day != self.date {
+                sizes.push((day, size_of(&dir)));
+            }
+        }
+        let mut total: u64 =
+            sizes.iter().map(|(_, n)| n).sum::<u64>() + size_of(&self.root.join(&self.date));
+        for (day, n) in sizes {
+            if total <= MAX_TOTAL_BYTES {
+                break;
+            }
+            if fs::remove_dir_all(self.root.join(day)).is_ok() {
+                total = total.saturating_sub(n);
+            }
+        }
+    }
+
+    /// The day folders under the root.
+    fn days(&self) -> Vec<String> {
+        fs::read_dir(&self.root)
             .into_iter()
             .flatten()
             .flatten()
             .filter_map(|e| e.file_name().into_string().ok())
             .filter(|n| n.len() == 10 && n.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
-            .collect();
+            .collect()
+    }
+
+    /// The copies kept on the last [`RECENT_DAYS`] days of files that were inside the
+    /// folder `original`, each with the path it was kept from: newest day first, at most
+    /// `max`. Read only; links aren't followed.
+    #[must_use]
+    pub fn recent_under(&self, original: &Path, max: usize) -> Vec<(PathBuf, PathBuf)> {
+        let inside = self.inside(original);
+        let since = utc_date(self.now.saturating_sub((RECENT_DAYS - 1) * 86_400));
+        let mut days: Vec<String> = self.days().into_iter().filter(|d| *d >= since).collect();
         days.sort_unstable_by(|a, b| b.cmp(a));
         let mut out = Vec::new();
         let mut looked = 0;
@@ -195,6 +267,22 @@ impl Keeper {
     }
 }
 
+/// The bytes of the files under `dir`, without following links.
+fn size_of(dir: &Path) -> u64 {
+    let mut total = 0;
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+            match fs::symlink_metadata(e.path()) {
+                Ok(m) if m.is_dir() => dirs.push(e.path()),
+                Ok(m) => total += m.len(),
+                Err(_) => {}
+            }
+        }
+    }
+    total
+}
+
 /// `YYYY-MM-DD` for the UTC day holding `secs` since the Unix epoch.
 fn utc_date(secs: u64) -> String {
     // Howard Hinnant's `civil_from_days`, for days since 1970-01-01.
@@ -230,13 +318,17 @@ mod tests {
         let home = tmp.path().join("home");
         let keeper = Keeper::new(&home.join("state/replaced"), &home, 0);
         let original = home.join(".codex/AGENTS.md");
-        let first = keeper.file(&original, b"one").unwrap();
+        let first = keeper.file(&original, b"one", false).unwrap();
         assert_eq!(
             first,
             home.join("state/replaced/1970-01-01/.codex/AGENTS.md")
         );
-        assert_eq!(keeper.file(&original, b"one").unwrap(), first, "reused");
-        let second = keeper.file(&original, b"two").unwrap();
+        assert_eq!(
+            keeper.file(&original, b"one", false).unwrap(),
+            first,
+            "reused"
+        );
+        let second = keeper.file(&original, b"two", false).unwrap();
         assert_eq!(second, first.with_file_name("AGENTS.md.1"));
         assert_eq!(fs::read(&first).unwrap(), b"one");
         assert_eq!(fs::read(&second).unwrap(), b"two");
@@ -249,7 +341,9 @@ mod tests {
             0o700
         );
 
-        let outside = keeper.file(Path::new("/srv/x/AGENTS.md"), b"o").unwrap();
+        let outside = keeper
+            .file(Path::new("/srv/x/AGENTS.md"), b"o", false)
+            .unwrap();
         assert_eq!(
             outside,
             home.join("state/replaced/1970-01-01/abs/srv/x/AGENTS.md")
@@ -258,9 +352,50 @@ mod tests {
         std::os::unix::fs::symlink(tmp.path(), home.join("state/replaced/1970-01-01/.claude"))
             .unwrap();
         assert!(
-            keeper.file(&home.join(".claude/CLAUDE.md"), b"c").is_err(),
+            keeper
+                .file(&home.join(".claude/CLAUDE.md"), b"c", false)
+                .is_err(),
             "never through a link"
         );
         assert!(!tmp.path().join("CLAUDE.md").exists());
+    }
+
+    #[test]
+    fn copies_keep_execute_bits_and_odd_names_and_old_days_go() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let root = home.join("state/replaced");
+        let day = 86_400;
+        let old = Keeper::new(&root, &home, 0);
+        let src = home.join("src");
+        old.file(&src.join("a.sh"), b"#!/bin/sh\n", true).unwrap();
+        let now = (RETENTION_DAYS + 1) * day;
+        let keeper = Keeper::new(&root, &home, now);
+        let script = keeper
+            .file(&src.join("run.sh"), b"#!/bin/sh\n", true)
+            .unwrap();
+        assert_ne!(
+            fs::metadata(&script).unwrap().permissions().mode() & 0o111,
+            0
+        );
+        let plain = keeper
+            .file(&src.join("run.sh"), b"#!/bin/sh\n", false)
+            .unwrap();
+        assert_ne!(plain, script, "another mode is another copy");
+        assert!(
+            !root.join("1970-01-01").exists(),
+            "past the retention period"
+        );
+        let odd = src.join(std::ffi::OsStr::from_bytes(b"notes-\xff.md"));
+        let at = keeper.file(&odd, b"odd", false).unwrap();
+        assert!(at.ends_with("notes-%FF.md"), "{}", at.display());
+        assert_eq!(keeper.recent_under(&src, 10).len(), 3);
+        let later = Keeper::new(&root, &home, now + RECENT_DAYS * day);
+        assert_eq!(
+            later.recent_under(&src, 10),
+            [],
+            "only recent edits are reported"
+        );
     }
 }

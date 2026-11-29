@@ -98,47 +98,59 @@ pub fn run(
             }
             Ok(checked) => {
                 let n = checked.manifest.number;
+                // One pass at a time changes the copies and the agents' files.
+                let _lock = match one_at_a_time(&paths.sources) {
+                    Ok(Some(lock)) => lock,
+                    Ok(None) => {
+                        out.lines.push(
+                            "another atlasd run is busy with this login's files, so this one changed nothing"
+                                .to_owned(),
+                        );
+                        return finish(paths, config, state.clone(), (failed, now), &keeper, out);
+                    }
+                    Err(e) => {
+                        out.problems.push(format!("refused update {n}: {e}"));
+                        return finish(paths, config, state.clone(), (true, now), &keeper, out);
+                    }
+                };
                 let copies = if dry_run {
                     let (copies, notes) =
                         sources::existing(&checked.manifest, &paths.sources, &keeper);
                     out.lines.extend(notes);
-                    Ok(copies)
+                    copies
                 } else {
                     sources::sync(&checked.manifest, &paths.sources, &keeper)
                 };
-                match copies {
-                    Err(e) => {
+                out.lines.extend(copies.notes.iter().cloned());
+                let edits = kept_edits(paths, &copies.kept, &mut out);
+                if let Some(e) = &copies.refused {
+                    failed = true;
+                    out.problems.push(format!("refused update {n}: {e}"));
+                    out.summary.extend(edits);
+                } else {
+                    let before = out.lines.len();
+                    let ok = apply_release(
+                        paths,
+                        config,
+                        &copies,
+                        &checked.manifest,
+                        (dry_run, &keeper),
+                        &mut out,
+                    );
+                    out.summary.extend(edits);
+                    // An idle run (the same update, nothing to change) prints nothing, so a
+                    // run every minute doesn't fill the log.
+                    let changed = out.lines.len() > before || state.last_applied != Some(n);
+                    if !ok {
                         failed = true;
-                        out.problems.push(format!("refused update {n}: {e}"));
-                    }
-                    Ok(copies) => {
-                        let before = out.lines.len();
-                        let edits = kept_edits(paths, &copies.kept, &mut out);
-                        let ok = apply_release(
-                            paths,
-                            config,
-                            &copies,
-                            &checked.manifest,
-                            (dry_run, &keeper),
-                            &mut out,
-                        );
-                        if let Some(line) = edits {
-                            out.summary.push(line);
+                    } else if !dry_run {
+                        next.last_applied = Some(n);
+                        next.last_digest = Some(checked.digest);
+                        if checked.newer {
+                            next.owner_keys = checked.manifest.owner_keys;
                         }
-                        // An idle run (the same update, nothing to change) prints nothing, so a
-                        // run every minute doesn't fill the log.
-                        let changed = out.lines.len() > before || state.last_applied != Some(n);
-                        if !ok {
-                            failed = true;
-                        } else if !dry_run {
-                            next.last_applied = Some(n);
-                            next.last_digest = Some(checked.digest);
-                            if checked.newer {
-                                next.owner_keys = checked.manifest.owner_keys;
-                            }
-                            if changed {
-                                out.lines.push(format!("Update {n} is applied."));
-                            }
+                        if changed {
+                            out.lines.push(format!("Update {n} is applied."));
                         }
                     }
                 }
@@ -146,7 +158,19 @@ pub fn run(
         },
     }
 
-    let report = make_report(paths, config, (next.last_applied, now), &keeper, &mut out);
+    finish(paths, config, next, (failed, now), &keeper, out)
+}
+
+/// The pass, with its report.
+fn finish(
+    paths: &Paths,
+    config: &Config,
+    next: State,
+    (failed, now): (bool, u64),
+    keeper: &Keeper,
+    mut out: Outcome,
+) -> Pass {
+    let report = make_report(paths, config, (next.last_applied, now), keeper, &mut out);
     Pass {
         lines: out.lines,
         problems: out.problems,
@@ -155,6 +179,26 @@ pub fn run(
         failed,
         state: next,
         report,
+    }
+}
+
+/// The lock one pass holds while it changes Atlas's copies and the agents' files
+/// (`<sources>/.lock`), so a manual `atlasd run` or `status` and the timer never take each
+/// other's half-finished work for edits. None: another pass holds it.
+fn one_at_a_time(sources: &Path) -> Result<Option<std::fs::File>, String> {
+    let fail =
+        |e: std::io::Error| format!("couldn't take atlasd's lock in {}: {e}", sources.display());
+    std::fs::create_dir_all(sources).map_err(fail)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(sources.join(".lock"))
+        .map_err(fail)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(fail(e)),
     }
 }
 
@@ -178,9 +222,12 @@ fn make_report(
         harnesses: report::harnesses(&paths.home, &paths.sources),
         problems: out.problems.clone(),
         outside: report::outside(&paths.home, &managed),
-        kept: std::mem::take(&mut out.kept),
+        kept: std::mem::take(&mut out.kept)
+            .into_iter()
+            .take(MAX_KEPT_EDITS)
+            .collect(),
         kept_edits: keeper
-            .kept_under(&paths.sources, MAX_KEPT_EDITS)
+            .recent_under(&paths.sources, MAX_KEPT_EDITS)
             .iter()
             .map(shown)
             .collect(),
