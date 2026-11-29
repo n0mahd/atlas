@@ -57,6 +57,12 @@ test("running the script installs, pairs and sets up the timer on a fresh machin
   test.info().attach("install output", { body: r.out });
   expect(r.code, r.out).toBe(0);
   expect(r.out).toContain("Paired fresh (verify)");
+  // The plan shows before anything is applied; with no terminal the script doesn't ask.
+  expect(r.out).toContain("What atlasd will change on this machine:");
+  expect(r.out).toContain("would link ~/.claude/skills/deploy → ~/.local/share/atlas/sources/knowledge/skills/deploy");
+  expect(r.out.indexOf("Paired fresh")).toBeLessThan(r.out.indexOf("What atlasd will change"));
+  expect(r.out.indexOf("What atlasd will change")).toBeLessThan(r.out.indexOf("Applied update"));
+  expect(r.out).not.toContain("Apply this now");
   // Decision 0041: the script runs the first pass itself, with a short summary, then says Done.
   expect(r.out).toContain("Done. atlasd checks for updates every minute (log: journalctl --user -u atlasd).");
   expect(r.out.indexOf("Paired fresh")).toBeLessThan(r.out.indexOf("Done."));

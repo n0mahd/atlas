@@ -49,6 +49,64 @@ pub fn codex_hooks(current: Option<&[u8]>, desired: &[ManagedHook]) -> Result<Ch
     render(current, desired, codex_event)
 }
 
+/// The names of the Atlas hooks in `desired` whose hand-made original
+/// ([`ManagedHook::replaces`]) is in `current` and goes when [`claude_settings`] or
+/// [`codex_hooks`] renders it, so a plan can say so before anything is written. Codex uses
+/// Claude Code's event names, so one function serves both. Empty when the file can't be read.
+#[must_use]
+pub fn replaced_handlers(current: Option<&[u8]>, desired: &[ManagedHook]) -> Vec<String> {
+    let Ok(original) = parse_object(current) else {
+        return Vec::new();
+    };
+    let wanted = wanted(desired, claude_event);
+    let mut names: Vec<String> = Vec::new();
+    let events = original.get("hooks").and_then(Value::as_object);
+    for (event, groups) in events.into_iter().flatten() {
+        for g in groups.as_array().into_iter().flatten() {
+            let matcher = g
+                .get("matcher")
+                .and_then(Value::as_str)
+                .filter(|m| !m.is_empty());
+            for h in g
+                .get("hooks")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if handler_name(h).is_some() {
+                    continue;
+                }
+                for w in &wanted {
+                    if w.event == event.as_str()
+                        && w.replaces(matcher, h)
+                        && !names.iter().any(|n| n == w.name)
+                    {
+                        names.push(w.name.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
+fn wanted(
+    desired: &[ManagedHook],
+    event_name: fn(HookEvent) -> Option<&'static str>,
+) -> Vec<Wanted<'_>> {
+    desired
+        .iter()
+        .filter_map(|h| {
+            Some(Wanted {
+                event: event_name(h.event)?,
+                name: h.name.as_str(),
+                group: group(h),
+                hook: h,
+            })
+        })
+        .collect()
+}
+
 struct Wanted<'a> {
     event: &'static str,
     name: &'a str,
@@ -106,17 +164,7 @@ fn render(
     event_name: fn(HookEvent) -> Option<&'static str>,
 ) -> Result<Change, FormatError> {
     let original = parse_object(current)?;
-    let wanted: Vec<Wanted> = desired
-        .iter()
-        .filter_map(|h| {
-            Some(Wanted {
-                event: event_name(h.event)?,
-                name: h.name.as_str(),
-                group: group(h),
-                hook: h,
-            })
-        })
-        .collect();
+    let wanted = wanted(desired, event_name);
 
     let mut obj = original.clone();
     let had_key = obj.contains_key("hooks");

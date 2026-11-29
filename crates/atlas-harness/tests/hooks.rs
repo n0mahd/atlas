@@ -8,7 +8,9 @@ use std::path::PathBuf;
 
 use atlas_core::catalog::HookEvent;
 use atlas_core::kernel::Slug;
-use atlas_harness::hooks::{ManagedHook, antigravity_hooks, claude_settings, codex_hooks};
+use atlas_harness::hooks::{
+    ManagedHook, antigravity_hooks, claude_settings, codex_hooks, replaced_handlers,
+};
 use atlas_harness::{Change, FormatError};
 use serde_json::Value;
 
@@ -319,6 +321,11 @@ fn an_imported_hook_replaces_only_its_identical_hand_made_entry() {
   }
 }"#;
     let hook = imported("python3 ~/.claude/hooks/no-worktrees.py");
+    assert_eq!(
+        replaced_handlers(Some(before), std::slice::from_ref(&hook)),
+        ["no-worktrees"],
+        "named before the file is written"
+    );
     for format in [claude_settings as Format, codex_hooks] {
         let out = written(format(Some(before), std::slice::from_ref(&hook)).unwrap());
         let v = json(&out);
@@ -339,7 +346,20 @@ fn an_imported_hook_replaces_only_its_identical_hand_made_entry() {
             format(Some(&out), std::slice::from_ref(&hook)).unwrap(),
             Change::Unchanged
         );
+        assert_eq!(
+            replaced_handlers(Some(&out), std::slice::from_ref(&hook)),
+            Vec::<String>::new(),
+            "nothing left to remove"
+        );
     }
+    let plain = ManagedHook {
+        replaces: None,
+        ..hook.clone()
+    };
+    assert_eq!(
+        replaced_handlers(Some(before), &[plain]),
+        Vec::<String>::new()
+    );
 }
 
 #[test]

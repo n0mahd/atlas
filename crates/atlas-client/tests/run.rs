@@ -253,10 +253,10 @@ fn snapshot(dir: &Path) -> BTreeMap<PathBuf, String> {
     out
 }
 
-/// The home, minus Atlas's own cache of local copies.
+/// The home, minus Atlas's own cache of local copies (and the folders holding it).
 fn harness_files(w: &World) -> BTreeMap<PathBuf, String> {
     let mut s = snapshot(w.home());
-    s.retain(|p, _| !p.starts_with(&w.paths.sources));
+    s.retain(|p, _| !p.starts_with(&w.paths.sources) && !w.paths.sources.starts_with(p));
     s
 }
 
@@ -539,15 +539,24 @@ fn a_run_with_nothing_new_leaves_the_copies_alone_but_restores_a_drifted_one() {
     assert!(!w.run(&release, false).failed);
     assert_eq!(index(&w), before, "no checkout when nothing changed");
 
+    // The copy's files are read-only; one made writable and edited is kept, then put right.
     let skill = w.copy("knowledge/skills/alpha/SKILL.md");
+    fs::set_permissions(&skill, fs::Permissions::from_mode(0o644)).unwrap();
     write(&skill, "edited by hand\n");
     write(&w.copy("knowledge/skills/alpha/stray.md"), "x\n");
-    assert!(!w.run(&release, false).failed);
+    let pass = w.run(&release, false);
+    assert!(!pass.failed, "{:?}", pass.problems);
     assert_eq!(
         fs::read_to_string(&skill).unwrap(),
         "---\nname: alpha\n---\n"
     );
     assert!(!w.copy("knowledge/skills/alpha/stray.md").exists());
+    assert_eq!(pass.report.kept.len(), 2, "{:?}", pass.report.kept);
+    assert_eq!(
+        fs::metadata(&skill).unwrap().permissions().mode() & 0o222,
+        0,
+        "read-only again"
+    );
 }
 
 #[test]
@@ -589,10 +598,15 @@ fn a_dry_run_changes_nothing() {
     let mut w = World::new(&key);
     let first = signed(&w.manifest(1, &[&key]), &key);
 
-    let before = snapshot(w.home());
+    let before = harness_files(&w);
     let pass = w.run(&first, true);
-    assert!(!pass.failed);
-    assert_eq!(snapshot(w.home()), before, "no copies are fetched either");
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert_eq!(
+        harness_files(&w),
+        before,
+        "only Atlas's own copies are fetched"
+    );
+    assert!(w.copy("knowledge/AGENTS.md").is_file());
     assert_eq!(w.state.last_applied, None);
 
     assert!(!w.run(&first, false).failed);
@@ -669,7 +683,7 @@ fn each_harness_gets_its_skills_in_one_folder() {
         ..Default::default()
     };
     let plan = atlas_client::plan::plan(home.path(), &desired, &[home.path().join("src")]);
-    let text = format!("{plan:?}");
+    let text = format!("{:?}", plan.actions);
     assert!(text.contains(".agents/skills"), "{text}");
     assert!(text.contains(".claude/skills"), "{text}");
     assert!(

@@ -47,7 +47,7 @@ Built:
 | `atlas-core` | Domain types, wire formats and pure rules. No I/O, no tokio, no axum: `crates/atlas-core/tests/dependency_allowlist.rs` fails if it gains a dependency outside its allowlist. It defines no ports (traits) and no use cases yet. |
 | `atlas-harness` | One pure format per harness: desired entries + current bytes → new bytes. No I/O. Golden tests on real configs. |
 | `atlas-fs` | Reads the store, each harness's folders and each project's agent folders; writes edits atomically. Writes into a repo go through a cap-std directory handle; the read-only scans of agent folders use plain `std::fs`. |
-| `atlas-git` | Git through the `git` CLI: commit, push, clone, fetch and checkout of a pinned commit. |
+| `atlas-git` | Git through the `git` CLI: commit, push, clone, fetch and checkout of a pinned commit. A checkout of one of atlasd's copies hands the caller every local change to keep before it resets, and leaves the copy's files read-only. |
 | `atlas-signer` | WebAuthn passkeys: enrolment, sign-in and signing an update. |
 | `atlas-verify` | Checks an update's passkey signature. Used by the hub before storing and by atlasd before applying. |
 | `atlas-web` | The hub's UI and API (axum + askama + htmx). It also holds the write logic (saving, sending, pairing, tokens, sessions), which the target design puts behind ports in the core. |
@@ -111,14 +111,17 @@ Elsewhere or planned:
    update adds or changes a hook, or changes the passkeys machines trust, the owner first
    sees a check page built from the exact manifest bytes being signed (decision 0040).
 5. atlasd pulls the update and checks the signature, that N is higher than the last
-   one it applied, and the tree hash.
+   one it applied, and the tree hash. Before bringing a local copy to the pinned commit it
+   keeps anything changed or added in it on this machine; the copy's files are read-only
+   between checkouts.
 6. atlasd computes a pure plan, viewable as a dry run: home skill folders per skill from
    `atlas/placements.toml`, then each project checkout it finds under `project_roots`
    (links, its `.git/info/exclude` block, Claude Code's memory link), then every switch
    file once (decision 0027).
 7. atlasd writes only the entries it manages, atomically, re-checking each destructive
-   step (an exact copy is moved aside and checked again before it goes), and reports
-   status, with the skills it saw outside Atlas.
+   step (an exact copy is moved aside and checked again before it goes; a file is written
+   only if it still holds what the plan read), and reports status, with the skills it saw
+   outside Atlas and the edits it kept.
 
 Memory skips steps 3–5 by default: agents write it straight to git (decision 0008).
 
@@ -174,8 +177,9 @@ Planned: `VerifiedRelease` (only constructible by checking a signature; today
   on a machine itself over SSH (`atlas_web::remote`, used by the page and by
   `atlas-hub add-machine`; decision 0025). With no atlasd build in `<state>/dist/` none
   of them issues a code; the page says how to add a build. The script checks for user
-  services, pairs, runs the first pass in the foreground with `atlasd run --summary`,
-  then starts the timer or launchd agent.
+  services, pairs, prints the first pass's plan (`atlasd run --dry-run`), asks once when a
+  person is at a terminal, runs the first pass in the foreground with `atlasd run
+  --summary`, then starts the timer or launchd agent.
 
 ## Local Atlas
 - Edits local files. Global edits go to the hub as proposals the user signs.
@@ -244,3 +248,6 @@ to run it and how to read the evidence, and its `features/` map defines coverage
 On each machine, atlasd copies anything it replaces that the new content doesn't hold byte
 for byte to `~/.local/state/atlas-client/replaced/<UTC date>/<path in the home>` first, and
 its report names each copy (`atlas-client::keep`; decision "atlasd keeps a copy of what it replaces").
+Files edited or added in its own copies (`~/.local/share/atlas/sources`, read-only between
+checkouts) are kept the same way before a copy is reset (decision "Atlas's local copies are
+read-only, and nothing is reset or overwritten before it is kept").

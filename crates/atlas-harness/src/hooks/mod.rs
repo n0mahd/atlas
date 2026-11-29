@@ -25,7 +25,7 @@ use atlas_core::kernel::Slug;
 use serde_json::{Map, Value};
 
 pub use antigravity::{antigravity_event, antigravity_hooks};
-pub use grouped::{claude_event, claude_settings, codex_event, codex_hooks};
+pub use grouped::{claude_event, claude_settings, codex_event, codex_hooks, replaced_handlers};
 
 /// One Atlas hook, resolved for a machine: the script's absolute path is known.
 #[derive(Clone, Debug, PartialEq, Eq)]

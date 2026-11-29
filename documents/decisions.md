@@ -695,6 +695,53 @@ cap-std or proc-macro crates. Only Linux and macOS targets are checked, the plat
 Atlas runs on. Shared dependencies are declared once in `[workspace.dependencies]`, which
 also unified `sha2` on 0.11.
 
+## 0051 · 2026-11-28 · Atlas's local copies are read-only, and nothing is reset or overwritten before it is kept
+Agents reach skills, subagents and global instructions through links into atlasd's own
+copies under `~/.local/share/atlas/sources`, which every pass brings back to the signed
+commit. atlasd now treats whatever is changed there as the owner's:
+
+- **Read-only copies.** After each checkout every file in a copy's working tree loses its
+  write bits (`.git` is left alone, links aren't followed), so an edit made through a link
+  fails when it is made. `atlas_git::Repo::checkout_detached` gives the owner's write bit
+  back only for its own checkout and takes it away right after; on an idle run it only
+  clears a bit a file regained, so an idle run still writes nothing (0042). Folders stay
+  writable: `rm -rf` of a copy keeps working, and a file added through a link is kept as
+  below. The status before a checkout now lists ignored files one by one
+  (`--ignored=traditional`).
+- **Keep before reset.** `checkout_detached` hands the caller every path that differs from
+  HEAD (changed, staged, untracked or ignored) before anything is discarded, and resets
+  only if the caller says it kept them. atlasd keeps each through the Keeper (0047) under
+  `replaced/<date>/`, names them in the run's output and summary, and lists them in the
+  report (`Report::kept` this run, `Report::kept_edits` while the copies are there, newest
+  first, at most 50); the Machines row says so in one line. Anything a copy can't carry (a
+  link, a file over the library limits) stops the reset, and for knowledge or public
+  skills the whole update, with the path named.
+- **Config files.** A `WriteFile` or `RemoveFile` carries the bytes it was planned from, and
+  applying re-checks them as `WriteInstruction` already did; a file saved since is left as
+  it is, the run says so and the next run plans again.
+- **Said before it happens.** `describe()` and the summary name each line an instruction
+  file loses, a hand-made hook removed because an Atlas hook `replaces` it, and a
+  whole-file re-format, and a copy is kept for each. Whether an adopted folder keeps a copy
+  is decided by the plan; applying refuses a swap that would need a copy the plan didn't
+  show. An existing Codex `config.toml` or OpenCode `opencode.jsonc` is now kept before it
+  is edited in place (0047 kept none), since an edit in place still rewrites the owner's file.
+- **Imports.** In `~/.claude/CLAUDE.md` only an import of the store's `AGENTS.md` (or the
+  `AGENTS.md` at the top of a managed folder, an older Atlas path) is Atlas's; the owner's
+  other imports of files in an adopted folder stay.
+- **First run preview.** `atlasd run --dry-run` fetches and checks out a knowledge or public
+  skills copy that isn't on the machine yet (no agent reads it before a real run links
+  it), so it shows the whole first plan. The install script prints that plan after
+  pairing and, when a person is at a terminal (`[ -t 0 ]`, or a usable `/dev/tty` under
+  `curl | sh`), asks once before the first pass; "no" leaves atlasd paired with its timer
+  or agent not started and says how to start it. Without a terminal (SSH, a program) it
+  applies as before.
+- **Smaller rules.** A folder moved aside for a swap is never left aside: when something
+  else is at its path by then, it is kept and removed, and what a stopped run left
+  (`.<name>.atlas-<pid>-<n>`) is reported in the folders a pass looks at. `memory_store`
+  inside Atlas's copies is refused. A `.git/info/exclude` that isn't UTF-8 is left alone.
+  The owner's comment lines above a `[[skills.config]]` table Atlas removes stay, above
+  whatever followed it.
+
 ## 0050 · 2026-11-28 · Prebuilt release binaries and download-first hub install
 Requiring a Rust toolchain and a multi-minute compile to try Atlas adds friction for new
 hubs and leaves `dist/` with only the hub's own architecture until the owner cross-builds

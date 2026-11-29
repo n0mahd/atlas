@@ -34,11 +34,17 @@ watches what each machine reports, and manages machines from a workstation CLI
 - **Unpair** a client (labelled **Unpair**, with confirmation): its token stops working; its files stay.
 - **Status**: the title count pluralises ("1 machine" vs "N machines"); per machine "N paired",
   per client "Update N, up to date · seen just now" or "Update N, 1 behind", problems it
-  reported, and one row per harness present (skills from Atlas / outside, instructions
-  linked or imported, hooks, subagents). Only agents are listed: T3 Code and Herdr, which
-  host agents, never show as rows or under "Not set up here". Before a machine has applied its first update,
+  reported, one line "Kept N local edits" (its title says where atlasd keeps them and to
+  make the change in Atlas) while atlasd holds such copies, and one row per harness present
+  (skills from Atlas / outside, instructions linked or imported, hooks, subagents). Only
+  agents are listed: T3 Code and Herdr, which host agents, never show as rows or under
+  "Not set up here". Before a machine has applied its first update,
   agent rows show outside skills and separate/missing instructions in normal ink, not warn.
-- **Install script** `GET /install`: the hub's address and each build's SHA-256 filled in;
+- **Install script** `GET /install`: after pairing it prints the first run's plan
+  (`atlasd run --dry-run`); at a terminal it asks "Apply this now, and keep this machine up
+  to date from here on? [Y/n]" once (read from `/dev/tty`), and "n" leaves atlasd paired
+  with the timer or agent not started; without a terminal (SSH, the journeys) it applies
+  as before. The hub's address and each build's SHA-256 are filled in;
   `/install/atlasd-linux-<arch>` (GET) serves `<state>/dist/atlasd-linux-<arch>`; no build
   yet → "This hub has no atlasd builds to hand out yet."; other names 404.
 - **Install over SSH** from **Other ways** on the page and `atlas-hub add-machine`: fresh

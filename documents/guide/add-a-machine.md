@@ -66,9 +66,12 @@ account's `~/.ssh/authorized_keys`.
    is refused. If the hub refuses the download, you see the hub's message.
 3. Installs it as `~/.local/bin/atlasd`.
 4. Pairs it with the hub, using the one-time code. The machine gets its own token.
-5. Runs atlasd once while you watch and prints a two- or three-line summary: what it
+5. Prints what the first run will change. Run from a terminal, it asks once before going
+   on; answer `n` and nothing changes: atlasd stays paired but doesn't run on its own until
+   you start it (the script prints the command). Over SSH it goes on without asking.
+6. Runs atlasd once while you watch and prints a two- or three-line summary: what it
    linked for which agents, and whether anything of yours was replaced.
-6. Then runs it every minute. On Linux that's a systemd user timer, set to keep
+7. Then runs it every minute. On Linux that's a systemd user timer, set to keep
    running after you log out (if that can't be turned on, it says atlasd only runs while
    you're logged in). On macOS it's a launchd agent, `~/Library/LaunchAgents/atlasd.plist`,
    logging to `~/Library/Logs/atlasd.log`.
@@ -110,8 +113,9 @@ wait for the next run, within a minute.
    rm -r ~/.local/state/atlas-client
    ```
 
-   `~/.local/state/atlas-client/replaced` holds copies of files atlasd replaced, by date;
-   move it somewhere first if you may want any of them back.
+   `~/.local/state/atlas-client/replaced` holds copies of files atlasd replaced, and of
+   files edited in its own copies, by date; move it somewhere first if you may want any of
+   them back.
 
    On macOS, replace the first two lines with:
 

@@ -319,41 +319,64 @@ fn head_and_remote_are_read() {
     assert_eq!(tree, git(&["rev-parse", "HEAD^{tree}"]));
 }
 
+fn run_git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// A source repo with two commits of file `a` ("one", then "two"), and their ids.
+fn two_commits(src: &std::path::Path) -> (String, String) {
+    let git = run_git;
+    std::fs::create_dir_all(src).unwrap();
+    git(src, &["init", "-q", "-b", "main"]);
+    git(src, &["config", "user.name", "T"]);
+    git(src, &["config", "user.email", "t@example.com"]);
+    std::fs::write(src.join("a"), "one").unwrap();
+    git(src, &["add", "a"]);
+    git(src, &["commit", "-qm", "one"]);
+    let first = git(src, &["rev-parse", "HEAD"]);
+    std::fs::write(src.join("a"), "two").unwrap();
+    git(src, &["commit", "-qam", "two"]);
+    (first, git(src, &["rev-parse", "HEAD"]))
+}
+
 #[test]
 fn a_client_copy_follows_a_pinned_commit() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("src");
-    std::fs::create_dir_all(&src).unwrap();
-    let git = |dir: &std::path::Path, args: &[&str]| {
-        let out = std::process::Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8_lossy(&out.stdout).trim().to_owned()
-    };
-    git(&src, &["init", "-q", "-b", "main"]);
-    git(&src, &["config", "user.name", "T"]);
-    git(&src, &["config", "user.email", "t@example.com"]);
-    std::fs::write(src.join("a"), "one").unwrap();
-    git(&src, &["add", "a"]);
-    git(&src, &["commit", "-qm", "one"]);
-    let first = git(&src, &["rev-parse", "HEAD"]);
-    std::fs::write(src.join("a"), "two").unwrap();
-    git(&src, &["commit", "-qam", "two"]);
-    let second = git(&src, &["rev-parse", "HEAD"]);
-
+    let (first, second) = two_commits(&src);
+    let git = run_git;
     let copy = tmp.path().join("cache/src");
     let remote = src.to_str().unwrap();
+    // The paths each checkout offered to keep, and a keep that never refuses.
+    let offered = std::cell::RefCell::new(Vec::<Vec<String>>::new());
+    let keep = |paths: &[String]| {
+        offered.borrow_mut().push(paths.to_vec());
+        Ok(())
+    };
+    let writable = |p: &str| {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = copy.join(p);
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode | 0o200)).unwrap();
+    };
     let repo = atlas_git::Repo::clone_or_open(remote, &copy).unwrap();
     repo.fetch_commit(&first).unwrap();
-    repo.checkout_detached(&first).unwrap();
+    repo.checkout_detached(&first, keep).unwrap();
     assert_eq!(std::fs::read_to_string(copy.join("a")).unwrap(), "one");
+    assert!(
+        std::fs::write(copy.join("a"), "edited").is_err(),
+        "the copy's files are read-only"
+    );
     assert_eq!(
         repo.tree_of(&first).unwrap(),
         git(&src, &["rev-parse", &format!("{first}^{{tree}}")])
@@ -361,38 +384,63 @@ fn a_client_copy_follows_a_pinned_commit() {
     std::fs::write(copy.join("stray"), "x").unwrap();
     let repo = atlas_git::Repo::clone_or_open(remote, &copy).unwrap();
     repo.fetch_commit(&second).unwrap();
-    repo.checkout_detached(&second).unwrap();
+    offered.borrow_mut().clear();
+    repo.checkout_detached(&second, keep).unwrap();
+    assert_eq!(offered.borrow().as_slice(), [vec!["stray".to_owned()]]);
     assert_eq!(std::fs::read_to_string(copy.join("a")).unwrap(), "two");
     assert!(!copy.join("stray").exists());
 
-    // Already there and untouched: nothing is written, not even the index or the config.
+    // Already there and untouched: nothing is written, not even the index or the config,
+    // and nothing is offered to keep.
     let written = |p: &str| std::fs::metadata(copy.join(p)).unwrap().modified().unwrap();
     let (index, config) = (written(".git/index"), written(".git/config"));
     std::thread::sleep(std::time::Duration::from_millis(20));
     let repo = atlas_git::Repo::clone_or_open(remote, &copy).unwrap();
-    repo.checkout_detached(&second).unwrap();
+    offered.borrow_mut().clear();
+    repo.checkout_detached(&second, keep).unwrap();
     assert_eq!(
         (written(".git/index"), written(".git/config")),
         (index, config)
     );
+    assert!(offered.borrow().is_empty());
 
-    // Drift of any kind is still put right: an edit, a staged change, an untracked or an
-    // ignored file, and a branch at the same commit.
+    // A keep that refuses leaves everything as it is.
+    writable("a");
     std::fs::write(copy.join("a"), "edited").unwrap();
-    repo.checkout_detached(&second).unwrap();
+    let refused = repo.checkout_detached(&second, |_| Err("no room".to_owned()));
+    assert!(
+        matches!(&refused, Err(atlas_git::GitError::NotKept(e)) if e == "no room"),
+        "{refused:?}"
+    );
+    assert_eq!(std::fs::read_to_string(copy.join("a")).unwrap(), "edited");
+
+    // Drift of any kind is offered, then put right: an edit, a staged change, an
+    // untracked or an ignored file, and a branch at the same commit.
+    offered.borrow_mut().clear();
+    repo.checkout_detached(&second, keep).unwrap();
     assert_eq!(std::fs::read_to_string(copy.join("a")).unwrap(), "two");
     std::fs::write(copy.join("new"), "x").unwrap();
     git(&copy, &["add", "new"]);
-    repo.checkout_detached(&second).unwrap();
+    repo.checkout_detached(&second, keep).unwrap();
     assert!(!copy.join("new").exists());
     std::fs::write(copy.join(".git/info/exclude"), "*.log\n").unwrap();
-    std::fs::write(copy.join("x.log"), "x").unwrap();
-    repo.checkout_detached(&second).unwrap();
-    assert!(!copy.join("x.log").exists());
+    std::fs::create_dir_all(copy.join("logs")).unwrap();
+    std::fs::write(copy.join("logs/x.log"), "x").unwrap();
+    repo.checkout_detached(&second, keep).unwrap();
+    assert!(!copy.join("logs/x.log").exists());
+    assert_eq!(
+        offered.borrow().as_slice(),
+        [
+            vec!["a".to_owned()],
+            vec!["new".to_owned()],
+            vec!["logs/x.log".to_owned()]
+        ],
+        "ignored files are offered one by one"
+    );
     git(&copy, &["switch", "-q", "-c", "mine"]);
-    repo.checkout_detached(&second).unwrap();
+    repo.checkout_detached(&second, keep).unwrap();
     assert_eq!(git(&copy, &["branch", "--show-current"]), "");
-    assert!(repo.checkout_detached("--help").is_err());
+    assert!(repo.checkout_detached("--help", keep).is_err());
     assert!(atlas_git::Repo::clone_or_open("--upload-pack=x", &tmp.path().join("bad")).is_err());
 }
 

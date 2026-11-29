@@ -1464,6 +1464,21 @@ mod tests {
             html.contains("3 skills from Atlas") && html.contains("one thing failed"),
             "{html}"
         );
+        assert!(!html.contains("local edit"), "{html}");
+
+        // Edits atlasd kept from its copies show in one line on the machine's row.
+        let kept = r#"{"original":"~/.local/share/atlas/sources/knowledge/skills/a/SKILL.md","copy":"~/.local/state/atlas-client/replaced/2026-11-28/.local/share/atlas/sources/knowledge/skills/a/SKILL.md"}"#;
+        let report = format!(
+            r#"{{"release":null,"at":1,"harnesses":[],"problems":[],"kept_edits":[{kept},{kept}]}}"#
+        );
+        let (status, _) = call(&app, json("/api/report", report, Some(&resp.token))).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, html) = call(&app, page()).await;
+        assert!(html.contains("Kept 2 local edits"), "{html}");
+        assert!(
+            html.contains("In ~/.local/state/atlas-client/replaced. Make the change in Atlas"),
+            "{html}"
+        );
     }
 
     // ------------------------------------------------------------ sending updates
