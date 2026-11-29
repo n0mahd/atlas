@@ -990,7 +990,7 @@ missing:
   failed re-install leaves it running. A "no" on macOS writes the agent's plist outside
   `~/Library/LaunchAgents` and prints the command that moves it there.
 
-## 00XX · 2026-11-29 · A failed or interrupted checkout of a copy is undone with nothing lost, and what is left is reported
+## 0056 · 2026-11-29 · A failed or interrupted checkout of a copy is undone with nothing lost, and what is left is reported
 Decision 0054 left three gaps: a failure after `git checkout` removed the new tree with
 anything saved in it, a kill before the checkout left skills unreadable until the owner
 stepped in, and an old tree left for the owner repeated its notice every minute without
