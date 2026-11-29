@@ -65,22 +65,20 @@ fn skills_hooks_and_subagents_that_link_out_of_their_folder_are_skipped_and_repo
     );
     let said = |part: &str| pass.problems.iter().any(|p| p.contains(part));
     assert!(
-        said("skill hidden-link skipped: its SKILL.md: it is a link to somewhere else"),
+        said("skill hidden-link skipped: SKILL.md (external symlink)"),
         "{:?}",
         pass.problems
     );
     assert!(said(
-        "skill outside-link skipped: its SKILL.md: it is a link to somewhere else"
+        "skill outside-link skipped: SKILL.md (external symlink)"
     ));
     assert!(said(
-        "skill leaky skipped: scripts/run.sh inside it is a link to somewhere else"
+        "skill leaky skipped: scripts/run.sh (external symlink)"
     ));
     assert!(said(
         "hook sneaky skipped: its script is a link, so machines will skip this hook"
     ));
-    assert!(said(
-        "subagent spy.md skipped: it is a link to somewhere else"
-    ));
+    assert!(said("subagent spy.md skipped: external symlink"));
     assert!(said(
         "hook plain skipped: its script check.sh isn't executable"
     ));

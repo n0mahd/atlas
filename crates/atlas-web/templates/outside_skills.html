@@ -2,8 +2,11 @@
    lists only what can be brought in or compared (import::actionable); the rest is folded below. #}
 {% if outside.show %}
 {% if !outside.rows.is_empty() %}
-<section class="section" id="outside">
-  <div class="section-head"><span class="num" aria-hidden="true">§</span><h2>Outside Atlas</h2><span class="count"{% if outside.kept > 0 %} title="{{ outside.kept }} more you chose to leave outside"{% endif %}>{{ outside.rows.len() }}</span>
+<section class="section" id="outside" data-fold="skills-outside">
+  <div class="section-head is-collapsible">
+    <button class="section-toggle" type="button" data-fold-toggle aria-expanded="true">
+      <span class="num" aria-hidden="true">§</span><h2>Outside Atlas</h2><span class="count"{% if outside.kept > 0 %} title="{{ outside.kept }} more you chose to leave outside"{% endif %}>{{ outside.rows.len() }}</span>
+    </button>
     <details class="info"><summary aria-label="What bringing in does">i</summary><p id="bring-why">Brought in, a skill is copied into Atlas. Each machine then puts Atlas's copy in place of the old folder (the files are identical) and the old folder is removed.</p></details>
     {% if page.signed_in && outside.importable > 1 %}
     <form class="head-action" method="post" action="/import/skills" data-send-on-save>
@@ -11,7 +14,9 @@
       <button class="button-plain button-small" type="submit" aria-describedby="bring-why">Bring all in</button>
     </form>
     {% endif %}
+    <button class="section-chev-btn" type="button" data-fold-toggle aria-expanded="true" aria-label="Collapse or expand Outside Atlas"><span class="chev" aria-hidden="true"></span></button>
   </div>
+  <div class="section-body">
   <ul class="rows">
     {% for r in outside.rows %}
     <li>
@@ -56,13 +61,14 @@
     </li>
     {% endfor %}
   </ul>
+  </div>
 </section>
 {% endif %}
 
 {% if !outside.built_in.is_empty() %}
 <section class="section" id="built-in">
   <details class="folded">
-    <summary class="section-head"><span class="num" aria-hidden="true">§</span><h2>Built in and others</h2><span class="count">{{ outside.built_in.len() }}</span><span class="chev" aria-hidden="true"></span></summary>
+    <summary class="section-head"><span class="num" aria-hidden="true">§</span><h2>Agent &amp; tool skills</h2><span class="count">{{ outside.built_in.len() }}</span><span class="chev" aria-hidden="true"></span></summary>
     <ul class="rows">
       {% for b in outside.built_in %}
       <li>

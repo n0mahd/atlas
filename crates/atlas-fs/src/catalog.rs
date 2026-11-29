@@ -51,6 +51,7 @@ pub fn load_catalog(sources: &Sources) -> Catalog {
             None,
         );
         r.load_hooks(&knowledge, &sources.knowledge, "hooks", &Scope::Global);
+        r.load_mcp(&knowledge, &sources.knowledge);
         match crate::library::read_placements(&sources.knowledge) {
             Ok((placements, _)) => r.catalog.placements = placements,
             Err(e) => {
@@ -308,12 +309,8 @@ impl Reader<'_> {
             let skipped = crate::library::installable_folder(&shown, "SKILL.md")
                 .err()
                 .map(|why| match home {
-                    SkillHome::Project(_) => format!(
-                        "Atlas won't link this skill for agents that need a link (such as Claude Code): {why}."
-                    ),
-                    SkillHome::Private | SkillHome::Public => {
-                        format!("Machines skip this skill: {why}.")
-                    }
+                    SkillHome::Project(_) => format!("Not linked: {why}"),
+                    SkillHome::Private | SkillHome::Public => format!("Skipped: {why}"),
                 });
             if let Some(why) = &skipped {
                 self.problem(&shown, why.clone());
@@ -383,6 +380,23 @@ impl Reader<'_> {
             page.kept_by = kept_by;
             page.file = in_repo;
             self.catalog.memory.push(page);
+        }
+    }
+
+    /// `<knowledge>/mcp.toml`: valid servers into the catalog, everything else a problem.
+    fn load_mcp(&mut self, dir: &Dir, root: &Path) {
+        let shown = root.join(atlas_core::catalog::MCP_FILE);
+        let Read::Text(text) = self.try_read(dir, &shown, atlas_core::catalog::MCP_FILE) else {
+            return;
+        };
+        match crate::mcp::parse_mcp(&text) {
+            Ok(list) => {
+                for (name, message) in list.problems {
+                    self.problem(&shown, format!("server {name} skipped: {message}"));
+                }
+                self.catalog.mcp_servers = list.servers;
+            }
+            Err(e) => self.problem(&shown, format!("mcp.toml isn't valid: {e}")),
         }
     }
 

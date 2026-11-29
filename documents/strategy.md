@@ -26,6 +26,20 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   can still edit them directly. Convention.
 - The client writes only entries it manages in a harness's config and leaves hand edits.
   Enforced by the golden tests in `crates/atlas-harness/tests/`.
+- Nothing of the owner's is lost by a pass: whatever atlasd replaces or removes without the
+  new content holding it byte for byte is kept first (`atlas-client::keep`); a config file
+  is written only if it still holds the bytes it was planned from; and what the plan shows
+  (`atlasd run --dry-run`) names every line, hook or layout that goes. Enforced by
+  `crates/atlas-client/tests/keep.rs` and `nothing_lost.rs`.
+- Atlas's local copies (files and folders) are read-only between checkouts, and a copy is
+  updated only after everything in it that differs from the commit last checked out there
+  (working tree, index or a commit made in it) is kept; if it can't be kept, the copy stays
+  as it was. One pass at a time changes them, and each pass first puts back a copy an
+  interrupted update left aside, whether or not the hub can be reached.
+  Enforced by `crates/atlas-client/tests/copies.rs`, `kept_before_update.rs`,
+  `nothing_lost.rs` and `crates/atlas-git/tests/git.rs`.
+- A pass with nothing to do writes nothing (decision 0042). Enforced by
+  `crates/atlas-client/tests/run.rs` and `nothing_lost.rs`.
 - An update is applied only if the owner's passkey signed it, its number is higher than
   the last one applied and its content matches the signed tree hash. Enforced by the
   tests in `crates/atlas-verify/tests/` and `crates/atlas-client/tests/`.
@@ -96,11 +110,17 @@ Then the standing items:
 - Atlas adds an `@` import to Claude's `CLAUDE.md` but has no way yet to remove it when a
   machine stops being managed.
 - Machines install atlasd with `curl <hub>/install | sh -s -- <code>`; the hub serves
-  builds it keeps in `<state>/dist/`, checked by SHA-256 in the script. `deploy/install.sh`
-  makes the one for the hub's own CPU (static when the musl target is installed); other
-  CPUs need `cargo zigbuild` by hand. They aren't signed yet: signed release builds from CI are the
-  fix. macOS builds are made on a Mac (the TLS stack links Apple's Security framework) and
-  run from a launchd agent instead of a systemd timer (decision 0033).
+  builds it keeps in `<state>/dist/`, checked by SHA-256 in the script.
+  `.github/workflows/release.yml` builds static Linux musl binaries (`atlas-hub` and
+  `atlasd`, x86_64 and aarch64) and macOS `atlasd` binaries (x86_64 and aarch64, built on
+  GitHub's macOS runners because the TLS stack links Apple's Security framework) with
+  `SHA256SUMS` and, on `v*` tags, GitHub build-provenance attestations. `deploy/get.sh`
+  and `deploy/install.sh --download` resolve the latest release tag once and check
+  `SHA256SUMS` from that release (catching corrupted or mismatched files; the trust root
+  is the repository's release and `deploy/get.sh` on `main`). Builds aren't signed with a
+  separate owner signing key yet, and the installers don't check attestations
+  automatically. macOS clients run from a launchd agent instead of a systemd timer
+  (decision 0033).
 - Installing over SSH from the Machines page (decision 0025) runs inside the request, up to
   3 minutes, with no progress until it ends. A Tailscale SSH policy in `check` mode wants
   a browser sign-in that BatchMode can't give, so it only times out. A background job with
@@ -132,17 +152,65 @@ Then the standing items:
   speaks the `initialize` handshake to its child. Remote servers pass either version.
 - `atlas-web::change` checks each touched path with its own `git status`; a bulk change of
   hundreds of skills would want one batched status call. Fine for tens.
+- MCP slice 1 (decision 0055) writes local servers for Claude Code, Codex, OpenCode, Pi and
+  Antigravity only; Amp (`amp.mcpServers`), Muse (`mcpServers` in its `settings.json`) and
+  Grok Build (`[mcp_servers]` in `.grok/config.toml`) come later. OpenCode's MCP format
+  hasn't been run against OpenCode yet (Claude Code, Codex, Pi and Antigravity have, with
+  `e2e/lib/mcp-probe.mjs`).
+- In Claude Code, Atlas's servers come from a plugin, so their tools are named
+  `mcp__plugin_atlas-mcp_<server>__<tool>`, not `mcp__<server>__<tool>`; permission rules
+  or prompts naming the old form need updating.
+- A server the owner also set up by hand is only reported: the owner must remove their
+  copy themselves (Claude Code otherwise runs both). Atlas never writes `~/.claude.json`.
+- Servers that need a key can't be managed by Atlas until the keystore and gateway arrive;
+  they stay in each agent's own settings. The key detector errs towards "secret", so an
+  ordinary long value can be refused; the owner renames or moves it.
+- The MCP checks read text, so they have known edges, all within the decision's "What this
+  can't see": the key detector reads comments line by line (not after a multi-line
+  string's close, and an unquoted flag and value inside a comment); a repo is recognised by its common remote URL forms (not host aliases,
+  `insteadOf` rewrites or checkouts with no `.git` folder); inline code is flagged only
+  when the shell or interpreter is the command itself (not behind a wrapper such as
+  `timeout` or `xargs`, or in a `data:` URL); and the check page escapes control and bidi
+  characters but not every invisible one. Each is a small, separate fix.
+- "Outside Atlas" on the MCP page reads only the hub's own machine; servers set up by hand
+  on other machines show only as "also set up by hand" in the grid.
+- Codex drops Atlas's `# atlas:` marks when it rewrites `[mcp_servers]` itself, so atlasd
+  keeps its own record (`~/.local/state/atlas-client/codex-mcp.json`). A lost record makes
+  Atlas's tables read as the owner's (reported, never overwritten) until removed by hand.
 - Per-agent skill switches rely on marks in each agent's file (`atlas:` keys in Claude
   Code's and Pi's JSON, comments in Codex's TOML and OpenCode's JSONC). If an agent
   rewrites its file and drops the mark (Claude Code's `/skills` menu rewriting
   `settings.local.json`, OpenCode saving an `opencode.json`), Atlas's "off" entries read as
   the owner's and stay off. Not yet checked against those rewrites; the fix would be
   atlasd remembering what it wrote.
+- Updating one of atlasd's copies renames the old tree aside and checks out a fresh one in
+  its place, so for that moment (about 20 ms, seconds with thousands of files) links into it
+  point at nothing. Checking out into a hidden staging folder and renaming it into place
+  would remove that gap.
 - The rule for what may be installed from a repo is written twice over two inputs: atlasd
   checks files on disk (`atlas_fs::library::{installable_file, installable_folder,
   links_in}`), the hub's check before sending checks git tree entries (`atlas-web::review`).
   They agree today by tests on each side; one pure verdict over a list of entries (path,
   kind, mode, where a link leads) in `atlas-core` would let both use it.
+
+- Deletes have two planners: `skill_ops::plan_delete` (skill pages, bulk) also drops the
+  `skills` CLI's lock record, but Tidy up's Keep in a project (Global's copy goes) and Keep
+  in Global (the project's copy goes) write their own removals and leave any lock record.
+  One delete planner shared by both would fix it.
+- Deleting a memory note or hook, and Tidy up's drops, refuse anything git ignores (it
+  couldn't be undone), and `change::run` puts back a removal git had nothing to record.
+  The skill page's delete and move (`skill_ops`) still take files git ignores inside a
+  folder that git also tracks, unrecorded.
+- A project named `global`, `private` or `public` shares an address with Global's items:
+  hook delete refuses `global`, but a skill switch at `/skills/private/<name>` changes
+  Global's skill of that name. Reserving those names in `atlas_fs::discover_projects`
+  would fix it at the source.
+- A Private and a Public skill of one name share one `[global.<name>]` entry, so one
+  switch changes both (Tidy up keeps a dropped twin's entry for the other).
+- Tidy up's Keep in <project> deletes Global's copy, which every agent and other projects
+  use; the page doesn't say who else loses it. The owner's call.
+- `static/grain.svg` and the EB Garamond fonts are still served, though the 2026-11-28
+  redesign no longer uses them.
 
 ## Open decisions (the owner's)
 - Should machines fetch each update's files from the hub instead of from a git remote?

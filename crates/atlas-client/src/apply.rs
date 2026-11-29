@@ -25,17 +25,22 @@ pub struct Applied<'a> {
     pub kept: Vec<(PathBuf, PathBuf)>,
 }
 
-/// Keeps a copy of the file at `path`, which holds `bytes`.
-fn keep_file(
-    keeper: &Keeper,
-    path: &Path,
-    bytes: &[u8],
-    kept: &mut Vec<(PathBuf, PathBuf)>,
-) -> io::Result<()> {
-    let copy = keeper.file(path, bytes).map_err(|e| not_kept(&e))?;
+/// Keeps a copy of the file at `path` as it is now, execute bit and all, before it is
+/// re-checked and changed.
+fn keep_file(keeper: &Keeper, path: &Path, kept: &mut Vec<(PathBuf, PathBuf)>) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bytes = read_small_bytes(path)?;
+    let executable = fs::symlink_metadata(path)?.permissions().mode() & 0o111 != 0;
+    let copy = keeper
+        .file(path, &bytes, executable)
+        .map_err(|e| not_kept(&e))?;
     kept.push((path.to_path_buf(), copy));
     Ok(())
 }
+
+/// Why a config file planned from other bytes was left as it is.
+const NEXT_RUN: &str =
+    "it changed since the plan was made, so it was left as it is; the next run plans again";
 
 fn not_kept(e: &str) -> io::Error {
     io::Error::other(format!(
@@ -45,6 +50,14 @@ fn not_kept(e: &str) -> io::Error {
 
 fn is_link(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// Only an empty real folder: `remove_dir` refuses one with anything in it.
+fn remove_empty_dir(path: &Path) -> io::Result<()> {
+    if !fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+        return Err(io::Error::other("it changed since the plan was made"));
+    }
+    fs::remove_dir(path)
 }
 
 fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) -> io::Result<()> {
@@ -65,25 +78,33 @@ fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) ->
             fs::remove_file(path)
         }
         Action::WriteFile {
-            path, bytes, keep, ..
-        } => match fs::symlink_metadata(path) {
-            Ok(m) if !m.is_file() => Err(changed()),
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-            Ok(_) if *keep => {
-                keep_file(keeper, path, &read_small_bytes(path)?, kept)?;
-                fsx::write_atomic(path, bytes, None)
+            path,
+            was,
+            bytes,
+            keep,
+            ..
+        } => {
+            // The copy first, then the check, then the write, so the write follows the
+            // check as closely as it can. Planned from other bytes (the agent saved a
+            // setting meanwhile): left as it is now, and the next run plans from that.
+            if *keep && was.is_some() {
+                keep_file(keeper, path, kept)?;
             }
-            _ => fsx::write_atomic(path, bytes, None),
-        },
-        Action::RemoveFile { path, keep } => {
-            if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
-                return Err(changed());
+            if !still(path, was.as_deref())? {
+                return Err(io::Error::other(NEXT_RUN));
             }
+            fsx::write_atomic(path, bytes, None)
+        }
+        Action::RemoveFile { path, was, keep } => {
             if *keep {
-                keep_file(keeper, path, &read_small_bytes(path)?, kept)?;
+                keep_file(keeper, path, kept)?;
+            }
+            if !still(path, Some(was))? {
+                return Err(io::Error::other(NEXT_RUN));
             }
             fs::remove_file(path)
         }
+        Action::RemoveDir { path, .. } => remove_empty_dir(path),
         Action::AdoptDir {
             path,
             target,
@@ -99,6 +120,9 @@ fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) ->
             keep,
             ..
         } => {
+            if *keep && was.is_some() {
+                keep_file(keeper, path, kept)?;
+            }
             if !still(path, was.as_deref())? {
                 return Err(changed());
             }
@@ -113,9 +137,6 @@ fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) ->
                     ));
                 }
             }
-            if let (true, Some(was)) = (*keep, was) {
-                keep_file(keeper, path, was, kept)?;
-            }
             fsx::write_atomic(path, bytes, None)
         }
         Action::FileToLink {
@@ -124,6 +145,9 @@ fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) ->
             target,
             keep,
         } => {
+            if *keep {
+                keep_file(keeper, path, kept)?;
+            }
             if !still(path, Some(was))? {
                 return Err(changed());
             }
@@ -134,9 +158,6 @@ fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) ->
                     "the global instructions no longer hold all its text, so it was kept",
                 ));
             }
-            if *keep {
-                keep_file(keeper, path, was, kept)?;
-            }
             // A temp link renamed over the file: never a moment without either.
             fsx::replace_link(path, target)
         }
@@ -144,10 +165,11 @@ fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) ->
 }
 
 /// Swaps the folder at `path` for a link to `target`, only if it still holds exactly what
-/// was planned and all of it is in `target`. The folder is first moved aside in one
-/// rename, so nothing can change it between the check and the removal; on any doubt it
-/// goes back where it was. A copy is kept first when planned (`keep`) or when `target`
-/// doesn't hold it byte for byte with the same execute bits.
+/// was planned and all of it is in `target` as planned: byte for byte, or (`keep`) with
+/// only an execute bit differing, and then a copy is kept first. The folder is first moved
+/// aside in one rename, so nothing can change it between the check and the removal; on any
+/// doubt it goes back where it was, or, when something else is at its path by then, it is
+/// kept through `keeper` rather than left aside.
 fn adopt_dir(
     path: &Path,
     target: &Path,
@@ -161,33 +183,71 @@ fn adopt_dir(
     }
     let aside = fsx::temp_beside(path)?;
     fs::rename(path, &aside)?;
-    let put_back = |e: io::Error| {
-        if fs::symlink_metadata(path).is_err() {
-            let _ = fs::rename(&aside, path);
-        }
-        e
-    };
     let checked = crate::tree::exact(&aside)
         .filter(|(_, now)| now == digest)
         .map(|(tree, _)| {
             let held = crate::tree::held_by(&tree, target);
             (tree, held)
         });
-    let Some((tree, held)) = checked.filter(|(_, held)| *held != Held::Not) else {
-        return Err(put_back(io::Error::other(
-            "it changed since the plan was made",
-        )));
+    let as_planned = |held: Held| held == Held::Exactly || (keep && held == Held::Bytes);
+    let Some((tree, _)) = checked.filter(|(_, held)| as_planned(*held)) else {
+        return Err(put_back(
+            path,
+            &aside,
+            keeper,
+            kept,
+            io::Error::other("it changed since the plan was made"),
+        ));
     };
-    if keep || held != Held::Exactly {
-        let copy = keeper
-            .folder(path, &tree)
-            .map_err(|e| put_back(not_kept(&e)))?;
-        kept.push((path.to_path_buf(), copy));
+    if keep {
+        match keeper.folder(path, &tree) {
+            Ok(copy) => kept.push((path.to_path_buf(), copy)),
+            Err(e) => return Err(put_back(path, &aside, keeper, kept, not_kept(&e))),
+        }
     }
-    symlink(target, path).map_err(put_back)?;
+    if let Err(e) = symlink(target, path) {
+        return Err(put_back(path, &aside, keeper, kept, e));
+    }
     // Removes the folder's own entries; links inside would not be followed, and there
     // are none (`exact` refused those).
     fs::remove_dir_all(&aside)
+}
+
+/// Puts a folder moved aside back at `path`. When something else is there now, the folder
+/// is kept through `keeper` and then removed, so no original is ever left aside; if even
+/// that fails, `e` says where it is.
+fn put_back(
+    path: &Path,
+    aside: &Path,
+    keeper: &Keeper,
+    kept: &mut Vec<(PathBuf, PathBuf)>,
+    e: io::Error,
+) -> io::Error {
+    if fs::symlink_metadata(path).is_err() && fs::rename(aside, path).is_ok() {
+        return e;
+    }
+    let copy = atlas_fs::library::read_tree(aside)
+        .map_err(|e| e.to_string())
+        .and_then(|tree| keeper.folder(path, &tree));
+    let shown = |p: &Path| crate::display(keeper.home(), p);
+    match copy {
+        Ok(copy) => {
+            let at = shown(&copy);
+            kept.push((path.to_path_buf(), copy));
+            let still_aside = fs::remove_dir_all(aside)
+                .err()
+                .map_or_else(String::new, |_| {
+                    format!(" (and is still at {})", shown(aside))
+                });
+            io::Error::other(format!(
+                "{e}; something else is at its path now, so the folder was kept as {at}{still_aside}"
+            ))
+        }
+        Err(_) => io::Error::other(format!(
+            "{e}; something else is at its path now, so the folder is at {}",
+            shown(aside)
+        )),
+    }
 }
 
 const MAX_INSTRUCTION: u64 = 1024 * 1024;
@@ -236,4 +296,54 @@ pub fn apply<'a>(plan: &'a Plan, home: &Path, keeper: &Keeper) -> Applied<'a> {
         }
     }
     applied
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_cant_go_back_is_kept_not_left_aside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let path = home.join(".claude/projects/x/memory");
+        let aside = fsx::temp_beside(&path).unwrap();
+        fs::create_dir_all(&aside).unwrap();
+        fs::write(aside.join("note.md"), "mine\n").unwrap();
+        // Something made a new folder at the path in the middle of the swap.
+        fs::create_dir_all(&path).unwrap();
+        let keeper = Keeper::new(&home.join("replaced"), home, 0);
+        let mut kept = Vec::new();
+        let e = put_back(
+            &path,
+            &aside,
+            &keeper,
+            &mut kept,
+            io::Error::other("changed"),
+        );
+        assert!(
+            e.to_string().starts_with("changed; something else is at its path now, so the folder was kept as ~/replaced/1970-01-01/.claude/projects/x/memory"),
+            "{e}"
+        );
+        assert!(fs::symlink_metadata(&aside).is_err(), "not left aside");
+        let [(original, copy)] = &kept[..] else {
+            panic!("{kept:?}")
+        };
+        assert_eq!(original, &path);
+        assert_eq!(fs::read_to_string(copy.join("note.md")).unwrap(), "mine\n");
+
+        // With nothing there, it simply goes back.
+        let aside = fsx::temp_beside(&path).unwrap();
+        fs::remove_dir(&path).unwrap();
+        fs::create_dir_all(&aside).unwrap();
+        let e = put_back(
+            &path,
+            &aside,
+            &keeper,
+            &mut kept,
+            io::Error::other("changed"),
+        );
+        assert_eq!(e.to_string(), "changed");
+        assert!(path.is_dir() && fs::symlink_metadata(&aside).is_err());
+    }
 }

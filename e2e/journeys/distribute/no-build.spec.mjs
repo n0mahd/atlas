@@ -9,7 +9,7 @@ test.use({ worldOptions: { noBuild: true } });
 
 const NO_BUILDS = "This hub has no atlasd builds to hand out yet.";
 
-test("with no build, /install, Pair and pair-code all say how to add one", async ({ owner, world }) => {
+test("with no build, /install, Add a machine and pair-code all say how to add one", async ({ owner, world }) => {
   const res = await fetch(`${world.url}/install`);
   // 200 on purpose: `curl -fsSL` would otherwise show only "error: 400".
   expect(res.status).toBe(200);
@@ -26,10 +26,10 @@ test("with no build, /install, Pair and pair-code all say how to add one", async
 
   expect(() => hubCli(world, "pair-code")).toThrow(/no atlasd builds to hand out/);
 
-  // The Machines page offers no Pair at all, and says why.
+  // The Machines page offers no Add a machine at all, and says why.
   await owner.goto("/machines");
   await expect(owner.getByText("No atlasd builds to hand out yet, so there is no install command.")).toBeVisible();
-  await expect(owner.getByRole("button", { name: "Pair", exact: true })).toHaveCount(0);
+  await expect(owner.getByRole("button", { name: "Add a machine" })).toHaveCount(0);
   await expect(owner.locator("pre.ink-block")).toHaveCount(0);
   await shot(owner, "no build: no pairing code");
 });

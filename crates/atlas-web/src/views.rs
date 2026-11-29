@@ -105,7 +105,6 @@ pub struct Choice {
 pub struct Page {
     pub title: String,
     pub section: &'static str,
-    pub folio: String,
     pub totals: String,
     pub hub: String,
     pub nav: Vec<NavItem>,
@@ -122,6 +121,8 @@ pub struct Page {
     pub csrf: String,
     /// The edit page for what this page shows, if it can be edited.
     pub edit_href: Option<String>,
+    /// The parent list/page for sub-pages (e.g. a memory note goes back to Memory).
+    pub back_href: Option<String>,
     /// A one-line notice, such as "Saved and committed as …".
     pub flash: String,
     /// Shown once per session, such as "A passkey was added: …".
@@ -192,6 +193,7 @@ impl Page {
             ("III", "Memory", "/memory", true),
             ("IV", "Hooks", "/hooks", false),
             ("V", "Machines", "/machines", false),
+            ("VI", "MCP", "/mcp", false),
         ];
         let nav: Vec<NavItem> = items
             .into_iter()
@@ -204,16 +206,10 @@ impl Page {
             })
             .collect();
         let title = title.into();
-        let folio = nav.iter().find(|n| n.active).map_or_else(
-            || {
-                if section == "/" {
-                    "Frontispiece".to_owned()
-                } else {
-                    title.clone()
-                }
-            },
-            |n| format!("Folio {} · {}", n.num, n.label),
-        );
+        let back_href = nav
+            .iter()
+            .find(|n| n.active && n.label != title)
+            .map(|n| n.href.clone());
         let mut scope_choices = vec![Choice {
             value: "global".into(),
             label: "Global".into(),
@@ -260,7 +256,6 @@ impl Page {
         Self {
             title,
             section,
-            folio,
             totals: String::new(),
             hub: hub.to_owned(),
             nav,
@@ -269,6 +264,7 @@ impl Page {
             scopes: scope_choices,
             show_scope: scoped,
             machines,
+            back_href,
             ..Self::default()
         }
     }
@@ -1319,6 +1315,7 @@ pub fn instruction_detail(
 #[derive(Debug)]
 pub struct MemoryRow {
     pub name: String,
+    pub file: String,
     pub description: String,
     pub kind: String,
     pub kind_class: &'static str,
@@ -1336,6 +1333,9 @@ pub struct MemoryList {
     /// For a project: the agent whose notes these are.
     pub kept_by: Option<AgentMark>,
     pub project: Option<String>,
+    pub select: bool,
+    pub select_href: String,
+    pub back: String,
 }
 
 const fn kind_class(kind: &MemoryKind) -> &'static str {
@@ -1352,8 +1352,39 @@ fn memory_href(m: &MemoryPage) -> String {
     }
 }
 
+fn memory_list_href(scope: &Scope, q: &str, kind: &str, host: &str, select: bool) -> String {
+    let mut query = Vec::new();
+    if let Some(p) = scope.project() {
+        query.push(format!("scope={p}"));
+    }
+    if !q.trim().is_empty() {
+        query.push(format!("q={}", crate::library::pct(q.trim())));
+    }
+    if kind != "all" {
+        query.push(format!("kind={}", crate::library::pct(kind)));
+    }
+    if host != "all" {
+        query.push(format!("host={}", crate::library::pct(host)));
+    }
+    if select {
+        query.push("select=1".to_owned());
+    }
+    if query.is_empty() {
+        "/memory".to_owned()
+    } else {
+        format!("/memory?{}", query.join("&"))
+    }
+}
+
 #[must_use]
-pub fn memory(snap: &Snapshot, scope: &Scope, q: &str, kind: &str, host: &str) -> MemoryList {
+pub fn memory(
+    snap: &Snapshot,
+    scope: &Scope,
+    q: &str,
+    kind: &str,
+    host: &str,
+    select: bool,
+) -> MemoryList {
     let pages: Vec<&MemoryPage> = snap
         .catalog
         .memory
@@ -1370,7 +1401,7 @@ pub fn memory(snap: &Snapshot, scope: &Scope, q: &str, kind: &str, host: &str) -
     let mut hosts = vec![
         Choice {
             value: "all".into(),
-            label: "Every host".into(),
+            label: "All Hosts".into(),
             checked: host_now == "all",
             disabled: false,
         },
@@ -1411,6 +1442,7 @@ pub fn memory(snap: &Snapshot, scope: &Scope, q: &str, kind: &str, host: &str) -
         .filter(|m| matches(q, &[&m.name, &m.description]))
         .map(|m| MemoryRow {
             name: m.name.clone(),
+            file: m.file.clone(),
             description: m.description.clone(),
             kind: m.kind.label().to_owned(),
             kind_class: kind_class(&m.kind),
@@ -1422,6 +1454,7 @@ pub fn memory(snap: &Snapshot, scope: &Scope, q: &str, kind: &str, host: &str) -
             href: memory_href(m),
         })
         .collect();
+    let select = select && scope.project().is_none();
     MemoryList {
         rows,
         total: pages.len(),
@@ -1433,6 +1466,9 @@ pub fn memory(snap: &Snapshot, scope: &Scope, q: &str, kind: &str, host: &str) -
             label: format!("{}'s notes", short(k)),
         }),
         project: scope.project().map(ToString::to_string),
+        select,
+        select_href: memory_list_href(scope, q, kind_now, host_now, !select),
+        back: memory_list_href(scope, q, kind_now, host_now, false),
     }
 }
 
@@ -1445,6 +1481,8 @@ pub struct LinkRow {
 #[derive(Debug)]
 pub struct MemoryDetail {
     pub name: String,
+    pub file: String,
+    pub can_delete: bool,
     pub description: String,
     pub kind: String,
     pub kind_class: &'static str,
@@ -1462,6 +1500,8 @@ pub fn memory_detail(snap: &Snapshot, scope: &Scope, name: &str) -> Option<Memor
     let names = memory_names(&snap.catalog);
     Some(MemoryDetail {
         name: page.name.clone(),
+        file: page.file.clone(),
+        can_delete: page.scope == Scope::Global && !page.file.is_empty(),
         description: page.description.clone(),
         kind: page.kind.label().to_owned(),
         kind_class: kind_class(&page.kind),
@@ -1489,6 +1529,7 @@ pub fn memory_detail(snap: &Snapshot, scope: &Scope, name: &str) -> Option<Memor
 #[derive(Debug)]
 pub struct AtlasHookRow {
     pub name: String,
+    pub scope_key: String,
     pub scope_label: String,
     pub description: String,
     pub event: &'static str,
@@ -1525,6 +1566,10 @@ pub fn hooks(snap: &Snapshot) -> Hooks {
         .iter()
         .map(|h| AtlasHookRow {
             name: h.name.to_string(),
+            scope_key: match &h.scope {
+                Scope::Global => "global".to_owned(),
+                Scope::Project(p) => p.to_string(),
+            },
             scope_label: match &h.scope {
                 Scope::Global => "Global".to_owned(),
                 Scope::Project(p) => p.to_string(),
@@ -1613,6 +1658,9 @@ pub struct PairedClient {
     pub next: &'static str,
     pub class: &'static str,
     pub problems: Vec<String>,
+    /// One line saying atlasd kept files edited on this machine in its copies; empty when
+    /// it holds none.
+    pub kept_edits: String,
     /// It has sent at least one report (paired but silent doesn't count as reporting).
     pub reporting: bool,
     /// Its MCP gateway token, in words; filled in by the Machines page.
@@ -1762,7 +1810,7 @@ pub fn machines(
                 m.harnesses = report
                     .harnesses
                     .iter()
-                    .filter(|h| h.present)
+                    .filter(|h| h.present && !h.kind.is_host())
                     .map(|h| report_line(h, applied))
                     .collect();
             }
@@ -1817,10 +1865,32 @@ fn paired(c: &crate::clients::Client, latest: Option<u64>) -> PairedClient {
             .report
             .as_ref()
             .map_or_else(Vec::new, |r| r.problems.clone()),
+        kept_edits: c
+            .report
+            .as_ref()
+            .map_or_else(String::new, |r| kept_edits_line(&r.kept_edits)),
         reporting: c.report.is_some(),
         gateway: String::new(),
         gateway_live: false,
     }
+}
+
+/// "Kept 2 local edits" (files edited on this machine in Atlas's copies, which atlasd
+/// keeps in ~/.local/state/atlas-client/replaced), or nothing when atlasd holds none.
+fn kept_edits_line(kept: &[atlas_core::distribution::KeptCopy]) -> String {
+    let n = kept.len();
+    if n == 0 {
+        return String::new();
+    }
+    let many = if n >= atlas_core::distribution::MAX_KEPT_EDITS {
+        " or more"
+    } else {
+        ""
+    };
+    format!(
+        "Kept {n}{many} local {}",
+        if n == 1 { "edit" } else { "edits" }
+    )
 }
 
 fn report_line(h: &atlas_core::distribution::HarnessReport, applied: bool) -> HarnessLine {
@@ -1857,6 +1927,7 @@ fn report_line(h: &atlas_core::distribution::HarnessReport, applied: bool) -> Ha
         hooks: [
             (h.hooks_managed, "hook", "hooks"),
             (h.agents_from_atlas, "subagent", "subagents"),
+            (h.mcp_from_atlas, "MCP", "MCP"),
         ]
         .into_iter()
         .filter_map(|(n, one, many)| match n {
@@ -1946,14 +2017,17 @@ mod tests {
     }
 
     #[test]
-    fn a_harness_row_counts_hooks_and_subagents() {
-        // A report from an older client has no `agents_from_atlas`.
+    fn a_harness_row_counts_hooks_subagents_and_mcp_servers() {
+        // A report from an older client has no `agents_from_atlas` or `mcp_from_atlas`.
         let old = r#"{"kind":"claude-code","present":true,"skills_from_atlas":1,"skills_outside":0,"broken":0,"instructions":"imports","hooks_managed":1}"#;
         let mut h: atlas_core::distribution::HarnessReport = serde_json::from_str(old).unwrap();
         assert_eq!(report_line(&h, true).hooks, "1 hook");
         h.agents_from_atlas = 2;
         assert_eq!(report_line(&h, true).hooks, "1 hook · 2 subagents");
+        h.mcp_from_atlas = 2;
+        assert_eq!(report_line(&h, true).hooks, "1 hook · 2 subagents · 2 MCP");
         h.hooks_managed = 0;
+        h.mcp_from_atlas = 0;
         assert_eq!(report_line(&h, true).hooks, "2 subagents");
     }
 

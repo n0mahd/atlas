@@ -17,6 +17,8 @@ mod instructions_manage;
 mod library;
 mod library_pages;
 mod markdown;
+mod mcp;
+mod memory_ops;
 pub mod release;
 pub mod remote;
 mod review;
@@ -296,9 +298,18 @@ pub fn router(state: AppState, access: Access) -> Router {
         .route("/", get(overview))
         .merge(catalog_routes())
         .route("/memory", get(memory))
+        .route("/memory/confirm", get(memory_ops::confirm))
+        .route("/memory/bulk", post(memory_ops::bulk))
         .route("/memory/{name}", get(memory_detail))
+        .route("/memory/{name}/delete", post(memory_ops::delete_one))
         .route("/hooks", get(hooks))
-        .route("/mcp", get(mcp))
+        .route("/mcp", get(mcp::page))
+        .route("/mcp/new", get(mcp::new_form))
+        .route("/mcp/save", post(mcp::save))
+        .route("/mcp/bring-in", post(mcp::bring_in))
+        .route("/mcp/{name}/edit", get(mcp::edit_form))
+        .route("/mcp/{name}/remove", post(mcp::remove))
+        .route("/hooks/{scope}/{name}/delete", post(import::delete_hook))
         .route("/machines", get(machines))
         .route("/machines/list", get(machines_list))
         .route("/signin", get(edit::signin_page))
@@ -520,15 +531,21 @@ pub(crate) struct SendReviewPage {
     pub next: String,
     pub back: String,
     pub hooks: Vec<review::HookChange>,
+    pub mcp: Vec<review::McpChange>,
     pub keys: Vec<review::KeyChange>,
     pub trusted: Vec<String>,
     pub others: Option<views::OthersView>,
+    /// Section numerals: hooks, then MCP servers (after Passkeys when shown).
+    pub hooks_num: &'static str,
+    pub mcp_num: &'static str,
 }
 
-#[derive(Template)]
-#[template(path = "mcp.html")]
-struct McpPage {
-    page: Page,
+impl SendReviewPage {
+    /// The Hooks section shows when hooks changed, or as "no hooks" when nothing else is
+    /// listed.
+    pub(crate) fn show_hooks(&self) -> bool {
+        !self.hooks.is_empty() || (self.keys.is_empty() && self.mcp.is_empty())
+    }
 }
 
 #[derive(Template)]
@@ -642,7 +659,7 @@ impl ListQuery {
         }
         if let Some(did) = skills_place::did_text(&self.turned, &self.agent, &self.used) {
             if self.sent.is_some() {
-                return (format!("{did} · on your machines within a minute"), false);
+                return (did, false);
             }
             if self.notsent.is_some() {
                 return (format!("{did}. Not on your machines yet"), true);
@@ -651,11 +668,7 @@ impl ListQuery {
         }
         let saved = !self.saved.is_empty() && self.saved.bytes().all(|b| b.is_ascii_hexdigit());
         if self.sent.is_some() {
-            let text = if saved {
-                "Saved · on your machines within a minute"
-            } else {
-                "On your machines within a minute"
-            };
+            let text = if saved { "Saved" } else { "Sent" };
             return (text.to_owned(), false);
         }
         if !saved {
@@ -686,8 +699,10 @@ impl ListQuery {
         if let Some(extra) = import::done_text(&self.done) {
             text = if text.is_empty() {
                 extra
-            } else {
+            } else if text.ends_with('.') {
                 format!("{text} {extra}")
+            } else {
+                format!("{text}. {extra}")
             };
         }
         page.flash = text;
@@ -803,7 +818,7 @@ async fn memory(
 ) -> PageResult {
     let snap = s.snapshot().await?;
     let scope = views::resolve_scope(&snap, &q.scope);
-    let v = views::memory(&snap, &scope, &q.q, &q.kind, &q.host);
+    let v = views::memory(&snap, &scope, &q.q, &q.kind, &q.host, q.select.is_some());
     let mut page = s.page(&headers, "/memory", "Memory", &snap, &scope, true);
     page.totals = format!("{} notes", v.total);
     q.apply(&mut page, &s);
@@ -835,24 +850,15 @@ async fn hooks(
 ) -> PageResult {
     let snap = s.snapshot().await?;
     let v = views::hooks(&snap);
-    let mut page = s.page(&headers, "/hooks", "Hooks", &snap, &Scope::Global, false);
-    page.totals = format!("{} in Atlas · {} outside", v.atlas.len(), v.found.len());
-    q.apply(&mut page, &s);
     let outside = import::hooks_outside(&snap);
-    Ok(Html(HooksPage { page, v, outside }.render()?))
-}
-
-async fn mcp(State(s): State<AppState>, headers: HeaderMap) -> PageResult {
-    let snap = s.snapshot().await?;
-    let page = s.page(
-        &headers,
-        "/mcp",
-        "MCP servers",
-        &snap,
-        &Scope::Global,
-        false,
+    let mut page = s.page(&headers, "/hooks", "Hooks", &snap, &Scope::Global, false);
+    page.totals = format!(
+        "{} in Atlas · {} outside",
+        v.atlas.len(),
+        outside.rows.len()
     );
-    Ok(Html(McpPage { page }.render()?))
+    q.apply(&mut page, &s);
+    Ok(Html(HooksPage { page, v, outside }.render()?))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -976,11 +982,6 @@ const STATIC: &[(&str, &str, &[u8])] = &[
         "grain.svg",
         "image/svg+xml",
         include_bytes!("../static/grain.svg"),
-    ),
-    (
-        "key.svg",
-        "image/svg+xml",
-        include_bytes!("../static/key.svg"),
     ),
     (
         "atlas.js",

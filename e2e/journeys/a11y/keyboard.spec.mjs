@@ -1,14 +1,15 @@
-// Keyboard only: from the top of a page, Tab reaches the skip link, every section in the
-// nav and the page's own controls, each with a visible focus ring; an edit is saved and a
+// Keyboard only: from the top of a page, at 1280, 390 and 320 CSS px, Tab reaches the skip
+// link, every section in the nav, the appearance switch and the page's own controls, each
+// with a visible focus ring; an edit is saved and a
 // passkey sign-in started without a pointer. Every nav item and icon button has a name.
 
 import { test, expect, shot } from "../../lib/owner.mjs";
 import { git } from "../../lib/world.mjs";
-import { SCREENS, settle, strangerPage } from "../../lib/screens.mjs";
+import { SCREENS, settle, strangerPage, screensSeed } from "../../lib/screens.mjs";
 
-test.use({ worldOptions: { purpose: "a11y" } });
+test.use({ worldOptions: { purpose: "a11y", seedWith: screensSeed } });
 
-const SECTIONS = ["Skills", "Instructions", "Memory", "Hooks", "Machines"];
+const SECTIONS = ["Skills", "Instructions", "Memory", "Hooks", "Machines", "MCP"];
 
 /** What has focus now: its name, where it is, and whether a focus ring shows. */
 const focused = (page) =>
@@ -39,7 +40,27 @@ async function tabTo(page, match, max = 40) {
   throw new Error(`Tab never reached the target; stops: ${stops.map((s) => s.text || s.tag).join(" → ")}`);
 }
 
-test("Tab reaches the skip link, the nav and the page, with a visible focus ring", async ({ owner }) => {
+/** The CSS widths each project checks at: 1280 on desktop, 390 and 320 on a phone. */
+const WIDTHS = [
+  ["desktop", 1280],
+  ["phone", 390],
+  ["phone", 320],
+];
+
+for (const [project, width] of WIDTHS) {
+  test(`Tab reaches the skip link, the nav and the page, with a visible focus ring, at ${width}px`, async ({ owner }, info) => {
+    test.skip(info.project.name !== project, `${width}px is checked on the ${project} project`);
+    const full = info.project.use.viewport;
+    await owner.setViewportSize({ width, height: full.height });
+    try {
+      await tabJourney(owner);
+    } finally {
+      await owner.setViewportSize(full);
+    }
+  });
+}
+
+async function tabJourney(owner) {
   await owner.goto("/skills");
   await settle(owner);
 
@@ -51,7 +72,7 @@ test("Tab reaches the skip link, the nav and the page, with a visible focus ring
   await shot(owner, "skip link focused");
 
   // Every section's link takes focus in order, each with a ring.
-  const stops = await tabTo(owner, (f) => f.inNav && f.href === "/machines");
+  const stops = await tabTo(owner, (f) => f.inNav && f.href === "/mcp");
   for (const name of SECTIONS) {
     const stop = stops.find((s) => s.inNav && s.text.toLowerCase().includes(name.toLowerCase()));
     expect(stop, `${name} is reachable by Tab`).toBeTruthy();
@@ -62,6 +83,12 @@ test("Tab reaches the skip link, the nav and the page, with a visible focus ring
   // The page's own controls follow: the scope picker and the filter.
   const main = await tabTo(owner, (f) => f.inMain);
   expect(main.at(-1).ring).toBe(true);
+  // The appearance switch in the rail is on the way, each button with a ring.
+  for (const name of ["System theme", "Light theme", "Dark theme"]) {
+    const stop = [...stops, ...main].find((s) => s.inNav && s.text === name);
+    expect(stop, `${name} is reachable by Tab`).toBeTruthy();
+    expect(stop.ring, `${name} shows a focus ring`).toBe(true);
+  }
   await shot(owner, "first control in main focused");
   await tabTo(owner, (f) => f.inMain && f.tag === "input");
   await shot(owner, "filter focused");
@@ -73,7 +100,7 @@ test("Tab reaches the skip link, the nav and the page, with a visible focus ring
   await expect(owner).toHaveURL(/#main$/);
   await owner.keyboard.press("Tab");
   expect((await focused(owner)).inMain, "Tab after the skip link lands in main").toBe(true);
-});
+}
 
 test("a skill is opened, edited and saved by keyboard alone", async ({ owner, world }) => {
   const before = git(world, world.knowledge, "rev-parse", "HEAD");

@@ -9,6 +9,8 @@ pub mod change;
 pub mod hooks;
 pub mod instructions;
 mod json;
+mod jsonc;
+pub mod mcp;
 pub mod placement;
 pub mod readers;
 pub mod skills;

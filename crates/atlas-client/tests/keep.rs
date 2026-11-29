@@ -251,3 +251,249 @@ fn a_settings_file_in_its_own_layout_is_kept_before_atlas_lays_it_out() {
         "{\n  \"model\": \"opus\"\n}\n"
     );
 }
+
+/// The plan for the world's local copies as they stand.
+fn plan_now(w: &World) -> atlas_client::plan::Plan {
+    let d = atlas_client::desired::read(Some(&w.copy("knowledge")), Some(&w.copy("public-skills")));
+    atlas_client::plan::plan(w.home(), &d, std::slice::from_ref(&w.paths.sources))
+}
+
+fn apply_now(w: &World, plan: &atlas_client::plan::Plan) -> Vec<String> {
+    let keeper = atlas_client::keep::Keeper::new(&w.paths.replaced, w.home(), 1);
+    atlas_client::apply::apply(plan, w.home(), &keeper).failed
+}
+
+#[test]
+fn a_hand_made_hook_an_atlas_hook_replaces_is_named_and_kept_before_it_goes() {
+    let key = Key::new(1, "Laptop");
+    let replaces = format!("{}replaces = \"mine.sh\"\n", common::HOOK);
+    let mut w = World::with(&key, &[("hooks/guard/hook.toml", replaces.as_str())]);
+    let settings = w.home().join(".claude/settings.json");
+    let own = serde_json::json!({"hooks": {"PreToolUse": [
+        {"matcher": "Bash", "hooks": [{"type": "command", "command": "mine.sh"}]}
+    ]}});
+    let own = format!("{}\n", serde_json::to_string_pretty(&own).unwrap());
+    write(&settings, &own);
+
+    let dry = w.run(&signed(&w.manifest(1, &[&key]), &key), true);
+    assert!(
+        dry.lines.contains(
+            &"would keep a copy in ~/.local/state/atlas-client/replaced and write \
+              ~/.claude/settings.json (update Atlas's hooks), removing your own copy of hook \
+              guard, which Atlas runs now"
+                .to_owned()
+        ),
+        "{:?}",
+        dry.lines
+    );
+    let pass = w.apply(1, &key);
+    let text = fs::read_to_string(&settings).unwrap();
+    assert!(!text.contains("\"mine.sh\""), "{text}");
+    assert_eq!(
+        fs::read_to_string(w.home().join(DAY).join(".claude/settings.json")).unwrap(),
+        own
+    );
+    assert!(
+        pass.summary.iter().any(|l| l.contains(
+            "Your own copy of hook guard in ~/.claude/settings.json was removed, since Atlas runs it now"
+        )),
+        "{:?}",
+        pass.summary
+    );
+}
+
+#[test]
+fn codex_toml_and_opencode_jsonc_are_kept_before_atlas_edits_them_in_place() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::with(
+        &key,
+        &[(
+            "atlas/placements.toml",
+            "[global.alpha]\noff = [\"open-code\"]\n",
+        )],
+    );
+    let h = w.home().to_path_buf();
+    let jsonc = h.join(".config/opencode/opencode.jsonc");
+    let own = "{\n  // mine\n  \"model\": \"x\"\n}\n";
+    write(&jsonc, own);
+
+    let pass = w.apply(1, &key);
+    let text = fs::read_to_string(&jsonc).unwrap();
+    assert!(
+        text.contains("// atlas:alpha") && text.contains("// mine"),
+        "{text}"
+    );
+    assert!(
+        pass.report
+            .kept
+            .contains(&kept(".config/opencode/opencode.jsonc"))
+    );
+    assert_eq!(
+        fs::read_to_string(h.join(DAY).join(".config/opencode/opencode.jsonc")).unwrap(),
+        own
+    );
+
+    // Codex: a project's skill switched off in the home config.toml.
+    let shop = w.checkout(
+        "shop",
+        "shop",
+        &[(".agents/skills/notes/SKILL.md", "---\nname: notes\n---\n")],
+    );
+    std::os::unix::fs::symlink("../../.agents/skills/notes", {
+        fs::create_dir_all(shop.join(".claude/skills")).unwrap();
+        shop.join(".claude/skills/notes")
+    })
+    .unwrap();
+    common::git(&shop, &["add", "-A"]);
+    common::git(&shop, &["commit", "--quiet", "-m", "share"]);
+    let codex = h.join(".codex/config.toml");
+    let mine = "# my Codex settings\nmodel = \"gpt\"\n";
+    write(&codex, mine);
+    w.change_knowledge(&[(
+        "atlas/placements.toml",
+        Some("[project.shop.notes]\noff = [\"codex\"]\n"),
+    )]);
+    let pass = w.apply(2, &key);
+    assert!(
+        fs::read_to_string(&codex)
+            .unwrap()
+            .contains("# atlas:notes")
+    );
+    assert!(
+        pass.report.kept.contains(&kept(".codex/config.toml")),
+        "{:?}",
+        pass.report.kept
+    );
+    assert_eq!(
+        fs::read_to_string(h.join(DAY).join(".codex/config.toml")).unwrap(),
+        mine
+    );
+}
+
+#[test]
+fn a_hook_file_changed_after_planning_its_removal_stays() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    w.apply(1, &key);
+    let hooks = w.home().join(".codex/hooks.json");
+    assert!(exists(&hooks));
+    w.change_knowledge(&[
+        ("hooks/guard/hook.toml", None),
+        ("hooks/guard/run.sh", None),
+    ]);
+    let keeper = atlas_client::keep::Keeper::new(&w.paths.replaced, w.home(), 1);
+    let synced = atlas_client::sources::sync(&w.manifest(2, &[&key]), &w.paths.sources, &keeper);
+    assert_eq!(synced.refused, None);
+    let plan = plan_now(&w);
+    assert!(
+        plan.actions.iter().any(|a| matches!(
+            a,
+            atlas_client::plan::Action::RemoveFile { path, .. } if *path == hooks
+        )),
+        "{:?}",
+        plan.actions
+    );
+
+    // The owner adds a hook of their own before the removal runs.
+    let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&hooks).unwrap()).unwrap();
+    v["hooks"]["Stop"] =
+        serde_json::json!([{"hooks": [{"type": "command", "command": "mine.sh"}]}]);
+    let saved = serde_json::to_vec_pretty(&v).unwrap();
+    fs::write(&hooks, &saved).unwrap();
+    let failed = apply_now(&w, &plan);
+    assert!(
+        failed
+            .iter()
+            .any(|f| f.contains("~/.codex/hooks.json") && f.contains("the next run plans again")),
+        "{failed:?}"
+    );
+    assert_eq!(fs::read(&hooks).unwrap(), saved);
+
+    // The next run keeps the owner's hook and takes out only Atlas's.
+    w.apply(2, &key);
+    let v: serde_json::Value = serde_json::from_slice(&fs::read(&hooks).unwrap()).unwrap();
+    assert!(v["hooks"]["Stop"].is_array(), "{v}");
+    assert!(v["hooks"].get("PreToolUse").is_none(), "{v}");
+}
+
+#[test]
+fn an_adopted_folder_keeps_a_copy_only_as_planned() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    w.apply(1, &key);
+    // An exact copy where the link was: planned as a swap that needs no copy.
+    let alpha = w.home().join(".claude/skills/alpha");
+    fs::remove_file(&alpha).unwrap();
+    write(&alpha.join("SKILL.md"), "---\nname: alpha\n---\n");
+    let plan = plan_now(&w);
+    let adopt = plan
+        .actions
+        .iter()
+        .find(|a| matches!(a, atlas_client::plan::Action::AdoptDir { path, .. } if *path == alpha))
+        .unwrap_or_else(|| panic!("{:?}", plan.actions));
+    assert!(!adopt.keeps(), "{adopt:?}");
+
+    // Atlas's copy gains an execute bit meanwhile: the swap is no longer the one planned.
+    let target = w.copy("knowledge/skills/alpha/SKILL.md");
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o555)).unwrap();
+    let failed = apply_now(&w, &plan);
+    assert!(
+        failed.iter().any(|f| f.contains("~/.claude/skills/alpha")
+            && f.contains("changed since the plan was made")),
+        "{failed:?}"
+    );
+    assert!(
+        fs::symlink_metadata(&alpha).unwrap().is_dir(),
+        "the folder stays"
+    );
+    assert!(
+        !exists(&w.paths.replaced),
+        "nothing kept that the plan didn't say"
+    );
+}
+
+#[test]
+fn dropped_instruction_lines_are_named_before_they_go() {
+    let key = Key::new(1, "Laptop");
+    let mut w = world(&key);
+    w.config.adopt = vec!["~/Knowledge".into()];
+    fs::create_dir_all(w.home().join("Knowledge")).unwrap();
+    write(
+        &w.home().join(".claude/CLAUDE.md"),
+        "# Mine\n@~/Knowledge/AGENTS.md\n",
+    );
+    let dry = w.run(&signed(&w.manifest(1, &[&key]), &key), true);
+    assert!(
+        dry.lines.contains(
+            &"would keep a copy in ~/.local/state/atlas-client/replaced and write \
+              ~/.claude/CLAUDE.md (add the import of the global instructions), removing 1 \
+              line: `@~/Knowledge/AGENTS.md`"
+                .to_owned()
+        ),
+        "{:?}",
+        dry.lines
+    );
+}
+
+#[test]
+fn what_a_stopped_run_left_is_reported_and_left_alone() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let aside = w.home().join(".claude/skills/.alpha.atlas-99-0");
+    write(&aside.join("SKILL.md"), "mine\n");
+    let pass = w.apply(1, &key);
+    assert!(
+        pass.problems.contains(
+            &"~/.claude/skills/.alpha.atlas-99-0 was left by an atlasd run that stopped \
+              part-way; it may hold the original of ~/.claude/skills/alpha, so look inside \
+              before deleting it"
+                .to_owned()
+        ),
+        "{:?}",
+        pass.problems
+    );
+    assert_eq!(
+        fs::read_to_string(aside.join("SKILL.md")).unwrap(),
+        "mine\n"
+    );
+}

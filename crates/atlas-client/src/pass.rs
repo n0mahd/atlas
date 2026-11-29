@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use atlas_core::distribution::{KeptCopy, Report};
+use atlas_core::distribution::{KeptCopy, MAX_KEPT_EDITS, Report};
 use atlas_core::release::{Manifest, SignedRelease, SourceId};
 
 use crate::config::{Config, HOW_TO_PAIR, Paths, State};
@@ -50,8 +50,10 @@ pub struct Pass {
 ///
 /// A release is applied only if [`release::check`] accepts it and the knowledge and
 /// public skills copies match their pinned trees. Its number and owner keys are kept
-/// only once every change in the plan succeeded. A dry run fetches nothing, changes
-/// nothing and plans from the local copies as they stand.
+/// only once every change in the plan succeeded. Anything changed or added in a local
+/// copy on this machine is kept before the copy is updated. A dry run changes nothing
+/// outside Atlas's own copies: it fetches only a copy that isn't here yet (no agent reads
+/// it before a real run), and plans from the others as they stand.
 #[must_use]
 pub fn run(
     paths: &Paths,
@@ -64,6 +66,20 @@ pub fn run(
     let mut out = Outcome::default();
     let mut failed = false;
     let mut next = state.clone();
+    let keeper = Keeper::new(&paths.replaced, &paths.home, now);
+
+    // One pass at a time; and before anything else, whatever the hub says, a copy an
+    // interrupted run left aside goes back, so agents' links work again offline too.
+    let existed = paths.sources.is_dir();
+    let mut lock = None;
+    if existed {
+        match one_at_a_time(&paths.sources) {
+            Ok(Some(l)) => lock = Some(l),
+            Ok(None) => return busy(paths, config, state, now, &keeper, out),
+            Err(e) => out.problems.push(e),
+        }
+        out.lines.extend(sources::recover_all(&paths.sources));
+    }
 
     match fetched {
         Fetched::Unreachable(e) => {
@@ -95,42 +111,55 @@ pub fn run(
             }
             Ok(checked) => {
                 let n = checked.manifest.number;
-                let copies = if dry_run {
-                    let (copies, notes) = sources::existing(&checked.manifest, &paths.sources);
-                    out.lines.extend(notes);
-                    Ok(copies)
-                } else {
-                    sources::sync(&checked.manifest, &paths.sources)
-                };
-                match copies {
-                    Err(e) => {
-                        failed = true;
-                        out.problems.push(format!("refused update {n}: {e}"));
+                // One pass at a time changes the copies and the agents' files.
+                if lock.is_none() {
+                    match one_at_a_time(&paths.sources) {
+                        Ok(Some(l)) => lock = Some(l),
+                        Ok(None) => return busy(paths, config, state, now, &keeper, out),
+                        Err(e) => {
+                            out.problems.push(format!("refused update {n}: {e}"));
+                            return finish(paths, config, state.clone(), (true, now), &keeper, out);
+                        }
                     }
-                    Ok(copies) => {
-                        let before = out.lines.len();
-                        let ok = apply_release(
-                            paths,
-                            config,
-                            &copies,
-                            &checked.manifest,
-                            (dry_run, now),
-                            &mut out,
-                        );
-                        // An idle run (the same update, nothing to change) prints nothing, so a
-                        // run every minute doesn't fill the log.
-                        let changed = out.lines.len() > before || state.last_applied != Some(n);
-                        if !ok {
-                            failed = true;
-                        } else if !dry_run {
-                            next.last_applied = Some(n);
-                            next.last_digest = Some(checked.digest);
-                            if checked.newer {
-                                next.owner_keys = checked.manifest.owner_keys;
-                            }
-                            if changed {
-                                out.lines.push(format!("Update {n} is applied."));
-                            }
+                }
+                let copies = if dry_run {
+                    let (copies, notes) =
+                        sources::existing(&checked.manifest, &paths.sources, &keeper);
+                    out.lines.extend(notes);
+                    copies
+                } else {
+                    sources::sync(&checked.manifest, &paths.sources, &keeper)
+                };
+                out.lines.extend(copies.notes.iter().cloned());
+                let edits = kept_edits(paths, &copies.kept, &mut out);
+                if let Some(e) = &copies.refused {
+                    failed = true;
+                    out.problems.push(format!("refused update {n}: {e}"));
+                    out.summary.extend(edits);
+                } else {
+                    let before = out.lines.len();
+                    let ok = apply_release(
+                        paths,
+                        config,
+                        &copies,
+                        &checked.manifest,
+                        (dry_run, &keeper),
+                        &mut out,
+                    );
+                    out.summary.extend(edits);
+                    // An idle run (the same update, nothing to change) prints nothing, so a
+                    // run every minute doesn't fill the log.
+                    let changed = out.lines.len() > before || state.last_applied != Some(n);
+                    if !ok {
+                        failed = true;
+                    } else if !dry_run {
+                        next.last_applied = Some(n);
+                        next.last_digest = Some(checked.digest);
+                        if checked.newer {
+                            next.owner_keys = checked.manifest.owner_keys;
+                        }
+                        if changed {
+                            out.lines.push(format!("Update {n} is applied."));
                         }
                     }
                 }
@@ -138,16 +167,38 @@ pub fn run(
         },
     }
 
-    let mut managed = vec![paths.sources.clone()];
-    managed.extend(config.adopt_roots(&paths.home));
-    let report = Report {
-        release: next.last_applied,
-        at: now,
-        harnesses: report::harnesses(&paths.home, &paths.sources),
-        problems: out.problems.clone(),
-        outside: report::outside(&paths.home, &managed),
-        kept: out.kept,
-    };
+    let pass = finish(paths, config, next, (failed, now), &keeper, out);
+    // Held to the end of the pass.
+    drop(lock);
+    pass
+}
+
+/// A pass that changed nothing because another holds atlasd's lock.
+fn busy(
+    paths: &Paths,
+    config: &Config,
+    state: &State,
+    now: u64,
+    keeper: &Keeper,
+    mut out: Outcome,
+) -> Pass {
+    out.lines.push(
+        "another atlasd run is busy with this login's files, so this one changed nothing"
+            .to_owned(),
+    );
+    finish(paths, config, state.clone(), (false, now), keeper, out)
+}
+
+/// The pass, with its report.
+fn finish(
+    paths: &Paths,
+    config: &Config,
+    next: State,
+    (failed, now): (bool, u64),
+    keeper: &Keeper,
+    mut out: Outcome,
+) -> Pass {
+    let report = make_report(paths, config, (next.last_applied, now), keeper, &mut out);
     Pass {
         lines: out.lines,
         problems: out.problems,
@@ -159,6 +210,70 @@ pub fn run(
     }
 }
 
+/// How long a pass waits for another to let go of atlasd's lock.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The lock one pass holds while it changes Atlas's copies and the agents' files
+/// (`<sources>/.lock`), so a manual `atlasd run` or `status` and the timer never take each
+/// other's half-finished work for edits. None: another pass holds it.
+fn one_at_a_time(sources: &Path) -> Result<Option<std::fs::File>, String> {
+    let fail =
+        |e: std::io::Error| format!("couldn't take atlasd's lock in {}: {e}", sources.display());
+    std::fs::create_dir_all(sources).map_err(fail)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(sources.join(".lock"))
+        .map_err(fail)?;
+    // A lock released a moment ago can still read as held (a pass just finishing, or a
+    // child process of this one that hasn't started its program yet), so wait briefly.
+    let until = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(std::fs::TryLockError::Error(e)) => return Err(fail(e)),
+        }
+    }
+}
+
+/// What this pass tells the hub.
+fn make_report(
+    paths: &Paths,
+    config: &Config,
+    (release, now): (Option<u64>, u64),
+    keeper: &Keeper,
+    out: &mut Outcome,
+) -> Report {
+    let mut managed = vec![paths.sources.clone()];
+    managed.extend(config.adopt_roots(&paths.home));
+    let shown = |(original, copy): &(PathBuf, PathBuf)| KeptCopy {
+        original: display(&paths.home, original),
+        copy: display(&paths.home, copy),
+    };
+    Report {
+        release,
+        at: now,
+        harnesses: report::harnesses(&paths.home, &paths.sources, &out.mcp),
+        problems: out.problems.clone(),
+        outside: report::outside(&paths.home, &managed),
+        kept: std::mem::take(&mut out.kept)
+            .into_iter()
+            .take(MAX_KEPT_EDITS)
+            .collect(),
+        mcp_skipped: out.mcp.skipped.iter().cloned().collect(),
+        kept_edits: keeper
+            .recent_under(&paths.sources, MAX_KEPT_EDITS)
+            .iter()
+            .map(shown)
+            .collect(),
+    }
+}
+
 #[derive(Default)]
 struct Outcome {
     lines: Vec<String>,
@@ -167,6 +282,47 @@ struct Outcome {
     summary: Vec<String>,
     /// Originals atlasd copied before replacing them, for the report.
     kept: Vec<KeptCopy>,
+    /// What the MCP part found, for the report.
+    mcp: plan::McpNotes,
+}
+
+/// Names the files kept from Atlas's copies before they were reset, in the output and the
+/// report, and gives the summary's line about them.
+fn kept_edits(paths: &Paths, kept: &[(PathBuf, PathBuf)], out: &mut Outcome) -> Option<String> {
+    if kept.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = kept
+        .iter()
+        .map(|(original, _)| {
+            original.strip_prefix(&paths.sources).map_or_else(
+                |_| display(&paths.home, original),
+                |r| r.display().to_string(),
+            )
+        })
+        .collect();
+    let shown: Vec<String> = names.iter().take(5).cloned().collect();
+    let more = names.len().saturating_sub(shown.len());
+    let list = if more > 0 {
+        format!("{} and {more} more", shown.join(", "))
+    } else {
+        and_list(&shown)
+    };
+    let line = format!(
+        "Kept {} edited on this machine in Atlas's copies before updating them: {list}. \
+         The copies are in {}; Atlas's copies are read-only, so make the change in Atlas \
+         to keep it.",
+        plural(kept.len(), "file", "files"),
+        display(&paths.home, &paths.replaced)
+    );
+    out.lines.push(line.clone());
+    for (original, copy) in kept {
+        out.kept.push(KeptCopy {
+            original: display(&paths.home, original),
+            copy: display(&paths.home, copy),
+        });
+    }
+    Some(line)
 }
 
 /// Plans from the copies and, unless a dry run, applies. False when a change failed.
@@ -175,7 +331,7 @@ fn apply_release(
     config: &Config,
     copies: &Copies,
     manifest: &Manifest,
-    (dry_run, now): (bool, u64),
+    (dry_run, keeper): (bool, &Keeper),
     out: &mut Outcome,
 ) -> bool {
     let number = manifest.number;
@@ -204,6 +360,7 @@ fn apply_release(
     out.lines.extend(plan.notes.iter().cloned());
     out.problems.extend(plan.conflicts.iter().cloned());
     out.left_alone.extend(plan.conflicts.iter().cloned());
+    out.mcp = plan.mcp.clone();
 
     if dry_run {
         if plan.actions.is_empty() {
@@ -216,8 +373,7 @@ fn apply_release(
         );
         return true;
     }
-    let keeper = Keeper::new(&paths.replaced, &paths.home, now);
-    let applied = crate::apply::apply(&plan, &paths.home, &keeper);
+    let applied = crate::apply::apply(&plan, &paths.home, keeper);
     out.lines.extend(
         applied
             .done
@@ -266,13 +422,23 @@ fn machine(
         project::memory_store(
             config.memory_store_path(&paths.home),
             &config.adopt_roots(&paths.home),
-            &paths.home,
+            (&paths.home, &paths.sources),
             manifest
                 .source(&SourceId::Knowledge)
                 .map(|s| s.remote.as_str()),
         )
     };
-    plan::Machine { checkouts, memory }
+    let store_remotes = manifest
+        .sources
+        .iter()
+        .filter(|s| matches!(s.id, SourceId::Knowledge | SourceId::PublicSkills))
+        .map(|s| s.remote.clone())
+        .collect();
+    plan::Machine {
+        checkouts,
+        memory,
+        store_remotes,
+    }
 }
 
 /// "a, b and c".
@@ -289,7 +455,12 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 /// The summary's "what" clause: what was linked, and whether hooks were updated.
-fn what_was_done(skills: usize, subagents: usize, instructions: bool, hooks: bool) -> String {
+fn what_was_done(
+    skills: usize,
+    subagents: usize,
+    instructions: bool,
+    (hooks, mcp): (bool, bool),
+) -> String {
     let mut linked = Vec::new();
     if skills > 0 {
         linked.push(plural(skills, "skill", "skills"));
@@ -300,15 +471,70 @@ fn what_was_done(skills: usize, subagents: usize, instructions: bool, hooks: boo
     if instructions {
         linked.push("the global instructions".to_owned());
     }
-    match (linked.is_empty(), hooks) {
-        (true, false) => "everything was already in place".to_owned(),
-        (true, true) => "updated Atlas's hooks".to_owned(),
-        (false, false) => format!("linked {}", and_list(&linked)),
-        (false, true) => format!("linked {}, and updated Atlas's hooks", and_list(&linked)),
+    let mut updated = Vec::new();
+    if hooks {
+        updated.push("Atlas's hooks".to_owned());
+    }
+    if mcp {
+        updated.push("Atlas's MCP servers".to_owned());
+    }
+    match (linked.is_empty(), updated.is_empty()) {
+        (true, true) => "everything was already in place".to_owned(),
+        (true, false) => format!("updated {}", and_list(&updated)),
+        (false, true) => format!("linked {}", and_list(&linked)),
+        (false, false) => format!(
+            "linked {}, and updated {}",
+            and_list(&linked),
+            and_list(&updated)
+        ),
     }
 }
 
+/// What a write changed of the person's own text beyond Atlas's entries, for the summary:
+/// lines an instruction file lost, a re-formatted file, hand-made hooks Atlas replaced.
+fn own_changes(home: &Path, action: &Action) -> Vec<String> {
+    let mut out = Vec::new();
+    match action {
+        Action::WriteFile {
+            path,
+            reformats,
+            replaces,
+            ..
+        } => {
+            if *reformats {
+                out.push(format!("{} was re-formatted", display(home, path)));
+            }
+            if !replaces.is_empty() {
+                let one = replaces.len() == 1;
+                out.push(format!(
+                    "your own copy of {} {} in {} was removed, since Atlas runs {} now",
+                    if one { "hook" } else { "hooks" },
+                    and_list(replaces),
+                    display(home, path),
+                    if one { "it" } else { "them" },
+                ));
+            }
+        }
+        Action::WriteInstruction { path, dropped, .. } if !dropped.is_empty() => {
+            let shown: Vec<String> = dropped
+                .iter()
+                .take(3)
+                .map(|l| l.trim_end().to_owned())
+                .collect();
+            out.push(format!(
+                "{} lost {} ({}) for the import",
+                display(home, path),
+                plural(dropped.len(), "line", "lines"),
+                and_list(&shown)
+            ));
+        }
+        _ => {}
+    }
+    out
+}
+
 /// The `--summary` lines, from the actions that were carried out.
+#[allow(clippy::too_many_lines)] // one match over every kind of action
 fn summarise(
     home: &Path,
     sources: &Path,
@@ -348,9 +574,12 @@ fn summarise(
     let mut subagents = BTreeSet::new();
     let mut instructions = false;
     let mut hooks = false;
+    let mut mcp = false;
     let mut imports = Vec::new();
     let mut replaced = Vec::new();
     let mut removed = Vec::new();
+    // The person's own files that changed in more than one added line.
+    let mut changed = Vec::new();
     for action in done {
         match action {
             Action::CreateLink { path, .. } | Action::ReplaceLink { path, .. } => {
@@ -378,7 +607,11 @@ fn summarise(
                 instructions = true;
                 imports.push(display(home, path));
             }
-            Action::WriteFile { .. } | Action::RemoveFile { .. } => hooks = true,
+            Action::WriteFile { why, .. } if why.contains("MCP") => mcp = true,
+            Action::WriteFile { .. } | Action::RemoveFile { .. } => {
+                hooks = true;
+                changed.extend(own_changes(home, action));
+            }
             // A folder that was an exact copy of what Atlas holds, now its link.
             Action::AdoptDir { path, .. } => {
                 if in_one(path, &skill_dirs) {
@@ -391,16 +624,20 @@ fn summarise(
                 instructions = true;
                 replaced.push(format!("{} (all of it is in Global)", display(home, path)));
             }
-            Action::WriteInstruction { path, .. } => {
+            Action::WriteInstruction { path, dropped, .. } => {
                 instructions = true;
-                imports.push(display(home, path));
+                if dropped.is_empty() {
+                    imports.push(display(home, path));
+                }
+                changed.extend(own_changes(home, action));
             }
+            Action::RemoveDir { .. } => mcp = true,
             Action::RemoveLink { .. } | Action::CreateDir(_) => {}
         }
     }
 
     let names: Vec<String> = agents.iter().map(|l| l.kind.to_string()).collect();
-    let what = what_was_done(skills.len(), subagents.len(), instructions, hooks);
+    let what = what_was_done(skills.len(), subagents.len(), instructions, (hooks, mcp));
     let applied = if partly { "Partly applied" } else { "Applied" };
     let mut lines = vec![format!(
         "{applied} update {number} for {}: {what}.",
@@ -408,19 +645,17 @@ fn summarise(
     )];
 
     lines.extend(yours_lines(
-        &replaced,
-        &removed,
+        (&replaced, &removed, &changed),
         &imports,
         (left_alone, kept),
     ));
     lines
 }
 
-/// The summary's lines about the person's own things: what was replaced or removed, and
-/// what was left alone.
+/// The summary's lines about the person's own things: what was replaced, removed or
+/// changed, and what was left alone.
 fn yours_lines(
-    replaced: &[String],
-    removed: &[String],
+    (replaced, removed, changed): (&[String], &[String], &[String]),
     imports: &[String],
     (left_alone, kept): (usize, &[String]),
 ) -> Vec<String> {
@@ -444,6 +679,13 @@ fn yours_lines(
             "Removed older links no longer wanted: {}.",
             first(removed)
         ));
+    }
+    if !changed.is_empty() {
+        let mut said = changed.join("; ");
+        if let Some(c) = said.get(..1) {
+            said = format!("{}{}", c.to_uppercase(), &said[1..]);
+        }
+        yours.push(format!("{said}."));
     }
     let import = if imports.is_empty() {
         String::new()

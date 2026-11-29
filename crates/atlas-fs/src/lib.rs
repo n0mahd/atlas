@@ -7,9 +7,11 @@
 
 mod catalog;
 pub mod edit;
+pub mod gitconfig;
 mod harness;
 pub mod library;
 pub mod lock;
+pub mod mcp;
 pub mod outside;
 mod paths;
 pub mod skill_folder;

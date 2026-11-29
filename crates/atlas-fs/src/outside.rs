@@ -19,7 +19,7 @@ use std::path::{Component, Path, PathBuf};
 use atlas_core::catalog::{
     Catalog, HookEvent, HookManifest, Keep, KeepKind, Placements, SkillHome,
 };
-use atlas_core::distribution::HarnessView;
+use atlas_core::distribution::{FoundHook, HarnessView};
 use atlas_core::kernel::{HarnessKind, Scope, Slug};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -914,6 +914,24 @@ fn fingerprint(parts: &[&str]) -> String {
     })
 }
 
+/// Whether a hand-made hook in a harness's config has already been brought into Atlas
+/// (an Atlas hook's `replaces` matches it, waiting for atlasd to swap the entry).
+fn already_in_atlas(catalog: &Catalog, kind: HarnessKind, f: &FoundHook) -> bool {
+    let event = atlas_event(&f.event);
+    let matcher = f.matcher.as_deref().filter(|m| !m.is_empty());
+    catalog.hooks.iter().any(|h| {
+        h.scope == Scope::Global
+            && h.manifest.replaces.as_deref() == Some(f.command.as_str())
+            && Some(h.manifest.event) == event
+            && h.manifest.matcher.as_deref().filter(|m| !m.is_empty()) == matcher
+            && h.manifest.timeout.map(u64::from) == f.timeout
+            && h.manifest
+                .harnesses
+                .as_ref()
+                .is_none_or(|hs| hs.contains(&kind))
+    })
+}
+
 fn hooks(ctx: &Ctx, catalog: &Catalog, harnesses: &[HarnessView], out: &mut Outside) {
     let mut taken: BTreeSet<String> = catalog
         .hooks
@@ -925,7 +943,10 @@ fn hooks(ctx: &Ctx, catalog: &Catalog, harnesses: &[HarnessView], out: &mut Outs
         let config = h.hook_config.clone().unwrap_or_default();
         for f in &h.hooks {
             let owner = hook_owner(&ctx.sources.home, ctx.rules, &f.command);
-            if matches!(owner, HookOwner::Atlas(_)) || f.command.trim().is_empty() {
+            if matches!(owner, HookOwner::Atlas(_))
+                || f.command.trim().is_empty()
+                || already_in_atlas(catalog, h.kind, f)
+            {
                 continue;
             }
             let timeout = f.timeout.map_or_else(String::new, |t| t.to_string());

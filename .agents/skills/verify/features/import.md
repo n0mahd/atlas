@@ -29,7 +29,14 @@ is gone (decision 0030, documents/skills.md).
 - **Leave outside** (`/import/keep`): recorded in placements.toml `[keep]` and not offered
   again.
 - **Tidy up** (`/skills/tidy`): duplicate copies across homes and repos, compared side by
-  side (`/import/compare-copies`), fixed in one change with one commit per repo.
+  side (`/import/compare-copies`), fixed in one change with one commit per repo. Skills
+  offers it in one line ("Tidy up: 2 outside skills, 1 project skill"), and Home lists it
+  under To Review. A skill in a project and in Global has three radios: **Keep in
+  <project>** (deletes Global's or the public repo's copy), **Keep in Global** (deletes
+  the project's copy), **Keep both** (the default, changes nothing). A choice that would
+  drop both copies of one skill is refused.
+- Hooks brought into Atlas are no longer listed under Outside Atlas, nor counted for
+  Bring all in.
 - Refusals: a dirty store, an unknown item, no session. Nothing is changed.
 
 ## How to get to it (owner's view)
@@ -60,8 +67,14 @@ with a different copy of pdf-tools; Pi with lint-notes; `~/.agents` with scratch
 - Bring all in on Hooks brings every hand-made hook, through Check before sending
 - bringing one hook in commits it as hook.toml and run.sh and stops at Check before
   sending
-- a hook already brought into Atlas isn't offered again (`test.fail`, bug)
+- a hook already brought into Atlas isn't offered again
 - Tidy up plans each change, compares copies, and runs as one commit per repo
+
+`e2e/journeys/catalog/tidy.spec.mjs` (shop holds copies of Global's pdf-tools, identical,
+and deploy, different, and of the public review):
+- each copy offers Keep in shop, Keep in Global and Keep both, Keep both chosen
+- Keep in shop deletes Global's copy and keeps the project's
+- Keep in Global deletes the project's copy and keeps Global's
 
 atlasd's side (adoption, memory links, the replaced copies) is in `atlasd.md`.
 
@@ -75,16 +88,19 @@ updates (`releases/` in the hub's state) unchanged on Check before sending and o
 after Send, and Tidy up's `Tidy up: …` and `Tidy up shop: …` commits (Knowledge's no
 later) with review dropped from shop and test-data moved to `.agents/skills`.
 
+Tidy up's three-way choice: Keep in shop is one commit in Knowledge ("Tidy up: remove 1
+duplicate from Global, forget 2 dropped copies") and one in the public skills repo ("Tidy
+up: remove 1 duplicate from public skills"), shop untouched; Keep in Global is one commit
+in shop ("Tidy up shop: drop 1 copy also in Global", the folder's files) and none in
+Knowledge, so nothing is sent ("Tidied and committed.").
+
 ## Gaps
-- **Bug** (journey "a hook already brought into Atlas isn't offered again"): after a hook
-  is brought in, its hand-made original is still offered under Outside Atlas (Bring into
-  Atlas, and counted for Bring all in) until atlasd replaces it; Bring all in then imports
-  it again under a generated name (cargo fmt → `fmt`, then `claude-code-posttooluse`), so
-  Atlas holds two hooks for one command.
 - Not driven in a browser: Use this copy for a note whose store copy differs; Leave it
   outside for a note or a hook; bringing a skill into its project's `.agents/skills`; a
   folder holding links ("A copy leaves out …"); a hook that looks like it holds a secret;
-  Tidy up's Turn back on, Leave outside and Later, and its refusal when an item has gone.
+  Tidy up's Turn back on, Leave outside and Later, and its refusal when an item has gone
+  or when two projects' choices would drop both copies of one skill (HTTP-tested in
+  `crates/atlas-web/tests/import.rs`).
 
 ## Gotchas
 - Bringing a hook in lands on `/send/review/<id>`: drive it with `manualReview(owner)`
@@ -94,3 +110,5 @@ later) with review dropped from shop and test-data moved to `.agents/skills`.
   next page load.
 - The hub never deletes the outside copy itself; atlasd replaces it on the machine after
   the update arrives.
+- A project-only Tidy up (Keep in Global) commits only the project's repo, and the hub
+  sends only Knowledge changes: wait for `/skills/tidy?saved=<sha>`, not `sent=1`.

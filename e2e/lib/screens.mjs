@@ -18,13 +18,27 @@ export const SCREENS = [
   { name: "instructions", path: "/instructions" },
   { name: "instruction-detail", path: "/instructions/global/AGENTS.md" },
   { name: "memory", path: "/memory" },
+  { name: "memory-select", path: "/memory?select=1" },
+  { name: "memory-confirm", path: "/memory/confirm?f=memory%2Fuser-tz.md&f=memory%2Fverify-outcomes.md&back=%2Fmemory" },
   { name: "memory-detail", path: "/memory/verify-outcomes" },
   { name: "hooks", path: "/hooks" },
   { name: "mcp", path: "/mcp" },
   { name: "machines", path: "/machines" },
   { name: "settings", path: "/settings", mask: [".row-desc.mono"] },
   { name: "edit", path: "/skills/private/deploy/edit" },
+  { name: "tidy", path: "/skills/tidy" },
 ];
+
+/**
+ * The screens' worlds add one thing to the seed store, so Tidy up has something to show:
+ * shop holds a copy of Global's pdf-tools (identical), a project skill in both places.
+ */
+export function screensSeed(world) {
+  const shop = path.join(world.projectsDir, "shop");
+  fs.cpSync(path.join(world.knowledge, "skills/pdf-tools"), path.join(shop, ".agents/skills/pdf-tools"), { recursive: true });
+  commitAll(world.home, shop, "Copy pdf-tools into shop");
+  execFileSync("git", ["push", "-q"], { cwd: shop, env: sandboxEnv(world.home), stdio: "pipe" });
+}
 
 export const SCHEMES = ["light", "dark"];
 

@@ -85,10 +85,11 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 - Pair: Machines → **Pair** shows `curl … | sh -s -- <code>`; the journeys run
   `atlasd pair <hub> <code>` with that code.
 - CLI token: Settings → CLI tokens → name → **Create token**; revoke with the bin icon.
-- Unpair: Machines → the × on a client row.
-- Problems: the front page's **Needs a look**; hooks show **Script missing**.
+- Unpair: Machines → **Unpair** on a client row.
+- Problems: the front page's **To Review**; hooks show **Script missing**.
 
 ## Journeys
+- `e2e/journeys/security/mcp.spec.mjs` (MCP slice 1; desktop only, nothing depends on the width): a key typed into the MCP form reaches no file, commit or log; a key held by a server set up by hand stays in that one file after Send and an atlasd run; a server written into mcp.toml outside Atlas is shown on "Check before sending" before it can be signed, with a right-to-left override shown as `\u{202E}`; a server pushed while the check page is open is not sent, and waits for its own look.
 - `e2e/journeys/security/identity.spec.mjs`: no Tailscale login: every route is refused; a login that differs from an allowed one is refused; the socket is closed to other users.
 - `e2e/journeys/security/stranger.spec.mjs`: a login not in allowed_logins is refused on every route; a browser can't forge the owner's login through the proxy.
 - `e2e/journeys/security/sessions.spec.mjs`: cookies are HttpOnly, Secure, SameSite=Strict and host-only; every write is refused without a session, with a wrong CSRF token, or from another origin (16 routes × 8 attempts, plus a control); passkey ceremonies refuse another origin; a cross-site form in the owner's own browser can't write; the owner can find Sign out on every width; signing out ends the session: the old cookie replayed is refused.
@@ -107,7 +108,7 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 ## Evidence
 - Screenshots per step in `target/verify/<run>/results/journeys-security-*/NN-*.png`: Send
   from Settings, the one-time pairing command, the CLI token shown once and revoked, the
-  Machines page listing each machine's refusal reason, Needs a look listing skipped links
+  Machines page listing each machine's refusal reason, To Review listing skipped links
   and the escaping hook, the poisoned pages rendered inert, a stranger refused, the
   framed hub replaced by Chromium's error page.
 - Side effects asserted: atlasd's exit code and its "refused release N: …" line; a hash

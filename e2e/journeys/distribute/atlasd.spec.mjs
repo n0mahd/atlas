@@ -68,18 +68,28 @@ test("laptop: pair, dry run, run, status: every harness gets its files and the o
   expect(m.exists(".config/atlas/client.toml")).toBe(true);
   expect(fs.statSync(path.join(m.home, ".config/atlas/client.toml")).mode & 0o777).toBe(0o600);
 
-  // A dry run before the first run has no local copies to plan from, and writes nothing.
-  const before = harnessFiles(m);
+  // A dry run before the first run fetches Atlas's own copies to plan from and shows the
+  // whole plan, but changes no agent's files.
+  // The agents' files: everything but Atlas's own folders and the one holding its copies.
+  const agentFiles = () => {
+    const files = harnessFiles(m);
+    delete files[".local/share"];
+    return files;
+  };
+  const before = agentFiles();
   const dry = await atlasd(m, ["run", "--dry-run"]);
   expect(dry.code, dry.out).toBe(0);
-  expect(dry.out).toContain("has no local copy yet");
-  expect(harnessFiles(m), "a dry run writes nothing").toEqual(before);
-  expect(m.exists(".local/share/atlas/sources")).toBe(false);
+  expect(dry.out).toContain("fetched the knowledge repo to plan from");
+  expect(dry.out).toContain(`would link ~/.claude/skills/deploy → ~/.local/share/atlas/sources/knowledge/skills/deploy`);
+  expect(agentFiles(), "a dry run changes no agent's files").toEqual(before);
   expect(JSON.parse(m.read(".local/state/atlas-client/state.json")).last_applied).toBeNull();
 
   const run = await atlasd(m, ["run"]);
   expect(run.code, run.out).toBe(0);
   expect(run.out).toContain(`Update ${n} is applied.`);
+  // The run did what the dry run said, step for step.
+  const steps = (out) => out.split("\n").filter((l) => l && !l.startsWith("problem:") && !l.startsWith("Update ") && !l.startsWith("fetched "));
+  expect(steps(run.out)).toEqual(steps(dry.out).map((l) => l.replace(/^would /, "")));
 
   // Skills: one folder per harness, none twice; harnesses that read a linked folder get none.
   const linked = { claude: ".claude/skills", codex: ".agents/skills", pi: ".pi/agent/skills", antigravity: ".gemini/config/skills" };

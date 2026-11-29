@@ -16,11 +16,14 @@ when this page and the code disagree about which crates exist or which paths it 
 | Pairing and installing on a machine | `crates/atlas-web/src/distribute.rs`, `crates/atlas-web/src/install.rs`, `crates/atlas-web/src/remote.rs` |
 | What atlasd does on a machine | `crates/atlas-client/src/pass.rs` (one run), `crates/atlas-client/src/plan.rs`, `crates/atlas-client/src/apply.rs` |
 | How one agent's config is written | `crates/atlas-harness/src/lib.rs` and that format's module; golden files in `crates/atlas-harness/tests/` |
+| MCP servers | `crates/atlas-core/src/catalog/mcp.rs` (rules), `crates/atlas-core/src/catalog/secret.rs` (the one key detector), `crates/atlas-fs/src/mcp.rs` (parsing, editing `mcp.toml`, scanning agents' own configs, `Unpinned`: which repo a path lives in), `crates/atlas-fs/src/gitconfig.rs` (a checkout's remotes, read from `.git`), `crates/atlas-harness/src/mcp/` (formats, and `outside.rs` reading agents' own servers), `crates/atlas-client/src/plan/mcp.rs` (atlasd), `crates/atlas-web/src/mcp.rs` (the page), `crates/atlas-web/src/review/mcp.rs` (the check before sending) |
 | Reading the store and agent folders | `crates/atlas-fs/src/catalog.rs`, `crates/atlas-fs/src/harness.rs` |
 | Where a skill goes (agents, projects) | `documents/skills.md`, `crates/atlas-core/src/catalog/placement.rs`, `crates/atlas-harness/src/placement.rs`, `crates/atlas-web/src/skills_place.rs` |
 | A change that touches several files | `crates/atlas-web/src/change.rs`, `crates/atlas-fs/src/library.rs` |
 | Per-agent skill switches | `crates/atlas-harness/src/switches.rs`, `crates/atlas-harness/HARNESSES.md` |
 | Creating, moving, deleting skills | `crates/atlas-web/src/skill_ops.rs`, `crates/atlas-web/src/library_pages.rs` |
+| Deleting memory notes and hooks | `crates/atlas-web/src/memory_ops.rs`, `crates/atlas-web/src/import.rs` (`delete_hook`) |
+| The look: design system, theme switch, folding | `documents/design.md`, `crates/atlas-web/static/atlas.css`, `crates/atlas-web/static/atlas.js`, `crates/atlas-web/templates/base.html` |
 | Bringing things into Atlas, Tidy up | `crates/atlas-fs/src/outside.rs`, `crates/atlas-web/src/import.rs`, `crates/atlas-web/src/tidy.rs` |
 | Instruction files | `crates/atlas-harness/src/readers.rs`, `crates/atlas-harness/src/instructions.rs`, `crates/atlas-web/src/instructions_manage.rs` |
 | Skill updates from GitHub | `crates/atlas-fs/src/lock.rs`, `crates/atlas-web/src/updates.rs` |
@@ -46,7 +49,7 @@ Built:
 | `atlas-core` | Domain types, wire formats and pure rules. No I/O, no tokio, no axum: `crates/atlas-core/tests/dependency_allowlist.rs` fails if it gains a dependency outside its allowlist. It defines no ports (traits) and no use cases yet. |
 | `atlas-harness` | One pure format per harness: desired entries + current bytes → new bytes. No I/O. Golden tests on real configs. |
 | `atlas-fs` | Reads the store, each harness's folders and each project's agent folders; writes edits atomically. Writes into a repo go through a cap-std directory handle; the read-only scans of agent folders use plain `std::fs`. |
-| `atlas-git` | Git through the `git` CLI: commit, push, clone, fetch and checkout of a pinned commit. |
+| `atlas-git` | Git through the `git` CLI: commit, push, clone, fetch and checkout of a pinned commit. Updating one of atlasd's copies moves its old tree aside, hands the caller every difference from the commit last checked out (`refs/atlas/applied`) to keep, and only then checks out a fresh tree; the copy's files and folders are left read-only. |
 | `atlas-signer` | WebAuthn passkeys: enrolment, sign-in and signing an update. |
 | `atlas-verify` | Checks an update's passkey signature. Used by the hub before storing and by atlasd before applying. |
 | `atlas-web` | The hub's UI and API (axum + askama + htmx). It also holds the write logic (saving, sending, pairing, tokens, sessions), which the target design puts behind ports in the core. |
@@ -63,6 +66,11 @@ Planned (none of these exists, and nothing below may assume they do):
 | `atlas-testkit` | Fakes for every port plus a contract suite each adapter must pass. Waits on the ports. |
 
 Phase 2 editing is live (decision 0016). Phase 3 is the client (`atlasd`, decision 0023).
+Phase 4, slice 1 (decision 0055): `atlas_core::catalog::mcp` (the `mcp.toml`
+shapes and rules), `atlas_fs::mcp` (parses it, for the hub's catalog and atlasd alike) and
+`atlas_harness::mcp` (one MCP format per harness), the MCP page (`atlas-web::mcp`) and MCP
+servers in the check before sending (`atlas-web::review::mcp`). No key is ever stored:
+`atlas_core::catalog::secret` refuses or hides one wherever a value passes.
 
 Harnesses with a layout: Claude Code, Codex, OpenCode, Pi, Antigravity, Amp, Muse and Grok
 Build. T3 Code and Herdr are hosts that run those agents, so their layouts are only a
@@ -84,7 +92,7 @@ query the store directly instead of going through use cases.
 
 ## Contexts
 In `atlas-core` today:
-- **Catalog**: skills, instruction files, memory, hooks, placements.
+- **Catalog**: skills, instruction files, memory, hooks, placements, MCP servers.
 - **Release**: numbered, signed snapshots of what goes out to machines.
 - **Distribution**: what a machine reports and what pairing exchanges.
 - **Shared kernel** (kept tiny): IDs, `Scope`, `HarnessKind`, `TreeHash`.
@@ -111,14 +119,18 @@ Elsewhere or planned:
    update adds or changes a hook, or changes the passkeys machines trust, the owner first
    sees a check page built from the exact manifest bytes being signed (decision 0040).
 5. atlasd pulls the update and checks the signature, that N is higher than the last
-   one it applied, and the tree hash.
+   one it applied, and the tree hash. One pass at a time: before bringing a local copy to
+   the pinned commit it keeps everything in it that differs from the commit it last checked
+   out there, then checks out a fresh tree; the copy's files and folders are read-only
+   between checkouts.
 6. atlasd computes a pure plan, viewable as a dry run: home skill folders per skill from
    `atlas/placements.toml`, then each project checkout it finds under `project_roots`
    (links, its `.git/info/exclude` block, Claude Code's memory link), then every switch
    file once (decision 0027).
 7. atlasd writes only the entries it manages, atomically, re-checking each destructive
-   step (an exact copy is moved aside and checked again before it goes), and reports
-   status, with the skills it saw outside Atlas.
+   step (an exact copy is moved aside and checked again before it goes; a file is written
+   only if it still holds what the plan read), and reports status, with the skills it saw
+   outside Atlas and the edits it kept.
 
 Memory skips steps 3–5 by default: agents write it straight to git (decision 0008).
 
@@ -183,8 +195,9 @@ Planned: `VerifiedRelease` (only constructible by checking a signature; today
   on a machine itself over SSH (`atlas_web::remote`, used by the page and by
   `atlas-hub add-machine`; decision 0025). With no atlasd build in `<state>/dist/` none
   of them issues a code; the page says how to add a build. The script checks for user
-  services, pairs, runs the first pass in the foreground with `atlasd run --summary`,
-  then starts the timer or launchd agent.
+  services, pairs, prints the first pass's plan (`atlasd run --dry-run`), asks once when a
+  person is at a terminal, runs the first pass in the foreground with `atlasd run
+  --summary`, then starts the timer or launchd agent.
 
 ## Local Atlas
 - Edits local files. Global edits go to the hub as proposals the user signs.
@@ -202,14 +215,19 @@ Machines without a built-in passkey sign with a phone (hybrid QR) or a hardware 
 Enrol at least two authenticators.
 
 ## Supply chain
-Built: a committed `Cargo.lock`, a pinned toolchain (`rust-toolchain.toml`), and CI
-(`.github/workflows/ci.yml`) that runs fmt, clippy and the tests on every push, with its
-actions pinned by commit. CI also runs cargo-deny (`deny.toml`): it fails on a known
-advisory or yanked crate, a licence outside the allowed list, a crate from anywhere but
-crates.io, or a second version of a crate that isn't listed with its reason. Shared
-dependencies are declared once, in the workspace `Cargo.toml`.
-Planned: release binaries built and signed by CI (today the owner builds them and the
-hub hands them out).
+Built: a committed `Cargo.lock`, a pinned toolchain (`rust-toolchain.toml`), CI
+(`.github/workflows/ci.yml`) that runs fmt, clippy and the tests on every push, and a
+release workflow (`.github/workflows/release.yml`) that builds static Linux musl and macOS
+binaries with `SHA256SUMS` and, on `v*` tags, GitHub build-provenance attestations; every
+workflow action is pinned by commit. CI also runs cargo-deny (`deny.toml`): it fails on a
+known advisory or yanked crate, a licence outside the allowed list, a crate from anywhere
+but crates.io, or a second version of a crate that isn't listed with its reason. Shared
+dependencies are declared once, in the workspace `Cargo.toml`. `deploy/get.sh` and
+`deploy/install.sh` check `SHA256SUMS` from the same release before installing anything
+(catching corrupted or mismatched files; the trust root is the release and
+`deploy/get.sh` on `main`).
+Planned: signing release binaries with a separate owner key, and verifying
+signatures/attestations automatically in the installers.
 
 ## Threats
 | Threat | Mitigation |
@@ -223,7 +241,7 @@ hub hands them out).
 | Bad client writes | Pure plans, dry runs, managed entries only, atomic writes. |
 | Replay of an old release | Release numbers must increase. |
 | Tampering in transit or at GitHub | Signature and tree-hash checks in atlasd. |
-| Supply chain | Locked dependencies, pinned toolchain, CI with pinned actions, cargo-deny on every push. Planned: signed binaries. |
+| Supply chain | Locked dependencies, pinned toolchain, CI with pinned actions, cargo-deny on every push, and release builds with `SHA256SUMS` and tag-only GitHub build-provenance attestations. Planned: a separate owner signing key checked by the installers. |
 
 ## Verification
 `e2e/` (Playwright, dev-only) runs the real hub and atlasd in throwaway worlds and drives
@@ -241,7 +259,7 @@ to run it and how to read the evidence, and its `features/` map defines coverage
 | Where each skill goes | `<knowledge>/atlas/placements.toml`: only exceptions (agents off, only-projects, items kept outside); see `documents/skills.md` |
 | Hooks | `<knowledge>/hooks/<name>/` and `<repo>/.agents/hooks/<name>/`: a manifest (event, matcher, harnesses) plus its script |
 | Subagents | `<knowledge>/agents/<name>.md`, linked into `~/.claude/agents` (Claude Code only, decision 0028) |
-| MCP servers | `<knowledge>/mcp.toml`; the gateway reads it only at the commit the latest signed update pins |
+| MCP servers | `<knowledge>/mcp.toml`: local (stdio) servers, written into each harness's MCP config by atlasd (decision 0055); hub and remote servers, which the hub's gateway serves only from the commit the latest signed update pins |
 | MCP keys | `<state>/keystore/<name>.age` and `identity.txt` on the hub, never in git |
 | Projects, machines | `atlas.toml` in the hub's data repo |
 
@@ -250,3 +268,6 @@ to run it and how to read the evidence, and its `features/` map defines coverage
 On each machine, atlasd copies anything it replaces that the new content doesn't hold byte
 for byte to `~/.local/state/atlas-client/replaced/<UTC date>/<path in the home>` first, and
 its report names each copy (`atlas-client::keep`; decision "atlasd keeps a copy of what it replaces").
+Files edited or added in its own copies (`~/.local/share/atlas/sources`, read-only between
+checkouts) are kept the same way before a copy is reset (decision "Atlas's local copies are
+read-only, and nothing is reset or overwritten before it is kept").

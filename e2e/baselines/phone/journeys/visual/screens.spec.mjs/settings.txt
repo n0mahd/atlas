@@ -1,5 +1,4 @@
 Settings
-Settings
 IUpdates0
 Send changes to my machines when I saveOne passkey tap saves and sends. Machines update within a minute.
 Also push project repos after savingPushing main may deploy the project.

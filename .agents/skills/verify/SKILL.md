@@ -41,6 +41,7 @@ error or CSP violation, and records a screenshot per meaningful step, a video an
 | Doctor | Before anything else; after changing `e2e/lib` | `npx playwright test journeys/doctor.spec.mjs` |
 | Touched | After a change: the features it touches (find them in `features/`) | `npx playwright test journeys/<area>` |
 | Full | Before merging to `main` or rolling out | `npm run verify`, then `npm run perf` (alone: timings next to other workers are noise), plus the Rust checks below |
+| Live | After a deploy: a read-only look at the real hub | `ATLAS_VERIFY_LIVE=<hub address> npx playwright test journeys/live` |
 | Nightly | Unattended, on a worker machine | See "Nightly" |
 
 Rust checks that belong to a full run:
@@ -86,7 +87,8 @@ A run isn't verified until you have **looked** at it:
 1. Read the per-step screenshots in `target/verify/latest/results/<test>/NN-<step>.png`
    for every feature the change touches, at both widths. Look for clipped or overlapping
    text, horizontal scroll on phone, broken dark mode, and anything off the design
-   direction in `documents/design.md` (classic, maximalist, serif).
+   direction in `documents/design.md` (a quiet working interface; the medallion and serif
+   wordmark only on Home).
 2. Check side effects, not just screens. The journeys assert commits in the world's repos,
    pushes to its bare remotes, and the files atlasd wrote under `worlds/*/machines/<name>/`.
    Open them when a result surprises you.
@@ -103,6 +105,13 @@ A run isn't verified until you have **looked** at it:
    and the gaps that are still open. The HTML report is `target/verify/latest/report`
    (`npm run report`). To show it to the owner, serve it on this machine's Tailscale
    address and check that URL works before sharing it.
+
+## Live
+
+`journeys/live` checks a deployed hub without touching it: it never signs in, and the
+browser aborts (and the journey fails on) anything but GET. Pass the hub's address in
+`ATLAS_VERIFY_LIVE` (never in the repo); without it the journey skips. Its screenshots hold
+the owner's real data, so they stay in `target/verify/` and are never committed or shared.
 
 ## Real harnesses
 

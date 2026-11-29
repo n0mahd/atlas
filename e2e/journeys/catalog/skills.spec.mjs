@@ -24,7 +24,7 @@ test("the list shows every global skill, and the filter narrows it", async ({ ow
   await owner.goto("/");
   await owner.getByRole("link", { name: "Skills" }).first().click();
   await expect(owner.getByRole("heading", { level: 1, name: "Skills" })).toBeVisible();
-  await expect(owner.locator(".running")).toContainText("3 skills");
+  await expect(owner.locator(".title-totals")).toContainText("3 skills");
   await expect(rowNames(owner, "global")).toHaveCount(3);
   expect((await rowNames(owner, "global").allInnerTexts()).sort()).toEqual(["deploy", "pdf-tools", "review"]);
   await shot(owner, "skills list");
@@ -67,7 +67,7 @@ test("Showing picks a project's skills; the machine picker lists unpaired machin
   // Global skills still show under the project, numbered after it.
   await expect(owner.locator("section#global .num")).toHaveText("II");
   await expect(rowNames(owner, "global")).toHaveCount(3);
-  await expect(owner.locator(".running")).toContainText("4 skills");
+  await expect(owner.locator(".title-totals")).toContainText("4 skills");
   // Scoped sections keep the project as the owner moves between them.
   await expect(owner.getByRole("link", { name: "Instructions" }).first()).toHaveAttribute("href", "/instructions?scope=shop");
   await shot(owner, "skills for shop");
@@ -133,7 +133,7 @@ test("saving a private skill commits it to Knowledge and sends it", async ({ own
   const text = skillMd("deploy", "Ship the app to production", "Run the deploy script, then watch the logs for five minutes.");
   await saveText(owner, text);
   await expect(owner).toHaveURL(/\/skills\/private\/deploy\?saved=[0-9a-f]+.*sent=1/);
-  await expect(owner.locator(".flash")).toHaveText("Saved · on your machines within a minute");
+  await expect(owner.locator(".flash")).toHaveText("Saved");
   await expect(owner.locator("article.prose")).toContainText("watch the logs for five minutes");
   await shot(owner, "deploy saved and sent");
 

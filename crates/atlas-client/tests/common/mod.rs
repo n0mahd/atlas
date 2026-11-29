@@ -86,6 +86,14 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
+/// Makes `dir` a git checkout at a commit holding everything in it, as every copy atlasd
+/// keeps is: files that run are held to the committed bytes.
+pub fn check_in(dir: &Path) {
+    git(dir, &["init", "--quiet"]);
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "--quiet", "--allow-empty", "-m", "copy"]);
+}
+
 /// Writes a file; `*.sh` files are made executable, as hook scripts are committed.
 pub fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -288,6 +296,37 @@ impl World {
     }
 }
 
+impl Drop for World {
+    /// Atlas's copies are sealed read-only; give their folders the write bit back so the
+    /// temp folder can be removed.
+    fn drop(&mut self) {
+        unseal_all(&self.root);
+    }
+}
+
+/// Gives every folder under `dir` its owner's write bit back.
+pub fn unseal_all(dir: &Path) {
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        let Ok(m) = fs::symlink_metadata(&d) else {
+            continue;
+        };
+        if m.is_dir() {
+            let _ = fs::set_permissions(
+                &d,
+                fs::Permissions::from_mode(m.permissions().mode() | 0o700),
+            );
+            dirs.extend(
+                fs::read_dir(&d)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|e| e.path()),
+            );
+        }
+    }
+}
+
 pub fn signed(manifest: &Manifest, by: &Key) -> SignedRelease {
     let bytes = serde_json::to_vec(manifest).unwrap();
     SignedRelease {
@@ -323,10 +362,10 @@ pub fn snapshot(dir: &Path) -> BTreeMap<PathBuf, String> {
     out
 }
 
-/// The home, minus Atlas's own cache of local copies.
+/// The home, minus Atlas's own cache of local copies (and the folders holding it).
 pub fn harness_files(w: &World) -> BTreeMap<PathBuf, String> {
     let mut s = snapshot(w.home());
-    s.retain(|p, _| !p.starts_with(&w.paths.sources));
+    s.retain(|p, _| !p.starts_with(&w.paths.sources) && !w.paths.sources.starts_with(p));
     s
 }
 

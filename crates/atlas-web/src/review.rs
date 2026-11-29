@@ -1,6 +1,6 @@
-//! What an update changes, for the owner to see before the passkey signs it. Hooks run on
-//! every machine by themselves, so a new or changed hook is shown in full before sending;
-//! skills, instructions, memory notes and subagents are only counted.
+//! What an update changes, for the owner to see before the passkey signs it. Hooks and MCP
+//! servers run on every machine by themselves, so a new or changed one is shown in full
+//! before sending; skills, instructions, memory notes and subagents are only counted.
 //!
 //! Everything here is read from the exact commits the update pins (never HEAD), so the
 //! page shows what the signature will cover.
@@ -12,6 +12,10 @@ use atlas_core::catalog::{HookEvent, HookManifest};
 use atlas_core::release::{Manifest, OwnerKey, SourceId};
 use atlas_fs::Sources;
 use atlas_git::Repo;
+
+mod mcp;
+
+pub(crate) use mcp::{McpChange, escaped, quoted};
 
 /// Largest file shown on the page.
 const SHOW_MAX: u64 = 256 * 1024;
@@ -29,13 +33,20 @@ enum Kind {
     Other,
 }
 
-/// Things that run by themselves. An MCP server entry in `mcp.toml` joins here in phase 4.
+/// Things that run by themselves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Runs {
+    /// `mcp.toml`: each server in it starts on the machines.
+    Mcp,
     /// `hooks/<name>/…`, or `hooks/<name>` itself.
     Hook(String),
     /// `hooks` itself (a link there would move every hook).
     HooksFolder,
+    /// `mcp.toml` or `hooks` in another case, which a disk that ignores case reads as them.
+    CaseVariant(String),
+    /// A file in a skill's folder that an agent would start by itself (a plugin manifest,
+    /// MCP servers, hooks).
+    SkillStarts(String),
 }
 
 /// The subagent whose file is at `path`: its frontmatter may declare hooks.
@@ -68,7 +79,22 @@ fn classify(source: &SourceId, path: &str) -> Kind {
     let parts: Vec<&str> = path.split('/').collect();
     match (source, parts.as_slice()) {
         (SourceId::Knowledge, ["hooks"]) => Kind::Runs(Runs::HooksFolder),
+        (SourceId::Knowledge, [atlas_core::catalog::MCP_FILE]) => Kind::Runs(Runs::Mcp),
+        // Matched ignoring case too: some disks do.
+        (SourceId::Knowledge, [first, ..])
+            if (first.eq_ignore_ascii_case(atlas_core::catalog::MCP_FILE)
+                && *first != atlas_core::catalog::MCP_FILE)
+                || (first.eq_ignore_ascii_case("hooks") && *first != "hooks") =>
+        {
+            Kind::Runs(Runs::CaseVariant((*first).to_owned()))
+        }
         (SourceId::Knowledge, ["hooks", name, ..]) => Kind::Runs(Runs::Hook((*name).to_owned())),
+        (SourceId::Knowledge, ["skills", name, rest @ ..])
+        | (SourceId::PublicSkills, [name, rest @ ..])
+            if !name.starts_with('.') && atlas_harness::skills::starts_by_itself(rest) =>
+        {
+            Kind::Runs(Runs::SkillStarts((*name).to_owned()))
+        }
         (SourceId::Knowledge, ["skills", name, _, ..])
         | (SourceId::PublicSkills, [name, _, ..])
             if !name.starts_with('.') =>
@@ -226,6 +252,8 @@ impl Others {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Review {
     pub hooks: Vec<HookChange>,
+    /// MCP servers in `mcp.toml` that are new or changed.
+    pub mcp: Vec<McpChange>,
     /// Passkeys the machines will start or stop trusting, against the last update.
     pub keys: Vec<KeyChange>,
     /// First update only: every passkey the machines will trust (listed, not a change).
@@ -237,9 +265,10 @@ pub(crate) struct Review {
 }
 
 impl Review {
-    /// Whether the owner must look before signing: a hook or a trusted passkey changes.
+    /// Whether the owner must look before signing: a hook, an MCP server or a trusted
+    /// passkey changes.
     pub(crate) fn needs_look(&self) -> bool {
-        !self.hooks.is_empty() || !self.keys.is_empty()
+        !self.hooks.is_empty() || !self.mcp.is_empty() || !self.keys.is_empty()
     }
 }
 
@@ -320,7 +349,12 @@ pub(crate) fn review(sources: &Sources, previous: Option<&Manifest>, next: &Mani
     }
     let mut outside_known = true;
     for src in &next.sources {
-        let Some(repo) = root_of(sources, &src.id).and_then(|r| Repo::open(&r).ok()) else {
+        let Some(root) = root_of(sources, &src.id) else {
+            continue;
+        };
+        // What can't be read can't be shown, so it needs the owner's look.
+        let Ok(repo) = Repo::open(&root) else {
+            out.hooks.push(unreadable(&src.id));
             continue;
         };
         let head = src.commit.as_str();
@@ -329,9 +363,12 @@ pub(crate) fn review(sources: &Sources, previous: Option<&Manifest>, next: &Mani
             .map(|p| p.commit.as_str().to_owned())
             .filter(|b| repo.has_commit(b));
         let Ok(changed) = repo.changed_paths(base.as_deref(), head) else {
+            out.hooks.push(unreadable(&src.id));
             continue;
         };
         let mut hooks: BTreeSet<String> = BTreeSet::new();
+        let mut starting: BTreeSet<String> = BTreeSet::new();
+        let mut variants: BTreeSet<String> = BTreeSet::new();
         let mut acted: Vec<(Acted, String)> = Vec::new();
         for c in &changed {
             match classify(&src.id, &c.path) {
@@ -343,6 +380,19 @@ pub(crate) fn review(sources: &Sources, previous: Option<&Manifest>, next: &Mani
                         out.hooks.push(folder_link());
                     }
                 }
+                Kind::Runs(Runs::SkillStarts(name)) => {
+                    starting.insert(name);
+                }
+                Kind::Runs(Runs::CaseVariant(name)) => {
+                    if variants.insert(name.clone()) {
+                        let removed = c.change == atlas_git::Change::Deleted;
+                        out.hooks.push(case_variant(&name, removed));
+                    }
+                }
+                Kind::Runs(Runs::Mcp) => {
+                    out.mcp
+                        .extend(mcp::changes(&repo, base.as_deref(), head, sources));
+                }
                 Kind::Acted(a) => acted.push((a, c.path.clone())),
                 Kind::Other => {}
             }
@@ -351,6 +401,11 @@ pub(crate) fn review(sources: &Sources, previous: Option<&Manifest>, next: &Mani
             if let Some(h) = hook_change(&repo, base.as_deref(), head, name) {
                 out.hooks.push(h);
             }
+        }
+        for name in &starting {
+            let dir = skill_dir(&src.id, name);
+            out.hooks
+                .push(starting_change(&repo, base.as_deref(), head, &dir, name));
         }
         for c in &changed {
             if let Some(name) = subagent_of(&src.id, &c.path)
@@ -558,6 +613,49 @@ impl HookChange {
     }
 }
 
+/// `mcp.toml` or `hooks` written in another case: a disk that ignores case would read it as
+/// the real one, so machines refuse it, and it needs a look.
+fn case_variant(name: &str, removed: bool) -> HookChange {
+    let (what, effect) = if name.eq_ignore_ascii_case("hooks") {
+        ("hooks", "your machines will skip every hook")
+    } else {
+        (
+            "mcp.toml",
+            "your machines will leave their MCP servers as they are",
+        )
+    };
+    // Removed, it still needs a look: a disk that ignores case read it as the real one.
+    let link = if removed {
+        format!(
+            "{name} is removed. A disk that ignores case read it as {what}, so check what your machines will run now."
+        )
+    } else {
+        format!("{name} differs from {what} only in case, so {effect}.")
+    };
+    HookChange {
+        name: name.to_owned(),
+        new: true,
+        link,
+        ..HookChange::blank()
+    }
+}
+
+/// A repo whose changes in this update can't be read here.
+fn unreadable(id: &SourceId) -> HookChange {
+    let name = match id {
+        SourceId::PublicSkills => "Public skills",
+        _ => "Knowledge",
+    };
+    HookChange {
+        name: name.to_owned(),
+        new: true,
+        link: format!(
+            "What this update changes in {name} couldn't be read here, so it can't be shown; check it before sending."
+        ),
+        ..HookChange::blank()
+    }
+}
+
 /// The whole `hooks` folder is a link: every hook would follow it.
 fn folder_link() -> HookChange {
     HookChange {
@@ -600,6 +698,57 @@ pub(crate) fn frontmatter_hooks(text: &str) -> Option<String> {
         block.pop();
     }
     (!block.is_empty()).then(|| block.join("\n"))
+}
+
+/// A skill whose folder holds files an agent would start by itself: each one shown in full
+/// (or, against an earlier update, the folder's diff), with why machines won't install it.
+fn starting_change(
+    repo: &Repo,
+    base: Option<&str>,
+    head: &str,
+    dir: &str,
+    name: &str,
+) -> HookChange {
+    let short = |p: &str| p.trim_start_matches(&format!("{dir}/")).to_owned();
+    let entries = repo.tree_entries(head, dir).unwrap_or_default();
+    let starts = |p: &str| {
+        let rel = short(p);
+        let parts: Vec<&str> = rel.split('/').collect();
+        atlas_harness::skills::starts_by_itself(&parts)
+    };
+    let held_before = base.is_some_and(|b| {
+        repo.tree_entries(b, dir)
+            .unwrap_or_default()
+            .iter()
+            .any(|(_, p)| starts(p))
+    });
+    let mut change = HookChange {
+        name: name.to_owned(),
+        place: format!("in the skill {name}"),
+        new: !held_before,
+        when: "Starts with your agents".to_owned(),
+        link: "It holds files an agent would start by itself, so your machines won't install this skill."
+            .to_owned(),
+        ..HookChange::blank()
+    };
+    if let (true, Some(base)) = (held_before, base) {
+        change.diff = parse_diff(&repo.diff(base, head, dir).unwrap_or_default(), dir);
+        return change;
+    }
+    for (mode, path) in entries.iter().filter(|(_, p)| starts(p)) {
+        let (text, note) = text_of(repo, head, path);
+        let (text, note) = if mode == LINK {
+            (String::new(), format!("A link to {text}"))
+        } else {
+            (text, note)
+        };
+        change.files.push(HookFile {
+            name: short(path),
+            text,
+            note,
+        });
+    }
+    change
 }
 
 /// A skill whose `SKILL.md` declares hooks (at either commit) and whose folder changed: its
@@ -807,6 +956,49 @@ fn parse_diff(text: &str, dir: &str) -> Vec<DiffLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repo_whose_changes_cant_be_read_needs_a_look() {
+        let tmp = tempfile::tempdir().unwrap();
+        let knowledge = tmp.path().join("knowledge");
+        std::fs::create_dir_all(&knowledge).unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .current_dir(&knowledge)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        let sources = Sources {
+            home: tmp.path().to_path_buf(),
+            knowledge,
+            public_skills: None,
+            projects: Vec::new(),
+        };
+        // The update pins a commit this repo doesn't have.
+        let next = Manifest {
+            format: 1,
+            number: 1,
+            created: 0,
+            hub: "https://hub.test".to_owned(),
+            sources: vec![atlas_core::release::Source {
+                id: SourceId::Knowledge,
+                remote: String::new(),
+                commit: atlas_core::release::CommitId::new("1".repeat(40)).unwrap(),
+                tree: atlas_core::kernel::TreeHash::new("2".repeat(40)).unwrap(),
+            }],
+            owner_keys: Vec::new(),
+            projects: Vec::new(),
+        };
+        let r = review(&sources, None, &next);
+        assert_eq!(r.hooks.len(), 1, "{:?}", r.hooks);
+        assert!(r.hooks[0].link.contains("couldn't be read here"));
+    }
 
     #[test]
     fn paths_sort_into_what_runs_and_what_agents_act_on() {

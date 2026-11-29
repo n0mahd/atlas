@@ -695,6 +695,301 @@ cap-std or proc-macro crates. Only Linux and macOS targets are checked, the plat
 Atlas runs on. Shared dependencies are declared once in `[workspace.dependencies]`, which
 also unified `sha2` on 0.11.
 
+## 0051 · 2026-11-28 · Atlas's local copies are read-only, and nothing is reset or overwritten before it is kept
+Agents reach skills, subagents and global instructions through links into atlasd's own
+copies under `~/.local/share/atlas/sources`, which every pass brings back to the signed
+commit. atlasd now treats whatever is changed there as the owner's:
+
+- **Read-only copies.** After each checkout every file in a copy's working tree loses its
+  write bits (`.git` is left alone, links aren't followed), so an edit made through a link
+  fails when it is made. `atlas_git::Repo::checkout_detached` gives the owner's write bit
+  back only for its own checkout and takes it away right after; on an idle run it only
+  clears a bit a file regained, so an idle run still writes nothing (0042). Folders stay
+  writable: `rm -rf` of a copy keeps working, and a file added through a link is kept as
+  below. The status before a checkout now lists ignored files one by one
+  (`--ignored=traditional`).
+- **Keep before reset.** `checkout_detached` hands the caller every path that differs from
+  HEAD (changed, staged, untracked or ignored) before anything is discarded, and resets
+  only if the caller says it kept them. atlasd keeps each through the Keeper (0047) under
+  `replaced/<date>/`, names them in the run's output and summary, and lists them in the
+  report (`Report::kept` this run, `Report::kept_edits` while the copies are there, newest
+  first, at most 50); the Machines row says so in one line. Anything a copy can't carry (a
+  link, a file over the library limits) stops the reset, and for knowledge or public
+  skills the whole update, with the path named.
+- **Config files.** A `WriteFile` or `RemoveFile` carries the bytes it was planned from, and
+  applying re-checks them as `WriteInstruction` already did; a file saved since is left as
+  it is, the run says so and the next run plans again.
+- **Said before it happens.** `describe()` and the summary name each line an instruction
+  file loses, a hand-made hook removed because an Atlas hook `replaces` it, and a
+  whole-file re-format, and a copy is kept for each. Whether an adopted folder keeps a copy
+  is decided by the plan; applying refuses a swap that would need a copy the plan didn't
+  show. An existing Codex `config.toml` or OpenCode `opencode.jsonc` is now kept before it
+  is edited in place (0047 kept none), since an edit in place still rewrites the owner's file.
+- **Imports.** In `~/.claude/CLAUDE.md` only an import of the store's `AGENTS.md` (or the
+  `AGENTS.md` at the top of a managed folder, an older Atlas path) is Atlas's; the owner's
+  other imports of files in an adopted folder stay.
+- **First run preview.** `atlasd run --dry-run` fetches and checks out a knowledge or public
+  skills copy that isn't on the machine yet (no agent reads it before a real run links
+  it), so it shows the whole first plan. The install script prints that plan after
+  pairing and, when a person is at a terminal (`[ -t 0 ]`, or a usable `/dev/tty` under
+  `curl | sh`), asks once before the first pass; "no" leaves atlasd paired with its timer
+  or agent not started and says how to start it. Without a terminal (SSH, a program) it
+  applies as before.
+- **Smaller rules.** A folder moved aside for a swap is never left aside: when something
+  else is at its path by then, it is kept and removed, and what a stopped run left
+  (`.<name>.atlas-<pid>-<n>`) is reported in the folders a pass looks at. `memory_store`
+  inside Atlas's copies is refused. A `.git/info/exclude` that isn't UTF-8 is left alone.
+  The owner's comment lines above a `[[skills.config]]` table Atlas removes stay, above
+  whatever followed it.
+
+## 0050 · 2026-11-28 · Prebuilt release binaries and download-first hub install
+Requiring a Rust toolchain and a multi-minute compile to try Atlas adds friction for new
+hubs and leaves `dist/` with only the hub's own architecture until the owner cross-builds
+the rest by hand.
+
+- **Release workflow (`.github/workflows/release.yml`).** On `v*` tags and
+  `workflow_dispatch`, GitHub Actions builds `--locked` static musl binaries for Linux
+  x86_64 and aarch64 (`atlas-hub-linux-<arch>`, `atlasd-linux-<arch>`) on native
+  `ubuntu-24.04` and `ubuntu-24.04-arm` runners, and macOS x86_64 and aarch64 `atlasd`
+  binaries (`atlasd-macos-<arch>`) on `macos-15` (so Apple's Security framework links
+  natively). A packaging job checks that the Linux binaries are statically linked, packs
+  `atlas-deploy.tar.gz` (`deploy/install.sh`, `deploy/atlas-hub.service`,
+  `deploy/hub.example.toml`), writes `SHA256SUMS`, and uploads a workflow artifact. On `v*`
+  tags a separate job records GitHub build-provenance attestations
+  (`actions/attest-build-provenance`, tag-only) and creates a **draft** GitHub release
+  (marking `-rc`, `-beta` and `-alpha` tags as pre-releases so they never become `latest`)
+  so a person reviews and publishes it. Every action is pinned by full commit SHA.
+- **Bootstrap (`deploy/get.sh`) and installer (`deploy/install.sh`).** People without a
+  clone run `deploy/get.sh` (POSIX `sh`, body wrapped in `main` called on the last line),
+  which resolves `/releases/latest` once to a pinned `/releases/download/<tag>` URL, checks
+  `atlas-deploy.tar.gz` against `SHA256SUMS`, connects stdin to `/dev/tty` when a terminal
+  is available so the `Continue?` prompt still runs under `curl | sh`, and passes the
+  resolved URL to `deploy/install.sh --download`. From a clone (`Cargo.toml` present),
+  `deploy/install.sh` builds from source by default so a checkout ahead of the latest
+  release never downgrades the hub or writes unknown `hub.toml` keys; it downloads
+  automatically only when the checkout sits on the exact tag of the latest release, or
+  when `--download` is passed. All downloads enforce HTTPS (`--proto '=https' --tlsv1.2`)
+  and check `SHA256SUMS` before anything is installed.
+- **Verification boundary.** `SHA256SUMS` arrives over the same HTTPS connection from the
+  same release as the binaries, so it only catches a corrupted or mismatched file; the
+  trust root is the repository's release (whoever can publish one) and `deploy/get.sh` on
+  `main`. Tagged release files carry GitHub build-provenance attestations verifiable with
+  `gh attestation verify <file> -R n0mahd/atlas --signer-workflow n0mahd/atlas/.github/workflows/release.yml --source-ref refs/tags/<tag>`,
+  which the installers do not run automatically. A separate owner signing key verified by
+  the installers remains planned debt.
+
+## 0055 · 2026-11-28 · MCP slice 1: local servers via mcp.toml; Claude via an Atlas-owned skills-directory plugin; hand-made duplicates are reported, not removed; no keys
+- **Source**: the owner lists MCP servers once in `<knowledge>/mcp.toml` (`version = 1`,
+  `[servers.<slug>]`). Slice 1 accepts only `kind = "local"` (stdio); `hub` and `remote`
+  are reported as arriving with the gateway. Each
+  server is checked on its own (strict fields), so a bad one is reported and skipped while
+  the rest apply; what Atlas wrote for a now-broken server stays as it was, and a file that
+  can't be read at all leaves every MCP entry alone. Optional `requires` paths skip a
+  server on machines that lack them; `harnesses = { only | except = [...] }` uses the same
+  harness ids as `hook.toml`. `~/` and `$HOME/` at the start of a value are expanded to
+  the login's home when atlasd writes it, nothing else.
+- **Delivery** (decision 0009): the pinned knowledge tree already carries the file in the
+  signed update, so the manifest is unchanged. atlasd writes only for harnesses present
+  for the login, atomically, and reports `mcp_from_atlas` per harness (absent from older
+  clients, read as 0).
+- **Formats** (`atlas_harness::mcp`, `HARNESSES.md`): Codex `[mcp_servers.<name>]` tables
+  marked `# atlas:<name>`; OpenCode `mcp.<name>` lines in `opencode.jsonc` marked
+  `// atlas:<name>` (never the `.json`, which OpenCode rewrites); Pi and Antigravity
+  `mcpServers` with Atlas's names listed under `atlas:mcpServers`. Amp, Muse and Grok Build
+  come later.
+- **Claude Code**: Atlas never writes `~/.claude.json` (Claude rewrites it, so outside edits
+  get lost). It owns a plugin folder in Claude's skills folder, `~/.claude/skills/atlas-mcp/`
+  (`.claude-plugin/plugin.json` naming it and saying it is Atlas's, plus `.mcp.json`),
+  which Claude Code loads in place; tools become `mcp__plugin_atlas-mcp_<server>__<tool>`.
+  Skill links and the hub's harness scan ignore that folder, and no skill may take its
+  name. It is removed when no server is meant for Claude, only if it holds nothing but
+  Atlas's files.
+- **Hand-made duplicates are reported, not removed**: a server of the same name the owner
+  set up by hand (in `~/.claude.json`'s `mcpServers`, an unmarked Codex table, an unmarked
+  OpenCode entry or `opencode.json`, an unlisted Pi or Antigravity entry) is never edited
+  or removed. Claude Code gets Atlas's copy anyway (its tool names differ) and a problem
+  asks the owner to remove theirs; the other harnesses keep the owner's entry instead of
+  Atlas's.
+- The `jsonc` editor moved from `switches` to the crate root so the OpenCode MCP format
+  shares it with the skill switches.
+- **No keys, anywhere**: Atlas holds no keys until the keystore arrives with the gateway, so
+  a server needing one stays on its machine. One detector,
+  `atlas_core::catalog::secret`, judges every value: known prefixes (`sk-`, `ghp_`,
+  `github_pat_`, `xox…`, `AKIA`, `AIza`, `key-`, …), `Bearer`/`Basic`, a password in a URL,
+  `{secret:…}`, a long random-looking string, an env value under a credential name
+  (`*KEY*`, `*TOKEN*`, `*SECRET*`, `*PASS*`, `*AUTH*`, …) unless it is a path, and the value
+  after a credential flag (`--api-key VALUE`, `--token=…`). It errs towards "secret". It
+  runs (1) in `LocalServer::new`, so atlasd and the hub's catalog skip such a server and
+  report it by field name; (2) on the MCP page before saving and on Bring in, which refuse
+  with "This looks like a key or token. Atlas doesn't hold keys yet, so it can't go in
+  mcp.toml."; (3) when the hub reads an agent's own config, where a key-held server keeps
+  only its env names (its values never leave the parser) and reads "Stays on this machine:
+  it needs a key, and Atlas does not hold keys yet"; (4) on the check before sending, which
+  shows such values as `••••`. Parser messages are scrubbed of every value of the server
+  before they become a problem, since the toml crate can quote a value it choked on.
+- **The page**: `/mcp` lists the servers with a machine × agent grid built from each
+  machine's report (`mcp_servers`, `mcp_by_hand` per harness and `mcp_skipped`, all names
+  only, absent from older clients) and edits `mcp.toml` in place (`toml_edit`, comments
+  kept) as one commit through `atlas-web::change`; Save sends. "Outside Atlas" lists the
+  servers the agents on the hub's own machine have (Claude Code's `~/.claude.json` user
+  scope, Codex, OpenCode `.jsonc` and `.json`, Pi, Antigravity, Amp, Muse, Grok Build), and
+  Bring in re-reads the server from the agent's file, never from the form, with home paths
+  turned into `~/…`. The copy stays in the agent until the owner removes it.
+- **The check before sending**: a new or changed server in `mcp.toml` runs by itself, so it
+  needs the owner's look before the tap, like a hook (decision 0040): what it runs, its env
+  and agents, or a diff. A removed one needs none. A linked `mcp.toml`, or a command that
+  reaches the knowledge repo through a link (on the hub, or in atlasd's copy), is flagged;
+  atlasd refuses both.
+- **atlasd's writes** (decision 0051's rules): each MCP write or removal carries the bytes it
+  was planned from and is refused if the file changed since (the next run plans again); before
+  Atlas first edits an agent's existing MCP config (the file holds none of Atlas's servers
+  yet) it keeps a copy with atlasd's other copies (`crate::keep`, under
+  `~/.local/state/atlas-client/replaced/<date>/`, never overwritten, listed in the report);
+  a dry run names what each write adds and removes, an in-place edit, the copy, a removed
+  file and the removed Claude plugin folder. The MCP file is one step of `edit_config`, so
+  it shares one write with the skill switches in Codex's `config.toml` and OpenCode's
+  `.jsonc`.
+- **Checked on the real agents** (`e2e/lib/mcp-probe.mjs`, throwaway HOME): Claude Code
+  2.1.332 loads the plugin at version 1.0.0; Pi 1.7.0 and Antigravity CLI 1.5.19 list
+  servers with the extra `atlas:mcpServers` key and keep it on their own writes. Codex
+  0.172.0 drops the `# atlas:` comments (and unknown keys) when it rewrites
+  `[mcp_servers]`, so atlasd also keeps a record of what it wrote
+  (`~/.local/state/atlas-client/codex-mcp.json`): a table matching it stays Atlas's and gets
+  its mark back; one the owner changed (any setting Atlas doesn't write) is theirs.
+- **Machines run what the owner was shown**: one limit, 256 KiB, for `mcp.toml` on the check
+  page and on machines; a file the page can't read (too large, git fails) is listed as
+  needing a look. atlasd holds `mcp.toml`, each hook's files and each subagent to the bytes
+  the pinned commit holds and refuses one that differs on disk, or any of them when the copy
+  isn't a checkout at a commit; checkouts take no filter, line-ending, keyword or encoding
+  conversion (the copy's `info/attributes` turns them off).
+  `mcp.toml` and `hooks` are matched ignoring case, and a name differing only in case needs
+  a look and is refused. A skill folder holding a plugin manifest, MCP servers or a hooks
+  file (`.claude-plugin/`, `.mcp.json`, `hooks/hooks.json`, any case) is shown in full on
+  the check page and not installed (`atlas_harness::skills::starts_by_itself`, applied in
+  `atlas_fs::library::installable_folder`). A server may not run files that live in a
+  checkout of the knowledge or public skills repo: a path is unpinned when any folder above
+  it (links followed) is a git checkout, worktrees included, whose remote is one of those
+  repos (the hub reads both remotes from its own checkouts; machines take them from the
+  update's sources; `atlas_fs::mcp::Unpinned`, with `atlas_fs::gitconfig` reading `.git`
+  without running git), whatever the folder is called. The folders known by name (the
+  hub's checkout, a machine's copy, adopted folders, the owner's checkout, `~/Knowledge`)
+  are a cheap first pass, ignoring case. A server may not use `..` in a path, and names its
+  command as a PATH name or a full path. Every path-like piece of the command, each argument
+  and each env value is checked (split on spaces, `=`, `:`, `;`, `,`, quotes and shell
+  punctuation; a relative piece counts as inside the home, where agents start servers; a
+  `%XX`-escaped one counts decoded too). Values an agent fills in when it starts a server
+  (`$NAME`, `${…}`, `{env:…}`, `{file:…}`; Pi expands a bare `$NAME`) are refused, except a
+  leading `$HOME/`, which atlasd writes in itself, so what runs is what the owner was shown.
+  Atlas doesn't parse shells or inline code: a server whose command is a shell or
+  interpreter given code inline (`sh -c`, `node -e`, `python -c`, `perl -e`, `deno eval`,
+  or `env -C`) is marked on the check page with the problem mark and "Runs shell code:
+  check it yourself" (or inline code, or a folder change), and is the owner's to judge.
+  What this can't see: what shells and inline code do, relative paths outside the home,
+  file URLs escaped other than `%XX`, where a command named on the PATH resolves, and what
+  a program loads by itself once it runs.
+- **Keys stay out of git and pages**: the detector splits each value on URL and header
+  punctuation, judges headers, URL parameters and `name=value` by the name, and knows JWTs,
+  base64, hex, PEM private keys and the values after credential flags (`-k`, `-p`, `-u`,
+  `Bearer`, or written onto them: `-kVALUE`, `--user=u:pw`); env and server names are
+  checked too. Names are judged by whole words (`--keyboard-layout`, `GIT_AUTHOR_NAME` and
+  `NODE_TLS_REJECT_UNAUTHORIZED` aren't credentials); `auth`, `session` and `cookie(s)`
+  followed by a plain word (`--auth none`) set a mode. `-p` isn't a password for `npx`,
+  `uvx`, `docker` and the like. Content digests (`@sha256:…`), commit ids and UUIDs on their
+  own aren't keys. Comments in `mcp.toml` are checked too. Before Knowledge is pushed or an update
+  sent, `mcp.toml` is checked in every commit the push would carry (all of them when the
+  branch tracks nothing), and the send stops if any value looks like a key or the history
+  can't be read; one in an earlier commit asks the owner to rewrite that commit. Format
+  errors name a line and column, never the line's text. Refusals name the field, never the
+  value. The Outside Atlas list needs a passkey session.
+
+## 0053 · 2026-11-29 · atlasd updates a copy only after keeping every difference from what it last checked out
+Decision 0051 kept what `git status` listed before resetting a copy in place. That missed
+what only git held (a commit made inside the copy moves HEAD, so nothing differs from it; a
+file staged and then deleted) and names that aren't UTF-8, and a write landing between the
+status and the reset was lost. Now:
+
+- **The last checked-out commit is the baseline.** Each checkout records its commit in the
+  copy's `refs/atlas/applied`; differences are taken against it, never HEAD (a copy made
+  before this records its HEAD once). Every path whose content differs is a change: the
+  working tree's files (untracked and ignored too), and a version staged or committed in the
+  copy that the working tree lacks. Paths travel as bytes. A path git reports as gone holds
+  nothing; any other that can't be read stops the update.
+- **No reset in place.** The old tree is renamed aside in one step, so nothing can write to
+  it through a link; its changes are kept; only then does a fresh tree get checked out from
+  its `.git`, and the old tree is removed last. On any failure it goes back. A copy an
+  interrupted run left aside is put back (or removed, when its `.git` had already moved and
+  its changes were kept) at the next pass.
+- **Read-only folders too.** Every file and folder of a copy loses its write bits, so a new
+  file, a save by rename, a delete or a cache (`__pycache__`) fails where it is made;
+  `chmod -R u+w` comes before removing a copy by hand.
+- **One pass at a time.** A pass holds a lock (`<sources>/.lock`) while it changes copies and
+  agents' files; a second pass meanwhile says so and changes nothing. A git lock older than
+  five minutes in a copy is left by a crash and removed.
+- **What is said.** A dry run lists what a real run would keep. A link or special file in a
+  copy refuses the update with the command that removes it. Kept files are named even when a
+  later copy refuses. The report's `kept` list is capped at 50, and `kept_edits` names only
+  edits kept in the last seven days, so the Machines line clears a week after the last one.
+- **The store.** Kept copies keep their execute bit and a name that isn't UTF-8 (each such
+  byte as `%XX`). Days older than 90, then the oldest days while the store holds more than
+  512 MB, are removed when the next copy is kept (never today's).
+- **Install.** The script stops an earlier install's timer or launchd agent before pairing,
+  and asks only when `/dev/tty` can be opened.
+- Config writes keep their copy first, then re-check the planned-from bytes, then write.
+
+## 0052 · 2026-11-28 · Subtle UI redesign (Stone & Instrument)
+The earlier maximalist broadsheet motifs (Roman numerals, Greek key border, double rules,
+inset-gold button borders, film grain, all-caps Cinzel and italic notices) created visual
+fatigue in daily use. Atlas now reserves its ornate brand character for the engraved medallion
+logo and the Home wordmark, while the working UI uses a quiet, modern sans-serif design
+system (`documents/design.md`): warm stone light mode, calm graphite dark mode with a
+System / Light / Dark switcher, 8px rounded sheets, pill switches, solid primary and
+bordered secondary buttons, unified segmented filters, icon-first conflict indicators, and
+concise copy. Made by the owner in their own session on the live hub.
+
+The same session changed behaviour: a skill switch toggles in place, turning a skill off
+for every agent included (its confirm page is gone; the Skills page's bulk Turn off of
+several skills still asks first); a memory note can be deleted, one from its page or several
+from Select on the Memory list after a page listing exactly those; a hook can be deleted from
+its drawer; Tidy up offers Keep in the project, Keep in Global or Keep both for a skill in
+both. Each delete is one commit through `atlas-web::change`, which now also puts back a removal
+git had nothing to record; a note, a hook or a copy Tidy up drops that holds anything git
+ignores is refused, since its deletion couldn't be undone; a hook delete takes only a hook
+Atlas lists; Tidy up refuses a choice that leaves a skill with no copy. Hooks already brought in are no longer offered under Outside Atlas.
+
+## 0054 · 2026-11-29 · Updating a copy survives any step failing or being interrupted
+Decision 0053 checks out a fresh tree only after keeping the old one's differences. This
+closes the rest of the ways an update could lose a save, keep a false edit, or leave a copy
+missing:
+
+- **Nothing cleaned after a fresh checkout.** The new tree is brand new, so `git clean` is
+  gone; a save made through a link before the tree is sealed stays, and the next pass keeps it.
+- **Nothing hidden.** The old index is set aside before the checkout (so no entry's
+  assume-unchanged or skip-worktree flag and no sparse pattern carries over;
+  `core.sparseCheckout` is off for it), and entries git was told to hide are compared with
+  the base by their bytes. A copy with such entries is never taken as untouched.
+- **Rollback is whole.** A failure after `git checkout` puts HEAD and the index back as they
+  were before the tree goes back, and every `*.lock` in a copy's `.git` (refs too) older than
+  five minutes is removed.
+- **Recovery first, always.** Each pass takes the lock (waiting up to two seconds for a pass
+  that is just letting go) and puts back any copy an interrupted update left aside before it
+  fetches, so it happens while the hub is unreachable or its update is refused too. An old
+  tree whose `.git` had already moved is no longer removed by recovery: something may have
+  been saved into it, so it is reported for the owner.
+- **Late saves.** The old tree is listed when it is moved aside and again after the fresh
+  checkout; anything new or changed in it is kept before it is made writable and removed.
+- **Older copies.** A copy with no `refs/atlas/applied` (made by an older atlasd) is compared
+  with the commit its newest `git checkout` moved to, from HEAD's reflog, before HEAD itself,
+  so a commit made in it isn't missed. atlasd's `state.json` never recorded commits.
+- **What counts as an edit.** The same bytes with only another mode are not an edit.
+- **A copy partly removed by hand** (its folders are read-only, so `rm -rf` stops half way)
+  refuses with the command that finishes removing it.
+- **Retention by days kept, not the clock.** Kept copies stay for the newest 90 day folders,
+  so a clock that jumps removes nothing; the size cap never removes older days to make room
+  for a newest day that is over the cap by itself.
+- **Install.** An earlier timer or launchd agent is stopped only once pairing succeeded, so a
+  failed re-install leaves it running. A "no" on macOS writes the agent's plist outside
+  `~/Library/LaunchAgents` and prints the command that moves it there.
+
 ## 00XX · 2026-11-28 · Keys for MCP servers live in an age keystore on the hub
 MCP keys are kept by `atlas-keystore`, one age file per key under `<state>/keystore/`
 (folder 0700, files 0600), encrypted to the hub's own X25519 identity in

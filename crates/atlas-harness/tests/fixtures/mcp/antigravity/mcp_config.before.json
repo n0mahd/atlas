@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "github": {
+      "command": "github-mcp",
+      "args": [
+        "stdio"
+      ],
+      "env": {
+        "GITHUB_HOST": "github.com"
+      }
+    }
+  }
+}

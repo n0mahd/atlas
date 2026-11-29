@@ -34,7 +34,7 @@ This feature has no hub routes of its own; it drives Send and the client API.
 
 ## How to get to it (owner's view)
 
-Front page → **Needs a look** → **Send** (passkey tap). On the machine: `atlasd pair <hub>
+Front page → **To Review** → **Send** (passkey tap). On the machine: `atlasd pair <hub>
 <code> --machine laptop`, then `atlasd run`. Machines shows the laptop "Update 1, up to
 date" with a row per harness. Per-agent switches have no control in the hub yet
 (`skills_place::set_agents` refuses), so the owner edits `atlas/placements.toml` in
@@ -53,6 +53,12 @@ viewport; phone skips with that reason). Probes are in `e2e/lib/harnesses.mjs`
 - a skill switched off for some agents is gone for them only (`test.fail`: bug, below)
 - a project checkout's own skill shows inside it (`test.fail`: bug, below)
 - every harness atlasd knows is probed (keeps the probes in step with `atlas-harness` layouts)
+
+`e2e/journeys/harnesses/skill-plugin.spec.mjs`: a server written as
+`${HOME}/Knowledge/bin/server.js` is skipped by atlasd, and Claude Code (offline, throwaway
+HOME) lists only Atlas's other server, with nothing run from Knowledge. Also there: a skill carrying its own servers is shown
+before sending and not installed (the check page says why, atlasd skips it, and Claude Code's
+`/context` on the machine lists no server or plugin from it).
 
 ## Per harness
 

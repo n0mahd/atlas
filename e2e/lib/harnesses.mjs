@@ -41,7 +41,7 @@ export async function sendFromFrontPage(page) {
   await expect(send).toBeVisible();
   await send.click();
   await page.waitForURL((u) => u.searchParams.has("sent"));
-  await expect(page.getByText("On your machines within a minute")).toBeVisible();
+  await expect(page.getByText("Sent", { exact: true })).toBeVisible();
 }
 
 /** A one-time pairing code from `atlas-hub pair-code` (the end of its install command). */

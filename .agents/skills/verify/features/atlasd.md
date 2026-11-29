@@ -11,8 +11,32 @@ the entries it manages in each present harness (decisions 0020, 0023, 0026, 0028
 
 ## Sub-features
 - `atlasd pair <hub> <code> --machine NAME` (config mode 600), `atlasd run --dry-run`
-  (writes nothing; before the first run there are no local copies to plan from),
-  `atlasd run`, `atlasd status` (hub, machine, last applied update, trusted passkeys, plan).
+  (changes no agent's files; before the first run it fetches the knowledge and public
+  skills copies, Atlas's own, and shows the whole first plan, the same steps the run then
+  takes), `atlasd run`, `atlasd status` (hub, machine, last applied update, trusted
+  passkeys, plan).
+- Atlas's copies (`~/.local/share/atlas/sources/*`) are read-only after every run, files
+  and folders: an edit, new file, rename or delete through a skill or `AGENTS.md` link
+  fails. Anything that differs from the commit last checked out there (`refs/atlas/applied`:
+  an edit, a new or odd-named file, a commit or a staged file made in the copy) is kept under
+  `~/.local/state/atlas-client/replaced/<date>/` before a fresh tree is checked out, named as
+  "Kept N files edited on this machine in Atlas's copies before updating them: …" in the
+  output and summary, and in the report (`kept`, at most 50; `kept_edits`, the last seven
+  days). A dry run says "would keep …". A link there refuses the update with the command
+  that removes it. One pass at a time (`<sources>/.lock`, waiting up to 2 s); a stale git
+  lock (any `*.lock` in a copy's `.git`) is cleared; each pass first puts back a copy an
+  interrupted update left aside, even when the hub can't be reached. Entries git was told
+  to hide (assume-unchanged, skip-worktree), a commit in a copy an older atlasd made, and a
+  save into the old tree during the update are kept too; a mode-only change isn't an edit.
+  A copy partly removed by hand refuses with the command that finishes removing it.
+- A settings file saved between planning and writing is left as it is ("it changed since
+  the plan was made, … the next run plans again"); the next run writes Atlas's entries
+  beside the saved setting.
+- The plan names what goes: lines `~/.claude/CLAUDE.md` loses ("removing 1 line: `…`"),
+  a hand-made hook an Atlas hook replaces, a whole-file re-format; each keeps a copy, as
+  do in-place edits of `~/.codex/config.toml` and `opencode.jsonc`. Only the import of the
+  store's `AGENTS.md` (or an adopted folder's own) is Atlas's; the owner's other imports stay.
+- What a stopped run left (`.<name>.atlas-<pid>-<n>`) is reported, never touched.
 - A harness counts as present when its folder exists (`Layout::marker`): `~/.claude`,
   `~/.codex`, `~/.config/opencode`, `~/.pi/agent`, `~/.gemini`, `~/.config/amp`,
   `~/.config/muse`, `~/.grok`.
@@ -56,9 +80,10 @@ Machines page after each run.
 ## Gaps
 - Host-scoped memory: atlasd places no memory (decision 0008: memory goes straight to git);
   the journey only checks `memory/hosts/laptop/` arrives in the pinned knowledge copy.
-- The dry run fetches nothing, so right after pairing (as the install script suggests:
-  "To see what it would change now: atlasd run --dry-run") it can only say "Nothing to plan
-  without a local copy". It can't preview a new update either.
+- A dry run plans an existing copy as it stands, so it can't preview the files of a new
+  update until a real run has checked that update out.
+- Kept edits and the read-only copies are covered by `crates/atlas-client/tests/`
+  (`nothing_lost.rs`, `copies.rs`, `kept_before_update.rs`), not yet by a journey.
 - Release refusal paths (bad signature, rollback, tree mismatch, key rotation) are covered
   by `crates/atlas-client/tests/run.rs`, not by a journey: they need a forged release.
 - `adopt` roots (taking over links an older script made) aren't driven end to end.

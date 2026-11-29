@@ -1,0 +1,33 @@
+{
+  "mcpServers": {
+    "github": {
+      "command": "github-mcp",
+      "args": [
+        "stdio"
+      ],
+      "env": {
+        "GITHUB_HOST": "github.com"
+      }
+    },
+    "cua-driver": {
+      "command": "/home/u/.local/bin/cua-driver",
+      "args": [
+        "mcp"
+      ],
+      "env": {
+        "CUA_TELEMETRY_ENABLED": "0"
+      }
+    },
+    "notes": {
+      "command": "notes-mcp",
+      "args": [
+        "--root",
+        "/home/u/notes"
+      ]
+    }
+  },
+  "atlas:mcpServers": [
+    "cua-driver",
+    "notes"
+  ]
+}

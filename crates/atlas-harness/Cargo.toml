@@ -1,6 +1,6 @@
 [package]
 name = "atlas-harness"
-description = "Where each agent harness reads its skills, instructions and hooks, and the pure formats that write them."
+description = "Where each agent harness reads its skills, instructions, hooks and MCP servers, and the pure formats that write them."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

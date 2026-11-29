@@ -1,3 +1,23 @@
-MCP servers
-MCP servers
-MCP servers are coming.
+MCP
+0 servers · 0 machines
+On
+Skipped
+Problem
+Not for this agent
+KeysWith the gateway
+IIn Atlas0
+Add a server
+No MCP servers in Atlas yetHow to add one
+Add one here, bring one in from below, or write it in mcp.toml in your knowledge repo:
+mcp.toml
+version = 1
+[servers.browser]
+description = "Playwright over CDP"
+kind = "local" # runs on each machine
+command = "npx"
+args = ["@playwright/mcp", "--cdp-endpoint", "http://127.0.0.1:9222"]
+env = { BROWSER_PROFILE = "work" } # no keys: they stay on their machine for now
+requires = ["~/.local/bin/chromium"]
+harnesses = { except = ["antigravity"] } # or { only = [...] }
+IIOutside Atlas0
+No agent on verify-hub has servers of its own.

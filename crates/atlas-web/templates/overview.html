@@ -18,7 +18,7 @@
 
 {% if waiting.is_some() || !v.notices.is_empty() || !v.problems.is_empty() %}
 <section class="section" data-passkey data-next="/?sent=1" data-back="/">
-  <div class="section-head"><span class="num" aria-hidden="true">§</span><h2>Needs a look</h2><span class="count">{{ v.notices.len() + v.problems.len() + waiting.iter().count() }}</span></div>
+  <div class="section-head"><span class="num" aria-hidden="true">§</span><h2>To Review</h2><span class="count">{{ v.notices.len() + v.problems.len() + waiting.iter().count() }}</span></div>
   <ul class="rows">
     {% if let Some(w) = waiting %}
     <li>{% if page.signed_in && can_send %}<form class="row static" method="post" action="/send/review"><input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="next" value="/?sent=1"><input type="hidden" name="back" value="/"><span class="row-main"><span class="row-name plain">{{ w }}</span></span><button class="button-ink" type="submit" data-action="send">Send</button></form>{% else %}<div class="row static"><span class="row-main"><span class="row-name plain">{{ w }}</span></span>{% if !page.signed_in && can_send %}<a class="link-cap" href="/signin?next=/">Sign in</a>{% endif %}</div>{% endif %}</li>
@@ -27,7 +27,7 @@
     <li><a class="row" href="{{ n.href }}"><span class="row-main"><span class="row-name plain">{{ n.text }}</span></span><span class="link-cap">{{ n.action }}</span></a></li>
     {% endfor %}
     {% for p in v.problems %}
-    <li><div class="row static"><span class="row-main"><span class="row-name plain">{{ p.message }}</span><span class="row-desc mono">{{ crate::views::breakable(p.path)|safe }}</span></span></div></li>
+    <li><div class="row static"><span class="row-flag-icon" role="img" aria-label="Problem" title="Problem"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span><span class="row-main"><span class="row-name plain">{{ p.message }}</span><span class="row-desc mono">{{ crate::views::breakable(p.path)|safe }}</span></span></div></li>
     {% endfor %}
   </ul>
   <p class="marginalia warn-note" data-error hidden role="alert"></p>

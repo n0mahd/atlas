@@ -10,9 +10,12 @@ use atlas_core::distribution::{
 use atlas_core::kernel::HarnessKind;
 use atlas_fs::Sources;
 use atlas_harness::hooks::managed_name;
+use atlas_harness::mcp::{
+    CLAUDE_PLUGIN_DIR, PLUGIN_FILES, is_atlas_plugin, managed_servers, mcp_config,
+};
 use serde_json::Value;
 
-use crate::plan::hook_file;
+use crate::plan::{McpNotes, hook_file};
 use crate::sources::key;
 
 const MAX_FILE: u64 = 1024 * 1024;
@@ -51,6 +54,31 @@ fn managed_hooks(kind: HarnessKind, config: &Path) -> u32 {
     count(handlers)
 }
 
+/// A small regular file's bytes; None for anything else.
+fn small_file(path: &Path) -> Option<Vec<u8>> {
+    let small = fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE);
+    small.then(|| fs::read(path).ok()).flatten()
+}
+
+/// Atlas's MCP servers in a harness's MCP file (Claude Code: in Atlas's plugin), by name.
+fn managed_mcp(kind: HarnessKind, home: &Path) -> Vec<String> {
+    let Some(file) = mcp_config(kind) else {
+        return Vec::new();
+    };
+    let path = if kind == HarnessKind::ClaudeCode {
+        let dir = home.join(CLAUDE_PLUGIN_DIR);
+        if !small_file(&dir.join(PLUGIN_FILES[0])).is_some_and(|b| is_atlas_plugin(&b)) {
+            return Vec::new();
+        }
+        dir.join(PLUGIN_FILES[1])
+    } else {
+        home.join(file)
+    };
+    let mut names = small_file(&path).map_or_else(Vec::new, |b| managed_servers(kind, &b));
+    names.sort();
+    names
+}
+
 /// Subagent links in `dir` that point into Atlas's copies and resolve.
 fn linked_agents(dir: &Path, sources_dir: &Path) -> u32 {
     let links = fs::read_dir(dir)
@@ -67,7 +95,7 @@ fn linked_agents(dir: &Path, sources_dir: &Path) -> u32 {
 
 /// One report per harness layout, counted from the files as they are now.
 #[must_use]
-pub fn harnesses(home: &Path, sources_dir: &Path) -> Vec<HarnessReport> {
+pub fn harnesses(home: &Path, sources_dir: &Path, mcp: &McpNotes) -> Vec<HarnessReport> {
     let public = sources_dir.join(key(&atlas_core::release::SourceId::PublicSkills));
     let sources = Sources {
         home: home.to_path_buf(),
@@ -103,6 +131,7 @@ pub fn harnesses(home: &Path, sources_dir: &Path) -> Vec<HarnessReport> {
                 Some(InstructionLink::Separate) => "separate",
                 Some(InstructionLink::Missing) | None => "missing",
             };
+            let mcp_names = managed_mcp(view.kind, home);
             HarnessReport {
                 kind: view.kind,
                 present: view.present,
@@ -116,6 +145,12 @@ pub fn harnesses(home: &Path, sources_dir: &Path) -> Vec<HarnessReport> {
                 agents_from_atlas: layout
                     .agent_dir
                     .map_or(0, |d| linked_agents(&home.join(d), sources_dir)),
+                mcp_from_atlas: count(mcp_names.len()),
+                mcp_servers: mcp_names,
+                mcp_by_hand: mcp
+                    .by_hand
+                    .get(&view.kind)
+                    .map_or_else(Vec::new, |n| n.iter().cloned().collect()),
             }
         })
         .collect()
