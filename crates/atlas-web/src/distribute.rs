@@ -353,6 +353,37 @@ fn rp_id(w: &Writer) -> String {
 /// Why an update isn't pushed or sent while mcp.toml holds a key.
 pub(crate) const MCP_KEY: &str = "mcp.toml holds what looks like a key or token, so Atlas won't push or send it. Atlas doesn't hold keys yet: take it out of mcp.toml, commit, then send again.";
 
+/// An earlier commit not yet pushed holds a key in `mcp.toml`, though the latest doesn't.
+const MCP_KEY_EARLIER: &str = "An earlier commit that isn't pushed yet has what looks like a key or token in mcp.toml, and a push carries every commit, so Atlas won't push or send it. Rewrite that commit so it never held the key (for example, squash it into the one that took it out), then send again.";
+
+/// Checks `mcp.toml` in every commit a push would carry: nothing leaves the hub with a key
+/// in it, whoever wrote it (Atlas or an agent). Refuses when the history can't be read.
+fn check_mcp_keys(knowledge: &std::path::Path) -> Result<(), String> {
+    let unreadable = |e: String| {
+        format!(
+            "Atlas couldn't read Knowledge's history to check mcp.toml for keys ({e}), so it won't push or send."
+        )
+    };
+    let repo = atlas_git::Repo::open(knowledge).map_err(|e| unreadable(e.to_string()))?;
+    let (head, _) = repo.head().map_err(|e| unreadable(e.to_string()))?;
+    let commits = repo
+        .unpushed_touching(atlas_core::catalog::MCP_FILE)
+        .map_err(|e| unreadable(e.to_string()))?;
+    for commit in std::iter::once(&head).chain(&commits) {
+        let bytes = repo
+            .file_at(commit, atlas_core::catalog::MCP_FILE, u64::MAX)
+            .map_err(|e| unreadable(e.to_string()))?;
+        if bytes.is_some_and(|b| atlas_fs::mcp::holds_key(&String::from_utf8_lossy(&b))) {
+            return Err(if *commit == head {
+                MCP_KEY.to_owned()
+            } else {
+                MCP_KEY_EARLIER.to_owned()
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Pushes Knowledge if the remote lacks some of its commits, then builds the update and
 /// reads what it changes from the commits it pins. Returns them with notes for the owner,
 /// such as public skills waiting for a push.
@@ -368,15 +399,7 @@ fn prepare(
         .git
         .lock()
         .map_err(|_| "Another save is stuck.".to_owned())?;
-    // Nothing leaves the hub with a key in it: mcp.toml at the commit to push and send is
-    // read first, whoever wrote it (Atlas or an agent).
-    if let Ok(repo) = atlas_git::Repo::open(&sources.knowledge)
-        && let Ok((head, _)) = repo.head()
-        && let Ok(Some(bytes)) = repo.file_at(&head, atlas_core::catalog::MCP_FILE, u64::MAX)
-        && atlas_fs::mcp::holds_key(&String::from_utf8_lossy(&bytes))
-    {
-        return Err(MCP_KEY.to_owned());
-    }
+    check_mcp_keys(&sources.knowledge)?;
     if let Ok(repo) = atlas_git::Repo::open(&sources.knowledge)
         && repo.unpushed().ok().flatten().unwrap_or(0) > 0
     {
@@ -2497,6 +2520,44 @@ pub(crate) mod tests {
             1,
             "only the first update was sent"
         );
+
+        // Taken out in a later commit: the push would still carry the earlier one.
+        write_mcp(
+            &hub.knowledge,
+            "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\n",
+        );
+        let body = r#"{"pending":""}"#;
+        let (status, page) = call(&hub.app, hub.post("/send/start", body, true)).await;
+        assert_ne!(status, StatusCode::OK, "{page}");
+        assert!(page.contains("An earlier commit that isn"), "{page}");
+        assert!(!page.contains(FAKE_TOKEN));
+        let ahead = git(&hub.knowledge, &["rev-list", "--count", "@{u}..HEAD"]);
+        assert_ne!(ahead.trim(), "0", "not pushed");
+    }
+
+    #[tokio::test]
+    async fn a_knowledge_history_that_cant_be_read_is_never_pushed_or_sent() {
+        let hub = SendHub::new();
+        hub.send_all().await;
+        write_mcp(
+            &hub.knowledge,
+            "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\n",
+        );
+        // mcp.toml's contents gone from the repo: git can't read the file at HEAD.
+        let blob = git(&hub.knowledge, &["rev-parse", "HEAD:mcp.toml"]);
+        let blob = blob.trim();
+        std::fs::remove_file(
+            hub.knowledge
+                .join(".git/objects")
+                .join(&blob[..2])
+                .join(&blob[2..]),
+        )
+        .unwrap();
+        let body = r#"{"pending":""}"#;
+        let (status, page) = call(&hub.app, hub.post("/send/start", body, true)).await;
+        assert_ne!(status, StatusCode::OK, "{page}");
+        assert!(page.contains("couldn"), "{page}");
+        assert_eq!(hub.writer().releases.numbers().len(), 1);
     }
 
     #[tokio::test]

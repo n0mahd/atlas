@@ -32,6 +32,11 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
   `first_send_lists_every_mcp_server_without_its_keys`, `a_changed_mcp_server_shows_its_diff`,
   `an_unchanged_mcp_toml_is_one_tap_and_a_removed_server_needs_no_look`,
   `links_in_mcp_are_flagged`.
+- A key in `mcp.toml`, at HEAD or in any commit not yet pushed, stops the send before the
+  push ("…so Atlas won't push or send it"; an earlier commit asks for a rewrite), and so
+  does a history git can't read. Rust: `distribute::tests`
+  `an_mcp_toml_holding_a_key_is_never_pushed_or_sent`,
+  `a_knowledge_history_that_cant_be_read_is_never_pushed_or_sent`.
 - Settings → Updates lists "Update N · date · passkey name", newest first.
 - `/releases` redirects to Settings → Updates.
 

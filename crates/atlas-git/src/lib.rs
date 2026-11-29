@@ -601,6 +601,28 @@ impl Repo {
         })
     }
 
+    /// The commits a push would carry that change `rel`: those HEAD has that its upstream
+    /// doesn't, or every commit when the branch tracks nothing. Newest first.
+    ///
+    /// # Errors
+    /// No commits yet, or git fails.
+    pub fn unpushed_touching(&self, rel: &str) -> Result<Vec<String>, GitError> {
+        let range = match self.upstream_head()? {
+            Some((upstream, _)) => format!("{upstream}..HEAD"),
+            None => "HEAD".to_owned(),
+        };
+        let out = self.git(
+            &["rev-list", "--full-history", &range, "--", rel],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// How many commits HEAD has that `base` doesn't. None if `base` isn't known here.
     ///
     /// # Errors

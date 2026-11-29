@@ -875,7 +875,9 @@ the rest by hand.
   loads by itself once it runs.
 - **Keys stay out of git and pages**: the detector splits each value on URL and header
   punctuation, judges headers, URL parameters and `name=value` by the name, and knows JWTs,
-  base64, hex and `-k`/`-p` values; env names are checked too. Before Knowledge is pushed or
-  an update sent, the whole `mcp.toml` at that commit is checked, and the send stops if any
-  value looks like a key. Format errors name a line and column, never the line's text.
+  base64, hex, PEM private keys and the values after credential flags (`-k`, `-p`, `-u`,
+  `Bearer`); env and server names are checked too. Before Knowledge is pushed or an update
+  sent, `mcp.toml` is checked in every commit the push would carry (all of them when the
+  branch tracks nothing), and the send stops if any value looks like a key or the history
+  can't be read; one in an earlier commit asks the owner to rewrite that commit. Format errors name a line and column, never the line's text.
   Refusals name the field, never the value. The Outside Atlas list needs a passkey session.
