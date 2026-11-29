@@ -6,15 +6,20 @@
 //! secret is refused or hidden. Callers never echo the value: they name the field (an env
 //! name, "an argument") and use [`REFUSAL`].
 //!
-//! It errs on the side of "secret": a false alarm costs the owner a rename, a miss puts a
-//! key in git.
+//! A value is split into tokens on URL and header punctuation and each token is judged on
+//! its own; `Name: value` pairs, URL query parameters and `--flag=value` are judged by the
+//! name too. It errs on the side of "secret": a false alarm costs the owner a rename, a
+//! miss puts a key in git.
 
 /// What the owner reads when a value is refused.
 pub const REFUSAL: &str =
     "This looks like a key or token. Atlas doesn't hold keys yet, so it can't go in mcp.toml.";
 
+/// What is shown in place of a hidden value.
+pub const HIDDEN: &str = "••••";
+
 /// Prefixes of well-known key and token formats.
-const PREFIXES: [&str; 18] = [
+const PREFIXES: [&str; 20] = [
     "sk-",
     "sk_live_",
     "sk_test_",
@@ -33,24 +38,40 @@ const PREFIXES: [&str; 18] = [
     "AIza",
     "key-",
     "ya29.",
+    "npm_",
+    "hf_",
 ];
 
-/// Words in a name (env variable, header, flag) that say its value is a credential.
-const NAME_HINTS: [&str; 10] = [
+/// Words in a name (env variable, header, flag, URL parameter) that say its value is a
+/// credential. Matched anywhere in the name, ignoring case.
+const NAME_HINTS: [&str; 17] = [
     "KEY",
     "TOKEN",
     "SECRET",
     "PASSWORD",
     "PASSWD",
     "PASS",
+    "PW",
     "AUTH",
-    "CREDENTIAL",
-    "COOKIE",
+    "CRED",
+    "BEARER",
     "SESSION",
+    "COOKIE",
+    "SIGNATURE",
+    "SIG",
+    "WEBHOOK",
+    "HEADERS",
+    "PRIVATE",
 ];
 
-/// Whether a name (env variable, header, command-line flag) says its value is a key.
-/// `API_KEY`, `x-api-key`, `--auth-token`, `Authorization` all do.
+/// Short flags whose next argument is usually a key or password (`-k`, `-p`).
+const SHORT_FLAGS: [&str; 2] = ["-k", "-p"];
+
+/// Characters a value is split on before each part is judged.
+const SPLIT: [char; 9] = ['/', '?', '&', '=', ':', ',', ';', ' ', '#'];
+
+/// Whether a name (env variable, header, command-line flag, URL parameter) says its value
+/// is a key. `API_KEY`, `x-api-key`, `--auth-token`, `Authorization`, `DB_PW` all do.
 #[must_use]
 pub fn secret_name(name: &str) -> bool {
     let upper = name.trim_start_matches('-').to_ascii_uppercase();
@@ -63,25 +84,71 @@ fn is_path(value: &str) -> bool {
     value.starts_with('/') || value.starts_with("~/") || value.starts_with("$HOME/")
 }
 
-/// Long and random-looking: letters and digits mixed, no spaces, slashes or dots.
-fn high_entropy(value: &str) -> bool {
-    let len = value.chars().count();
-    if len < 20 || value.contains(['/', '.', ' ', ':']) {
+fn classes(value: &str) -> (bool, bool, bool) {
+    (
+        value.chars().any(|c| c.is_ascii_digit()),
+        value.chars().any(|c| c.is_ascii_lowercase()),
+        value.chars().any(|c| c.is_ascii_uppercase()),
+    )
+}
+
+/// Long and random-looking: letters and digits mixed, nothing but key characters.
+fn high_entropy(token: &str) -> bool {
+    let len = token.chars().count();
+    if len < 20 || !token.chars().all(|c| c.is_ascii_alphanumeric() || "-_+=.".contains(c)) {
+        return false;
+    }
+    let (digit, lower, upper) = classes(token);
+    digit && (lower || upper) && ((lower && upper) || len >= 32)
+}
+
+/// Hexadecimal of 20 characters or more (a hash-shaped key).
+fn long_hex(token: &str) -> bool {
+    token.len() >= 20
+        && token.chars().all(|c| c.is_ascii_hexdigit())
+        && token.chars().any(|c| c.is_ascii_digit())
+}
+
+/// A JSON web token: three base64url parts, the first a JSON header.
+fn jwt(token: &str) -> bool {
+    let parts: Vec<&str> = token.split('.').collect();
+    parts.len() == 3
+        && token.starts_with("eyJ")
+        && parts.iter().all(|p| {
+            p.len() >= 4
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+}
+
+/// Base64 of 24 characters or more, `/` and `+` included, that isn't a path.
+fn base64_blob(value: &str) -> bool {
+    if value.len() < 24 || is_path(value) || value.starts_with('.') {
         return false;
     }
     if !value
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || "-_+=".contains(c))
+        .all(|c| c.is_ascii_alphanumeric() || "+/=_-".contains(c))
     {
         return false;
     }
-    let digit = value.chars().any(|c| c.is_ascii_digit());
-    let lower = value.chars().any(|c| c.is_ascii_lowercase());
-    let upper = value.chars().any(|c| c.is_ascii_uppercase());
-    digit && (lower || upper) && ((lower && upper) || len >= 32)
+    let (digit, lower, upper) = classes(value);
+    digit && lower && upper
 }
 
-/// `scheme://user:password@host`: a password in a URL.
+fn known_prefix(token: &str) -> bool {
+    PREFIXES
+        .iter()
+        .any(|x| token.starts_with(x) && token.len() > x.len() + 6)
+}
+
+/// One token on its own.
+fn token_secret(token: &str) -> bool {
+    let t = token.trim_matches(|c: char| "\"'`()[]{}<>".contains(c));
+    !t.is_empty() && (known_prefix(t) || jwt(t) || long_hex(t) || high_entropy(t))
+}
+
+/// `scheme://user:password@host`: credentials in a URL.
 fn url_userinfo(value: &str) -> bool {
     let Some((_, rest)) = value.split_once("://") else {
         return false;
@@ -92,91 +159,116 @@ fn url_userinfo(value: &str) -> bool {
         .is_some_and(|(user, _)| !user.is_empty())
 }
 
-/// Whether a value on its own looks like a key or token: a known prefix, a `Bearer` or
-/// `Basic` credential, a password in a URL, an Atlas `{secret:...}` reference, or a long
-/// random-looking string. Also checks each `=`-separated part, so `--token=ghp_…` counts.
+/// A URL query parameter or `name=value` pair whose name says it is a credential.
+fn named_pairs(value: &str) -> bool {
+    value
+        .split(['?', '&', ';', ' ', ','])
+        .filter_map(|p| p.split_once('='))
+        .any(|(k, v)| {
+            let k = k.rsplit(['/', ':']).next().unwrap_or(k);
+            secret_name(k) && !v.trim().is_empty()
+        })
+}
+
+/// `Name: value` (a header), judged by the name.
+fn header(value: &str) -> bool {
+    value.split_once(':').is_some_and(|(name, v)| {
+        let name = name.trim();
+        !name.is_empty()
+            && !name.contains(['/', ' '])
+            && !v.starts_with("//")
+            && secret_name(name)
+            && !v.trim().is_empty()
+    })
+}
+
+/// Whether a value on its own looks like a key or token: a known prefix, a JWT, long hex,
+/// base64 or random-looking text in any part of it; a `Bearer` or `Basic` credential;
+/// credentials in a URL; a webhook URL; an Atlas `{secret:...}` reference; or a header,
+/// query parameter or `name=value` whose name says it is a credential.
 #[must_use]
 pub fn looks_secret(value: &str) -> bool {
     let v = value.trim();
     if v.is_empty() {
         return false;
     }
-    if v.contains("{secret:") || url_userinfo(v) {
-        return true;
-    }
     let lower = v.to_ascii_lowercase();
-    if lower.contains("bearer ") || lower.starts_with("basic ") || lower.starts_with("token ") {
+    if v.contains("{secret:")
+        || url_userinfo(v)
+        || lower.contains("bearer ")
+        || lower.contains("basic ")
+        || lower.starts_with("token ")
+        || lower.contains("webhook")
+        || header(v)
+        || named_pairs(v)
+        || base64_blob(v)
+    {
         return true;
     }
-    let part_secret = |p: &str| {
-        PREFIXES
-            .iter()
-            .any(|x| p.starts_with(x) && p.len() > x.len() + 6)
-            || high_entropy(p)
-    };
-    part_secret(v) || v.split('=').skip(1).any(part_secret)
+    v.split(SPLIT).any(token_secret)
 }
 
-/// Whether an env entry holds a key: a secret-looking value, or a credential name with a
-/// value that isn't a path.
+/// Whether an env entry holds a key: a name that is itself key-like, a secret-looking
+/// value, or a credential name with a literal value that isn't a path.
 #[must_use]
 pub fn secret_env(name: &str, value: &str) -> bool {
-    looks_secret(value) || (secret_name(name) && !value.trim().is_empty() && !is_path(value))
+    looks_secret(name)
+        || looks_secret(value)
+        || (secret_name(name) && !value.trim().is_empty() && !is_path(value))
+}
+
+/// Whether `a` is a flag whose next argument is its value and a credential.
+fn credential_flag(a: &str) -> bool {
+    SHORT_FLAGS.contains(&a) || (a.starts_with('-') && !a.contains('=') && secret_name(a))
+}
+
+/// Whether the value following a credential flag is one to hide: anything but another flag,
+/// a path or a plain number (`-p 9222`).
+fn hides_after_flag(a: &str) -> bool {
+    !a.starts_with('-') && !is_path(a) && !a.chars().all(|c| c.is_ascii_digit())
 }
 
 /// Whether a command line holds a key: any argument that looks secret, the value after a
-/// credential flag (`--api-key VALUE`), or a credential flag's `=value`.
+/// credential flag (`--api-key VALUE`, `-k VALUE`), or a credential flag's `=value`.
 #[must_use]
 pub fn secret_in_args(args: &[String]) -> bool {
     let mut after_flag = false;
     for a in args {
-        if looks_secret(a) {
+        if looks_secret(a) || (after_flag && hides_after_flag(a)) {
             return true;
         }
-        if after_flag && !a.starts_with('-') && !is_path(a) {
+        if let Some((name, value)) = a.strip_prefix('-').and_then(|f| f.split_once('='))
+            && secret_name(name)
+            && !is_path(value)
+            && !value.is_empty()
+        {
             return true;
         }
-        after_flag = false;
-        if let Some(flag) = a.strip_prefix('-') {
-            match flag.split_once('=') {
-                Some((name, value)) => {
-                    if secret_name(name) && !value.is_empty() && !is_path(value) {
-                        return true;
-                    }
-                }
-                None => after_flag = secret_name(flag),
-            }
-        }
+        after_flag = credential_flag(a);
     }
     false
 }
 
-/// What is shown in place of a hidden value.
-pub const HIDDEN: &str = "••••";
-
 /// The arguments with every secret one replaced by [`HIDDEN`]: secret-looking values, the
-/// value after a credential flag, and a credential flag's `=value`.
+/// value after a credential flag, and a credential flag's `=value` (even an empty one).
 #[must_use]
 pub fn mask_args(args: &[String]) -> Vec<String> {
     let mut out = Vec::with_capacity(args.len());
     let mut after_flag = false;
     for a in args {
-        let hide = looks_secret(a) || (after_flag && !a.starts_with('-') && !is_path(a));
-        after_flag = false;
-        if hide {
+        if after_flag && hides_after_flag(a) {
+            after_flag = false;
             out.push(HIDDEN.to_owned());
             continue;
         }
-        match a.strip_prefix('-').map(|f| f.split_once('=')) {
-            Some(Some((name, value))) if secret_name(name) && !is_path(value) => {
+        match a.strip_prefix('-').and_then(|f| f.split_once('=')) {
+            Some((name, value)) if secret_name(name) && !is_path(value) => {
                 out.push(format!("-{name}={HIDDEN}"));
             }
-            Some(None) => {
-                after_flag = secret_name(a.trim_start_matches('-'));
-                out.push(a.clone());
-            }
+            _ if looks_secret(a) => out.push(HIDDEN.to_owned()),
             _ => out.push(a.clone()),
         }
+        after_flag = credential_flag(a);
     }
     out
 }
@@ -189,7 +281,7 @@ mod tests {
         list.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    // Test values are made up and shaped like the real formats; none is a real credential.
+    // Every value here is made up and only shaped like the real formats.
     #[test]
     fn known_shapes_are_secret() {
         for v in [
@@ -205,6 +297,21 @@ mod tests {
             "Zx8Qw3Lp0Rt7Yv2Nm5Kb9Hc4",
             "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6",
             "--token=ghp_000000000000000000000000000000000000",
+            // Headers, judged by the name.
+            "x-api-key: sk-ant-api00-000000000000",
+            "X-API-Key: 0a1b2c3d4e5f0a1b2c3d4e",
+            "Authorization: Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==",
+            // Keys in URLs.
+            "https://mcp.example.invalid/mcp/sk-ak-00000000000000/sse",
+            "https://example.invalid/mcp?api_key=00000000-0000-4000-8000-000000000000&profile=x",
+            "https://example.invalid/?password=hunter2",
+            "https://hooks.example.invalid/services/T000/B000/XXXX",
+            "https://example.invalid/api/webhooks/123/abc",
+            // Other shapes.
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlMDA",
+            "QWxhZGRpbjpvcGVu/IHNlc2Ft+ZQ00==",
+            "0a1b2c3d4e5f0a1b2c3d4e",
+            "token:ghp_000000000000000000000000000000000000",
         ] {
             assert!(looks_secret(v), "{v}");
         }
@@ -217,15 +324,20 @@ mod tests {
             "mcp",
             "@playwright/mcp",
             "--cdp-endpoint",
+            "--port",
+            "9222",
             "http://127.0.0.1:9222",
             "~/.local/bin/cua-driver",
             "/home/u/.config/x",
             "https://example.invalid/mcp",
+            "https://example.invalid/mcp?profile=work&verbose=1",
             "skills",
-            "keyboard",
             "CUA_TELEMETRY_ENABLED",
             "development",
             "sk-",
+            "Desktop automation",
+            "Playwright over CDP: the machine's own browser",
+            "node_modules/.bin/server.js",
         ] {
             assert!(!looks_secret(v), "{v}");
         }
@@ -235,14 +347,12 @@ mod tests {
     fn masked_args_keep_the_shape() {
         assert_eq!(
             mask_args(&args(&[
-                "mcp",
-                "--api-key",
-                "abc",
-                "--token=xyz",
-                "--port",
-                "80"
+                "mcp", "--api-key", "abc", "--token=xyz", "--token=", "--port", "80", "-k", "abc"
             ])),
-            ["mcp", "--api-key", HIDDEN, "--token=••••", "--port", "80"]
+            [
+                "mcp", "--api-key", HIDDEN, "--token=••••", "--token=••••", "--port", "80", "-k",
+                HIDDEN
+            ]
         );
     }
 
@@ -250,26 +360,39 @@ mod tests {
     fn env_by_name_and_value() {
         assert!(secret_env("GITHUB_TOKEN", "abc"));
         assert!(secret_env("OPENAI_API_KEY", "x"));
-        assert!(secret_env(
-            "PLAIN",
-            "ghp_000000000000000000000000000000000000"
-        ));
+        assert!(secret_env("DB_PW", "hunter2"));
+        assert!(secret_env("MY_CREDS", "hunter2"));
+        assert!(secret_env("HEADERS", "x"));
+        assert!(secret_env("PLAIN", "ghp_000000000000000000000000000000000000"));
+        assert!(secret_env("QWxhZGRpbjpvcGVuIHNlc2FtZQ", ""), "a key pasted as a name");
         assert!(!secret_env("API_KEY_FILE", "~/.config/key.pem"));
         assert!(!secret_env("TOKEN_LIMIT", ""));
         assert!(!secret_env("CUA_TELEMETRY_ENABLED", "0"));
+        assert!(!secret_env("LEVEL", "info"));
     }
 
     #[test]
     fn flags_and_their_values() {
-        assert!(secret_in_args(&args(&["--api-key", "abc123"])));
-        assert!(secret_in_args(&args(&["--token=abc123"])));
-        assert!(secret_in_args(&args(&["-H", "Authorization: Bearer abc"])));
-        assert!(!secret_in_args(&args(&["--api-key-file", "~/k.pem"])));
-        assert!(!secret_in_args(&args(&[
-            "mcp",
-            "--cdp-endpoint",
-            "http://127.0.0.1:9222"
-        ])));
-        assert!(!secret_in_args(&args(&["--auth", "--verbose"])));
+        for a in [
+            &["--api-key", "abc123"][..],
+            &["--token=abc123"],
+            &["-H", "Authorization: Bearer abc"],
+            &["-H", "x-api-key: abc"],
+            &["-k", "abc123"],
+            &["-p", "hunter2"],
+            &["--key-file-contents", "abc"],
+        ] {
+            assert!(secret_in_args(&args(a)), "{a:?}");
+        }
+        for a in [
+            &["--api-key-file", "~/k.pem"][..],
+            &["mcp", "--cdp-endpoint", "http://127.0.0.1:9222"],
+            &["--auth", "--verbose"],
+            &["--port", "9222"],
+            &["-p", "9222"],
+            &["--stdio"],
+        ] {
+            assert!(!secret_in_args(&args(a)), "{a:?}");
+        }
     }
 }
