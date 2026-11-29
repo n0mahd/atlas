@@ -18,7 +18,7 @@ test("hooks in Atlas show their manifest; none outside", async ({ owner }) => {
   const row = atlas.locator("details.row", { hasText: "no-rm" });
   // Rows show the name and one flag; the rest is in the drawer (782c185).
   await expect(row.locator(".row-flag")).toHaveCount(0);
-  await row.locator("summary").click();
+  await row.locator(":scope > summary").click();
   await expect(row.locator(".drawer-desc")).toHaveText("Block rm -rf");
   const facts = row.locator("dl.facts");
   await expect(facts).toContainText("before a tool runs");
@@ -84,7 +84,7 @@ test("Delete hook in its drawer removes it from Atlas in one commit", async ({ o
   const before = lastCommit(world, world.knowledge).sha;
   await owner.goto("/hooks");
   const row = section(owner, "In Atlas").locator("details.row", { hasText: "no-rm" });
-  await row.locator("summary").first().click();
+  await row.locator(":scope > summary").click();
   const ask = row.locator("details.confirm-remove");
   await ask.locator("summary", { hasText: "Delete hook" }).click();
   await expect(ask.locator(".confirm-text")).toContainText("Delete no-rm?");

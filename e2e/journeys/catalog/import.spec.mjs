@@ -258,12 +258,6 @@ test("bringing one hook in commits it as hook.toml and run.sh and stops at Check
 });
 
 test("a hook already brought into Atlas isn't offered again", async ({ owner, world }) => {
-  test.info().annotations.push({
-    type: "bug",
-    description:
-      "After Bring into Atlas (or Bring all in) on Hooks, the hand-made original stays listed under Outside Atlas with its Bring into Atlas button and counts toward Bring all in, until atlasd on each machine replaces it. Bring all in then imports it again under a generated name (seen: cargo fmt brought in as fmt, then again as claude-code-posttooluse), so Atlas holds two hooks for one command, both naming it in `replaces`. documents/skills.md: Outside Atlas lists only what the owner can act on, not something Atlas already has. Expected: the row is gone (or marked as in Atlas, without Bring into Atlas) and Bring all in skips it.",
-  });
-  test.fail();
   await owner.goto("/hooks");
   const outside = owner.locator("section#outside");
   await shot(owner, "hooks after bringing every one in");

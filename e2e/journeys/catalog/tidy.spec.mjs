@@ -92,15 +92,16 @@ test("Keep in Global deletes the project's copy and keeps Global's", async ({ ow
   const before = heads(world);
   await owner.goto("/skills/tidy");
   await choice(owner, "deploy").getByLabel("Keep in Global").check();
-  await press(owner, owner.getByRole("button", { name: "Tidy up", exact: true }), /\/skills\/tidy\?.*sent=1/);
-  await expect(owner.locator(".flash")).toHaveText("Tidied");
+  // Only the project's repo changes, and a project change isn't an update to send.
+  await press(owner, owner.getByRole("button", { name: "Tidy up", exact: true }), /\/skills\/tidy\?saved=[0-9a-f]+$/);
+  await expect(owner.locator(".flash")).toHaveText("Tidied and committed.");
   await shot(owner, "tidied: kept in Global");
 
   expect(commitsSince(world, shopOf(world), before.shop)).toEqual(["Tidy up shop: drop 1 copy also in Global"]);
   expect(fs.existsSync(path.join(shopOf(world), ".agents/skills/deploy"))).toBe(false);
   expect(lastCommit(world, shopOf(world)).files.sort()).toEqual([".agents/skills/deploy/SKILL.md", ".agents/skills/deploy/scripts/run.sh"]);
-  // Global's deploy stays; Knowledge only forgets the project copy's placement.
-  expect(commitsSince(world, world.knowledge, before.knowledge)).toEqual(["Tidy up: forget 1 dropped copy"]);
+  // Global's deploy stays, and the project copy had no placement to forget.
+  expect(commitsSince(world, world.knowledge, before.knowledge)).toEqual([]);
   expect(fs.existsSync(path.join(world.knowledge, "skills/deploy/SKILL.md"))).toBe(true);
   expect(placements(world)).not.toContain("shop.deploy");
   expect(commitsSince(world, world.publicSkills, before.skills)).toEqual([]);

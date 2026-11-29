@@ -102,8 +102,8 @@ test("on the Skills list, a row's switch toggles in place: no confirm page, one 
 test("a per-agent switch in a Skills row's drawer toggles in place and keeps the row open", async ({ owner, world }) => {
   await owner.goto("/skills");
   const row = owner.locator("#results details.row", { hasText: "deploy" });
-  await row.locator("summary").click();
-  await press(owner, sw(owner, "Codex", "deploy"), /\/skills\?.*open=private\/deploy.*turned=off.*agent=codex/);
+  await row.locator(":scope > summary").click();
+  await press(owner, sw(owner, "Codex", "deploy"), /\/skills\?.*open=private(%2F|\/)deploy.*turned=off.*agent=codex/);
   expect(new URL(owner.url()).pathname).toBe("/skills");
   await expect(owner.locator("#results details.row[open]", { hasText: "deploy" })).toHaveCount(1);
   await expect(sw(owner, "Codex", "deploy")).toHaveAttribute("aria-checked", "false");

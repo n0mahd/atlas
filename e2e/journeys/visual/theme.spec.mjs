@@ -14,6 +14,12 @@ const GRAPHITE = "rgb(19, 20, 22)"; // --ground dark, #131416
 const pick = (page, mode) => page.locator(".rail").getByRole("button", { name: `${mode} theme` });
 const ground = (page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 const ink = (page) => page.evaluate(() => getComputedStyle(document.body).color);
+// The owner's page is shared by every journey on this worker (the visual baselines among
+// them): leave the device's own scheme in charge.
+test.afterEach(async ({ owner }) => {
+  await owner.evaluate(() => localStorage.removeItem("atlas.theme"));
+});
+
 const pressed = async (page) => {
   const out = {};
   for (const mode of ["System", "Light", "Dark"]) out[mode] = await pick(page, mode).getAttribute("aria-pressed");
@@ -85,4 +91,39 @@ test("the theme switch is reachable and named on every width", async ({ owner },
   } finally {
     await owner.setViewportSize(full);
   }
+});
+
+// atlas.css spells dark out twice: for a dark device (unless Light is picked) and for Dark
+// picked. Both must give the same colours, or a page looks different by how dark was chosen.
+test("Dark picked and a dark device give the same colours", async ({ owner }, info) => {
+  test.skip(info.project.name === "phone", "the stylesheet is the same at every width");
+  const tokens = (page) =>
+    page.evaluate(() => {
+      const css = getComputedStyle(document.documentElement);
+      const out = {};
+      for (const sheet of document.styleSheets)
+        for (const rule of sheet.cssRules)
+          if (rule.selectorText === ":root")
+            for (const name of rule.style) if (name.startsWith("--")) out[name] = css.getPropertyValue(name).trim();
+      return out;
+    });
+  await owner.emulateMedia({ colorScheme: "dark" });
+  await owner.goto("/skills");
+  const device = await tokens(owner);
+  await owner.emulateMedia({ colorScheme: "light" });
+  await pick(owner, "Dark").click();
+  await expect(owner.locator("html")).toHaveAttribute("data-theme", "dark");
+  const picked = await tokens(owner);
+  expect(Object.keys(device).length).toBeGreaterThan(20);
+  expect(picked).toEqual(device);
+  expect(device["--ground"]).toBe("#131416");
+  // And Light picked on a dark device is the light theme.
+  await owner.emulateMedia({ colorScheme: "light" });
+  await pick(owner, "System").click();
+  const light = await tokens(owner);
+  await owner.emulateMedia({ colorScheme: "dark" });
+  await pick(owner, "Light").click();
+  expect(await tokens(owner)).toEqual(light);
+  expect(light["--ground"]).toBe("#F6F5F0");
+  await pick(owner, "System").click();
 });
