@@ -160,7 +160,13 @@ pub(super) fn plan(
             let missing = s
                 .requires
                 .iter()
-                .any(|r| !Path::new(&expand_home(r, &home_str)).exists());
+                .any(|r| {
+                    crate::fsx::missing_here(
+                        Path::new(&expand_home(r, &home_str)),
+                        crate::fsx::Need::Exists,
+                    )
+                    .is_some()
+                });
             if missing {
                 // The path isn't repeated: a report is no place for what an entry holds.
                 plan.conflicts.push(format!(

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use atlas_core::catalog::hook_command::{self, PathAt};
 use atlas_core::catalog::mcp::LocalServer;
 use atlas_core::catalog::{
     ClaudeAgentsMd, HookManifest, MCP_FILE, PLACEMENTS_FILE, Placement, Placements,
@@ -29,6 +30,19 @@ pub struct McpDesired {
 pub struct HookSpec {
     pub hook: ManagedHook,
     pub harnesses: Option<Vec<HarnessKind>>,
+    /// The machines it is limited to (`machines` in `hook.toml`). None: every machine.
+    pub machines: Option<Vec<String>>,
+    /// A file outside its folder that its one-line `run.sh` runs, which must be on the
+    /// machine for the hook to work.
+    pub wraps: Option<Wrapped>,
+}
+
+/// The file a wrapper `run.sh` runs from outside the hook's folder.
+#[derive(Clone, Debug)]
+pub struct Wrapped {
+    pub path: PathAt,
+    /// Run by an interpreter (`python3 x.py`), so it need only be a file.
+    pub interpreter: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -62,6 +76,46 @@ impl Desired {
             .ok()
             .and_then(|s| self.placements.global.get(&s).cloned())
             .unwrap_or_default()
+    }
+
+    /// Keeps only the hooks that can run on this machine (`machine`, the name it was
+    /// paired under): a hook limited to other machines goes silently; one whose wrapped
+    /// file is missing or can't run here goes with a line saying so, which is returned.
+    pub fn keep_what_runs_here(&mut self, home: &Path, machine: &str) -> Vec<String> {
+        let mut skipped = Vec::new();
+        self.hooks.retain(|h| {
+            if h.machines.as_ref().is_some_and(|m| {
+                !m.iter()
+                    .any(|x| x.trim().eq_ignore_ascii_case(machine.trim()))
+            }) {
+                return false;
+            }
+            let Some(w) = &h.wraps else {
+                return true;
+            };
+            let at = match &w.path {
+                PathAt::Home(rest) => home.join(rest),
+                PathAt::Absolute(p) => PathBuf::from(p),
+                PathAt::Own(_) => return true,
+            };
+            let need = if w.interpreter {
+                crate::fsx::Need::File
+            } else {
+                crate::fsx::Need::Runnable
+            };
+            match crate::fsx::missing_here(&at, need) {
+                None => true,
+                Some(why) => {
+                    skipped.push(format!(
+                        "hook {} skipped here: {} {why}",
+                        h.hook.name,
+                        w.path.shown()
+                    ));
+                    false
+                }
+            }
+        });
+        skipped
     }
 
     /// The hooks one harness should get.
@@ -199,6 +253,7 @@ fn hook(dir: &Path, name: &str, committed: &Committed) -> Result<HookSpec, Strin
     }
     // The script and every file beside it (a helper it reads or sources) hold the bytes the
     // update pins.
+    let mut wraps = None;
     for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
         let Ok(file) = entry.file_name().into_string() else {
             return Err("its folder holds a file name that isn't UTF-8".to_owned());
@@ -212,6 +267,9 @@ fn hook(dir: &Path, name: &str, committed: &Committed) -> Result<HookSpec, Strin
             &bytes,
             atlas_fs::library::MAX_BYTES,
         )?;
+        if file == run {
+            wraps = wrapped(&bytes);
+        }
     }
     if !is_executable(&meta) {
         return Err(format!(
@@ -228,6 +286,19 @@ fn hook(dir: &Path, name: &str, committed: &Committed) -> Result<HookSpec, Strin
             replaces: manifest.replaces,
         },
         harnesses: manifest.harnesses,
+        machines: manifest.machines,
+        wraps,
+    })
+}
+
+/// The file outside the folder that a one-line wrapper script runs, if it runs one.
+fn wrapped(script: &[u8]) -> Option<Wrapped> {
+    let text = std::str::from_utf8(script).ok()?;
+    let line = hook_command::wrapper_line(text)?;
+    let s = hook_command::read(line).script?;
+    (!matches!(s.path, PathAt::Own(_))).then_some(Wrapped {
+        path: s.path,
+        interpreter: s.interpreter,
     })
 }
 

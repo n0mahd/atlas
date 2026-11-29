@@ -101,3 +101,29 @@ mod tests {
         }
     }
 }
+
+/// What a path something needs must be on this machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    /// Anything there (an MCP server's `requires`).
+    Exists,
+    /// A file an interpreter reads (`python3 x.py`).
+    File,
+    /// A file that runs by itself.
+    Runnable,
+}
+
+/// Why `path` can't serve here, in words that follow the path ("is not on this machine"),
+/// or None when it can. Links are followed. The one check for hooks' wrapped scripts and
+/// MCP servers' `requires`.
+#[must_use]
+pub fn missing_here(path: &Path, need: Need) -> Option<&'static str> {
+    let Ok(meta) = fs::metadata(path) else {
+        return Some("is not on this machine");
+    };
+    if need != Need::Exists && !meta.is_file() {
+        return Some("is not a file on this machine");
+    }
+    (need == Need::Runnable && meta.permissions().mode() & 0o111 == 0)
+        .then_some("is not runnable on this machine")
+}

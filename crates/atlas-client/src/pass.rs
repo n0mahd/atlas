@@ -402,7 +402,7 @@ fn apply_release(
         );
         return true;
     }
-    let desired = desired::read(
+    let mut desired = desired::read(
         knowledge.map(PathBuf::as_path),
         copies
             .dirs
@@ -410,6 +410,8 @@ fn apply_release(
             .map(PathBuf::as_path),
     );
     out.problems.extend(desired.problems.iter().cloned());
+    out.problems
+        .extend(desired.keep_what_runs_here(&paths.home, &config.machine));
 
     let mut roots = vec![paths.sources.clone()];
     roots.extend(config.adopt_roots(&paths.home));
