@@ -1195,7 +1195,7 @@ Builds on MCP slice 1 (0055) and the gateway decisions above.
 - **Reloads** of the signed servers run one at a time, and servers from an older update
   never replace a newer one's.
 
-## 00XX · 2026-11-29 · A hook brought into Atlas carries its script
+## 0063 · 2026-11-29 · A hook brought into Atlas carries its script
 Bring in used to write a `run.sh` that only repeated the hand-made command, such as
 `python3 ~/.claude/hooks/no-worktrees-in-projects.py`. The script it named stayed in the
 hub's home, so on every other machine the installed hook ran a missing file; `python3`
