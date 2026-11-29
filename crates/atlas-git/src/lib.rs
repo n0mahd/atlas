@@ -489,53 +489,125 @@ impl Repo {
     pub fn checkout_detached(
         &self,
         commit: &str,
-        keep: impl FnOnce(&[LocalChange]) -> Result<(), String>,
+        mut keep: impl FnMut(&[LocalChange]) -> Result<(), String>,
     ) -> Result<(), GitError> {
         check_oid(commit)?;
         clear_stale_locks(&self.root.join(".git"))?;
         let status = self.local_status()?;
         let applied = self.applied()?;
-        let at_commit =
-            status.head.as_deref() == Some(commit) && status.detached && status.changes == 0;
+        let at_commit = status.head.as_deref() == Some(commit)
+            && status.detached
+            && status.changes == 0
+            && !self.has_hidden_entries()?;
         if at_commit && applied.as_deref() == Some(commit) {
             return read_only(&self.root, true);
         }
-        if at_commit && applied.is_none() {
-            // A copy made before Atlas recorded what it checked out: record it once.
-            self.git(&["update-ref", APPLIED, commit], LOCAL_TIMEOUT)?;
-            return read_only(&self.root, true);
-        }
+        let head = self.head_state()?;
         let aside = aside_of(&self.root)?;
         set_writable(&self.root, true)?;
         std::fs::rename(&self.root, &aside)?;
         let old = Repo {
             root: aside.clone(),
         };
+        // What the old tree holds now, so anything written into it later is seen too.
+        let listed = listing(&aside);
         let kept = old
             .local_changes()
             .and_then(|changes| keep(&changes).map_err(GitError::NotKept));
         if let Err(e) = kept {
             return Err(put_back(&aside, &self.root, e));
         }
-        if let Err(e) = self.fresh_checkout(&aside, commit) {
+        if let Err(e) = self.fresh_checkout(&aside, commit, head.as_deref()) {
             return Err(put_back(&aside, &self.root, e));
         }
         read_only(&self.root, true)?;
+        // Saved into the old tree since it was listed (a folder someone made writable):
+        // kept too before the old tree goes; if that fails, it stays where it is.
+        let late = late_changes(&aside, &listed);
+        if !late.is_empty() {
+            keep(&late).map_err(|e| {
+                GitError::NotKept(format!("{e}; the copy as it was is at {}", aside.display()))
+            })?;
+        }
         read_only(&aside, false)?;
         std::fs::remove_dir_all(&aside)?;
         Ok(())
     }
 
+    /// Whether git was told to hide any entry's changes (assume-unchanged, skip-worktree),
+    /// so `git status` can't be trusted to show them.
+    fn has_hidden_entries(&self) -> Result<bool, GitError> {
+        Ok(!self.hidden_entries()?.is_empty())
+    }
+
+    /// The entries git was told to hide changes of, as bytes paths.
+    fn hidden_entries(&self) -> Result<Vec<PathBuf>, GitError> {
+        let out = self.git(
+            &["--no-optional-locks", "ls-files", "-v", "-z"],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(out
+            .stdout
+            .split(|b| *b == 0)
+            .filter_map(|e| {
+                let (&tag, rest) = e.split_first()?;
+                let path = rest.strip_prefix(b" ")?;
+                (tag.is_ascii_lowercase() || tag == b'S')
+                    .then(|| PathBuf::from(OsStr::from_bytes(path)))
+            })
+            .collect())
+    }
+
+    /// Where HEAD points now: a branch (`refs/heads/…`) or a commit.
+    fn head_state(&self) -> Result<Option<String>, GitError> {
+        let branch = self.run(&["symbolic-ref", "-q", "HEAD"], LOCAL_TIMEOUT)?;
+        if branch.status.success() {
+            return Ok(Some(trimmed(&branch.stdout)));
+        }
+        Ok(self
+            .head_exists()?
+            .then(|| self.head())
+            .transpose()?
+            .map(|(c, _)| c))
+    }
+
     /// A new working tree at `commit` where this copy was, from the `.git` of the old tree
-    /// at `aside`; on failure `.git` goes back to `aside` and the new tree is removed.
-    fn fresh_checkout(&self, aside: &Path, commit: &str) -> Result<(), GitError> {
+    /// at `aside`. The old index is set aside first, so no entry's hidden flag and no sparse
+    /// pattern carries over, and nothing is cleaned afterwards: the tree is brand new, so
+    /// anything in it by then was saved there and is kept on the next pass. On failure
+    /// HEAD and the index go back to `head` and the old index, `.git` goes back to
+    /// `aside` and the new tree is removed.
+    fn fresh_checkout(
+        &self,
+        aside: &Path,
+        commit: &str,
+        head: Option<&str>,
+    ) -> Result<(), GitError> {
+        let index = aside.join(".git/index");
+        let old_index = aside.join(".git/index.atlas-old");
         std::fs::create_dir(&self.root)?;
-        std::fs::rename(aside.join(".git"), self.root.join(".git"))?;
+        let moved = (|| {
+            if index.exists() {
+                std::fs::rename(&index, &old_index)?;
+            }
+            std::fs::rename(aside.join(".git"), self.root.join(".git"))
+        })();
+        if let Err(e) = moved {
+            if old_index.exists() {
+                let _ = std::fs::rename(&old_index, &index);
+            }
+            let _ = std::fs::remove_dir(&self.root);
+            return Err(e.into());
+        }
         let done = self
             .git(
                 &[
                     "-c",
                     "advice.detachedHead=false",
+                    "-c",
+                    "core.sparseCheckout=false",
+                    "-c",
+                    "core.sparseCheckoutCone=false",
                     "checkout",
                     "--quiet",
                     "--force",
@@ -544,12 +616,27 @@ impl Repo {
                 ],
                 LOCAL_TIMEOUT,
             )
-            .and_then(|_| self.git(&["clean", "-ffdxq"], LOCAL_TIMEOUT))
             .and_then(|_| self.git(&["update-ref", APPLIED, commit], LOCAL_TIMEOUT));
         if done.is_err() {
-            let _ = std::fs::rename(self.root.join(".git"), aside.join(".git"));
+            match head {
+                Some(r) if r.starts_with("refs/") => {
+                    let _ = self.run(&["symbolic-ref", "HEAD", r], LOCAL_TIMEOUT);
+                }
+                Some(c) => {
+                    let _ = self.run(&["update-ref", "--no-deref", "HEAD", c], LOCAL_TIMEOUT);
+                }
+                None => {}
+            }
+            let git = self.root.join(".git");
+            let _ = std::fs::remove_file(git.join("index"));
+            if git.join("index.atlas-old").exists() {
+                let _ = std::fs::rename(git.join("index.atlas-old"), git.join("index"));
+            }
+            let _ = std::fs::rename(&git, aside.join(".git"));
             let _ = read_only(&self.root, false);
             let _ = std::fs::remove_dir_all(&self.root);
+        } else {
+            let _ = std::fs::remove_file(self.root.join(".git/index.atlas-old"));
         }
         done.map(|_| ())
     }
@@ -557,7 +644,8 @@ impl Repo {
     /// Puts back a copy left aside by a run that stopped part-way (a crash, a kill), for
     /// the copy at `dir`: an old tree still holding `.git` goes back where it was (its
     /// changes are kept on the next checkout); one whose `.git` already moved into the new
-    /// tree was kept before that, and is removed. Says what it did, in words.
+    /// tree had its changes kept before that, and is left for the owner, since something
+    /// may have been saved into it since. Says what it found, in words.
     #[must_use]
     pub fn recover(dir: &Path) -> Vec<String> {
         let mut done = Vec::new();
@@ -584,10 +672,11 @@ impl Repo {
             } else if has_git {
                 Err(io::Error::other("the copy is there too"))
             } else {
-                read_only(&aside, false)
-                    .map_err(|e| io::Error::other(e.to_string()))
-                    .and_then(|()| std::fs::remove_dir_all(&aside))
-                    .map(|()| "removed; its changes were kept before")
+                // Its changes were kept before its `.git` moved, but something may have
+                // been saved into it since: it is left for the owner.
+                Err(io::Error::other(
+                    "its changes were kept, but it may hold more; remove it once you've looked",
+                ))
             };
             done.push(match result {
                 Ok(what) => format!(
@@ -628,8 +717,11 @@ impl Repo {
     pub fn local_changes(&self) -> Result<Vec<LocalChange>, GitError> {
         let base = match self.applied()? {
             Some(c) => c,
-            None if self.head_exists()? => self.head()?.0,
-            None => return Ok(Vec::new()),
+            None => match self.last_checkout()? {
+                Some(c) => c,
+                None if self.head_exists()? => self.head()?.0,
+                None => return Ok(Vec::new()),
+            },
         };
         let q = "--no-optional-locks";
         let raw = ["diff", "--raw", "-z", "--no-renames", "--no-abbrev"];
@@ -640,13 +732,35 @@ impl Repo {
             LOCAL_TIMEOUT,
         )?;
         for r in parse_raw(&worktree.stdout) {
-            if r.status != b'D' {
-                on_disk.insert(r.path.clone());
-                changes.push(LocalChange {
-                    content: Content::OnDisk(self.root.join(&r.path)),
-                    path: r.path,
-                });
+            if r.status == b'D' || self.same_bytes(&r.old_oid, &self.root.join(&r.path))? {
+                // Gone, or the same bytes with only another mode: nothing to keep.
+                continue;
             }
+            on_disk.insert(r.path.clone());
+            changes.push(LocalChange {
+                content: Content::OnDisk(self.root.join(&r.path)),
+                path: r.path,
+            });
+        }
+        // Entries git was told to hide changes of: compared with the base by their bytes.
+        for path in self.hidden_entries()? {
+            let at = self.root.join(&path);
+            if on_disk.contains(&path) || !std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_file())
+            {
+                continue;
+            }
+            let oid = self.blob_at(&base, &path)?;
+            if oid
+                .as_deref()
+                .is_some_and(|o| self.same_bytes(o, &at).unwrap_or(false))
+            {
+                continue;
+            }
+            on_disk.insert(path.clone());
+            changes.push(LocalChange {
+                content: Content::OnDisk(at),
+                path,
+            });
         }
         let others = self.git(&[q, "ls-files", "-z", "--others"], LOCAL_TIMEOUT)?;
         for path in others.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()) {
@@ -703,6 +817,62 @@ impl Repo {
             });
         }
         Ok(changes)
+    }
+
+    /// Whether the file at `at` holds exactly blob `oid`'s bytes.
+    fn same_bytes(&self, oid: &str, at: &Path) -> Result<bool, GitError> {
+        if check_oid(oid).is_err() || oid.bytes().all(|b| b == b'0') {
+            return Ok(false);
+        }
+        let Ok(bytes) = std::fs::read(at) else {
+            return Ok(false);
+        };
+        Ok(self.blob(oid)? == bytes)
+    }
+
+    /// The blob at `path` in `commit`, if there is one.
+    fn blob_at(&self, commit: &str, path: &Path) -> Result<Option<String>, GitError> {
+        let mut spec = std::ffi::OsString::from(format!("{commit}:"));
+        spec.push(path.as_os_str());
+        let out = self.run(
+            &[
+                OsStr::new("rev-parse"),
+                OsStr::new("--verify"),
+                OsStr::new("--quiet"),
+                &spec,
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(out.status.success().then(|| trimmed(&out.stdout)))
+    }
+
+    /// The commit the newest `git checkout` in this copy moved to, from HEAD's reflog: what
+    /// an older atlasd last checked out, before Atlas recorded it in [`APPLIED`]. A commit
+    /// made in the copy since then is newer in the reflog, so it isn't taken as the base.
+    fn last_checkout(&self) -> Result<Option<String>, GitError> {
+        let out = self.run(
+            &[
+                "--no-optional-locks",
+                "log",
+                "-g",
+                "-z",
+                "--format=%H %gs",
+                "HEAD",
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        Ok(out
+            .stdout
+            .split(|b| *b == 0)
+            .map(|e| String::from_utf8_lossy(e).trim().to_owned())
+            .find_map(|e| {
+                let (oid, subject) = e.split_once(' ')?;
+                (subject.starts_with("checkout: moving from ") && check_oid(oid).is_ok())
+                    .then(|| oid.to_owned())
+            }))
     }
 
     fn blob(&self, oid: &str) -> Result<Vec<u8>, GitError> {
@@ -1240,7 +1410,7 @@ struct LocalStatus {
 /// The ref that records the commit Atlas last checked out in one of its copies.
 pub const APPLIED: &str = "refs/atlas/applied";
 
-/// A git lock older than this in one of Atlas's copies is left by a crash.
+/// A git lock (`*.lock`) older than this in one of Atlas's copies is left by a crash.
 pub const STALE_LOCK: Duration = Duration::from_mins(5);
 
 /// One path in one of Atlas's copies that differs from the commit last checked out there.
@@ -1277,6 +1447,7 @@ pub enum Origin {
 /// One record of `git diff --raw -z`.
 struct Raw {
     new_mode: String,
+    old_oid: String,
     new_oid: String,
     status: u8,
     path: PathBuf,
@@ -1288,9 +1459,10 @@ fn parse_raw(out: &[u8]) -> Vec<Raw> {
     while let (Some(head), Some(path)) = (fields.next(), fields.next()) {
         let head = String::from_utf8_lossy(head);
         let parts: Vec<&str> = head.trim_start_matches(':').split(' ').collect();
-        if let [_, new_mode, _, new_oid, status] = parts[..] {
+        if let [_, new_mode, old_oid, new_oid, status] = parts[..] {
             records.push(Raw {
                 new_mode: new_mode.to_owned(),
+                old_oid: old_oid.to_owned(),
                 new_oid: new_oid.to_owned(),
                 status: status.bytes().next().unwrap_or(b'M'),
                 path: PathBuf::from(OsStr::from_bytes(path)),
@@ -1327,21 +1499,79 @@ fn put_back(aside: &Path, dir: &Path, e: GitError) -> GitError {
     )))
 }
 
-/// Removes `index.lock` and `HEAD.lock` in `git_dir` when they are older than
-/// [`STALE_LOCK`]: under atlasd's own lock, nothing of Atlas's holds them that long.
+/// Removes every `*.lock` in `git_dir` (refs included, objects not) older than
+/// [`STALE_LOCK`]: under atlasd's own lock, nothing of Atlas's holds one that long.
 fn clear_stale_locks(git_dir: &Path) -> Result<(), GitError> {
-    for name in ["index.lock", "HEAD.lock"] {
-        let lock = git_dir.join(name);
-        let old = std::fs::symlink_metadata(&lock)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .is_some_and(|age| age > STALE_LOCK);
-        if old {
-            std::fs::remove_file(&lock)?;
+    let mut dirs = vec![git_dir.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() {
+                if entry.file_name() != "objects" {
+                    dirs.push(path);
+                }
+                continue;
+            }
+            let old = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > STALE_LOCK);
+            if meta.is_file() && old && path.extension().is_some_and(|e| e == "lock") {
+                std::fs::remove_file(&path)?;
+            }
         }
     }
     Ok(())
+}
+
+/// What a tree holds, path by path: size, change time and mode, without following links.
+fn listing(root: &Path) -> std::collections::BTreeMap<PathBuf, (u64, i64, i64, u32)> {
+    use std::os::unix::fs::MetadataExt as _;
+    let mut out = std::collections::BTreeMap::new();
+    let mut dirs = vec![PathBuf::new()];
+    while let Some(rel) = dirs.pop() {
+        for entry in std::fs::read_dir(root.join(&rel))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if rel.as_os_str().is_empty() && entry.file_name() == ".git" {
+                continue;
+            }
+            let rel = rel.join(entry.file_name());
+            let Ok(m) = std::fs::symlink_metadata(root.join(&rel)) else {
+                continue;
+            };
+            if m.is_dir() {
+                dirs.push(rel);
+            } else {
+                out.insert(rel, (m.len(), m.mtime(), m.mtime_nsec(), m.mode()));
+            }
+        }
+    }
+    out
+}
+
+/// Entries of the tree at `root` that are new or changed since `before` was listed.
+fn late_changes(
+    root: &Path,
+    before: &std::collections::BTreeMap<PathBuf, (u64, i64, i64, u32)>,
+) -> Vec<LocalChange> {
+    listing(root)
+        .into_iter()
+        .filter(|(rel, now)| before.get(rel) != Some(now))
+        .map(|(rel, _)| LocalChange {
+            content: Content::OnDisk(root.join(&rel)),
+            path: rel,
+        })
+        .collect()
 }
 
 /// Gives the owner's write bit to the folder `dir` itself, or takes it away.

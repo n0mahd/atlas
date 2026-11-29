@@ -68,6 +68,19 @@ pub fn run(
     let mut next = state.clone();
     let keeper = Keeper::new(&paths.replaced, &paths.home, now);
 
+    // One pass at a time; and before anything else, whatever the hub says, a copy an
+    // interrupted run left aside goes back, so agents' links work again offline too.
+    let existed = paths.sources.is_dir();
+    let mut lock = None;
+    if existed {
+        match one_at_a_time(&paths.sources) {
+            Ok(Some(l)) => lock = Some(l),
+            Ok(None) => return busy(paths, config, state, now, &keeper, out),
+            Err(e) => out.problems.push(e),
+        }
+        out.lines.extend(sources::recover_all(&paths.sources));
+    }
+
     match fetched {
         Fetched::Unreachable(e) => {
             let at = state.last_applied.map_or_else(
@@ -99,20 +112,16 @@ pub fn run(
             Ok(checked) => {
                 let n = checked.manifest.number;
                 // One pass at a time changes the copies and the agents' files.
-                let _lock = match one_at_a_time(&paths.sources) {
-                    Ok(Some(lock)) => lock,
-                    Ok(None) => {
-                        out.lines.push(
-                            "another atlasd run is busy with this login's files, so this one changed nothing"
-                                .to_owned(),
-                        );
-                        return finish(paths, config, state.clone(), (failed, now), &keeper, out);
+                if lock.is_none() {
+                    match one_at_a_time(&paths.sources) {
+                        Ok(Some(l)) => lock = Some(l),
+                        Ok(None) => return busy(paths, config, state, now, &keeper, out),
+                        Err(e) => {
+                            out.problems.push(format!("refused update {n}: {e}"));
+                            return finish(paths, config, state.clone(), (true, now), &keeper, out);
+                        }
                     }
-                    Err(e) => {
-                        out.problems.push(format!("refused update {n}: {e}"));
-                        return finish(paths, config, state.clone(), (true, now), &keeper, out);
-                    }
-                };
+                }
                 let copies = if dry_run {
                     let (copies, notes) =
                         sources::existing(&checked.manifest, &paths.sources, &keeper);
@@ -158,7 +167,26 @@ pub fn run(
         },
     }
 
-    finish(paths, config, next, (failed, now), &keeper, out)
+    let pass = finish(paths, config, next, (failed, now), &keeper, out);
+    // Held to the end of the pass.
+    drop(lock);
+    pass
+}
+
+/// A pass that changed nothing because another holds atlasd's lock.
+fn busy(
+    paths: &Paths,
+    config: &Config,
+    state: &State,
+    now: u64,
+    keeper: &Keeper,
+    mut out: Outcome,
+) -> Pass {
+    out.lines.push(
+        "another atlasd run is busy with this login's files, so this one changed nothing"
+            .to_owned(),
+    );
+    finish(paths, config, state.clone(), (false, now), keeper, out)
 }
 
 /// The pass, with its report.
@@ -182,6 +210,9 @@ fn finish(
     }
 }
 
+/// How long a pass waits for another to let go of atlasd's lock.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The lock one pass holds while it changes Atlas's copies and the agents' files
 /// (`<sources>/.lock`), so a manual `atlasd run` or `status` and the timer never take each
 /// other's half-finished work for edits. None: another pass holds it.
@@ -195,10 +226,18 @@ fn one_at_a_time(sources: &Path) -> Result<Option<std::fs::File>, String> {
         .write(true)
         .open(sources.join(".lock"))
         .map_err(fail)?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-        Err(std::fs::TryLockError::Error(e)) => Err(fail(e)),
+    // A lock released a moment ago can still read as held (a pass just finishing, or a
+    // child process of this one that hasn't started its program yet), so wait briefly.
+    let until = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(std::fs::TryLockError::Error(e)) => return Err(fail(e)),
+        }
     }
 }
 

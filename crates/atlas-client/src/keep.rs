@@ -17,10 +17,13 @@ use atlas_fs::library::{Tree, read_tree, write_file, write_tree};
 
 /// How many copies of one path one day can hold.
 const MAX_SUFFIX: u32 = 1000;
-/// Copies older than this many days are removed the next time a copy is kept.
-pub const RETENTION_DAYS: u64 = 90;
-/// When the copies hold more than this, the oldest days (never today's) are removed the
-/// next time a copy is kept.
+/// Copies are kept for this many days on which atlasd kept anything, counted back from the
+/// newest such day (not by the clock, so a clock that jumps removes nothing); older days
+/// are removed the next time a copy is kept.
+pub const RETENTION_DAYS: usize = 90;
+/// When the copies hold more than this, the oldest days are removed the next time a copy
+/// is kept, never the newest day, and never to make room for a newest day that is bigger
+/// than this by itself.
 pub const MAX_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 /// Edits kept on this many most recent days are reported ([`Keeper::recent_under`]).
 pub const RECENT_DAYS: u64 = 7;
@@ -174,27 +177,35 @@ impl Keeper {
         out
     }
 
-    /// Removes days older than [`RETENTION_DAYS`], then the oldest days while the copies
-    /// hold more than [`MAX_TOTAL_BYTES`]; never today's. Once per pass, only when a copy
-    /// is about to be kept.
+    /// Removes all but the newest [`RETENTION_DAYS`] day folders, then the oldest days while
+    /// the copies hold more than [`MAX_TOTAL_BYTES`] (never the newest, and not at all when
+    /// the newest alone is bigger than that). Once per pass, only when a copy is about to be
+    /// kept, before it is written.
     fn prune(&self) {
         if self.pruned.replace(true) {
             return;
         }
-        let cutoff = utc_date(self.now.saturating_sub(RETENTION_DAYS * 86_400));
         let mut days = self.days();
         days.sort_unstable();
-        let mut sizes: Vec<(String, u64)> = Vec::new();
-        for day in days {
-            let dir = self.root.join(&day);
-            if day < cutoff {
-                let _ = fs::remove_dir_all(&dir);
-            } else if day != self.date {
-                sizes.push((day, size_of(&dir)));
-            }
+        let too_many = days.len().saturating_sub(RETENTION_DAYS);
+        for day in days.drain(..too_many) {
+            let _ = fs::remove_dir_all(self.root.join(day));
         }
-        let mut total: u64 =
-            sizes.iter().map(|(_, n)| n).sum::<u64>() + size_of(&self.root.join(&self.date));
+        let Some(newest) = days.pop() else {
+            return;
+        };
+        let newest_size = size_of(&self.root.join(&newest));
+        if newest_size > MAX_TOTAL_BYTES {
+            return;
+        }
+        let sizes: Vec<(String, u64)> = days
+            .into_iter()
+            .map(|d| {
+                let n = size_of(&self.root.join(&d));
+                (d, n)
+            })
+            .collect();
+        let mut total = newest_size + sizes.iter().map(|(_, n)| n).sum::<u64>();
         for (day, n) in sizes {
             if total <= MAX_TOTAL_BYTES {
                 break;
@@ -370,7 +381,7 @@ mod tests {
         let old = Keeper::new(&root, &home, 0);
         let src = home.join("src");
         old.file(&src.join("a.sh"), b"#!/bin/sh\n", true).unwrap();
-        let now = (RETENTION_DAYS + 1) * day;
+        let now = 10 * day;
         let keeper = Keeper::new(&root, &home, now);
         let script = keeper
             .file(&src.join("run.sh"), b"#!/bin/sh\n", true)
@@ -384,8 +395,8 @@ mod tests {
             .unwrap();
         assert_ne!(plain, script, "another mode is another copy");
         assert!(
-            !root.join("1970-01-01").exists(),
-            "past the retention period"
+            root.join("1970-01-01").exists(),
+            "within the newest days that hold copies"
         );
         let odd = src.join(std::ffi::OsStr::from_bytes(b"notes-\xff.md"));
         let at = keeper.file(&odd, b"odd", false).unwrap();

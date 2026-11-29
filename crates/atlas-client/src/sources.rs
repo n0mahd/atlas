@@ -57,7 +57,18 @@ pub struct Copies {
 
 fn fetch_and_check(source: &Source, dir: &Path) -> Result<Repo, String> {
     let fail = |e: atlas_git::GitError| format!("couldn't fetch {}: {e}", label(&source.id));
-    let repo = Repo::clone_or_open(&source.remote, dir).map_err(fail)?;
+    let repo = Repo::clone_or_open(&source.remote, dir).map_err(|e| match e {
+        // Part of it was removed by hand (its folders are read-only, so `rm -rf` alone
+        // stops half way): say how to finish, and the next run fetches it again.
+        atlas_git::GitError::NotARepo(_) if dir.exists() => format!(
+            "the local copy of {} at {} is only partly there; finish removing it with \
+             `chmod -R u+w {d} && rm -rf {d}` and the next run fetches it again",
+            label(&source.id),
+            dir.display(),
+            d = dir.display()
+        ),
+        e => fail(e),
+    })?;
     repo.fetch_commit(source.commit.as_str()).map_err(fail)?;
     let tree = repo.tree_of(source.commit.as_str()).map_err(fail)?;
     if tree != source.tree.as_str() {
@@ -140,9 +151,25 @@ fn check_out(
     .map_err(|e| format!("couldn't check out {}: {e}", label(&source.id)))
 }
 
-/// Puts back a copy an interrupted run left aside, before the copy is used.
-fn recover(dir: &Path, notes: &mut Vec<String>) {
-    notes.extend(Repo::recover(dir));
+/// Puts back every copy an interrupted run left aside in `sources_dir`
+/// (`.<key>.atlas-<pid>-<n>`), before anything else in a pass, whether or not the hub can
+/// be reached. Says what it found, in words.
+#[must_use]
+pub fn recover_all(sources_dir: &Path) -> Vec<String> {
+    let mut keys = std::collections::BTreeSet::new();
+    for entry in fs::read_dir(sources_dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if let Some((key, _)) = name
+            .strip_prefix('.')
+            .and_then(|n| n.rsplit_once(".atlas-"))
+        {
+            keys.insert(key.to_owned());
+        }
+    }
+    keys.iter()
+        .flat_map(|key| Repo::recover(&sources_dir.join(key)))
+        .collect()
 }
 
 /// Fetches every source and checks its tree before checking any of them out, so a
@@ -157,7 +184,6 @@ pub fn sync(manifest: &Manifest, sources_dir: &Path, keeper: &Keeper) -> Copies 
     let mut ready = Vec::new();
     for source in &manifest.sources {
         let dir = sources_dir.join(key(&source.id));
-        recover(&dir, &mut copies.notes);
         match fetch_and_check(source, &dir) {
             Ok(repo) => ready.push((source, repo, dir)),
             Err(e) if feeds_home(&source.id) => {
@@ -193,7 +219,6 @@ pub fn existing(manifest: &Manifest, sources_dir: &Path, keeper: &Keeper) -> (Co
     let mut notes = Vec::new();
     for source in &manifest.sources {
         let dir = sources_dir.join(key(&source.id));
-        recover(&dir, &mut notes);
         if let Ok(repo) = Repo::open(&dir) {
             if repo.head().map(|(c, _)| c).ok().as_deref() != Some(source.commit.as_str()) {
                 notes.push(format!(
