@@ -25,6 +25,7 @@ use axum::http::HeaderMap;
 use axum::response::{Html, IntoResponse, Response};
 
 use crate::change::{ChangeError, RepoChange, commit_change, respond};
+use crate::review::{escaped, quoted};
 use crate::views::Page;
 use crate::{AppError, AppState, ListQuery, icons};
 
@@ -176,9 +177,17 @@ fn current(s: &AppState) -> (String, String) {
     (text, hash)
 }
 
+/// The command and its arguments as the check page shows them: each quoted, with control
+/// and direction-changing characters escaped, a key-like argument hidden.
 fn runs(server: &LocalServer) -> String {
-    std::iter::once(server.command.clone())
-        .chain(mask_args(&server.args))
+    std::iter::once(quoted(&server.command))
+        .chain(mask_args(&server.args).iter().map(|a| {
+            if a.contains(HIDDEN) {
+                a.clone()
+            } else {
+                quoted(a)
+            }
+        }))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -189,7 +198,7 @@ fn env_shown(env: &BTreeMap<String, String>) -> Vec<(String, String)> {
             let shown = if secret_env(k, v) {
                 HIDDEN.to_owned()
             } else {
-                v.clone()
+                quoted(v)
             };
             (k.clone(), shown)
         })
@@ -329,10 +338,15 @@ pub(crate) fn view(
                 .collect();
             ServerRow {
                 name: sv.name.to_string(),
-                description: sv.description.clone().unwrap_or_default(),
+                description: escaped(sv.description.as_deref().unwrap_or_default(), false),
                 runs: runs(sv),
                 env: env_shown(&sv.env),
-                needs: sv.requires.join(", "),
+                needs: sv
+                    .requires
+                    .iter()
+                    .map(|r| quoted(r))
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 mode,
                 marks,
                 meta: if skipped_on.is_empty() {
@@ -903,9 +917,9 @@ mod tests {
         let body = page(&hub).await;
         for t in [
             "id=\"server-browser\"",
-            "npx @playwright/mcp --cdp-endpoint http://127.0.0.1:9222",
-            "LEVEL = info",
-            "~/.local/bin/chromium",
+            "&#34;npx&#34; &#34;@playwright/mcp&#34; &#34;--cdp-endpoint&#34; &#34;http://127.0.0.1:9222&#34;",
+            "LEVEL = &#34;info&#34;",
+            "&#34;~/.local/bin/chromium&#34;",
             "All except",
             "No machine has reported yet.",
             "href=\"/mcp/browser/edit\"",

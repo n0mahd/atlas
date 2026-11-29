@@ -15,7 +15,7 @@ use atlas_git::Repo;
 
 mod mcp;
 
-pub(crate) use mcp::McpChange;
+pub(crate) use mcp::{McpChange, escaped, quoted};
 
 /// Largest file shown on the page.
 const SHOW_MAX: u64 = 256 * 1024;
@@ -349,7 +349,12 @@ pub(crate) fn review(sources: &Sources, previous: Option<&Manifest>, next: &Mani
     }
     let mut outside_known = true;
     for src in &next.sources {
-        let Some(repo) = root_of(sources, &src.id).and_then(|r| Repo::open(&r).ok()) else {
+        let Some(root) = root_of(sources, &src.id) else {
+            continue;
+        };
+        // What can't be read can't be shown, so it needs the owner's look.
+        let Ok(repo) = Repo::open(&root) else {
+            out.hooks.push(unreadable(&src.id));
             continue;
         };
         let head = src.commit.as_str();
@@ -358,6 +363,7 @@ pub(crate) fn review(sources: &Sources, previous: Option<&Manifest>, next: &Mani
             .map(|p| p.commit.as_str().to_owned())
             .filter(|b| repo.has_commit(b));
         let Ok(changed) = repo.changed_paths(base.as_deref(), head) else {
+            out.hooks.push(unreadable(&src.id));
             continue;
         };
         let mut hooks: BTreeSet<String> = BTreeSet::new();
@@ -621,6 +627,22 @@ fn case_variant(name: &str) -> HookChange {
         name: name.to_owned(),
         new: true,
         link: format!("{name} differs from {what} only in case, so {effect}."),
+        ..HookChange::blank()
+    }
+}
+
+/// A repo whose changes in this update can't be read here.
+fn unreadable(id: &SourceId) -> HookChange {
+    let name = match id {
+        SourceId::PublicSkills => "Public skills",
+        _ => "Knowledge",
+    };
+    HookChange {
+        name: name.to_owned(),
+        new: true,
+        link: format!(
+            "What this update changes in {name} couldn't be read here, so it can't be shown; check it before sending."
+        ),
         ..HookChange::blank()
     }
 }
@@ -925,6 +947,49 @@ fn parse_diff(text: &str, dir: &str) -> Vec<DiffLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repo_whose_changes_cant_be_read_needs_a_look() {
+        let tmp = tempfile::tempdir().unwrap();
+        let knowledge = tmp.path().join("knowledge");
+        std::fs::create_dir_all(&knowledge).unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .current_dir(&knowledge)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        let sources = Sources {
+            home: tmp.path().to_path_buf(),
+            knowledge,
+            public_skills: None,
+            projects: Vec::new(),
+        };
+        // The update pins a commit this repo doesn't have.
+        let next = Manifest {
+            format: 1,
+            number: 1,
+            created: 0,
+            hub: "https://hub.test".to_owned(),
+            sources: vec![atlas_core::release::Source {
+                id: SourceId::Knowledge,
+                remote: String::new(),
+                commit: atlas_core::release::CommitId::new("1".repeat(40)).unwrap(),
+                tree: atlas_core::kernel::TreeHash::new("2".repeat(40)).unwrap(),
+            }],
+            owner_keys: Vec::new(),
+            projects: Vec::new(),
+        };
+        let r = review(&sources, None, &next);
+        assert_eq!(r.hooks.len(), 1, "{:?}", r.hooks);
+        assert!(r.hooks[0].link.contains("couldn't be read here"));
+    }
 
     #[test]
     fn paths_sort_into_what_runs_and_what_agents_act_on() {

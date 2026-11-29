@@ -64,13 +64,18 @@ fn agents(v: Option<&toml::Value>) -> String {
 /// A value in quotes, with quotes, backslashes, line breaks and every control or
 /// direction-changing character written as an escape, so what shows is what runs.
 pub(crate) fn quoted(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
+    format!("\"{}\"", escaped(value, true))
+}
+
+/// `value` with control and direction-changing characters written as `\u{…}`, so what is
+/// shown reads in the order it runs; `quotes` also escapes `"` and `\` for [`quoted`].
+pub(crate) fn escaped(value: &str, quotes: bool) -> String {
+    let mut out = String::with_capacity(value.len());
     for c in value.chars() {
         let bidi = matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
         match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
+            '"' if quotes => out.push_str("\\\""),
+            '\\' if quotes => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
             c if c.is_control() || bidi => {
@@ -80,7 +85,6 @@ pub(crate) fn quoted(value: &str) -> String {
             c => out.push(c),
         }
     }
-    out.push('"');
     out
 }
 
@@ -139,6 +143,7 @@ fn facts(t: &toml::Table) -> Vec<(String, String)> {
     }
     let needs = strings(t.get("requires"));
     if !needs.is_empty() {
+        let needs: Vec<String> = needs.iter().map(|n| quoted(n)).collect();
         out.push(("Needs".to_owned(), needs.join(", ")));
     }
     out.push(("Agents".to_owned(), agents(t.get("harnesses"))));
@@ -266,7 +271,7 @@ pub(crate) fn changes(
         let mut change = McpChange {
             name: name.clone(),
             new: !before.contains_key(name),
-            description: text(t.get("description")),
+            description: escaped(&text(t.get("description")), false),
             ..McpChange::default()
         };
         let f = facts(&t);
@@ -334,6 +339,17 @@ headers = { Authorization = "Bearer made-up" }
         assert_eq!(quoted("x\ny"), "\"x\\ny\"");
         assert_eq!(quoted("a\u{202E}b"), "\"a\\u{202E}b\"");
         assert_eq!(quoted("say \"hi\""), "\"say \\\"hi\\\"\"");
+        assert_eq!(
+            escaped("Notes \u{2066}x\u{2069}", false),
+            "Notes \\u{2066}x\\u{2069}"
+        );
+        assert_eq!(escaped("say \"hi\"", false), "say \"hi\"");
+        let needs = table("command = \"x\"\nrequires = [\"~/bin/a\u{202E}b\"]\n");
+        assert!(
+            as_lines(&facts(&needs)).contains("needs: \"~/bin/a\\u{202E}b\""),
+            "{}",
+            as_lines(&facts(&needs))
+        );
         let t = table(
             "kind = \"local\"\ncommand = \"x\"\nargs = [\"--token=\", \"${HOME}\"]\nenv = { A = \"{env:B}\" }\n",
         );

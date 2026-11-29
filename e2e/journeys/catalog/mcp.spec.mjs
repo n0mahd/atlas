@@ -75,7 +75,7 @@ test("the owner adds an MCP server, checks it and sends it", async ({ owner }, i
   manualReview(owner, false);
 
   await owner.locator('[data-key="browser"] summary').click();
-  await expect(owner.locator('[data-key="browser"] .facts')).toContainText("BROWSER_PROFILE = work");
+  await expect(owner.locator('[data-key="browser"] .facts')).toContainText('BROWSER_PROFILE = "work"');
   await shots(owner, "mcp list");
 });
 
