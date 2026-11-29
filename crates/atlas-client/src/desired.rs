@@ -32,17 +32,37 @@ pub struct HookSpec {
     pub harnesses: Option<Vec<HarnessKind>>,
     /// The machines it is limited to (`machines` in `hook.toml`). None: every machine.
     pub machines: Option<Vec<String>>,
-    /// A file outside its folder that its one-line `run.sh` runs, which must be on the
-    /// machine for the hook to work.
-    pub wraps: Option<Wrapped>,
+    /// What its one-line `run.sh` needs from outside its folder.
+    pub needs: Needs,
 }
 
-/// The file a wrapper `run.sh` runs from outside the hook's folder.
+/// What a wrapper `run.sh` (one command line) needs from outside the hook's folder.
+#[derive(Clone, Debug, Default)]
+pub struct Needs {
+    /// Every file it runs from outside the folder.
+    pub scripts: Vec<Wrapped>,
+    /// Other local paths it names.
+    pub paths: Vec<PathAt>,
+    /// Why Atlas can't tell all it needs, when the line names local paths it can't read
+    /// for sure.
+    pub unsure: Option<String>,
+}
+
+/// A file a wrapper `run.sh` runs from outside the hook's folder.
 #[derive(Clone, Debug)]
 pub struct Wrapped {
     pub path: PathAt,
     /// Run by an interpreter (`python3 x.py`), so it need only be a file.
     pub interpreter: bool,
+}
+
+/// Where a path a command names is on this machine; None for one in the hook's folder.
+fn resolve(home: &Path, path: &PathAt) -> Option<PathBuf> {
+    match path {
+        PathAt::Home(rest) => Some(home.join(rest)),
+        PathAt::Absolute(p) => Some(PathBuf::from(p)),
+        PathAt::Own(_) => None,
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -79,8 +99,10 @@ impl Desired {
     }
 
     /// Keeps only the hooks that can run on this machine (`machine`, the name it was
-    /// paired under): a hook limited to other machines goes silently; one whose wrapped
-    /// file is missing or can't run here goes with a line saying so, which is returned.
+    /// paired under). A hook limited to other machines goes silently. One whose wrapper
+    /// runs a file that is missing or can't run here goes with a line saying so (returned);
+    /// so does a hook meant for every machine whose line names a path missing here, or
+    /// names paths Atlas can't read for sure.
     pub fn keep_what_runs_here(&mut self, home: &Path, machine: &str) -> Vec<String> {
         let mut skipped = Vec::new();
         self.hooks.retain(|h| {
@@ -90,27 +112,10 @@ impl Desired {
             }) {
                 return false;
             }
-            let Some(w) = &h.wraps else {
-                return true;
-            };
-            let at = match &w.path {
-                PathAt::Home(rest) => home.join(rest),
-                PathAt::Absolute(p) => PathBuf::from(p),
-                PathAt::Own(_) => return true,
-            };
-            let need = if w.interpreter {
-                crate::fsx::Need::File
-            } else {
-                crate::fsx::Need::Runnable
-            };
-            match crate::fsx::missing_here(&at, need) {
+            match missing_here(home, h) {
                 None => true,
                 Some(why) => {
-                    skipped.push(format!(
-                        "hook {} skipped here: {} {why}",
-                        h.hook.name,
-                        w.path.shown()
-                    ));
+                    skipped.push(format!("hook {} skipped here: {why}", h.hook.name));
                     false
                 }
             }
@@ -253,7 +258,8 @@ fn hook(dir: &Path, name: &str, committed: &Committed) -> Result<HookSpec, Strin
     }
     // The script and every file beside it (a helper it reads or sources) hold the bytes the
     // update pins.
-    let mut wraps = None;
+    let mut needs = Needs::default();
+    let mut own: Vec<String> = Vec::new();
     for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
         let Ok(file) = entry.file_name().into_string() else {
             return Err("its folder holds a file name that isn't UTF-8".to_owned());
@@ -268,13 +274,23 @@ fn hook(dir: &Path, name: &str, committed: &Committed) -> Result<HookSpec, Strin
             atlas_fs::library::MAX_BYTES,
         )?;
         if file == run {
-            wraps = wrapped(&bytes);
+            (needs, own) = wrapper_needs(&bytes);
         }
     }
     if !is_executable(&meta) {
         return Err(format!(
             "its script {run} isn't executable (mark it with chmod +x and commit)"
         ));
+    }
+    // A wrapper calling its own copy needs that copy in the folder.
+    if let Some(gone) = own
+        .iter()
+        .find(|f| !fs::symlink_metadata(dir.join(f)).is_ok_and(|m| m.is_file()))
+    {
+        return Err(format!("its {run} calls {gone}, which isn't in its folder"));
+    }
+    if manifest.machines.as_ref().is_some_and(Vec::is_empty) {
+        return Err("its machines list is empty, so it would run on no machine".to_owned());
     }
     Ok(HookSpec {
         hook: ManagedHook {
@@ -287,18 +303,67 @@ fn hook(dir: &Path, name: &str, committed: &Committed) -> Result<HookSpec, Strin
         },
         harnesses: manifest.harnesses,
         machines: manifest.machines,
-        wraps,
+        needs,
     })
 }
 
-/// The file outside the folder that a one-line wrapper script runs, if it runs one.
-fn wrapped(script: &[u8]) -> Option<Wrapped> {
-    let text = std::str::from_utf8(script).ok()?;
-    let line = hook_command::wrapper_line(text)?;
-    let s = hook_command::read(line).script?;
-    (!matches!(s.path, PathAt::Own(_))).then_some(Wrapped {
-        path: s.path,
-        interpreter: s.interpreter,
+/// What a one-line wrapper script needs from outside its folder, and the files of its own
+/// folder it calls. Nothing for any other script.
+fn wrapper_needs(script: &[u8]) -> (Needs, Vec<String>) {
+    let Some(line) = std::str::from_utf8(script)
+        .ok()
+        .and_then(hook_command::wrapper_line)
+    else {
+        return (Needs::default(), Vec::new());
+    };
+    let read = hook_command::read(line);
+    let mut needs = Needs {
+        unsure: read.unclear.clone().filter(|_| !read.outside().is_empty()),
+        paths: read.also_at.clone(),
+        scripts: Vec::new(),
+    };
+    let mut own = Vec::new();
+    for s in read.scripts {
+        match s.path {
+            PathAt::Own(f) => own.push(f),
+            path => needs.scripts.push(Wrapped {
+                path,
+                interpreter: s.interpreter,
+            }),
+        }
+    }
+    (needs, own)
+}
+
+/// Why a hook can't run on this machine, if it can't: a file its wrapper runs is missing
+/// or not runnable; or, for a hook meant for every machine, a path its line names is
+/// missing, or Atlas can't tell what it needs.
+fn missing_here(home: &Path, h: &HookSpec) -> Option<String> {
+    for w in &h.needs.scripts {
+        let at = resolve(home, &w.path)?;
+        let need = if w.interpreter {
+            crate::fsx::Need::File
+        } else {
+            crate::fsx::Need::Runnable
+        };
+        if let Some(why) = crate::fsx::missing_here(&at, need) {
+            return Some(format!("{} {why}", w.path.shown()));
+        }
+    }
+    if h.machines.is_some() {
+        // Limited to machines the owner chose, this one among them: its other paths are
+        // the owner's to keep there (a log file may not exist yet).
+        return None;
+    }
+    if let Some(why) = &h.needs.unsure {
+        return Some(format!(
+            "Atlas can't tell what its command needs ({why}); limit it with machines in hook.toml"
+        ));
+    }
+    h.needs.paths.iter().find_map(|p| {
+        let at = resolve(home, p)?;
+        crate::fsx::missing_here(&at, crate::fsx::Need::Exists)
+            .map(|why| format!("{} {why}", p.shown()))
     })
 }
 

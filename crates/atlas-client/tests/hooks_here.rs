@@ -22,9 +22,15 @@ fn hook(command: &str, machines: Option<&str>) -> (String, String) {
     )
 }
 
-/// Runs one update holding the hook `wrapped` and the plain `guard`; returns the pass's
-/// problems and Claude Code's settings.
+/// Runs one update holding the hook `wrapped` and the plain `guard`; returns the report's
+/// problems, Claude Code's settings and how many hooks Claude Code got. Each problem the
+/// report carries is in the output once at most.
 fn run(w: &mut World, key: &Key) -> (Vec<String>, String, u32) {
+    let (problems, settings, managed, _) = run_lines(w, key);
+    (problems, settings, managed)
+}
+
+fn run_lines(w: &mut World, key: &Key) -> (Vec<String>, String, u32, Vec<String>) {
     let release = signed(&w.manifest(1, &[key]), key);
     let pass = w.run(&release, false);
     assert!(!pass.failed, "{:?}", pass.problems);
@@ -35,11 +41,7 @@ fn run(w: &mut World, key: &Key) -> (Vec<String>, String, u32) {
         .iter()
         .find(|r| r.kind == HarnessKind::ClaudeCode)
         .map_or(0, |r| r.hooks_managed);
-    assert_eq!(
-        pass.report.problems, pass.problems,
-        "the report carries them"
-    );
-    (pass.problems, settings, managed)
+    (pass.report.problems, settings, managed, pass.lines)
 }
 
 fn world(command: &str, machines: Option<&str>) -> (World, Key) {
@@ -147,4 +149,132 @@ fn a_hook_calling_its_own_copy_needs_nothing_from_the_machine() {
     );
     assert!(settings.contains("atlas:wrapped"), "{settings}");
     assert_eq!(managed, 2);
+}
+
+#[test]
+fn a_skipped_hook_is_said_once_and_reported_every_pass() {
+    let (mut w, key) = world("python3 ~/.claude/hooks/guard.py", None);
+    let line = "hook wrapped skipped here: ~/.claude/hooks/guard.py is not on this machine";
+    let (problems, _, _, lines) = run_lines(&mut w, &key);
+    assert!(problems.contains(&line.to_owned()), "{problems:?}");
+    assert!(
+        lines.contains(&line.to_owned()),
+        "said the first time: {lines:?}"
+    );
+    let (problems, _, _, lines) = run_lines(&mut w, &key);
+    assert!(
+        problems.contains(&line.to_owned()),
+        "still reported: {problems:?}"
+    );
+    assert!(
+        !lines.contains(&line.to_owned()),
+        "not said again: {lines:?}"
+    );
+}
+
+/// Every script a line runs is checked, wherever it sits in the line.
+#[test]
+fn every_script_on_the_line_is_checked() {
+    for command in [
+        "jq -c . | python3 ~/.claude/hooks/guard.py",
+        "timeout 10 python3 ~/.claude/hooks/guard.py",
+        "command python3 ~/.claude/hooks/guard.py",
+        "python3 -W ignore ~/.claude/hooks/guard.py",
+        "uv run --with requests ~/.claude/hooks/guard.py",
+        "python3 ~/a.py && python3 ~/.claude/hooks/guard.py",
+    ] {
+        let (mut w, key) = world(command, Some("box"));
+        write(&w.home().join("a.py"), "print(1)\n");
+        let (problems, settings, _) = run(&mut w, &key);
+        assert!(
+            problems.contains(
+                &"hook wrapped skipped here: ~/.claude/hooks/guard.py is not on this machine"
+                    .to_owned()
+            ),
+            "{command}: {problems:?}"
+        );
+        assert!(!settings.contains("atlas:wrapped"), "{command}");
+    }
+}
+
+/// A hook meant for every machine whose line Atlas can't read for sure, or that names a
+/// path missing here, isn't installed; limited to this machine, it is.
+#[test]
+fn a_line_atlas_cant_read_for_sure_runs_only_where_limited() {
+    let (mut w, key) = world("cd ~/.claude/hooks && python3 guard.py", None);
+    let (problems, settings, _) = run(&mut w, &key);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p
+                .starts_with("hook wrapped skipped here: Atlas can't tell what its command needs")),
+        "{problems:?}"
+    );
+    assert!(!settings.contains("atlas:wrapped"));
+    let (mut w, key) = world("cd ~/.claude/hooks && python3 guard.py", Some("box"));
+    let (_, settings, _) = run(&mut w, &key);
+    assert!(
+        settings.contains("atlas:wrapped"),
+        "the owner chose this machine"
+    );
+
+    let (mut w, key) = world("cat ~/notes/rules.json", None);
+    let (problems, settings, _) = run(&mut w, &key);
+    assert!(
+        problems.contains(
+            &"hook wrapped skipped here: ~/notes/rules.json is not on this machine".to_owned()
+        ),
+        "{problems:?}"
+    );
+    assert!(!settings.contains("atlas:wrapped"));
+}
+
+/// A wrapper line holding `$` and a character of more than one byte reads like any other.
+#[test]
+fn a_non_ascii_character_after_a_dollar_is_read() {
+    let (mut w, key) = world("echo \"cost: $€\"", None);
+    let (problems, settings, _) = run(&mut w, &key);
+    assert!(
+        !problems.iter().any(|p| p.contains("wrapped")),
+        "{problems:?}"
+    );
+    assert!(settings.contains("atlas:wrapped"), "{settings}");
+}
+
+/// A wrapper calling its own copy is skipped when the copy isn't in its folder.
+#[test]
+fn an_own_copy_missing_from_the_folder_skips_the_hook() {
+    let (mut w, key) = world("python3 \"$(dirname \"$0\")/guard.py\"", None);
+    let (problems, settings, _) = run(&mut w, &key);
+    assert!(
+        problems.contains(
+            &"hook wrapped skipped: its run.sh calls guard.py, which isn't in its folder"
+                .to_owned()
+        ),
+        "{problems:?}"
+    );
+    assert!(!settings.contains("atlas:wrapped"));
+}
+
+/// `machines = []` would run nowhere: refused, and said.
+#[test]
+fn an_empty_machines_list_is_refused_and_said() {
+    let key = Key::new(1, "Laptop");
+    let toml = "description = \"W\"\nevent = \"pre-tool-use\"\nmatcher = \"Bash\"\nrun = \"run.sh\"\nmachines = []\n";
+    let mut w = World::with(
+        &key,
+        &[
+            ("hooks/wrapped/hook.toml", toml),
+            ("hooks/wrapped/run.sh", "#!/bin/sh\nexit 0\n"),
+        ],
+    );
+    let (problems, settings, _) = run(&mut w, &key);
+    assert!(
+        problems.contains(
+            &"hook wrapped skipped: its machines list is empty, so it would run on no machine"
+                .to_owned()
+        ),
+        "{problems:?}"
+    );
+    assert!(!settings.contains("atlas:wrapped"));
 }

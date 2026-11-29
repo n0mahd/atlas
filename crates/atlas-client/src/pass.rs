@@ -410,8 +410,8 @@ fn apply_release(
             .map(PathBuf::as_path),
     );
     out.problems.extend(desired.problems.iter().cloned());
-    out.problems
-        .extend(desired.keep_what_runs_here(&paths.home, &config.machine));
+    let skipped = desired.keep_what_runs_here(&paths.home, &config.machine);
+    said_once(paths, skipped, dry_run, out);
 
     let mut roots = vec![paths.sources.clone()];
     roots.extend(config.adopt_roots(&paths.home));
@@ -464,6 +464,36 @@ fn apply_release(
     let ok = applied.failed.is_empty();
     out.problems.extend(applied.failed);
     ok
+}
+
+/// Hooks skipped on this machine: in the report every pass, said in the output only the
+/// first time (atlasd runs every minute). The lines already said are kept beside
+/// `state.json`, written only when they change and never by a dry run.
+fn said_once(paths: &Paths, lines: Vec<String>, dry_run: bool, out: &mut Outcome) {
+    let file = paths.state.with_file_name("hooks-skipped");
+    let before: std::collections::BTreeSet<String> = std::fs::read_to_string(&file)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    out.lines
+        .extend(lines.iter().filter(|l| !before.contains(*l)).cloned());
+    let now: std::collections::BTreeSet<String> = lines.iter().cloned().collect();
+    out.standing.extend(lines);
+    if dry_run || now == before {
+        return;
+    }
+    let _ = if now.is_empty() {
+        std::fs::remove_file(&file)
+    } else {
+        std::fs::create_dir_all(paths.state.parent().unwrap_or(Path::new("."))).and_then(|()| {
+            crate::fsx::write_atomic(
+                &file,
+                (now.into_iter().collect::<Vec<_>>().join("\n") + "\n").as_bytes(),
+                Some(0o600),
+            )
+        })
+    };
 }
 
 /// This machine's checkouts of the update's projects, and where memory links go.
