@@ -16,6 +16,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use atlas_core::catalog::hook_command::PathAt;
 use atlas_core::catalog::{
     Catalog, HookEvent, HookManifest, Keep, KeepKind, Placements, SkillHome,
 };
@@ -1015,7 +1016,24 @@ fn wrapped(ctx: &Ctx, catalog: &Catalog, out: &mut Outside) {
         let (Some(line), Some(read)) = (h.script_line.as_deref(), h.command()) else {
             continue;
         };
-        let Some(first) = read.outside().into_iter().next() else {
+        // System files (`/usr/share/sounds/...`, `/etc/hostname`) are on every machine
+        // alike; only what sits in the home, or relative to wherever the agent runs, is a
+        // matter for To Review.
+        let home = &ctx.sources.home;
+        let in_home = |p: &PathAt| match p {
+            PathAt::Home(_) => true,
+            PathAt::Absolute(a) => {
+                Path::new(a).starts_with(home) || Path::new(a).starts_with(&ctx.home)
+            }
+            PathAt::Own(_) => false,
+        };
+        let local = read.scripts_outside().any(|s| in_home(&s.path))
+            || read.also_at.iter().any(in_home)
+            || read
+                .also
+                .iter()
+                .any(|a| a.starts_with(['~', '.', '$']) || a.contains(' '));
+        let Some(first) = read.outside().into_iter().next().filter(|_| local) else {
             continue;
         };
         out.wrapped.push(WrappedHook {

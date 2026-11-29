@@ -126,8 +126,8 @@ pub fn read_script(home: &Path, path: &PathAt) -> Result<TreeFile, String> {
     if text.contains('\0') {
         return Err(format!("{shown} isn't text"));
     }
-    // The same check Bring in holds the command to: nothing secret goes in git.
-    if atlas_core::catalog::secret::holds_secret(&text) {
+    // Nothing secret goes in git (the one detector for scripts).
+    if atlas_core::catalog::secret::secret_in_script(&text) {
         return Err(format!(
             "{shown} holds what looks like a secret; secrets never go in git"
         ));
@@ -148,25 +148,62 @@ pub fn read_script(home: &Path, path: &PathAt) -> Result<TreeFile, String> {
     })
 }
 
-/// Whether a path is somewhere keys and passwords are kept: under `.ssh`, `.gnupg` or
-/// `.aws`, or a `.env*`, `*.pem` or `*.key` file.
+/// Whether a path is somewhere keys and passwords are kept: under `.ssh`, `.gnupg`,
+/// `.aws`, `.kube`, `.docker` or `.config/gh`; a `.env*`, `.netrc`, `.git-credentials`,
+/// `.pgpass`, `id_rsa`/`id_ed25519`-like, `*.pem` or `*.key` file.
 fn key_place(path: &Path) -> bool {
-    let dirs = path
+    let parts: Vec<&str> = path
         .components()
-        .any(|c| matches!(c.as_os_str().to_str(), Some(".ssh" | ".gnupg" | ".aws")));
+        .filter_map(|c| c.as_os_str().to_str())
+        .collect();
+    let dirs = parts
+        .iter()
+        .any(|c| matches!(*c, ".ssh" | ".gnupg" | ".aws" | ".kube" | ".docker"))
+        || parts.windows(2).any(|w| w == [".config", "gh"]);
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
     let ext = Path::new(&name).extension().and_then(|e| e.to_str());
-    dirs || name.starts_with(".env") || matches!(ext, Some("pem" | "key"))
+    dirs || name.starts_with(".env")
+        || matches!(name.as_str(), ".netrc" | ".git-credentials" | ".pgpass")
+        || ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]
+            .iter()
+            .any(|k| name.starts_with(k))
+        || matches!(ext, Some("pem" | "key"))
 }
 
-/// The first file beside `script` that its text uses: named in full (`. ./lib.sh`,
-/// `open("rules.json")`), or by its stem on an import line (`import guardlib`,
-/// `from guardlib import x`, `require("./guardlib")`). Such a script breaks without it,
-/// so it isn't carried alone.
+/// Endings of files a script runs or imports by stem (`import guardlib`, `. ./common`).
+const CODE: [&str; 14] = [
+    "py", "sh", "bash", "zsh", "js", "mjs", "cjs", "ts", "mts", "rb", "pl", "pm", "lua", "php",
+];
+
+/// Whether a file beside a script is one it could be using: not a short or generic name
+/// (`README`, `LICENSE`, `ok`), not a backup or a byproduct.
+fn worth_checking(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    let generic = [
+        "README",
+        "LICENSE",
+        "LICENCE",
+        "CHANGELOG",
+        "NOTICE",
+        "COPYING",
+    ]
+    .iter()
+    .any(|g| upper.starts_with(g));
+    let byproduct = name.ends_with('~')
+        || [".bak", ".pyc", ".log", ".orig", ".swp", ".tmp"]
+            .iter()
+            .any(|e| name.contains(e));
+    name.len() >= 3 && name.contains('.') && !generic && !byproduct
+}
+
+/// The first file beside `script` that its text uses: named in full as a word
+/// (`. ./lib.sh`, `open("rules.json")`), or, for a code file, by its stem on an import line
+/// (`import guardlib`, `from .guardlib import x`, `require("./guardlib")`). Such a script
+/// breaks without it, so it isn't carried alone.
 fn sibling_used(script: &Path, text: &str) -> Option<String> {
     let dir = script.parent()?;
     let own = script.file_name()?;
@@ -177,20 +214,22 @@ fn sibling_used(script: &Path, text: &str) -> Option<String> {
         .filter(|e| e.file_name() != own)
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file() || t.is_symlink()))
         .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| worth_checking(n))
         .collect();
     names.sort();
     names.into_iter().find(|name| names_sibling(text, name))
 }
 
-/// Whether `text` uses the file called `name`, in full or by stem on an import line.
+/// Whether `text` uses the file called `name`: as a whole word, or by stem on an import
+/// line when it is a code file.
 fn names_sibling(text: &str, name: &str) -> bool {
-    if text.contains(name) {
+    if whole_word(text, name) {
         return true;
     }
-    let Some((stem, _)) = name.split_once('.') else {
+    let Some((stem, ext)) = name.rsplit_once('.') else {
         return false;
     };
-    if stem.is_empty() {
+    if stem.len() < 3 || !CODE.contains(&ext.to_ascii_lowercase().as_str()) {
         return false;
     }
     text.lines().any(|line| {
@@ -206,11 +245,18 @@ fn names_sibling(text: &str, name: &str) -> bool {
     })
 }
 
-/// Whether `word` appears in `text` with no letter, digit or `_` on either side.
+/// Whether `word` appears in `text` with no letter, digit, `_`, `-` or `.` on either side
+/// (so `guard.py` isn't found in `guard.py.bak`, nor `lib` in `glib`).
 fn whole_word(text: &str, word: &str) -> bool {
-    let ident = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '-'));
     text.match_indices(word).any(|(i, _)| {
-        !ident(text[..i].chars().next_back()) && !ident(text[i + word.len()..].chars().next())
+        let after = text[i + word.len()..].chars().next();
+        let after_dot = after == Some('.')
+            && text[i + word.len() + 1..]
+                .chars()
+                .next()
+                .is_some_and(char::is_alphanumeric);
+        !part(text[..i].chars().next_back()) && !part(after) && !after_dot
     })
 }
 
@@ -379,6 +425,24 @@ mod tests {
             "~/lib/check.sh uses common.sh beside it, which isn't carried"
         );
         assert!(carry(&home, "python3 ~/lib/alone.py").file.is_some());
+        for (rel, command) in [
+            (".netrc", "bash ~/.netrc"),
+            (".kube/config", "bash ~/.kube/config"),
+            (".docker/config.json", "bash ~/.docker/config.json"),
+            (".git-credentials", "bash ~/.git-credentials"),
+            (".pgpass", "bash ~/.pgpass"),
+            ("keys/id_rsa", "bash ~/keys/id_rsa"),
+            (".config/gh/hosts.yml", "bash ~/.config/gh/hosts.yml"),
+            ("secrets/app.KEY", "bash ~/secrets/app.KEY"),
+        ] {
+            let at = home.join(rel);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(&at, "x\n").unwrap();
+            assert!(
+                refused(command).ends_with("is in a place for keys and passwords"),
+                "{command}"
+            );
+        }
 
         // An interpreter in a venv under the home is itself something to keep here.
         let venv = format!("{}/.venv/bin/python ~/lib/alone.py", home.display());
@@ -388,5 +452,66 @@ mod tests {
             c.machine_only,
             Some(format!("it also names {}/.venv/bin/python", home.display()))
         );
+    }
+
+    /// Files a script uses beside it, and files it only seems to.
+    #[cfg(unix)]
+    #[test]
+    fn files_beside_a_script_are_matched_by_word_and_import() {
+        let used: &[(&str, &[&str])] = &[
+            ("import guardlib\n", &["guardlib.py"]),
+            ("import json, guardlib as g\n", &["guardlib.py"]),
+            ("from .guardlib import x\n", &["guardlib.py"]),
+            ("def f():\n    import guardlib\n", &["guardlib.py"]),
+            (
+                "#!/bin/sh\n. \"$(dirname \"$0\")/common.sh\"\n",
+                &["common.sh"],
+            ),
+            ("#!/bin/bash\nsource $DIR/common\n", &["common.sh"]),
+            ("const g = require('./guardlib');\n", &["guardlib.js"]),
+            ("import { x } from './guardlib.mjs';\n", &["guardlib.mjs"]),
+            ("import { x } from './guardlib';\n", &["guardlib.ts"]),
+        ];
+        let unused: &[(&str, &[&str])] = &[
+            ("import json\nprint(json.dumps({}))\n", &["json.log"]),
+            ("# see the README for the guard\nprint(1)\n", &["README"]),
+            ("import os\nprint('ok')\n", &["os.txt", "ok"]),
+            ("import sys\nprint(sys.argv)\n", &["sys.log"]),
+            (
+                "print(1)\n# guard.py runs first\n",
+                &["guard.py.bak", "guard.py~"],
+            ),
+            ("print('done')\n", &["done"]),
+            (
+                "import sys, json\nd = json.load(sys.stdin)\nif 'rm' in d.get('command', ''):\n    sys.exit(2)\n",
+                &[
+                    "notify.sh",
+                    "format.py",
+                    "lint.sh",
+                    "sys-notes.md",
+                    "load.py",
+                    "d",
+                    "get.sh",
+                ],
+            ),
+        ];
+        for (cases, carried) in [(used, false), (unused, true)] {
+            for (text, beside) in cases {
+                let tmp = tempfile::tempdir().unwrap();
+                let dir = tmp.path().join("home/hooks");
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join("guard.py"), text).unwrap();
+                for b in *beside {
+                    std::fs::write(dir.join(b), "").unwrap();
+                }
+                let c = carry(&tmp.path().join("home"), "python3 ~/hooks/guard.py");
+                assert_eq!(
+                    c.file.is_some(),
+                    carried,
+                    "{text:?} beside {beside:?}: {:?}",
+                    c.machine_only
+                );
+            }
+        }
     }
 }
