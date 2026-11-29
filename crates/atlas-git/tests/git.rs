@@ -797,3 +797,25 @@ fn reads_what_changed_between_two_commits() {
         "only full ids"
     );
 }
+
+#[test]
+fn says_whether_a_path_holds_anything_git_ignores() {
+    let dir = fixture();
+    let p = dir.path();
+    fs::write(p.join(".gitignore"), "*.env\nstash/\n").unwrap();
+    fs::create_dir_all(p.join("hook")).unwrap();
+    fs::write(p.join("hook/run.sh"), "#!/bin/sh\n").unwrap();
+    sh(p, &["add", "-A"]);
+    sh(p, &["commit", "-q", "-m", "hook"]);
+    let repo = Repo::open(p).unwrap();
+    assert!(!repo.has_ignored(Path::new("hook")).unwrap());
+    fs::write(p.join("hook/token.env"), "secret\n").unwrap();
+    assert!(repo.has_ignored(Path::new("hook")).unwrap());
+    assert!(repo.has_ignored(Path::new("hook/token.env")).unwrap());
+    assert!(!repo.has_ignored(Path::new("hook/run.sh")).unwrap());
+    fs::create_dir_all(p.join("stash")).unwrap();
+    fs::write(p.join("stash/notes.md"), "only here\n").unwrap();
+    assert!(repo.has_ignored(Path::new("stash")).unwrap());
+    assert!(!repo.has_ignored(Path::new("missing")).unwrap());
+    assert!(repo.has_ignored(Path::new("../x")).is_err());
+}

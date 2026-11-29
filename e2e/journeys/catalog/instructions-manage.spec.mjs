@@ -179,13 +179,13 @@ test("a new CLAUDE.local.md is written in the project but kept out of git", asyn
 
 test("Claude Code's AGENTS.md option is one commit of placements.toml", async ({ owner, world }) => {
   await owner.goto("/instructions");
-  const option = section(owner, "Claude Code reads a project's AGENTS.md");
+  const option = section(owner, "More settings");
   await expect(option).toBeVisible();
   await shot(owner, "Claude's option");
-  const select = option.getByLabel("When Claude Code reads a project's AGENTS.md");
+  const select = option.getByLabel("Claude Code reads a project's AGENTS.md");
   await select.selectOption("alongside");
   await press(owner, option.getByRole("button", { name: "Save" }), /\/instructions/);
-  await expect(section(owner, "Claude Code reads a project's AGENTS.md").getByLabel("When Claude Code reads a project's AGENTS.md")).toHaveValue("alongside");
+  await expect(section(owner, "More settings").getByLabel("Claude Code reads a project's AGENTS.md")).toHaveValue("alongside");
   await shot(owner, "Claude reads AGENTS.md alongside");
 
   const commit = lastCommit(world, world.knowledge);

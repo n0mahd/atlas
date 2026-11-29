@@ -120,7 +120,7 @@ test("the owner sends update 2 from an edit; the machine applies it", async ({ o
   await shot(owner, "editing a memory note");
   await owner.getByRole("button", { name: "Save" }).click();
   await owner.waitForURL(/sent=1/);
-  await expect(owner.getByRole("status")).toContainText("on your machines");
+  await expect(owner.getByRole("status")).toHaveText("Saved");
   await shot(owner, "saved and sent as update 2");
   sent[2] = await servedRelease(world, good);
   expect(sent[2].number).toBe(2);

@@ -1,4 +1,3 @@
-Folio I · Skills
 Edit deploy
 ~/Knowledge/skills/deploy/SKILL.md
 Cancel

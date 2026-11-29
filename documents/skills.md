@@ -54,8 +54,9 @@ choice (each wanted agent's first folder that no unwanted agent reads) is alread
 is kept, so with nothing off the links are exactly what atlasd made before.
 
 A global skill limited to some projects is solved as linked into each project, not the
-home folders, so the page's reasons match where the links really go. Turning a skill off
-for two or more agents at once asks first.
+home folders, so the page's reasons match where the links really go. A switch toggles in
+place, the all-agents switch included; only the Skills page's bulk Turn off of several
+skills asks first.
 
 Agents with a setting (`atlas_harness::switches`; formats and sources in
 `crates/atlas-harness/HARNESSES.md`): Claude Code `skillOverrides` (`~/.claude/settings.json`;
@@ -126,7 +127,7 @@ rule: after an import the original is gone and agents read Atlas's copy.
 
 - **Outside Atlas lists only what the owner can act on** (`import::actionable`: not left
   outside, not a tool's or broken, and not an exact copy Atlas already has). The rest is
-  folded under **Built in and others** with the agents' own and plugins' skills. Home's
+  folded under **Agent & tool skills** with the agents' own and plugins' skills. Home's
   notice and the Skills page's Tidy up offer are one sentence (`tidy::offer`) whose first
   count is that section's, so Home, Skills and the Tidy page agree.
 - **What is outside** comes from `atlas_fs::outside::scan`, run with every snapshot: the
@@ -155,7 +156,7 @@ rule: after an import the original is gone and agents read Atlas's copy.
 | A link into `/usr`, `/opt`, `/nix`, `/snap`, flatpak, a tool's own dot-folder (`~/.cua-driver`, `~/.local/share/<tool>`, `~/.cache`, `~/.t3`, `~/.config/<not an agent>`) or a package store (`node_modules`) | Installed by `<tool>` | Never |
 | A link whose target is gone | Broken link | No; atlasd offers removal |
 | A link into Atlas's store | (not outside) | — |
-| Codex's `~/.codex/skills/.system/<name>`; each Claude Code plugin's `<installPath>/skills/<name>` from `~/.claude/plugins/installed_plugins.json` (user and managed installs, and project installs of registered projects), named `<plugin>:<name>` | **Built in and plugins**, folded | Never |
+| Codex's `~/.codex/skills/.system/<name>`; each Claude Code plugin's `<installPath>/skills/<name>` from `~/.claude/plugins/installed_plugins.json` (user and managed installs, and project installs of registered projects), named `<plugin>:<name>` | **Agent & tool skills**, folded | Never |
 
 The agents' own folders (`.claude`, `.codex`, `.agents`, `.pi`, `.gemini`, `.grok`,
 `.cursor`, and `.config/opencode|amp|muse|agents`) come from the harness layouts; T3 Code's
@@ -220,8 +221,10 @@ one would still run; it doesn't write Muse's yet).
 
 ### Tidy up
 
-Adapted from T3 Code's: bring outside skills in or leave them outside; drop a project's copy
-of a skill that is also Global (with **Compare**); move real folders out of a project's
+Adapted from T3 Code's: bring outside skills in or leave them outside; for a skill that is
+in a project and in Global, **Keep in <project>** (Global's copy goes), **Keep in Global**
+(the project's copy goes) or **Keep both** (with **Compare**), and a choice that would leave
+no copy at all is refused; move real folders out of a project's
 `.claude/skills` into `.agents/skills` (refused if the folder holds links or a `.git`); turn
 a project skill back on for agents it was switched off for. Nothing changes until **Tidy up**
 is pressed; then Knowledge commits first, then each project, one commit each. A box whose

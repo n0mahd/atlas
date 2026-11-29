@@ -74,6 +74,11 @@ struct Hub {
 
 /// A home with Claude Code and Codex set up, a knowledge repo and one project.
 fn hub() -> Hub {
+    hub_with(false)
+}
+
+/// Like [`hub`]; with `public`, also a public skills repo holding its own `same`.
+fn hub_with(public: bool) -> Hub {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().canonicalize().unwrap();
     let knowledge = home.join("Knowledge");
@@ -136,10 +141,18 @@ fn hub() -> Hub {
     write(&notes.join("same.md"), "Same.\n");
     write(&notes.join("differs.md"), "This machine's.\n");
 
+    let public_skills = public.then(|| {
+        let dir = home.join("Skills");
+        repo(
+            &dir,
+            &[("same/SKILL.md", "---\ndescription: p\n---\nPublic\n")],
+        );
+        dir
+    });
     let sources = Sources {
         home: home.clone(),
         knowledge: knowledge.clone(),
-        public_skills: None,
+        public_skills,
         projects: vec![Project {
             name: Slug::new("shop").unwrap(),
             root: shop.clone(),
@@ -310,7 +323,7 @@ async fn home_skills_and_tidy_count_outside_atlas_the_same_way() {
     .unwrap();
     // own can come in and diff can be compared; same is already in Atlas; the shop's
     // .claude/skills folder is the one project item.
-    let offer = "2 skills on this machine aren't in Atlas; 1 project skill could be tidier.";
+    let offer = "2 outside skills, 1 project skill";
     let home = get(&hub, "/").await;
     assert!(home.contains(offer), "{home}");
     let skills = get(&hub, "/skills").await;
@@ -488,8 +501,33 @@ async fn a_hook_becomes_a_valid_hook_toml_and_script() {
     );
     assert!(catalog.problems.is_empty(), "{:?}", catalog.problems);
 
-    // A command holding a secret never goes in git.
+    // Once brought in, the hand-made entry is no longer offered outside Atlas, so a
+    // second Bring all in commits nothing instead of creating a "-2" duplicate.
     let page = get(&hub, "/hooks").await;
+    assert!(
+        !page.contains("no-worktrees.py"),
+        "already-imported hook should leave Outside Atlas"
+    );
+    let before = commits(&hub.knowledge);
+    let (_, location, _) = post(&hub, "/import/hooks", &[]).await;
+    assert!(location.contains("unchanged=1"), "{location}");
+    assert_eq!(commits(&hub.knowledge), before);
+
+    // Deleting a hook from Atlas removes its folder in one commit.
+    let (status, location, body) = post(&hub, "/hooks/global/no-worktrees/delete", &[]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(
+        location.starts_with("/hooks?done=hook-deleted"),
+        "{location}"
+    );
+    assert!(!k.join("hooks/no-worktrees").exists());
+    let page = get(&hub, "/hooks").await;
+    assert!(
+        page.contains("no-worktrees.py"),
+        "the still-present hand-made entry reappears once deleted from Atlas"
+    );
+
+    // A command holding a secret never goes in git.
     let key = key_after(&page, "notify.sh");
     let (status, _, body) = post(&hub, "/import/hook", &[("key", &key)]).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
@@ -585,4 +623,225 @@ async fn tidy_up_commits_once_per_repo() {
     // A stale choice changes nothing.
     let (status, _, _) = post(&hub, "/skills/tidy", &[("share", "shop/claude-only")]).await;
     assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn tidy_up_can_keep_project_copy_and_remove_global() {
+    let hub = hub();
+    // Create a project copy of a skill that already exists in Global (`same`).
+    write(
+        &hub.shop.join(".agents/skills/same/SKILL.md"),
+        "---\ndescription: project copy\n---\nProject body\n",
+    );
+    git(&hub.shop, &["add", "-A"]);
+    git(&hub.shop, &["commit", "-q", "-m", "add shop copy"]);
+
+    let page = get(&hub, "/skills/tidy").await;
+    assert!(page.contains("In both Global and shop"), "{page}");
+    assert!(page.contains("Keep in shop"), "{page}");
+    assert!(page.contains("Keep in Global"), "{page}");
+    assert!(page.contains("Keep both"), "{page}");
+
+    let k_before = commits(&hub.knowledge);
+    let s_before = commits(&hub.shop);
+    let (status, location, body) =
+        post(&hub, "/skills/tidy", &[("d0", "keep-project:shop/same")]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(location.starts_with("/skills/tidy?saved="), "{location}");
+    assert_eq!(commits(&hub.knowledge), k_before + 1);
+    assert_eq!(commits(&hub.shop), s_before, "project repo untouched");
+    assert!(!hub.knowledge.join("skills/same").exists());
+    assert!(hub.shop.join(".agents/skills/same/SKILL.md").exists());
+}
+
+/// The page offers one choice per copy (keep here, keep in Global, keep both); a form
+/// that asks to drop both copies of one skill, as no page sends, must change nothing.
+#[tokio::test]
+async fn tidy_up_never_drops_both_copies_of_a_skill() {
+    let hub = hub();
+    write(
+        &hub.shop.join(".agents/skills/same/SKILL.md"),
+        "---\ndescription: project copy\n---\nProject body\n",
+    );
+    git(&hub.shop, &["add", "-A"]);
+    git(&hub.shop, &["commit", "-q", "-m", "add shop copy"]);
+    let k_before = commits(&hub.knowledge);
+    let s_before = commits(&hub.shop);
+    for fields in [
+        &[("drop", "shop/same"), ("drop_global", "shop/same")][..],
+        &[
+            ("d0", "keep-project:shop/same"),
+            ("d1", "keep-global:shop/same"),
+        ][..],
+    ] {
+        let (status, _, body) = post(&hub, "/skills/tidy", fields).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{fields:?}: {body}");
+        assert!(body.contains("Keep one copy of same"), "{body}");
+    }
+    assert_eq!(commits(&hub.knowledge), k_before);
+    assert_eq!(commits(&hub.shop), s_before);
+    assert!(hub.knowledge.join("skills/same/SKILL.md").exists());
+    assert!(hub.shop.join(".agents/skills/same/SKILL.md").exists());
+}
+
+/// Deleting a hook: only with a session, the CSRF token and this origin; only a hook
+/// folder of Atlas's (never a crafted name, a link, or something git doesn't track); and
+/// a project's hook commits in that project.
+#[tokio::test]
+async fn a_hook_is_deleted_only_safely() {
+    let hub = hub();
+    let toml = "description = \"Guard\"\nevent = \"pre-tool-use\"\nrun = \"run.sh\"\n";
+    let k = &hub.knowledge;
+    write(&k.join("hooks/guard/hook.toml"), toml);
+    write(&k.join("hooks/guard/run.sh"), "#!/bin/sh\n");
+    write(&k.join("hooks/private/hook.toml"), toml);
+    write(&k.join(".gitignore"), "hooks/private/\n");
+    let elsewhere = hub.home.join("elsewhere");
+    write(&elsewhere.join("hook.toml"), toml);
+    symlink(&elsewhere, k.join("hooks/linked")).unwrap();
+    git(k, &["add", "-A"]);
+    git(k, &["commit", "-q", "-m", "hooks"]);
+    write(&hub.shop.join(".agents/hooks/lint/hook.toml"), toml);
+    git(&hub.shop, &["add", "-A"]);
+    git(&hub.shop, &["commit", "-q", "-m", "hook"]);
+    let k_before = commits(k);
+    let s_before = commits(&hub.shop);
+
+    // No session, no token, another site.
+    let (status, _, _) = post_as(&hub, "/hooks/global/guard/delete", &[], false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let req = Request::post("/hooks/global/guard/delete")
+        .header("tailscale-user-login", LOGIN)
+        .header(header::ORIGIN, "https://evil.test")
+        .header(header::COOKIE, format!("{COOKIE}={}", hub.cookie))
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(format!("csrf={}", hub.csrf)))
+        .unwrap();
+    assert_eq!(send(&hub, req).await.0, StatusCode::FORBIDDEN);
+    let req = Request::post("/hooks/global/guard/delete")
+        .header("tailscale-user-login", LOGIN)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::COOKIE, format!("{COOKIE}={}", hub.cookie))
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("csrf=wrong"))
+        .unwrap();
+    assert_eq!(send(&hub, req).await.0, StatusCode::FORBIDDEN);
+
+    // Crafted names and scopes, a linked folder, a folder git ignores.
+    for path in [
+        "/hooks/global/..%2Fskills%2Fsame/delete",
+        "/hooks/global/../delete",
+        "/hooks/global/%2E%2E/delete",
+        "/hooks/global/%2Fetc/delete",
+        "/hooks/..%2F..%2Fx/guard/delete",
+        "/hooks/nowhere/guard/delete",
+        "/hooks/global/linked/delete",
+        "/hooks/global/private/delete",
+        "/hooks/global/missing/delete",
+    ] {
+        let (status, _, body) = post(&hub, path, &[]).await;
+        assert!(status.is_client_error(), "{path}: {status} {body}");
+    }
+    assert_eq!(commits(k), k_before);
+    assert!(k.join("hooks/guard/hook.toml").exists());
+    assert!(k.join("hooks/private/hook.toml").exists());
+    assert!(k.join("skills/same/SKILL.md").exists());
+    assert!(elsewhere.join("hook.toml").exists());
+
+    // The real thing, once in Knowledge and once in a project.
+    let (status, _, body) = post(&hub, "/hooks/global/guard/delete", &[]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(!k.join("hooks/guard").exists());
+    assert_eq!(commits(k), k_before + 1);
+    assert_eq!(last_message(k), "Delete hook guard in Atlas");
+    let (status, _, body) = post(&hub, "/hooks/shop/lint/delete", &[]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(!hub.shop.join(".agents/hooks/lint").exists());
+    assert_eq!(commits(&hub.shop), s_before + 1);
+    assert_eq!(commits(k), k_before + 1);
+}
+
+/// A hook folder holding a file git ignores, or holding nothing git keeps at all: no
+/// commit could bring those files back, so the delete is refused and nothing goes.
+#[tokio::test]
+async fn a_hook_delete_never_loses_files_git_ignores() {
+    let hub = hub();
+    let k = &hub.knowledge;
+    let toml = "description = \"Guard\"\nevent = \"pre-tool-use\"\nrun = \"run.sh\"\n";
+    write(&k.join("hooks/guard/hook.toml"), toml);
+    write(&k.join("hooks/guard/run.sh"), "#!/bin/sh\n");
+    write(&k.join(".gitignore"), "*.env\n");
+    git(k, &["add", "-A"]);
+    git(k, &["commit", "-q", "-m", "hook"]);
+    write(&k.join("hooks/guard/token.env"), "API_KEY=only-copy\n");
+    write(&k.join("hooks/stash/keys.env"), "only copy\n");
+    let before = commits(k);
+    let (status, _, body) = post(&hub, "/hooks/global/guard/delete", &[]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("git doesn't keep"), "{body}");
+    // Not a hook Atlas lists (no hook.toml), whatever the folder holds.
+    let (status, _, body) = post(&hub, "/hooks/global/stash/delete", &[]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(commits(k), before);
+    assert!(k.join("hooks/guard/token.env").exists());
+    assert!(k.join("hooks/guard/hook.toml").exists());
+    assert!(k.join("hooks/stash/keys.env").exists());
+}
+
+/// Keep in Global for a project copy git ignores (it has no history) would remove the
+/// project's only record of its version, with "nothing changed" on the page: refused.
+#[tokio::test]
+async fn tidy_up_never_drops_a_copy_git_ignores() {
+    let hub = hub();
+    write(&hub.shop.join(".gitignore"), ".agents/skills/same/\n");
+    git(&hub.shop, &["add", ".gitignore"]);
+    git(&hub.shop, &["commit", "-q", "-m", "ignore"]);
+    write(
+        &hub.shop.join(".agents/skills/same/SKILL.md"),
+        "---\ndescription: s\n---\nThe project's own version\n",
+    );
+    let page = get(&hub, "/skills/tidy").await;
+    assert!(page.contains("keep-global:shop/same"), "{page}");
+    let before = commits(&hub.shop);
+    let (status, location, body) =
+        post(&hub, "/skills/tidy", &[("d0", "keep-global:shop/same")]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{location} {body}");
+    assert!(hub.shop.join(".agents/skills/same/SKILL.md").exists());
+    assert_eq!(commits(&hub.shop), before);
+}
+
+/// A Private and a Public skill of one name share one switch entry; Keep in the project
+/// for one of them must leave its twin's switches as they were.
+#[tokio::test]
+async fn tidy_up_keeps_a_twin_s_switches() {
+    let hub = hub_with(true);
+    write(
+        &hub.knowledge.join("atlas/placements.toml"),
+        "[global.same]\noff = [\"codex\"]\n",
+    );
+    git(&hub.knowledge, &["add", "-A"]);
+    git(&hub.knowledge, &["commit", "-q", "-m", "codex off"]);
+    write(
+        &hub.shop.join(".agents/skills/same/SKILL.md"),
+        "---\ndescription: project copy\n---\nProject body\n",
+    );
+    git(&hub.shop, &["add", "-A"]);
+    git(&hub.shop, &["commit", "-q", "-m", "add shop copy"]);
+    let page = get(&hub, "/skills/tidy").await;
+    assert!(page.contains("keep-project:shop/same"), "{page}");
+    let (status, _, body) = post(&hub, "/skills/tidy", &[("d0", "keep-project:shop/same")]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(
+        !hub.home.join("Skills/same").exists(),
+        "the Public copy goes"
+    );
+    assert!(
+        hub.knowledge.join("skills/same/SKILL.md").exists(),
+        "the Private twin stays"
+    );
+    let text = fs::read_to_string(hub.knowledge.join("atlas/placements.toml")).unwrap();
+    assert!(
+        text.contains("codex"),
+        "the Private twin keeps Codex off: {text}"
+    );
 }

@@ -258,12 +258,6 @@ test("bringing one hook in commits it as hook.toml and run.sh and stops at Check
 });
 
 test("a hook already brought into Atlas isn't offered again", async ({ owner, world }) => {
-  test.info().annotations.push({
-    type: "bug",
-    description:
-      "After Bring into Atlas (or Bring all in) on Hooks, the hand-made original stays listed under Outside Atlas with its Bring into Atlas button and counts toward Bring all in, until atlasd on each machine replaces it. Bring all in then imports it again under a generated name (seen: cargo fmt brought in as fmt, then again as claude-code-posttooluse), so Atlas holds two hooks for one command, both naming it in `replaces`. documents/skills.md: Outside Atlas lists only what the owner can act on, not something Atlas already has. Expected: the row is gone (or marked as in Atlas, without Bring into Atlas) and Bring all in skips it.",
-  });
-  test.fail();
   await owner.goto("/hooks");
   const outside = owner.locator("section#outside");
   await shot(owner, "hooks after bringing every one in");
@@ -286,14 +280,14 @@ test("Tidy up plans each change, compares copies, and runs as one commit per rep
   await expect(owner).toHaveURL(/\/skills\/tidy$/);
   const outside = owner.locator("fieldset.choice-row", { hasText: "late-skill" });
   await expect(outside.getByLabel("Bring in")).toBeChecked();
-  const drop = owner.getByRole("checkbox", { name: /Drop review here, keep Global's/ });
+  const dup = owner.locator("fieldset.choice-row", { hasText: "review" });
   const share = owner.getByRole("checkbox", { name: /Move test-data to \.agents\/skills/ });
-  await expect(drop).not.toBeChecked();
+  await expect(dup.getByLabel("Keep both")).toBeChecked();
   await expect(share).toBeChecked();
   await shot(owner, "tidy up plan");
 
   // Compare copies: Global's and the project's, side by side.
-  await owner.locator(".choice-row", { hasText: "Drop review here" }).getByRole("link", { name: "Compare" }).click();
+  await dup.getByRole("link", { name: "Compare" }).click();
   await expect(owner).toHaveURL(/\/import\/compare-copies\?/);
   await expect(owner.locator(".compare")).toContainText("Shop: check prices are in cents.");
   await shot(owner, "compare copies of review");
@@ -302,7 +296,7 @@ test("Tidy up plans each change, compares copies, and runs as one commit per rep
 
   const kBefore = lastCommit(world, world.knowledge).sha;
   const sBefore = lastCommit(world, shop(world)).sha;
-  await drop.check();
+  await owner.locator("fieldset.choice-row", { hasText: "review" }).getByLabel("Keep in Global").check();
   await press(owner, owner.getByRole("button", { name: "Tidy up", exact: true }), /./);
   await shot(owner, "tidied");
 

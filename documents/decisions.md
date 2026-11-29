@@ -812,3 +812,22 @@ status and the reset was lost. Now:
   and asks only when `/dev/tty` can be opened.
 - Config writes keep their copy first, then re-check the planned-from bytes, then write.
 
+## 0052 · 2026-11-28 · Subtle UI redesign (Stone & Instrument)
+The earlier maximalist broadsheet motifs (Roman numerals, Greek key border, double rules,
+inset-gold button borders, film grain, all-caps Cinzel and italic notices) created visual
+fatigue in daily use. Atlas now reserves its ornate brand character for the engraved medallion
+logo and the Home wordmark, while the working UI uses a quiet, modern sans-serif design
+system (`documents/design.md`): warm stone light mode, calm graphite dark mode with a
+System / Light / Dark switcher, 8px rounded sheets, pill switches, solid primary and
+bordered secondary buttons, unified segmented filters, icon-first conflict indicators, and
+concise copy. Made by the owner in their own session on the live hub.
+
+The same session changed behaviour: a skill switch toggles in place, turning a skill off
+for every agent included (its confirm page is gone; the Skills page's bulk Turn off of
+several skills still asks first); a memory note can be deleted, one from its page or several
+from Select on the Memory list after a page listing exactly those; a hook can be deleted from
+its drawer; Tidy up offers Keep in the project, Keep in Global or Keep both for a skill in
+both. Each delete is one commit through `atlas-web::change`, which now also puts back a removal
+git had nothing to record; a note, a hook or a copy Tidy up drops that holds anything git
+ignores is refused, since its deletion couldn't be undone; a hook delete takes only a hook
+Atlas lists; Tidy up refuses a choice that leaves a skill with no copy. Hooks already brought in are no longer offered under Outside Atlas.

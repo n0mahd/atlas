@@ -1,5 +1,5 @@
-Folio V · Machines2 machines · 1 reporting
 Machines
+2 machines · 1 reporting
 Add a machineGives you one command to paste on it. It installs atlasd and pairs it.
 Add a machine
 verify-hub
@@ -7,5 +7,6 @@ Hub
 0 agents
 laptop
 Not paired yet
+Remove
 Remove laptop?
 Remove

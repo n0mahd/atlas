@@ -101,8 +101,8 @@ wait for the next run, within a minute.
 
 ### Remove a machine
 
-1. On the hub: **Machines**, press the × next to the machine or account, and confirm. Its
-   token stops working at once.
+1. On the hub: **Machines**, press **Remove** next to the machine or **Unpair** next to the
+   account, and confirm. Its token stops working at once.
 2. On the machine, stop atlasd and remove its own files. This leaves
    `~/.config/atlas/hub.toml` alone, so it is safe on the hub machine too:
 

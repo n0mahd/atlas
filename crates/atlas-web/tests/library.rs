@@ -840,7 +840,11 @@ async fn the_list_groups_marks_conflicts_and_filters_what_needs_attention() {
     let list = get(&hub, "/skills").await;
     assert_eq!(list.status, StatusCode::OK);
     assert!(list.body.contains("From acme/tools"), "{}", list.body);
-    assert!(list.body.contains(">Conflict<"), "{}", list.body);
+    assert!(
+        list.body.contains(r#"aria-label="Conflict""#),
+        "{}",
+        list.body
+    );
     let scoped = get(&hub, "/skills?scope=shop").await;
     assert!(scoped.body.contains("From acme/shop-tools"));
     let attention = get(&hub, "/skills?attention=1").await;

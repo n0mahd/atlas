@@ -1,6 +1,9 @@
 // The Machines page: one "Add a machine" command, removing machines (with a confirmation),
-// and unpairing a client, whose token then stops working.
+// unpairing a client, whose token then stops working, and only agents listed (not the
+// T3 Code and Herdr hosts).
 
+import fs from "node:fs";
+import path from "node:path";
 import { test, expect, shot } from "../../lib/owner.mjs";
 import { hubCli, machine } from "../../lib/world.mjs";
 import { addMachineSection, atlasd, installHarnesses, pairCode, pairMachine, sendNow } from "../../lib/distribute.mjs";
@@ -22,7 +25,7 @@ test("Add a machine shows one install command that works once", async ({ owner, 
   expect(command).toBe(`curl -fsSL ${world.url}/install | sh -s -- ${code}`);
   const section = addMachineSection(owner);
   await expect(section.locator(".copy-btn")).toHaveAttribute("data-copy", command);
-  await expect(section.getByText("The code works once, for 15 minutes.")).toBeVisible();
+  await expect(section.getByText("Single-use, valid for 15 minutes. Appears below once it finishes.")).toBeVisible();
   await expect(owner.locator("form.setting-row[action='/machines/pair']"), "the button gives way to the command").toHaveCount(0);
   // The SSH variant and the install-over-SSH form wait, closed, under Other ways.
   const other = owner.locator("details.other-ways");
@@ -98,6 +101,26 @@ test("Unpair a client: its token stops working", async ({ owner, world }) => {
   test.info().attach("atlasd after unpairing", { body: after.out });
   expect(after.out).toContain("this login isn't paired with");
   expect(m.read(".claude/CLAUDE.md"), "the machine's files stay").toBe(files);
+});
+
+test("T3 Code and Herdr host agents but aren't listed as agents", async ({ owner, world }) => {
+  const m = machine(world, "studio");
+  installHarnesses(m, ["claude"]);
+  // The folders that make atlasd see T3 Code and Herdr (Layout::marker).
+  for (const dir of [".t3", ".config/herdr"]) fs.mkdirSync(path.join(m.home, dir), { recursive: true });
+  await sendNow(owner);
+  await pairMachine(owner, world, m);
+  expect((await atlasd(m, ["run"])).code).toBe(0);
+
+  await owner.goto("/machines");
+  const ledger = ledgerOf(owner, "studio");
+  await expect(ledger.locator(".client-row")).toContainText("up to date");
+  const agents = ledger.locator(".agent-name");
+  await expect(agents).toHaveText(["Claude"]);
+  await expect(ledger).not.toContainText(/\bT3\b|Herdr/);
+  // Nor on the hub's own ledger.
+  await expect(ledgerOf(owner, "verify-hub")).not.toContainText(/\bT3\b|Herdr/);
+  await shot(owner, "studio lists only its agent");
 });
 
 test("Removing a paired machine also unpairs its clients", async ({ owner, world }) => {

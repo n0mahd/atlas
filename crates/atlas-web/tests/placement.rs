@@ -570,25 +570,17 @@ async fn a_refused_move_says_why_and_changes_nothing() {
 }
 
 #[tokio::test]
-async fn turning_a_skill_off_for_every_agent_asks_first() {
+async fn turning_a_skill_off_for_every_agent_toggles_directly() {
     let hub = hub(&[".claude", ".codex"]).await;
-    let ask = [
+    let fields = [
         ("csrf", hub.csrf.as_str()),
         ("agent", "all"),
         ("on", "0"),
         ("back", "page"),
     ];
-    let (status, _, page) = send(&hub, post(&hub, "/skills/private/pdf-tools/agents", &ask)).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("This turns pdf-tools off for Claude and Codex."));
-    assert!(page.contains(r#"name="confirmed" value="1""#));
-    assert!(placements(&hub).is_none(), "asking writes nothing");
-
-    let mut confirmed = ask.to_vec();
-    confirmed.push(("confirmed", "1"));
     let (status, location, _) = send(
         &hub,
-        post(&hub, "/skills/private/pdf-tools/agents", &confirmed),
+        post(&hub, "/skills/private/pdf-tools/agents", &fields),
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -600,6 +592,27 @@ async fn turning_a_skill_off_for_every_agent_asks_first() {
     assert!(page.contains("Turned off for every agent"));
     assert!(page.contains("Off for every agent here"));
     assert!(switch(&page, "Every agent uses pdf-tools").contains(r#"aria-checked="false""#));
+
+    // From the list's row switch, toggling stays on the list without forcing the drawer open.
+    let (status, location, _) = send(
+        &hub,
+        post(
+            &hub,
+            "/skills/private/pdf-tools/agents",
+            &[
+                ("csrf", hub.csrf.as_str()),
+                ("agent", "all"),
+                ("on", "1"),
+                ("back", "list"),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(
+        location.starts_with("/skills?scope=global&turned=on&agent=all&saved="),
+        "{location}"
+    );
 }
 
 #[tokio::test]
@@ -817,4 +830,50 @@ async fn an_invalid_placements_file_turns_the_switches_off_from_the_snapshot() {
     assert!(switch(&page, "Codex uses pdf-tools").contains(" disabled"));
     let (_, _, list) = send(&hub, get(&hub, "/skills", true)).await;
     assert!(list.contains("Switches are off until atlas/placements.toml is fixed"));
+}
+
+/// With no page in between, one switch click must still change only that one skill, as
+/// one commit of the placements file, and never more than the agents it names.
+#[tokio::test]
+async fn one_switch_click_changes_only_that_skill() {
+    let hub = hub_with(&[".claude", ".codex"], 3).await;
+    let before = head(&hub);
+    for (agent, on) in [("all", "0"), ("codex", "1"), ("all", "1")] {
+        let (status, _, body) = send(
+            &hub,
+            post(
+                &hub,
+                "/skills/private/pdf-tools/agents",
+                &[
+                    ("csrf", hub.csrf.as_str()),
+                    ("agent", agent),
+                    ("on", on),
+                    ("back", "list"),
+                ],
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{agent} {on}: {body}");
+        assert_eq!(
+            git(
+                &hub.knowledge,
+                &["show", "--name-only", "--format=", "HEAD"]
+            )
+            .trim(),
+            PLACEMENTS
+        );
+        let text = placements(&hub).unwrap_or_default();
+        assert!(
+            !text.contains("stock") && !text.contains("skill-"),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        git(
+            &hub.knowledge,
+            &["rev-list", "--count", &format!("{}..HEAD", before.trim())]
+        )
+        .trim(),
+        "3"
+    );
 }
