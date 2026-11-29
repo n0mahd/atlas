@@ -262,6 +262,34 @@ timeout = "{3}"
     }
 }
 
+/// Whether `mcp.toml`'s text holds anything that looks like a key or token, in any server
+/// (gateway kinds and broken ones included) or anywhere else in the file. A file that isn't
+/// TOML is judged line by line.
+#[must_use]
+pub fn holds_key(text: &str) -> bool {
+    use atlas_core::catalog::secret::{secret_env, secret_in_args};
+    fn walk(v: &toml::Value) -> bool {
+        match v {
+            toml::Value::String(s) => looks_secret(s),
+            toml::Value::Array(a) => {
+                let strings: Vec<String> = a
+                    .iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect();
+                secret_in_args(&strings) || a.iter().any(walk)
+            }
+            toml::Value::Table(t) => t.iter().any(|(k, v)| {
+                looks_secret(k) || v.as_str().is_some_and(|s| secret_env(k, s)) || walk(v)
+            }),
+            _ => false,
+        }
+    }
+    match toml::from_str::<toml::Table>(text) {
+        Ok(t) => walk(&toml::Value::Table(t)),
+        Err(_) => text.lines().any(looks_secret),
+    }
+}
+
 // ---------------------------------------------------------------- servers outside Atlas
 
 /// A server an agent on this machine has in its own config, that Atlas didn't write.

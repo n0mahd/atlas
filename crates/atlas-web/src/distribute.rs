@@ -350,6 +350,9 @@ fn rp_id(w: &Writer) -> String {
         .unwrap_or_default()
 }
 
+/// Why an update isn't pushed or sent while mcp.toml holds a key.
+pub(crate) const MCP_KEY: &str = "mcp.toml holds what looks like a key or token, so Atlas won't push or send it. Atlas doesn't hold keys yet: take it out of mcp.toml, commit, then send again.";
+
 /// Pushes Knowledge if the remote lacks some of its commits, then builds the update and
 /// reads what it changes from the commits it pins. Returns them with notes for the owner,
 /// such as public skills waiting for a push.
@@ -365,6 +368,15 @@ fn prepare(
         .git
         .lock()
         .map_err(|_| "Another save is stuck.".to_owned())?;
+    // Nothing leaves the hub with a key in it: mcp.toml at the commit to push and send is
+    // read first, whoever wrote it (Atlas or an agent).
+    if let Ok(repo) = atlas_git::Repo::open(&sources.knowledge)
+        && let Ok((head, _)) = repo.head()
+        && let Ok(Some(bytes)) = repo.file_at(&head, atlas_core::catalog::MCP_FILE, u64::MAX)
+        && atlas_fs::mcp::holds_key(&String::from_utf8_lossy(&bytes))
+    {
+        return Err(MCP_KEY.to_owned());
+    }
     if let Ok(repo) = atlas_git::Repo::open(&sources.knowledge)
         && repo.unpushed().ok().flatten().unwrap_or(0) > 0
     {
@@ -2410,7 +2422,7 @@ pub(crate) mod tests {
 
     fn mcp_toml(args: &str) -> String {
         format!(
-            "version = 1\n[servers.browser]\nkind = \"local\"\ndescription = \"The machine's own browser\"\ncommand = \"npx\"\nargs = [{args}]\nenv = {{ LEVEL = \"info\", GITHUB_TOKEN = \"{FAKE_TOKEN}\" }}\n"
+            "version = 1\n[servers.browser]\nkind = \"local\"\ndescription = \"The machine's own browser\"\ncommand = \"npx\"\nargs = [{args}]\nenv = {{ LEVEL = \"info\" }}\n"
         )
     }
 
@@ -2428,14 +2440,46 @@ pub(crate) mod tests {
             "&#34;npx&#34;",
             "&#34;@playwright/mcp&#34;",
             "&#34;LEVEL&#34; = &#34;info&#34;",
-            "&#34;GITHUB_TOKEN&#34; = ••••",
             "Every agent",
-            "env GITHUB_TOKEN: This looks like a key or token.",
         ] {
             assert!(page.contains(text), "{text}: {page}");
         }
-        assert!(!page.contains(FAKE_TOKEN), "a key reached the page");
         assert!(hub.writer().releases.latest().is_none(), "nothing sent yet");
+    }
+
+    #[tokio::test]
+    async fn an_mcp_toml_holding_a_key_is_never_pushed_or_sent() {
+        let hub = SendHub::new();
+        hub.send_all().await;
+        // A hub server's header, an env value, a URL: whichever server holds it.
+        for toml in [
+            format!(
+                "version = 1\n[servers.gh]\nkind = \"local\"\ncommand = \"gh\"\nenv = {{ GITHUB_TOKEN = \"{FAKE_TOKEN}\" }}\n"
+            ),
+            format!(
+                "version = 1\n[servers.web]\nkind = \"remote\"\nurl = \"https://example.invalid/mcp\"\nheaders = {{ Authorization = \"Bearer {FAKE_TOKEN}\" }}\n"
+            ),
+            format!(
+                "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\nargs = [\"--api-key\", \"{FAKE_TOKEN}\"]\n"
+            ),
+        ] {
+            write_mcp(&hub.knowledge, &toml);
+            let body = r#"{"pending":""}"#;
+            let (status, page) = call(&hub.app, hub.post("/send/start", body, true)).await;
+            assert_ne!(status, StatusCode::OK, "{page}");
+            assert!(
+                page.contains("mcp.toml holds what looks like a key or token, so Atlas won"),
+                "{page}"
+            );
+            assert!(!page.contains(FAKE_TOKEN));
+            let ahead = git(&hub.knowledge, &["rev-list", "--count", "@{u}..HEAD"]);
+            assert_ne!(ahead.trim(), "0", "not pushed");
+        }
+        assert_eq!(
+            hub.writer().releases.numbers().len(),
+            1,
+            "only the first update was sent"
+        );
     }
 
     #[tokio::test]
