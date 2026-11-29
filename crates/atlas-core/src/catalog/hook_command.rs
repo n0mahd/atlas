@@ -6,6 +6,10 @@
 //! sure of (other variables, globs, command substitution, joined commands once a path is
 //! involved, a relative path, an option it doesn't know) is reported as [`CommandLine::unclear`]
 //! and never guessed at: such a hook is not carried to other machines.
+//!
+//! A line is cut into simple commands at `|`, `&&`, `;` and the like, and each one's program
+//! is found past `NAME=value`, `env`, `exec`, `command`, `nohup`, `nice` and `timeout`, so
+//! every script a line runs is found ([`CommandLine::scripts`]), not only the first.
 
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -58,25 +62,44 @@ pub struct Script {
 /// What one command line runs and names.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CommandLine {
-    /// The local file it runs, when it runs one.
-    pub script: Option<Script>,
+    /// The local files it runs, one per simple command that runs one, in order.
+    pub scripts: Vec<Script>,
     /// Other local paths it names, as shown (`~/x`, `/x`, `./x`), in order. Collected even
     /// when the line is unclear, so a check page can list them.
     pub also: Vec<String>,
+    /// The paths in `also` that resolve (`~/x`, `/x`), for a machine to look for.
+    pub also_at: Vec<PathAt>,
     /// Why the line can't be read with confidence.
     pub unclear: Option<String>,
 }
 
 impl CommandLine {
-    /// Every local path outside the hook's own folder the line names: the script first.
+    /// The script, when the line runs exactly one.
     #[must_use]
-    pub fn outside(&self) -> Vec<String> {
-        let mut out: Vec<String> = self
-            .script
+    pub fn script(&self) -> Option<&Script> {
+        match self.scripts.as_slice() {
+            [one] => Some(one),
+            _ => None,
+        }
+    }
+
+    /// The scripts it runs from outside the hook's own folder.
+    pub fn scripts_outside(&self) -> impl Iterator<Item = &Script> {
+        self.scripts
             .iter()
             .filter(|s| !matches!(s.path, PathAt::Own(_)))
-            .map(|s| s.path.shown())
-            .collect();
+    }
+
+    /// Every local path outside the hook's own folder the line names: scripts first.
+    #[must_use]
+    pub fn outside(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for s in self.scripts_outside() {
+            let p = s.path.shown();
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
         for p in &self.also {
             if !out.contains(p) {
                 out.push(p.clone());
@@ -89,7 +112,7 @@ impl CommandLine {
     /// `file` must be a plain file name ([`plain_file_name`]).
     #[must_use]
     pub fn rewrite(&self, command: &str, file: &str) -> Option<String> {
-        let s = self.script.as_ref()?;
+        let s = self.script()?;
         if !plain_file_name(file) || command.get(s.span.clone()).is_none() {
             return None;
         }
@@ -320,7 +343,13 @@ fn dollar(command: &str, i: usize, w: &mut Word) -> usize {
         .bytes()
         .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
         .count();
-    i + 1 + name.max(usize::from(!rest.is_empty()))
+    // No name: one special character (`$?`, `$1`), which may be any character at all.
+    let step = if name > 0 {
+        name
+    } else {
+        rest.chars().next().map_or(0, char::len_utf8)
+    };
+    i + 1 + step
 }
 
 // ---------------------------------------------------------------- paths
@@ -381,11 +410,8 @@ fn named(piece: &str) -> Option<Named> {
             piece.to_owned(),
             "a ~ the shell won't expand",
         )),
-        '.' if piece == "."
-            || piece == ".."
-            || piece.starts_with("./")
-            || piece.starts_with("../") =>
-        {
+        // A bare `.` is more often a filter (`jq .`) than a folder.
+        '.' if piece.starts_with("./") || piece.starts_with("../") => {
             Some(Named::Relative(piece.to_owned()))
         }
         _ => None,
@@ -427,9 +453,16 @@ fn paths_in(text: &str) -> Vec<Named> {
 
 // ---------------------------------------------------------------- programs
 
-/// An interpreter's name (from a word's last `/`-part), its subcommand if it needs one,
-/// and the options it may have before the script that take no value.
-fn interpreter(base: &str) -> Option<(Option<&'static [&'static str]>, &'static [&'static str])> {
+/// How an interpreter takes a script: the subcommand it needs first (`uv run`), the
+/// options it may have before the script that take no value, and those that take one.
+struct Interpreter {
+    sub: Option<&'static [&'static str]>,
+    flags: &'static [&'static str],
+    valued: &'static [&'static str],
+}
+
+/// The interpreter named by a word's last `/`-part, if it is one.
+fn interpreter(base: &str) -> Option<Interpreter> {
     const PYTHON: &[&str] = &["-u", "-B", "-I", "-E", "-s", "-S", "-O", "-OO", "-q"];
     const SHELL: &[&str] = &["-e", "-u", "-x", "-eu", "-ue", "-ex", "-xe", "-eux", "-l"];
     const NODE: &[&str] = &["--no-warnings", "--enable-source-maps"];
@@ -459,17 +492,30 @@ fn interpreter(base: &str) -> Option<(Option<&'static [&'static str]>, &'static 
         || base
             .strip_prefix("python")
             .is_some_and(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.'));
-    Some(match base {
-        _ if python => (None, PYTHON),
-        "sh" | "bash" | "zsh" | "dash" | "ksh" => (None, SHELL),
-        "node" => (None, NODE),
-        "ruby" | "perl" => (None, &["-w"]),
-        "deno" => (Some(RUN), DENO),
-        "uv" => (Some(RUN), UV),
+    let (sub, flags, valued): (
+        Option<&'static [&'static str]>,
+        &'static [&'static str],
+        &'static [&'static str],
+    ) = match base {
+        _ if python => (None, PYTHON, &["-W", "-X"]),
+        "sh" | "bash" | "zsh" | "dash" | "ksh" => (None, SHELL, &[]),
+        "node" => (None, NODE, &[]),
+        "ruby" | "perl" => (None, &["-w"], &[]),
+        "deno" => (Some(RUN), DENO, &[]),
+        "uv" => (Some(RUN), UV, &["--with", "--python", "-p"]),
         // `bun run x.ts` and `bun x.ts` both run the file.
-        "bun" => (None, &["run"]),
+        "bun" => (None, &["run"], &[]),
         _ => return None,
-    })
+    };
+    Some(Interpreter { sub, flags, valued })
+}
+
+/// Where programs that come with the system live: such a program isn't a script to carry,
+/// and an interpreter there isn't a local path.
+const SYSTEM: [&str; 4] = ["/usr/", "/bin/", "/sbin/", "/opt/"];
+
+fn system_path(text: &str) -> bool {
+    SYSTEM.iter().any(|p| text.starts_with(p))
 }
 
 fn last_part(text: &str) -> &str {
@@ -515,7 +561,13 @@ impl Reader<'_> {
 
     fn add(&mut self, named: Named) {
         let shown = match named {
-            Named::At(p) => p.shown(),
+            Named::At(p) => {
+                let shown = p.shown();
+                if !self.out.also_at.contains(&p) {
+                    self.out.also_at.push(p);
+                }
+                shown
+            }
             Named::Relative(p) => {
                 self.note(format!("{p} is relative to wherever the agent runs"));
                 p
@@ -562,11 +614,21 @@ impl Reader<'_> {
                 return at;
             };
             let base = last_part(&w.text);
-            let named_so = w.text == base || w.text.starts_with('/');
-            if !(named_so && matches!(base, "env" | "exec")) {
+            let named_so = w.text == base || system_path(&w.text);
+            if !named_so
+                || !matches!(
+                    base,
+                    "env" | "exec" | "command" | "nohup" | "nice" | "timeout"
+                )
+            {
                 return at;
             }
             at += 1;
+            at = match base {
+                "nice" => self.nice(at),
+                "timeout" => self.timeout(at),
+                _ => at,
+            };
             if self.words.get(at).is_some_and(|w| w.text.starts_with('-')) {
                 self.note(format!("an option to {base}"));
                 return at;
@@ -574,16 +636,48 @@ impl Reader<'_> {
         }
     }
 
+    /// Past `nice`'s `-n N` or `-N`.
+    fn nice(&self, at: usize) -> usize {
+        match self.words.get(at).map(|w| w.text.as_str()) {
+            Some("-n") => at + 2,
+            Some(t)
+                if t.len() > 1
+                    && t.starts_with('-')
+                    && t[1..].bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                at + 1
+            }
+            _ => at,
+        }
+    }
+
+    /// Past `timeout`'s options and its duration (`timeout -k 5 10 cmd`).
+    fn timeout(&mut self, mut at: usize) -> usize {
+        loop {
+            match self.words.get(at).map(|w| w.text.as_str()) {
+                Some("-s" | "-k" | "--signal" | "--kill-after") => at += 2,
+                Some("--foreground" | "--preserve-status" | "-v" | "--verbose") => at += 1,
+                Some(t) if t.starts_with("--signal=") || t.starts_with("--kill-after=") => at += 1,
+                _ => break,
+            }
+        }
+        let duration = |t: &str| {
+            let n = t.trim_end_matches(['s', 'm', 'h', 'd']);
+            !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        };
+        if self.words.get(at).is_some_and(|w| duration(&w.text)) {
+            at + 1
+        } else {
+            self.note("timeout without a duration Atlas can read".to_owned());
+            at
+        }
+    }
+
     /// After an interpreter at `at`: the script's word if it names one, and where its
     /// arguments start.
-    fn interpreted(
-        &mut self,
-        at: usize,
-        sub: Option<&[&str]>,
-        flags: &[&str],
-    ) -> (Option<usize>, usize) {
+    fn interpreted(&mut self, at: usize, how: &Interpreter) -> (Option<usize>, usize) {
         let mut j = at + 1;
-        if let Some(sub) = sub {
+        if let Some(sub) = how.sub {
             if !self
                 .words
                 .get(j)
@@ -594,12 +688,20 @@ impl Reader<'_> {
             }
             j += 1;
         }
-        while self
-            .words
-            .get(j)
-            .is_some_and(|w| flags.contains(&w.text.as_str()))
-        {
-            j += 1;
+        while let Some(w) = self.words.get(j) {
+            if how.flags.contains(&w.text.as_str()) {
+                j += 1;
+            } else if how.valued.contains(&w.text.as_str()) {
+                // `-W ignore`, `--with requests`: a value that may itself name a path.
+                if let Some(v) = self.words.get(j + 1) {
+                    for n in paths_in(&v.text) {
+                        self.add(n);
+                    }
+                }
+                j += 2;
+            } else {
+                break;
+            }
         }
         let Some(w) = self.words.get(j) else {
             return (None, j);
@@ -645,13 +747,20 @@ impl Reader<'_> {
             ));
             return (None, false, at + 1);
         }
-        if let Some((sub, flags)) = interpreter(last_part(&program.text)) {
-            // An interpreter in the home (`~/.local/bin/uv`) is itself a local path.
-            if let Some(Named::At(p @ PathAt::Home(_))) = named(&program.text) {
-                self.out.also.push(p.shown());
+        if let Some(how) = interpreter(last_part(&program.text)) {
+            // An interpreter outside the system's folders (`~/.local/bin/uv`, a venv) is
+            // itself a local path.
+            if !system_path(&program.text)
+                && let Some(n @ Named::At(_)) = named(&program.text)
+            {
+                self.add(n);
             }
-            let (script, args) = self.interpreted(at, sub, flags);
+            let (script, args) = self.interpreted(at, &how);
             return (script, true, args);
+        }
+        if system_path(&program.text) {
+            // `/usr/bin/jq`: a program that comes with the system, not a script to carry.
+            return (None, false, at + 1);
         }
         match named(&program.text) {
             Some(Named::At(_)) => return (Some(at), false, at + 1),
@@ -681,44 +790,56 @@ pub fn read(command: &str) -> CommandLine {
             };
         }
     };
+    // Simple commands: the words between operators (harmless redirects aside).
     let mut joined = false;
-    let mut words: Vec<&Word> = Vec::new();
+    let mut simple: Vec<Vec<&Word>> = vec![Vec::new()];
     let mut i = 0;
     while i < toks.len() {
         match &toks[i] {
-            Tok::Word(w) => words.push(w),
+            Tok::Word(w) => simple.last_mut().unwrap_or_else(|| unreachable!()).push(w),
             Tok::Op(op) if harmless_redirect(op, toks.get(i + 1)) => i += 1,
-            Tok::Op(_) => joined = true,
+            Tok::Op(_) => {
+                joined = true;
+                simple.push(Vec::new());
+            }
         }
         i += 1;
     }
-    let mut r = Reader {
-        words,
-        out: CommandLine::default(),
-    };
-    let at = r.prefix();
-    let (script_at, by_interpreter, args_from) = if at < r.words.len() {
-        r.program(at)
-    } else {
-        (None, false, at)
-    };
-    if let Some(k) = script_at {
-        let w = r.words[k];
-        if w.glob {
-            r.note(format!("a pattern ({})", shown(&w.text)));
-        } else if let Some(Named::At(path)) = named(&w.text) {
-            r.out.script = Some(Script {
-                path,
-                interpreter: by_interpreter,
-                span: w.span.clone(),
-            });
+    let mut out = CommandLine::default();
+    for words in simple.into_iter().filter(|w| !w.is_empty()) {
+        let mut r = Reader { words, out };
+        r.simple();
+        out = r.out;
+    }
+    if joined && (!out.scripts.is_empty() || !out.also.is_empty()) && out.unclear.is_none() {
+        out.unclear = Some("it joins commands (|, &&, ;)".to_owned());
+    }
+    out
+}
+
+impl Reader<'_> {
+    /// Reads one simple command into `out`.
+    fn simple(&mut self) {
+        let at = self.prefix();
+        let (script_at, by_interpreter, args_from) = if at < self.words.len() {
+            self.program(at)
+        } else {
+            (None, false, at)
+        };
+        if let Some(k) = script_at {
+            let w = self.words[k];
+            if w.glob {
+                self.note(format!("a pattern ({})", shown(&w.text)));
+            } else if let Some(Named::At(path)) = named(&w.text) {
+                self.out.scripts.push(Script {
+                    path,
+                    interpreter: by_interpreter,
+                    span: w.span.clone(),
+                });
+            }
         }
+        self.args(args_from);
     }
-    r.args(args_from);
-    if joined && (r.out.script.is_some() || !r.out.also.is_empty()) {
-        r.note("it joins commands (|, &&, ;)".to_owned());
-    }
-    r.out
 }
 
 #[cfg(test)]
@@ -768,7 +889,24 @@ python3 ~/hooks/*.py ⟹ - ; - ; unclear
 python3 ~/x.py $(cat ~/y) ⟹ by:~/x.py ; ~/y ; unclear
 python3 ~/../etc/x.py ⟹ - ; ~/../etc/x.py ; unclear
 sh -c "python3 ~/x.py" ⟹ - ; python3 ~/x.py ; unclear
-python3 -X dev ~/x.py ⟹ - ; ~/x.py ; unclear
+python3 -X dev ~/x.py ⟹ by:~/x.py ; - ; ok
+python3 -W ignore ~/.claude/hooks/x.py ⟹ by:~/.claude/hooks/x.py ; - ; ok
+uv run --with requests ~/.claude/hooks/x.py ⟹ by:~/.claude/hooks/x.py ; - ; ok
+timeout 10 python3 ~/.claude/hooks/x.py ⟹ by:~/.claude/hooks/x.py ; - ; ok
+timeout -k 5 10s python3 ~/x.py ⟹ by:~/x.py ; - ; ok
+timeout python3 ~/x.py ⟹ by:~/x.py ; - ; unclear
+command python3 ~/.claude/hooks/x.py ⟹ by:~/.claude/hooks/x.py ; - ; ok
+nohup nice -n 5 python3 ~/x.py ⟹ by:~/x.py ; - ; ok
+python3 -Z ~/x.py ⟹ - ; ~/x.py ; unclear
+jq -c . | python3 ~/.claude/hooks/x.py ⟹ by:~/.claude/hooks/x.py ; - ; unclear
+python3 ~/a.py && python3 ~/b.py ⟹ by:~/a.py, by:~/b.py ; - ; unclear
+cd ~/.claude/hooks && python3 x.py ⟹ - ; ~/.claude/hooks ; unclear
+echo $é ⟹ - ; - ; ok
+python3 ~/x.py "price: $€" ⟹ by:~/x.py ; - ; ok
+/home/u/.venv/bin/python ~/x.py ⟹ by:~/x.py ; /home/u/.venv/bin/python ; ok
+~/.venv/bin/python ~/x.py ⟹ by:~/x.py ; ~/.venv/bin/python ; ok
+/usr/bin/jq -r . ⟹ - ; - ; ok
+/opt/tool/bin/guard ⟹ - ; - ; ok
 python3 'unclosed ⟹ - ; - ; unclear
 "#;
 
@@ -778,13 +916,18 @@ python3 'unclosed ⟹ - ; - ; unclear
             let (command, want) = row.split_once(" ⟹ ").unwrap();
             let want: Vec<&str> = want.split(" ; ").collect();
             let got = read(command);
-            let script = got.script.as_ref().map_or_else(
-                || "-".to_owned(),
-                |s| {
-                    let how = if s.interpreter { "by" } else { "run" };
-                    format!("{how}:{}", s.path.shown())
-                },
-            );
+            let script = if got.scripts.is_empty() {
+                "-".to_owned()
+            } else {
+                got.scripts
+                    .iter()
+                    .map(|s| {
+                        let how = if s.interpreter { "by" } else { "run" };
+                        format!("{how}:{}", s.path.shown())
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
             let also = if got.also.is_empty() {
                 "-".to_owned()
             } else {
@@ -803,6 +946,90 @@ python3 'unclosed ⟹ - ; - ; unclear
         }
     }
 
+    /// Whatever text a hook's command holds, reading it never panics.
+    #[test]
+    fn any_text_reads_without_a_panic() {
+        const PIECES: &[&str] = &[
+            "$",
+            "$(",
+            "${",
+            "}",
+            "~",
+            "~/",
+            "\"",
+            "'",
+            "\\",
+            "`",
+            "|",
+            "&",
+            ";",
+            "<",
+            ">",
+            "(",
+            ")",
+            " ",
+            "\t",
+            "\n",
+            "=",
+            ":",
+            ",",
+            "/",
+            "*",
+            "?",
+            "[",
+            "#",
+            "é",
+            "€",
+            "𝄞",
+            "\u{1}",
+            "\u{2}",
+            "\u{3}",
+            "python3",
+            "HOME",
+            "$HOME",
+            "\"$(dirname \"$0\")/",
+            "x.py",
+            "-W",
+            "timeout",
+            "10",
+            "env",
+            "nice",
+            "-n",
+            "uv",
+            "run",
+            "2>&1",
+            "/dev/null",
+            "ä",
+            "中",
+            "\u{200f}",
+            "\u{0}",
+        ];
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..20_000 {
+            let len = next() % 12;
+            let mut line = String::new();
+            for _ in 0..len {
+                let k = usize::try_from(next() % PIECES.len() as u64).unwrap_or(0);
+                line.push_str(PIECES[k]);
+            }
+            let got = read(&line);
+            for s in &got.scripts {
+                assert!(line.get(s.span.clone()).is_some(), "{line:?}");
+            }
+            let _ = got.script().map(|_| got.rewrite(&line, "x.py"));
+        }
+        // Every char after `$`, one by one.
+        for c in (0..0x11_0000u32).step_by(97).filter_map(char::from_u32) {
+            let _ = read(&format!("echo ${c} \"${c}\""));
+        }
+    }
+
     #[test]
     fn a_script_is_rewritten_to_its_copy_in_the_folder() {
         let c = "FOO=1 python3 \"$HOME/.claude/hooks/a b.py\" --x 2>/dev/null";
@@ -812,7 +1039,7 @@ python3 'unclosed ⟹ - ; - ; unclear
             "FOO=1 python3 \"$(dirname \"$0\")/a-b.py\" --x 2>/dev/null"
         );
         let again = read(&got);
-        assert_eq!(again.script.unwrap().path, PathAt::Own("a-b.py".into()));
+        assert_eq!(again.script().unwrap().path, PathAt::Own("a-b.py".into()));
         assert!(again.unclear.is_none() && again.also.is_empty());
         assert!(read(c).rewrite(c, "../x").is_none());
     }

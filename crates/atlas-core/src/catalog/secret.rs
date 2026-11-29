@@ -595,6 +595,50 @@ pub fn mask_args(args: &[String]) -> Vec<String> {
     mask_command(None, args)
 }
 
+// ---------------------------------------------------------------- hook commands
+
+/// Hides values that look like credentials in a command line before it's shown:
+/// `NAME=value` where the name mentions a key, token, secret or password, the word after
+/// `Bearer`, and long opaque strings.
+#[must_use]
+pub fn mask_secrets(command: &str) -> String {
+    const HINTS: [&str; 6] = ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASS", "AUTH"];
+    let mut out = Vec::new();
+    let mut after_bearer = false;
+    for word in command.split(' ') {
+        let bare = word.trim_matches(['"', '\'']);
+        let masked = if after_bearer && !bare.is_empty() {
+            Some(HIDDEN.to_owned())
+        } else if let Some((name, value)) = bare.split_once('=')
+            && !value.is_empty()
+            && HINTS.iter().any(|h| name.to_uppercase().contains(h))
+        {
+            Some(format!("{name}={HIDDEN}"))
+        } else if bare.len() >= 24
+            && bare
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_+/=.".contains(c))
+            && bare.chars().any(|c| c.is_ascii_digit())
+            && bare.chars().any(|c| c.is_ascii_alphabetic())
+            && !bare.contains('/')
+        {
+            Some(HIDDEN.to_owned())
+        } else {
+            None
+        };
+        after_bearer = bare.eq_ignore_ascii_case("bearer");
+        out.push(masked.unwrap_or_else(|| word.to_owned()));
+    }
+    out.join(" ")
+}
+
+/// Whether any line of `text` (a hook's command, or a script Bring in would carry into
+/// git) holds what [`mask_secrets`] would hide.
+#[must_use]
+pub fn holds_secret(text: &str) -> bool {
+    text.lines().any(|l| mask_secrets(l) != l)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
