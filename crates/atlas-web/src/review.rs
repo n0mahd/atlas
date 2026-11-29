@@ -151,6 +151,11 @@ pub(crate) struct HookChange {
     /// Set when its folder, its script or another file in it is a link: machines skip
     /// such a hook, and this says why.
     pub link: String,
+    /// Local paths outside its own folder that its script's command lines name: a machine
+    /// without them can't run it as shown.
+    pub outside: Vec<String>,
+    /// The machines it is limited to, joined; empty for every machine.
+    pub machines: String,
 }
 
 /// Counts of the other things agents act on that changed.
@@ -533,18 +538,7 @@ fn hook_change(repo: &Repo, base: Option<&str>, head: &str, name: &str) -> Optio
             .find(|(_, p)| p == path)
             .map(|(m, _)| m.as_str())
     };
-    let links: Vec<&str> = entries
-        .iter()
-        .filter(|(m, _)| m == LINK)
-        .map(|(_, p)| p.trim_start_matches(&format!("{dir}/")))
-        .collect();
-    let link = if mode(&script) == Some(LINK) {
-        "Its script is a link, so your machines will skip this hook.".to_owned()
-    } else if let Some(first) = links.first() {
-        format!("Its folder holds a link ({first}), so your machines will skip this hook.")
-    } else {
-        String::new()
-    };
+    let link = link_note(&entries, &dir, mode(&script) == Some(LINK));
     let mut change = HookChange {
         name: name.to_owned(),
         new: !had_hook,
@@ -553,6 +547,15 @@ fn hook_change(repo: &Repo, base: Option<&str>, head: &str, name: &str) -> Optio
         matcher,
         not_runnable: !run.is_empty() && mode(&script).is_some_and(|m| m == "100644"),
         link,
+        outside: if run.is_empty() {
+            Vec::new()
+        } else {
+            names_outside(&text_of(repo, head, &script).0)
+        },
+        machines: manifest
+            .as_ref()
+            .and_then(|m| m.machines.as_ref())
+            .map_or_default(|m| m.join(", ")),
         ..HookChange::blank()
     };
     if let (true, Some(base)) = (had_hook, base) {
@@ -586,6 +589,21 @@ fn hook_change(repo: &Repo, base: Option<&str>, head: &str, name: &str) -> Optio
     Some(change)
 }
 
+/// Why machines will skip a hook whose script or another file in its folder is a link.
+fn link_note(entries: &[(String, String)], dir: &str, script_is_link: bool) -> String {
+    let first = entries
+        .iter()
+        .find(|(m, _)| m == LINK)
+        .map(|(_, p)| p.trim_start_matches(&format!("{dir}/")));
+    if script_is_link {
+        "Its script is a link, so your machines will skip this hook.".to_owned()
+    } else if let Some(first) = first {
+        format!("Its folder holds a link ({first}), so your machines will skip this hook.")
+    } else {
+        String::new()
+    }
+}
+
 /// The tree mode of a symbolic link.
 const LINK: &str = "120000";
 
@@ -609,8 +627,47 @@ impl HookChange {
             diff: Vec::new(),
             not_runnable: false,
             link: String::new(),
+            outside: Vec::new(),
+            machines: String::new(),
         }
     }
+}
+
+/// The local paths outside a hook's folder that its script names: its one command when it
+/// only wraps one, else every command line of a shell script. A script in another language
+/// isn't read.
+pub(crate) fn names_outside(script: &str) -> Vec<String> {
+    use atlas_core::catalog::hook_command::{read, wrapper_line};
+    if let Some(line) = wrapper_line(script) {
+        return read(line).outside();
+    }
+    let shell = script.lines().next().is_some_and(|l| {
+        let l = l.trim_end();
+        [
+            "#!/bin/sh",
+            "#!/bin/bash",
+            "#!/usr/bin/env sh",
+            "#!/usr/bin/env bash",
+            "#!/bin/zsh",
+        ]
+        .contains(&l)
+    });
+    let mut out: Vec<String> = Vec::new();
+    if !shell {
+        return out;
+    }
+    for line in script.lines().skip(1) {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        for p in read(t).outside() {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+    }
+    out
 }
 
 /// `mcp.toml` or `hooks` written in another case: a disk that ignores case would read it as
@@ -1082,6 +1139,22 @@ mod tests {
         assert_eq!(frontmatter_hooks("---\nname: a\n---\nhooks:\n  x\n"), None);
         assert_eq!(frontmatter_hooks("---\nhooksy: 1\n---\n"), None);
         assert_eq!(frontmatter_hooks("no frontmatter"), None);
+    }
+
+    #[test]
+    fn a_scripts_outside_paths_come_from_its_command_lines() {
+        let wrapper = "#!/bin/sh\n# Brought in.\npython3 ~/.claude/hooks/x.py\n";
+        assert_eq!(
+            names_outside(wrapper),
+            vec!["~/.claude/hooks/x.py".to_owned()]
+        );
+        let shell = "#!/bin/sh\nset -e\ncd ~/work\nexec \"$(dirname \"$0\")/x.sh\" /etc/x.conf\n";
+        assert_eq!(
+            names_outside(shell),
+            vec!["~/work".to_owned(), "/etc/x.conf".to_owned()]
+        );
+        assert!(names_outside("#!/usr/bin/env python3\nopen('/etc/x')\n").is_empty());
+        assert!(names_outside("#!/bin/sh\npython3 \"$(dirname \"$0\")/x.py\"\n").is_empty());
     }
 
     #[test]

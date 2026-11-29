@@ -28,6 +28,8 @@
         <div class="hook-body">
           {% if !h.link.is_empty() %}<p class="marginalia warn-note">{{ h.link }}</p>{% endif %}
           {% if h.not_runnable %}<p class="marginalia warn-note">Its script isn't marked as runnable, so your machines will skip this hook.</p>{% endif %}
+          {% if !h.outside.is_empty() %}<p class="problem-line" data-outside>{% include "problem_icon.html" %}<span>Names <span class="mono">{{ crate::views::breakable(&h.outside.join(", "))|safe }}</span>, outside its folder.</span></p>{% endif %}
+          {% if !h.machines.is_empty() %}<p class="drawer-note">Runs only on {{ h.machines }}.</p>{% endif %}
           {% if h.diff.is_empty() %}
           {% for f in h.files %}
           <p class="file-name mono">{{ f.name }}</p>

@@ -2251,6 +2251,44 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_hook_naming_paths_outside_its_folder_says_so() {
+        let hub = SendHub::new();
+        add_hook(
+            &hub.knowledge,
+            "guard",
+            "#!/bin/sh\npython3 ~/.claude/hooks/guard.py --config ~/notes/g.json\n",
+        );
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(page.contains("data-outside"), "{page}");
+        assert!(
+            page.contains(
+                "~/<wbr>.claude/<wbr>hooks/<wbr>guard.py, ~/<wbr>notes/<wbr>g.json</span>, outside its folder."
+            ),
+            "{page}"
+        );
+        hub.send_all().await;
+
+        // A changed hook is read again; one calling its own copy names nothing outside.
+        std::fs::write(
+            hub.knowledge.join("hooks/guard/run.sh"),
+            "#!/bin/sh\npython3 \"$(dirname \"$0\")/guard.py\"\n",
+        )
+        .unwrap();
+        std::fs::write(hub.knowledge.join("hooks/guard/guard.py"), "print(1)\n").unwrap();
+        let toml = hub.knowledge.join("hooks/guard/hook.toml");
+        let text = std::fs::read_to_string(&toml).unwrap();
+        std::fs::write(&toml, format!("{text}machines = [\"box\"]\n")).unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "Carry"]);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(page.contains("Changed hook"), "{page}");
+        assert!(!page.contains("data-outside"), "{page}");
+        assert!(page.contains("Runs only on box."), "{page}");
+    }
+
+    #[tokio::test]
     async fn the_update_signed_is_the_one_shown() {
         let hub = SendHub::new();
         add_hook(&hub.knowledge, "guard", "echo guard\n");
