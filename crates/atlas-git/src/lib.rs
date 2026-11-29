@@ -157,6 +157,31 @@ impl Repo {
         }
     }
 
+    /// True if `rel`, or anything inside it, is something git ignores: it has no history,
+    /// so a change that removes it could never be undone.
+    ///
+    /// # Errors
+    /// `InvalidPath` for an absolute or escaping path; otherwise git failures.
+    pub fn has_ignored(&self, rel: &Path) -> Result<bool, GitError> {
+        check_rel(rel)?;
+        let out = self.git(
+            &[
+                os("status"),
+                os("--porcelain=v1"),
+                os("-z"),
+                os("--untracked-files=all"),
+                os("--ignored=matching"),
+                os("--"),
+                rel.as_os_str(),
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(out
+            .stdout
+            .split(|&b| b == 0)
+            .any(|entry| entry.starts_with(b"!! ")))
+    }
+
     /// Like [`Repo::is_clean`], but returns `Dirty` when `rel` has changes.
     ///
     /// # Errors

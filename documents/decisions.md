@@ -746,6 +746,7 @@ for every agent included (its confirm page is gone; the Skills page's bulk Turn 
 several skills still asks first); a memory note can be deleted, one from its page or several
 from Select on the Memory list after a page listing exactly those; a hook can be deleted from
 its drawer; Tidy up offers Keep in the project, Keep in Global or Keep both for a skill in
-both. Each delete is one commit through `atlas-web::change`; a note or hook git ignores is
-refused, since its deletion couldn't be undone, and Tidy up refuses a choice that leaves a
-skill with no copy. Hooks already brought in are no longer offered under Outside Atlas.
+both. Each delete is one commit through `atlas-web::change`, which now also puts back a removal
+git had nothing to record; a note, a hook or a copy Tidy up drops that holds anything git
+ignores is refused, since its deletion couldn't be undone; a hook delete takes only a hook
+Atlas lists; Tidy up refuses a choice that leaves a skill with no copy. Hooks already brought in are no longer offered under Outside Atlas.

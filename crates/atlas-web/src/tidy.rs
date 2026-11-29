@@ -400,7 +400,7 @@ pub(crate) async fn run(
             let id = format!("{pname}/{}", d.name);
             if p.drop.contains(&id) {
                 global_kept.insert((d.global.key(), d.name.clone()));
-                writes.push(Write::Remove {
+                writes.push(Write::Delete {
                     rel: format!(".agents/skills/{}", d.name),
                 });
                 drop_homes.push((SkillHome::Project(project.name.clone()), d.name.clone()));
@@ -412,7 +412,7 @@ pub(crate) async fn run(
                 match &d.global {
                     SkillHome::Private => {
                         if dropped_private.insert(d.name.clone()) {
-                            kwrites.push(Write::Remove {
+                            kwrites.push(Write::Delete {
                                 rel: format!("skills/{}", d.name),
                             });
                             drop_homes.push((SkillHome::Private, d.name.clone()));
@@ -523,16 +523,19 @@ pub(crate) async fn run(
             plural(dropped_private.len(), "duplicate", "duplicates")
         ));
     }
+    // The public repo's removal commits before Knowledge forgets its placement, so a
+    // failed public commit leaves the skill with its switches as they were.
+    let mut public_plan = None;
     if !dropped_public.is_empty()
         && let Some(public_root) = &s.sources.public_skills
     {
         let writes: Vec<Write> = dropped_public
             .iter()
-            .map(|name| Write::Remove {
+            .map(|name| Write::Delete {
                 rel: name.to_string(),
             })
             .collect();
-        plans_after.push(Plan {
+        public_plan = Some(Plan {
             kind: RepoKind::PublicSkills,
             root: public_root.clone(),
             writes,
@@ -548,6 +551,21 @@ pub(crate) async fn run(
             plural(on_items.len(), "skill", "skills")
         ));
     }
+    // A Private and a Public skill of one name share one placement entry: dropping one
+    // must leave the other's switches as they are.
+    drop_homes.retain(|(home, name)| {
+        let (other, leaving) = match home {
+            SkillHome::Private => (SkillHome::Public, dropped_public.contains(name)),
+            SkillHome::Public => (SkillHome::Private, dropped_private.contains(name)),
+            SkillHome::Project(_) => return true,
+        };
+        leaving
+            || !snap
+                .catalog
+                .skills
+                .iter()
+                .any(|k| k.home == other && &k.name == name)
+    });
     if !drop_homes.is_empty() {
         parts.push(format!(
             "forget {}",
@@ -570,7 +588,7 @@ pub(crate) async fn run(
             }
         })));
     }
-    let mut plans = Vec::new();
+    let mut plans: Vec<Plan> = public_plan.into_iter().collect();
     if !kwrites.is_empty() {
         plans.push(Plan {
             kind: RepoKind::Knowledge,

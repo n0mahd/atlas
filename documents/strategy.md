@@ -139,9 +139,18 @@ Then the standing items:
   `skills` CLI's lock record, but Tidy up's Keep in a project (Global's copy goes) and Keep
   in Global (the project's copy goes) write their own removals and leave any lock record.
   One delete planner shared by both would fix it.
-- A delete refuses a memory note, or a hook folder or its `hook.toml`, that git ignores,
-  since it couldn't be undone; files git ignores inside a deleted hook or skill folder
-  (caches, say) go with it, unrecorded.
+- Deleting a memory note or hook, and Tidy up's drops, refuse anything git ignores (it
+  couldn't be undone), and `change::run` puts back a removal git had nothing to record.
+  The skill page's delete and move (`skill_ops`) still take files git ignores inside a
+  folder that git also tracks, unrecorded.
+- A project named `global`, `private` or `public` shares an address with Global's items:
+  hook delete refuses `global`, but a skill switch at `/skills/private/<name>` changes
+  Global's skill of that name. Reserving those names in `atlas_fs::discover_projects`
+  would fix it at the source.
+- A Private and a Public skill of one name share one `[global.<name>]` entry, so one
+  switch changes both (Tidy up keeps a dropped twin's entry for the other).
+- Tidy up's Keep in <project> deletes Global's copy, which every agent and other projects
+  use; the page doesn't say who else loses it. The owner's call.
 - `static/grain.svg` and the EB Garamond fonts are still served, though the 2026-11-28
   redesign no longer uses them.
 

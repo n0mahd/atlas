@@ -452,6 +452,11 @@ pub(crate) enum Write {
     Remove {
         rel: String,
     },
+    /// A deletion the owner asked for (a hook, a copy Tidy up drops): like `Remove`, but
+    /// refused when the folder holds anything git ignores, which no commit could bring back.
+    Delete {
+        rel: String,
+    },
     /// An edit of `atlas/placements.toml`, read and written under the change's lock.
     Placements(PlacementsEdit),
 }
@@ -461,7 +466,10 @@ pub(crate) type PlacementsEdit = Box<dyn Fn(&mut atlas_core::catalog::Placements
 impl Write {
     fn rel(&self) -> &str {
         match self {
-            Self::Tree { rel, .. } | Self::File { rel, .. } | Self::Remove { rel } => rel,
+            Self::Tree { rel, .. }
+            | Self::File { rel, .. }
+            | Self::Remove { rel }
+            | Self::Delete { rel } => rel,
             Self::Placements(_) => atlas_core::catalog::PLACEMENTS_FILE,
         }
     }
@@ -477,6 +485,18 @@ impl Write {
             }
             Self::File { rel, bytes } => library::write_file(root, rel, bytes).map_err(fail),
             Self::Remove { rel } => library::remove_tree(root, rel).map_err(fail),
+            Self::Delete { rel } => {
+                let repo = atlas_git::Repo::open(root).map_err(|e| format!("{e}."))?;
+                if repo
+                    .has_ignored(Path::new(rel))
+                    .map_err(|e| format!("{e}."))?
+                {
+                    return Err(format!(
+                        "{rel} holds files git doesn't keep, so Atlas couldn't undo deleting it; delete it by hand."
+                    ));
+                }
+                library::remove_tree(root, rel).map_err(fail)
+            }
             Self::Placements(edit) => crate::change::rewrite_placements(root, |p| {
                 edit(p);
                 Ok(())
@@ -1107,9 +1127,11 @@ pub(crate) async fn bring_all_hooks(
 }
 
 /// Plans removing one hook's folder from its store repo (knowledge for global, the
-/// project repo for a project hook). Pure of axum and `AppState`.
+/// project repo for a project hook). Only a hook `catalog` lists is deleted. Pure of axum
+/// and `AppState`.
 pub(crate) fn plan_delete_hook(
     sources: &atlas_fs::Sources,
+    catalog: &atlas_core::catalog::Catalog,
     scope: &str,
     name: &str,
 ) -> Result<Plan, String> {
@@ -1141,28 +1163,23 @@ pub(crate) fn plan_delete_hook(
             format!("Delete hook {slug} from {} in Atlas", project.name),
         )
     };
+    let listed = catalog.hooks.iter().any(|h| {
+        h.name == slug
+            && match &h.scope {
+                Scope::Global => kind == RepoKind::Knowledge,
+                Scope::Project(p) => kind == RepoKind::Project(p.clone()),
+            }
+    });
     let dir = root.join(&rel);
     let ok = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
-    if !ok {
+    if !listed || !ok {
         return Err("That hook isn't in Atlas any more.".to_owned());
     }
-    // A hook git ignores has no history, so its deletion could never be undone.
-    let repo = atlas_git::Repo::open(&root).map_err(|e| format!("{e}."))?;
-    let manifest = format!("{rel}/hook.toml");
-    for path in [rel.as_str(), manifest.as_str()] {
-        if repo
-            .is_ignored(Path::new(path))
-            .map_err(|e| format!("{e}."))?
-        {
-            return Err(format!(
-                "{path} isn't in git, so Atlas couldn't undo deleting it; delete it by hand."
-            ));
-        }
-    }
+    // Under the change's lock, `Delete` refuses a folder holding files git ignores.
     Ok(Plan {
         kind,
         root,
-        writes: vec![Write::Remove { rel }],
+        writes: vec![Write::Delete { rel }],
         message,
     })
 }
@@ -1177,12 +1194,11 @@ pub(crate) async fn delete_hook(
     if let Some(r) = rejected(&s, &headers, &f.csrf) {
         return r;
     }
-    // It asks git whether the hook is tracked, which must not run on the async thread.
-    let sources = s.sources.clone();
-    let planned = tokio::task::spawn_blocking(move || plan_delete_hook(&sources, &scope, &name))
-        .await
-        .unwrap_or_else(|_| Err("The change stopped unexpectedly.".to_owned()));
-    let plan = match planned {
+    let snap = match fresh(&s).await {
+        Ok(snap) => snap,
+        Err(e) => return e.into_response(),
+    };
+    let plan = match plan_delete_hook(&s.sources, &snap.catalog, &scope, &name) {
         Ok(p) => p,
         Err(m) => return refuse(&headers, m),
     };
@@ -1495,7 +1511,12 @@ mod tests {
                 root: project,
             }],
         };
-        let Err(refused) = plan_delete_hook(&sources, "global", "lint") else {
+        let Err(refused) = plan_delete_hook(
+            &sources,
+            &atlas_core::catalog::Catalog::default(),
+            "global",
+            "lint",
+        ) else {
             panic!("a hook was picked");
         };
         assert!(refused.contains("named global"), "{refused}");
