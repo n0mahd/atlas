@@ -221,6 +221,19 @@ const SECRETS: &[(&str, &str)] = &[
         "webhook-generic",
         "NOTIFY = \"https://example.com/webhook/a1b2c3d4e5f6\"\n",
     ),
+    // From real scripts: a literal on a flag and in a container's environment.
+    (
+        "flag-client-secret",
+        "#!/bin/sh\nexec app --oauth2-client-id=web --oauth2-client-secret=Xy7kP2qR9sT4vW1z \\\n",
+    ),
+    (
+        "docker-env-pw",
+        "#!/bin/sh\ndocker run -d -e POSTGRES_PASSWORD=s3cretPw42 -p 5432:5432 postgres:16\n",
+    ),
+    (
+        "pem-key-body",
+        "-----BE⟨⟩GIN EC PRIVATE KEY-----\nMHcCAQEEIBkg\n-----END EC PRIVATE KEY-----\n",
+    ),
 ];
 
 const ORDINARY: &[(&str, &str)] = &[
@@ -418,6 +431,47 @@ const ORDINARY: &[(&str, &str)] = &[
         "owner-pat-line",
         "    scoped=0; pat=\"(@[^/\\\"]+/)?$base\"\n",
     ),
+    // From real scripts that are not secrets.
+    (
+        "bearer-plus-var",
+        "        \"Authorization\": \"Bearer \" + access_token,\n",
+    ),
+    (
+        "bearer-plus-key",
+        "        headers={\"Authorization\": \"Bearer \" + key, \"Accept\": \"application/json\"},\n",
+    ),
+    (
+        "bearer-plus-attr",
+        "            \"Authorization\": \"Bearer \" + self.api_key,\n",
+    ),
+    ("bearer-percent", "    h = \"Bearer %s\" % tok\n"),
+    ("bearer-brace", "    h = \"Bearer {}\".format(tok)\n"),
+    (
+        "bearer-dollar",
+        "#!/bin/sh\ncurl -H \"Authorization: Bearer ${API_TOKEN}\" https://x\n",
+    ),
+    (
+        "call-or-get",
+        "    credentials = (accounts.read_json(home / \".credentials.json\") or {}).get(\"claudeAiOauth\")\n",
+    ),
+    (
+        "token-count",
+        "    input_tokens = token_count(usage.get(\"inputTokens\"))\n",
+    ),
+    ("format-template", "    token = \"app%d\" % os.getpid()\n"),
+    ("paren-default", "PASSWORD_DISPLAY=\"(default)\"\n"),
+    (
+        "setting-store",
+        "{\"password-store\":\"gnome-libsecret\"}\n",
+    ),
+    (
+        "scanner-pattern",
+        "    (\"private key block\", re.compile(r\"-----BE⟨⟩GIN (RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY\")),\n",
+    ),
+    (
+        "pem-header-only",
+        "MARKER = \"-----BE⟨⟩GIN RSA PRIVATE KEY-----\"\n",
+    ),
 ];
 
 #[test]
@@ -453,7 +507,7 @@ fn the_line_named_is_the_secrets_own() {
         Some(4)
     );
     let cert = un(
-        "-----BE⟨⟩GIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n-----BE⟨⟩GIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n",
+        "-----BE⟨⟩GIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n-----BE⟨⟩GIN PRIVATE KEY-----\nMIIEvQIBADAN\n-----END PRIVATE KEY-----\n",
     );
     assert_eq!(secret_line(&cert), Some(4));
     assert_eq!(

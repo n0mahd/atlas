@@ -668,10 +668,48 @@ pub fn secret_line(text: &str) -> Option<usize> {
                 .iter()
                 .any(|s| l.split(['/', ' ']).any(|w| w == *s))
     });
-    logical_lines(text)
+    let lines: Vec<&str> = text.lines().collect();
+    let key_block = (0..lines.len())
+        .find(|&i| private_key_block(lines[i], lines.get(i + 1).copied()))
+        .map(|i| i + 1);
+    let other = logical_lines(text)
         .into_iter()
         .find(|(_, l)| secret_in_line(l, shell))
-        .map(|(n, _)| n)
+        .map(|(n, _)| n);
+    match (key_block, other) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// A private key block's own first line: the header `-----BEGIN … PRIVATE KEY-----` (PEM,
+/// OpenSSH, PGP's `… PRIVATE KEY BLOCK-----`) whole, then a base64 body, on the next line
+/// or after a `\n` in the same string. A regex or a marker naming the header isn't one.
+fn private_key_block(line: &str, next: Option<&str>) -> bool {
+    let base64 = |t: &str| {
+        let t = t.trim().trim_start_matches(['"', '\'']);
+        t.len() >= 4
+            && t.chars()
+                .take(16)
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
+    };
+    line.match_indices("-----BEGIN ").any(|(i, w)| {
+        let rest = &line[i + w.len()..];
+        let kind_len = rest
+            .find(|c: char| !(c.is_ascii_uppercase() || c == ' '))
+            .unwrap_or(rest.len());
+        let kind = &rest[..kind_len];
+        let after = &rest[kind_len..];
+        let header = (kind.ends_with("PRIVATE KEY") || kind.ends_with("PRIVATE KEY BLOCK"))
+            && after.starts_with("-----");
+        if !header {
+            return false;
+        }
+        let tail = &after["-----".len()..];
+        let inline = tail.strip_prefix("\\n").is_some_and(base64);
+        inline
+            || (tail.trim().trim_matches(['"', '\'', '`']).is_empty() && next.is_some_and(base64))
+    })
 }
 
 /// The lines of `text` with their numbers, a string continued on the next line
@@ -715,10 +753,8 @@ fn secret_in_line(line: &str, shell: bool) -> bool {
         || t.starts_with("* ")
         || t.starts_with("-- ");
     // A key's own shape counts anywhere, comments and prose included.
-    let shaped = private_key_line(line)
-        || webhook_url(line)
-        || bot_token(line)
-        || token_words(line).any(|w| known_token(w) || jwt(w));
+    let shaped =
+        webhook_url(line) || bot_token(line) || token_words(line).any(|w| known_token(w) || jwt(w));
     if shaped || comment {
         return shaped;
     }
@@ -727,11 +763,6 @@ fn secret_in_line(line: &str, shell: bool) -> bool {
         || command_credential(line)
         || auth_tuple(line, shell)
         || assigned_literal(line, shell)
-}
-
-/// A private key's own first line: `-----BEGIN … PRIVATE KEY…-----` (PEM, OpenSSH, PGP).
-fn private_key_line(line: &str) -> bool {
-    line.contains("-----BEGIN") && line.contains("PRIVATE KEY")
 }
 
 /// A webhook URL: Slack's or Discord's, or any URL with a random-looking part after a
@@ -926,10 +957,10 @@ fn quoted_literals(text: &str) -> Vec<(char, &str)> {
 
 /// Last words of a name that describe a key rather than hold one (`KEY_PATH`, `TOKEN_URL`,
 /// `token_re`, `API_KEY_VAR`).
-const DESCRIBES: [&str; 27] = [
-    "RE", "REGEX", "PATTERN", "GLOB", "VAR", "ENV", "NAME", "NAMES", "FIELD", "PATH", "FILE",
-    "DIR", "URL", "URI", "ENDPOINT", "PREFIX", "LEN", "LENGTH", "SIZE", "COUNT", "TYPE", "FORMAT",
-    "FMT", "PROMPT", "LABEL", "ID", "ARN",
+const DESCRIBES: [&str; 31] = [
+    "RE", "REGEX", "PATTERN", "GLOB", "TOKENS", "DISPLAY", "STORE", "MODE", "VAR", "ENV", "NAME",
+    "NAMES", "FIELD", "PATH", "FILE", "DIR", "URL", "URI", "ENDPOINT", "PREFIX", "LEN", "LENGTH",
+    "SIZE", "COUNT", "TYPE", "FORMAT", "FMT", "PROMPT", "LABEL", "ID", "ARN",
 ];
 
 /// Words that make a `…_key` name a lookup key rather than a credential (`cache_key`).
@@ -1046,7 +1077,7 @@ fn regex_shaped(v: &str) -> bool {
 /// a placeholder or ordinary data. `quote` is the quote it sat in, if any; `shell` says
 /// the script is a shell script; `name` holds the name's words (upper case).
 fn literal_value(value: &str, quote: Option<char>, shell: bool, name: &[String]) -> bool {
-    let v = value.trim();
+    let v = if quote.is_some() { value } else { value.trim() };
     let lower = v.to_ascii_lowercase();
     let reference = v.starts_with(['{', '<', '%', '@'])
         || v.contains("{{")
@@ -1062,6 +1093,17 @@ fn literal_value(value: &str, quote: Option<char>, shell: bool, name: &[String])
             lower.as_str(),
             "none" | "null" | "nil" | "true" | "false" | "undefined"
         );
+    // A format template (`"app%d" % pid`, `"{}-x".format(…)`), a value in parentheses
+    // (`"(default)"`), or a few dictionary words joined by `-` (`gnome-libsecret`).
+    let template = ["%d", "%s", "%r", "%i", "%f", "%(", "{}", "{0}"]
+        .iter()
+        .any(|t| v.contains(t))
+        || (v.starts_with('(') && v.ends_with(')'));
+    let words = !PREFIXES.iter().any(|p| v.starts_with(p))
+        && v.contains('-')
+        && v.split('-').count() <= 3
+        && v.split('-')
+            .all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase()));
     let env_name = v.contains('_')
         && v.bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
@@ -1074,6 +1116,8 @@ fn literal_value(value: &str, quote: Option<char>, shell: bool, name: &[String])
     let hex = v.len() >= 32 && v.bytes().all(|b| b.is_ascii_hexdigit());
     let id = (hex || uuid(v)) && id_named;
     !(reference
+        || template
+        || words
         || plain
         || placeholder(v)
         || env_name
@@ -1167,7 +1211,10 @@ fn value_after(
 ) -> bool {
     let rest = line[at.min(line.len())..].trim_start();
     // `API_KEY = ("abc" "def")`: a parenthesised string.
-    let rest = rest.strip_prefix('(').map_or(rest, str::trim_start);
+    let rest = match rest.strip_prefix('(').map(str::trim_start) {
+        Some(inner) if inner.starts_with(['"', '\'']) => inner,
+        _ => rest,
+    };
     let first = rest.chars().next();
     if header {
         let end = rest.find(['"', '\'']).unwrap_or(rest.len());
@@ -1176,11 +1223,28 @@ fn value_after(
     if let Some(q @ ('"' | '\'' | '`')) = first {
         let inner = &rest[1..];
         let end = inner.find(q).unwrap_or(inner.len());
+        // `"Bearer " + token`, `"app%d" % pid`, `"x".join(…)`: an expression, not the value.
+        let after = inner[(end + 1).min(inner.len())..].trim_start();
+        if after.starts_with(['+', '%', '.', '[', '*']) {
+            return false;
+        }
         return literal_value(&inner[..end], Some(q), shell, name);
     }
-    let fallback = ["getenv(", ".get(", "||", "??", " or ", "fetch("]
-        .iter()
-        .any(|m| rest.contains(m));
+    // A literal fallback counts only after a lookup of the environment
+    // (`os.getenv("PW", "…")`, `process.env.X || "…"`); a string inside any other call or
+    // expression isn't the value.
+    let fallback = [
+        "os.getenv(",
+        "getenv(",
+        "os.environ",
+        "environ.get(",
+        "process.env",
+        "ENV[",
+        "ENV.fetch(",
+        "System.getenv(",
+    ]
+    .iter()
+    .any(|m| rest.starts_with(m));
     if fallback {
         let end = rest.find([';', '#']).unwrap_or(rest.len());
         return quoted_literals(&rest[..end])
@@ -1552,7 +1616,7 @@ mod tests {
             Some(3)
         );
         assert_eq!(
-            secret_line("x = 1\nKEY = \"-----BEGIN RSA PRIVATE KEY-----\nabc\n\"\n"),
+            secret_line("x = 1\nKEY = \"-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKC\n\"\n"),
             Some(2)
         );
         assert_eq!(secret_line("print(1)\n"), None);
