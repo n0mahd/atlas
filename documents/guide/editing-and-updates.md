@@ -140,6 +140,10 @@ description = "Desktop automation"               # optional
   (`claude-code`, `codex`, `open-code`, `pi`, `antigravity`).
 - `~/` or `$HOME/` at the start of `command`, an argument, an `env` value or a `requires`
   path becomes that machine's home folder. Nothing else is expanded.
+- A server runs a program installed on each machine: its command is a name on the
+  machine's PATH or a full path, and it can't run files from your knowledge repo yet.
+- A skill whose folder holds its own plugin, MCP servers or hooks file isn't installed;
+  the check before sending shows those files.
 - A server that's wrong is skipped and reported on the Machines page; the others still go
   out.
 - In Claude Code the servers come from a plugin Atlas keeps in `~/.claude/skills/atlas-mcp`,

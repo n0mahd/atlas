@@ -772,4 +772,21 @@ also unified `sha2` on 0.11.
   0.172.0 drops the `# atlas:` comments (and unknown keys) when it rewrites
   `[mcp_servers]`, so atlasd also keeps a record of what it wrote
   (`~/.local/state/atlas-client/codex-mcp.json`): a table matching it stays Atlas's and gets
-  its mark back; one the owner changed is theirs.
+  its mark back; one the owner changed (any setting Atlas doesn't write) is theirs.
+- **Machines run what the owner was shown**: one limit, 256 KiB, for `mcp.toml` on the check
+  page and on machines; a file the page can't read (too large, git fails) is listed as
+  needing a look. atlasd holds `mcp.toml`, each `hook.toml` and hook script to the bytes the
+  pinned commit holds and refuses one that differs on disk; checkouts take no smudge filter.
+  `mcp.toml` and `hooks` are matched ignoring case, and a name differing only in case needs
+  a look and is refused. A skill folder holding a plugin manifest, MCP servers or a hooks
+  file (`.claude-plugin/`, `.mcp.json`, `hooks/hooks.json`, any case) is shown in full on
+  the check page and not installed (`atlas_harness::skills::starts_by_itself`, applied in
+  `atlas_fs::library::installable_folder`). A server may not run files from the knowledge
+  repo (the hub's checkout, a machine's copy, an adopted folder, the owner's checkout), may
+  not use `..` in a path, and names its command as a PATH name or a full path.
+- **Keys stay out of git and pages**: the detector splits each value on URL and header
+  punctuation, judges headers, URL parameters and `name=value` by the name, and knows JWTs,
+  base64, hex and `-k`/`-p` values; env names are checked too. Before Knowledge is pushed or
+  an update sent, the whole `mcp.toml` at that commit is checked, and the send stops if any
+  value looks like a key. Format errors name a line and column, never the line's text.
+  Refusals name the field, never the value. The Outside Atlas list needs a passkey session.
