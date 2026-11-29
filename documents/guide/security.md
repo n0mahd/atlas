@@ -69,6 +69,14 @@ An update carries your knowledge repo as it is when you send, not only what you 
 in Atlas. Anything you or an agent committed to it some other way goes out with the next
 update, hooks included.
 
+Opening Check before sending pushes the knowledge repo to its git remote; your machines
+get nothing until you tap your passkey. If you run your own sync job on the hub's
+knowledge repo, it can push Atlas's commits before you've checked them.
+
+When Bring in carries a hook's script into Atlas, it checks the script for secrets; that
+check is a best-effort guard for common key shapes, and Check before sending, which marks
+each carried script, is where you confirm it holds no key.
+
 ## Each machine has its own token
 
 Pairing uses a one-time code such as `K7QF-9XMR2D` that expires after 15 minutes. The hub

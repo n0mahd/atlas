@@ -1281,6 +1281,14 @@ matching tool call on that machine was blocked. Now:
   is paired as X"), as is an empty list. `atlasd status` and `--dry-run` show every hook
   skipped on the machine.
 
+- **Where a carried script goes before the tap.** Opening Check before sending pushes the
+  knowledge repo to its git remote, carried scripts included; machines get nothing until
+  the passkey tap. If the owner runs their own sync job on the hub's knowledge repo, it can
+  push Atlas's commits before they've been checked.
+- **The owner confirms.** The secret check on carried scripts is a best-effort guard for
+  common key shapes; Check before sending marks each carried script ("Carries <file>. Read
+  it for keys before sending.") and is where the owner confirms.
+
 What this can't see: paths a script opens while it runs, files a carried script imports or
 sources beside itself, and a script that differs between machines (the hub's copy wins).
 

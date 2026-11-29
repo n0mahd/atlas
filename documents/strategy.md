@@ -255,6 +255,10 @@ Then the standing items:
   at all, or refused, is still open.
 - Reading a script to carry opens it by path after checking it, not with a no-follow,
   non-blocking open, so a file swapped for a link or a FIFO in between is read as found.
+- The knowledge push happens at send/start (`atlas-web::distribute::prepare`), before the
+  owner has looked at Check before sending. Moving it to send/finish (after the passkey
+  verifies, before the update is stored; a failed push stores nothing) would make
+  "nothing leaves the hub before the tap" true for every change.
 - The script secret check and the check for files beside a carried script are best-effort
   guards, kept to the corpus in `crates/atlas-core/tests/script_secrets.rs`. Shapes known
   to get past them: keys passed positionally or through a library call
