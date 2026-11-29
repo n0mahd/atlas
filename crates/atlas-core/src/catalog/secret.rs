@@ -1195,9 +1195,13 @@ fn assigned_literal(line: &str, shell: bool) -> bool {
         let closed = matches!(b.get(j), Some(b'"' | b'\''));
         if closed {
             j += 1;
-            // A subscript: `os.environ["X_API_KEY"] = …`, `headers['X-Api-Key'] = …`.
-            if b.get(j) == Some(&b']') {
-                j += 1;
+            // A subscript: `os.environ["X_API_KEY"] = …`, `headers[ 'X-Api-Key' ] = …`.
+            let mut k = j;
+            while matches!(b.get(k), Some(b' ' | b'\t')) {
+                k += 1;
+            }
+            if b.get(k) == Some(&b']') {
+                j = k + 1;
             }
         }
         let spaced = matches!(b.get(j), Some(b' ' | b'\t'));

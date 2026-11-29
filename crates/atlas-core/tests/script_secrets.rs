@@ -280,6 +280,14 @@ const SECRETS: &[(&str, &str)] = &[
     ),
     ("py-real-words-key", "api_key = \"real-secret-key\"\n"),
     ("py-encode-token", "token = \"abc123def456\".encode()\n"),
+    (
+        "py-environ-set-spaced",
+        "os.environ[ \"OPENROUTER_API_KEY\" ] = \"a1b2c3d4e5f6g7h8i9j0k1l2\"\n",
+    ),
+    (
+        "py-environ-set-space-before-bracket",
+        "os.environ[\"X_API_KEY\" ] = \"a1b2c3d4e5f6g7h8i9j0k1l2\"\n",
+    ),
 ];
 
 const ORDINARY: &[(&str, &str)] = &[
