@@ -208,13 +208,27 @@ impl Gateway {
                 "This machine may not use that server.\n",
             );
         }
+        // POST carries messages and is checked in full. GET (the server's stream) and
+        // DELETE (the session's end) carry nothing; anything else, or a body with them, is
+        // refused before it reaches the server.
+        let canonical_method = method == Method::POST
+            || ((method == Method::GET || method == Method::DELETE) && body.is_empty());
+        if !canonical_method {
+            self.note(&who.machine, server, "", Some("method not allowed"));
+            return plain(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "The gateway takes POST, and GET or DELETE without a body.\n",
+            );
+        }
         let mut filter = false;
         let mut message = rpc::Message::default();
+        let mut body = body;
         if method == Method::POST {
             message = match rpc::read(&body) {
                 Ok(m) => m,
                 Err(why) => return plain(StatusCode::BAD_REQUEST, why),
             };
+            body = Bytes::from(message.canonical.clone());
             // A server or proxy may route on these headers, so they must say what the
             // body says, or a refused tool could be reached under an allowed name.
             if !rpc::headers_agree(&headers, &message) {
@@ -228,6 +242,9 @@ impl Gateway {
                     StatusCode::BAD_REQUEST,
                     "Mcp-Method or Mcp-Name doesn't match the message.\n",
                 );
+            }
+            if let Some(no) = self.refuse_unscoped(&who.machine, server, s, &message) {
+                return no;
             }
             if let Some(tool) = &message.tool {
                 if !s.allows_tool(tool) {
@@ -258,8 +275,32 @@ impl Gateway {
                 self.forward(s, &upstream, method, &headers, body, filter)
                     .await
             }
-            GatewayKind::Hub { .. } => self.bridge(s, &method, &body, &message, filter).await,
+            GatewayKind::Hub { .. } => self.bridge(s, &method, &message, filter).await,
         }
+    }
+
+    /// With a `tools` list, a method outside the tool methods is answered here with
+    /// JSON-RPC -32601 and logged.
+    fn refuse_unscoped(
+        &self,
+        machine: &str,
+        server: &str,
+        s: &Server,
+        message: &rpc::Message,
+    ) -> Option<Response> {
+        if s.tools.is_none() || rpc::scoped_method_allowed(message.method.as_deref()) {
+            return None;
+        }
+        let method = message.method.as_deref().unwrap_or("");
+        self.note(machine, server, method, Some("method not allowed"));
+        Some(json(
+            StatusCode::OK,
+            &rpc::error(
+                message.id.as_ref(),
+                rpc::METHOD_NOT_FOUND,
+                "The Atlas gateway offers only this server's allowed tools.",
+            ),
+        ))
     }
 
     async fn forward(
@@ -374,7 +415,6 @@ impl Gateway {
         &self,
         s: &Server,
         method: &Method,
-        body: &[u8],
         message: &rpc::Message,
         filter: bool,
     ) -> Response {
@@ -407,7 +447,8 @@ impl Gateway {
             Some("server/discover") => rpc::error(id, rpc::METHOD_NOT_FOUND, "Use initialize."),
             Some("ping") => serde_json::json!({"jsonrpc": "2.0", "id": id, "result": {}}),
             _ => {
-                let Ok(msg) = serde_json::from_slice::<serde_json::Value>(body) else {
+                let Ok(msg) = serde_json::from_slice::<serde_json::Value>(&message.canonical)
+                else {
                     return plain(StatusCode::BAD_REQUEST, "The body isn't JSON.\n");
                 };
                 let mut answer = handle.request(msg).await.unwrap_or_else(|| {

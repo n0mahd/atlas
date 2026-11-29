@@ -11,6 +11,9 @@ pub struct Message {
     pub method: Option<String>,
     /// For `tools/call`, the tool asked for.
     pub tool: Option<String>,
+    /// The message as parsed, written out again: what is checked is exactly what goes on
+    /// (a key given twice in the body counts once, as it was read).
+    pub canonical: Vec<u8>,
 }
 
 impl Message {
@@ -46,7 +49,26 @@ pub fn read(body: &[u8]) -> Result<Message, &'static str> {
         id: obj.get("id").cloned(),
         method,
         tool,
+        canonical: serde_json::to_vec(&v).map_err(|_| "The body isn't JSON.")?,
     })
+}
+
+/// The methods a server with a `tools` list answers through the gateway: the handshake,
+/// discovery, pings, notifications, replies to the server, and its allowed tools. Its
+/// resources, prompts, completions and anything else are refused, so the list bounds
+/// everything an agent can reach on it.
+#[must_use]
+pub fn scoped_method_allowed(method: Option<&str>) -> bool {
+    match method {
+        // A reply to a request the server sent.
+        None => true,
+        Some(m) => {
+            matches!(
+                m,
+                "initialize" | "ping" | "tools/list" | "tools/call" | "server/discover"
+            ) || m.starts_with("notifications/")
+        }
+    }
 }
 
 /// A header value as SEP-2243 sends it: plain, or `=?base64?<standard base64>?=`.
@@ -182,6 +204,46 @@ mod tests {
         assert!(read(b"nope").is_err());
         let n = read(br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).unwrap();
         assert!(!n.is_request());
+    }
+
+    #[test]
+    fn a_key_given_twice_counts_once_as_read_and_goes_on_as_read() {
+        let m = read(br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete","name":"search"}}"#).unwrap();
+        assert_eq!(m.tool.as_deref(), Some("search"));
+        let again: Value = serde_json::from_slice(&m.canonical).unwrap();
+        assert_eq!(again["params"]["name"], "search");
+        assert_eq!(
+            String::from_utf8(m.canonical)
+                .unwrap()
+                .matches("\"name\"")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_scoped_server_answers_only_tool_methods() {
+        for ok in [
+            "initialize",
+            "ping",
+            "tools/list",
+            "tools/call",
+            "server/discover",
+            "notifications/initialized",
+        ] {
+            assert!(scoped_method_allowed(Some(ok)), "{ok}");
+        }
+        for no in [
+            "resources/read",
+            "resources/list",
+            "prompts/get",
+            "completion/complete",
+            "x-vendor/thing",
+            "logging/setLevel",
+        ] {
+            assert!(!scoped_method_allowed(Some(no)), "{no}");
+        }
+        assert!(scoped_method_allowed(None));
     }
 
     #[test]

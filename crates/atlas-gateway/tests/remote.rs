@@ -380,3 +380,108 @@ async fn the_key_never_appears_outside_the_upstream_request() {
         }
     }
 }
+
+fn authed(w: &World) -> HeaderMap {
+    let mut h = HeaderMap::new();
+    h.insert(
+        "authorization",
+        format!("Bearer {}", w.token).parse().unwrap(),
+    );
+    h.insert("content-type", "application/json".parse().unwrap());
+    h
+}
+
+/// Only POST carries messages, checked in full; GET and DELETE pass only without a body;
+/// every other method, and any other spelling of one, is refused before the server.
+#[tokio::test]
+async fn only_post_and_bodiless_get_and_delete_reach_the_server() {
+    let w = world("").await;
+    let up = || w.seen.requests.lock().unwrap().len();
+    let methods = [
+        Method::PUT,
+        Method::PATCH,
+        Method::from_bytes(b"post").unwrap(),
+        Method::from_bytes(b"Post").unwrap(),
+        Method::OPTIONS,
+        Method::from_bytes(b"PROPFIND").unwrap(),
+    ];
+    for m in methods {
+        for body in [call("delete"), LIST.to_owned(), String::new()] {
+            let (s, _, text) = w.send("search", m.clone(), authed(&w), &body).await;
+            assert_eq!(s, StatusCode::METHOD_NOT_ALLOWED, "{m}: {text}");
+            assert!(!text.contains("delete") && !text.contains("called"), "{m}");
+        }
+    }
+    for m in [Method::GET, Method::DELETE] {
+        let (s, _, _) = w
+            .send("search", m.clone(), authed(&w), &call("delete"))
+            .await;
+        assert_eq!(s, StatusCode::METHOD_NOT_ALLOWED, "{m} with a body");
+        let (s, _, _) = w.send("search", m.clone(), authed(&w), LIST).await;
+        assert_eq!(s, StatusCode::METHOD_NOT_ALLOWED, "{m} with a body");
+    }
+    assert_eq!(up(), 0, "nothing refused reached the server");
+    // Without a body they go on (the server's stream and the session's end).
+    // (This upstream answers only POST itself, so its own refusal comes back.)
+    let (_, _, text) = w.send("search", Method::GET, authed(&w), "").await;
+    assert!(!text.contains("The gateway takes POST"), "{text}");
+    let refused =
+        w.gw.log
+            .recent(100)
+            .into_iter()
+            .filter(|e| e.reason == "method not allowed")
+            .count();
+    assert!(refused >= 20, "each refusal is in the log ({refused})");
+}
+
+/// What is checked is what goes on: a key given twice is read once, and the upstream gets
+/// the message as it was read.
+#[tokio::test]
+async fn a_tool_named_twice_is_judged_and_forwarded_as_read() {
+    let w = world("").await;
+    let twice = r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"delete","name":"search","arguments":{}}}"#;
+    let (_, _, body) = w.post("search", twice, &[]).await;
+    assert!(body.contains("called search"), "{body}");
+    let (_, sent) = w.last_up();
+    assert!(!sent.contains("delete"), "{sent}");
+    let reversed = r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"search","name":"delete","arguments":{}}}"#;
+    let before = w.seen.requests.lock().unwrap().len();
+    let (_, _, body) = w.post("search", reversed, &[]).await;
+    assert!(body.contains("doesn't allow"), "{body}");
+    assert_eq!(w.seen.requests.lock().unwrap().len(), before);
+}
+
+/// With a `tools` list, only the handshake, discovery, pings, notifications and tools pass:
+/// resources, prompts, completions and anything else are refused.
+#[tokio::test]
+async fn a_tools_list_bounds_every_method() {
+    let w = world("").await;
+    let before = w.seen.requests.lock().unwrap().len();
+    for method in [
+        "resources/read",
+        "resources/list",
+        "prompts/get",
+        "completion/complete",
+        "vendor/x",
+    ] {
+        let msg = format!(r#"{{"jsonrpc":"2.0","id":3,"method":"{method}","params":{{}}}}"#);
+        let (s, _, body) = w.post("search", &msg, &[]).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(body.contains("-32601"), "{method}: {body}");
+    }
+    assert_eq!(w.seen.requests.lock().unwrap().len(), before);
+    for method in ["initialize", "ping", "notifications/initialized"] {
+        let msg = format!(r#"{{"jsonrpc":"2.0","id":4,"method":"{method}","params":{{}}}}"#);
+        let (_, _, body) = w.post("search", &msg, &[]).await;
+        assert!(!body.contains("-32601"), "{method}: {body}");
+    }
+    // A server without a `tools` list passes them on.
+    let (_, _, body) = w
+        .post(
+            "named",
+            r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#,
+            &[],
+        )
+        .await;
+    assert!(!body.contains("-32601"), "{body}");
+}
