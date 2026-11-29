@@ -1,4 +1,5 @@
-// The System / Light / Dark switch in the rail (documents/design.md): pressing one marks it
+// The System / Light / Dark switch, in the rail on wider screens and in Settings on phones
+// (documents/design.md): pressing one marks it
 // pressed and sets data-theme on <html> (System removes it and follows the device), the
 // choice survives a reload and other pages (localStorage atlas.theme), and the page really
 // changes colour: the ground is warm stone in light, graphite in dark.
@@ -11,7 +12,15 @@ test.use({ worldOptions: { purpose: "visual", seedWith: screensSeed } });
 const STONE = "rgb(246, 245, 240)"; // --ground light, #F6F5F0
 const GRAPHITE = "rgb(19, 20, 22)"; // --ground dark, #131416
 
-const pick = (page, mode) => page.locator(".rail").getByRole("button", { name: `${mode} theme` });
+/** The switch's button that can be pressed here: the rail's, or Settings' on a phone. */
+const pick = (page, mode) => page.locator(`[data-theme-pick="${mode.toLowerCase()}"]:visible`);
+/** On a phone the switch is in Settings: go there before pressing it. */
+const toSwitch = async (page) => {
+  if ((page.viewportSize()?.width ?? 1280) <= 720) {
+    await page.goto("/settings");
+    await settle(page);
+  }
+};
 const ground = (page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 const ink = (page) => page.evaluate(() => getComputedStyle(document.body).color);
 // The owner's page is shared by every journey on this worker (the visual baselines among
@@ -22,7 +31,8 @@ test.afterEach(async ({ owner }) => {
 
 const pressed = async (page) => {
   const out = {};
-  for (const mode of ["System", "Light", "Dark"]) out[mode] = await pick(page, mode).getAttribute("aria-pressed");
+  for (const mode of ["System", "Light", "Dark"])
+    out[mode] = await page.locator(`.rail [data-theme-pick="${mode.toLowerCase()}"]`).getAttribute("aria-pressed");
   return out;
 };
 
@@ -38,6 +48,7 @@ for (const device of ["light", "dark"]) {
     await shot(owner, `system on a ${device} device`);
 
     const other = device === "dark" ? "Light" : "Dark";
+    await toSwitch(owner);
     const inkBefore = await ink(owner);
     await pick(owner, other).click();
     await expect(owner.locator("html")).toHaveAttribute("data-theme", other.toLowerCase());
@@ -57,6 +68,7 @@ for (const device of ["light", "dark"]) {
 
     // Picking the device's own scheme explicitly sets it too.
     const same = device === "dark" ? "Dark" : "Light";
+    await toSwitch(owner);
     await pick(owner, same).click();
     await expect(owner.locator("html")).toHaveAttribute("data-theme", same.toLowerCase());
     expect(await ground(owner)).toBe(device === "dark" ? GRAPHITE : STONE);
@@ -80,7 +92,8 @@ test("the theme switch is reachable and named on every width", async ({ owner },
     for (const width of widths) {
       await owner.setViewportSize({ width, height: 800 });
       await owner.goto("/");
-      const group = owner.getByRole("group", { name: "Appearance" });
+      await toSwitch(owner);
+      const group = owner.getByRole("group", { name: "Appearance" }).locator("visible=true");
       await expect(group).toBeVisible();
       for (const mode of ["System", "Light", "Dark"]) await expect(pick(owner, mode)).toBeVisible();
       await pick(owner, "Dark").click();

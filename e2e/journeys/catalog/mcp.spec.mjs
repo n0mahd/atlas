@@ -106,7 +106,7 @@ test("servers outside Atlas: one brought in, one with a key left on its machine"
   await owner.goto("/mcp");
   const outside = owner.locator("#outside-atlas");
   await outside.locator('[data-key="claude-code/github"] > summary').click();
-  await expect(outside).toContainText("Stays on this machine: it needs a key, and Atlas does not hold keys yet");
+  await expect(outside).toContainText("Atlas never edits ~/.claude.json");
   await expect(outside).toContainText("GITHUB_TOKEN");
   expect(await owner.content()).not.toContain(FAKE);
   await outside.locator('[data-key="codex/docs"] > summary').click();
