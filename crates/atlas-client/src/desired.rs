@@ -1,17 +1,28 @@
 //! What should be installed for this login, read from the local copies: global skills,
-//! where each goes (`atlas/placements.toml`), the global instructions, the global hooks
-//! and Claude Code's subagents.
+//! where each goes (`atlas/placements.toml`), the global instructions, the global hooks,
+//! Claude Code's subagents and the MCP servers.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use atlas_core::catalog::{ClaudeAgentsMd, HookManifest, PLACEMENTS_FILE, Placement, Placements};
+use atlas_core::catalog::mcp::LocalServer;
+use atlas_core::catalog::{
+    ClaudeAgentsMd, HookManifest, MCP_FILE, PLACEMENTS_FILE, Placement, Placements,
+};
 use atlas_core::kernel::{HarnessKind, Slug};
 use atlas_fs::library::LibraryError;
 use atlas_harness::hooks::ManagedHook;
 
 const MAX_HOOK_TOML: u64 = 64 * 1024;
+
+/// The servers in `mcp.toml`.
+#[derive(Clone, Debug, Default)]
+pub struct McpDesired {
+    pub servers: Vec<LocalServer>,
+    /// Servers whose definition is broken: what Atlas wrote for them stays as it is.
+    pub skipped: BTreeSet<String>,
+}
 
 /// One hook and the harnesses it is limited to (None: all that have its event).
 #[derive(Clone, Debug)]
@@ -37,6 +48,9 @@ pub struct Desired {
     pub hooks: Vec<HookSpec>,
     /// Subagent file name (`<name>.md`) → the file in the knowledge copy.
     pub agents: BTreeMap<String, PathBuf>,
+    /// None when `mcp.toml` as a whole can't be read: Atlas's MCP entries then stay as
+    /// they are. No file is an empty list.
+    pub mcp: Option<McpDesired>,
     pub problems: Vec<String>,
 }
 
@@ -91,6 +105,12 @@ pub(crate) fn skills_in(dir: &Path, problems: &mut Vec<String>) -> BTreeMap<Stri
             ));
             continue;
         }
+        if name == atlas_harness::mcp::CLAUDE_PLUGIN {
+            problems.push(format!(
+                "skill {name} skipped: the name is kept for Atlas's MCP plugin in Claude Code"
+            ));
+            continue;
+        }
         out.insert(name, path);
     }
     out
@@ -137,7 +157,7 @@ fn is_executable(_: &fs::Metadata) -> bool {
     true
 }
 
-fn hook(dir: &Path, name: &str) -> Result<HookSpec, String> {
+fn hook(dir: &Path, name: &str, committed: &Committed) -> Result<HookSpec, String> {
     let slug = Slug::new(name).map_err(|e| e.to_string())?;
     let file = dir.join("hook.toml");
     atlas_fs::library::installable_file(&file, dir)
@@ -146,6 +166,11 @@ fn hook(dir: &Path, name: &str) -> Result<HookSpec, String> {
         return Err("hook.toml is larger than 64 KiB".to_owned());
     }
     let text = fs::read_to_string(&file).map_err(|e| e.to_string())?;
+    committed.check(
+        &format!("hooks/{name}/hook.toml"),
+        text.as_bytes(),
+        MAX_HOOK_TOML,
+    )?;
     let manifest: HookManifest = toml::from_str(&text).map_err(|e| e.message().to_owned())?;
     let run = manifest.run.as_str();
     if run.is_empty() || run.contains('/') || run.starts_with('.') {
@@ -172,6 +197,22 @@ fn hook(dir: &Path, name: &str) -> Result<HookSpec, String> {
             link.display()
         ));
     }
+    // The script and every file beside it (a helper it reads or sources) hold the bytes the
+    // update pins.
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let Ok(file) = entry.file_name().into_string() else {
+            return Err("its folder holds a file name that isn't UTF-8".to_owned());
+        };
+        if file == "hook.toml" || !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let bytes = fs::read(entry.path()).map_err(|e| e.to_string())?;
+        committed.check(
+            &format!("hooks/{name}/{file}"),
+            &bytes,
+            atlas_fs::library::MAX_BYTES,
+        )?;
+    }
     if !is_executable(&meta) {
         return Err(format!(
             "its script {run} isn't executable (mark it with chmod +x and commit)"
@@ -188,6 +229,118 @@ fn hook(dir: &Path, name: &str) -> Result<HookSpec, String> {
         },
         harnesses: manifest.harnesses,
     })
+}
+
+/// The commit a copy is checked out at, when it is a git checkout (every copy atlasd
+/// makes is), so files that run can be held to the exact bytes the update pins.
+struct Committed(Option<(atlas_git::Repo, String)>);
+
+impl Committed {
+    fn of(dir: &Path) -> Self {
+        Self(
+            atlas_git::Repo::open(dir)
+                .ok()
+                .and_then(|r| r.head().ok().map(|(commit, _)| (r, commit))),
+        )
+    }
+
+    /// Ok when `bytes` (read from `rel` on disk) are exactly what the commit holds there.
+    /// A copy that isn't a checkout at a commit can't be held to it, so it fails.
+    fn check(&self, rel: &str, bytes: &[u8], max: u64) -> Result<(), String> {
+        let Some((repo, commit)) = &self.0 else {
+            return Err(format!(
+                "{rel} can't be checked against the update (its copy isn't a git checkout at a commit), so this machine refuses it"
+            ));
+        };
+        match repo.file_at(commit, rel, max) {
+            Ok(Some(blob)) if blob == bytes => Ok(()),
+            _ => Err(format!(
+                "{rel} on disk isn't exactly what the update pins, so this machine refuses it"
+            )),
+        }
+    }
+}
+
+/// A name at the top of the knowledge copy that is `want` in another case, which a disk
+/// that ignores case would read as `want`.
+fn case_variant(knowledge: &Path, want: &str) -> Option<String> {
+    fs::read_dir(knowledge)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .find(|n| n != want && n.eq_ignore_ascii_case(want))
+}
+
+/// `mcp.toml` in the knowledge copy. Each bad server is reported and skipped.
+fn mcp(knowledge: &Path, problems: &mut Vec<String>) -> Option<McpDesired> {
+    if case_variant(knowledge, MCP_FILE).is_some() {
+        problems.push(
+            "the update holds a file named like mcp.toml in another case, so this machine refuses MCP servers; they stay as they are"
+                .to_owned(),
+        );
+        return None;
+    }
+    let file = knowledge.join(MCP_FILE);
+    let meta = match fs::symlink_metadata(&file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(McpDesired::default()),
+        Err(e) => {
+            problems.push(format!(
+                "mcp.toml can't be read ({e}); MCP servers left as they are"
+            ));
+            return None;
+        }
+        Ok(m) => m,
+    };
+    if meta.file_type().is_symlink() {
+        // What runs must be what the owner checked: a link could point anywhere.
+        problems.push(
+            "mcp.toml is a link, so this machine refuses it; MCP servers left as they are"
+                .to_owned(),
+        );
+        return None;
+    }
+    if !meta.is_file() || meta.len() > atlas_core::catalog::mcp::MCP_MAX_BYTES {
+        problems
+            .push("mcp.toml isn't a regular file of at most 256 KiB, so this machine refuses it; MCP servers left as they are".to_owned());
+        return None;
+    }
+    let text = match fs::read_to_string(&file)
+        .map_err(|e| e.to_string())
+        .and_then(|t| {
+            Committed::of(knowledge)
+                .check(
+                    MCP_FILE,
+                    t.as_bytes(),
+                    atlas_core::catalog::mcp::MCP_MAX_BYTES,
+                )
+                .map(|()| t)
+        }) {
+        Ok(t) => t,
+        Err(e) => {
+            problems.push(format!(
+                "mcp.toml was refused ({e}); MCP servers left as they are"
+            ));
+            return None;
+        }
+    };
+    match atlas_fs::mcp::parse_mcp(&text) {
+        Ok(list) => {
+            for (name, message) in list.problems {
+                problems.push(format!("MCP server {name} skipped: {message}"));
+            }
+            Some(McpDesired {
+                servers: list.servers,
+                skipped: list.skipped,
+            })
+        }
+        Err(e) => {
+            problems.push(format!(
+                "mcp.toml isn't valid ({e}); MCP servers left as they are"
+            ));
+            None
+        }
+    }
 }
 
 /// Reads the desired state from the knowledge copy and the public skills copy.
@@ -236,8 +389,36 @@ pub fn read(knowledge: Option<&Path>, public_skills: Option<&Path>) -> Desired {
     if fs::symlink_metadata(&agents).is_ok_and(|m| m.is_file()) {
         d.instructions = Some(agents);
     }
+    let committed = Committed::of(knowledge);
     d.agents = agents_in(&knowledge.join("agents"), &mut d.problems);
+    // A subagent is what the agent reads as its instructions: held to the pinned bytes.
+    d.agents.retain(|name, path| {
+        let checked = fs::read(&*path)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| {
+                committed.check(
+                    &format!("agents/{name}"),
+                    &bytes,
+                    atlas_fs::library::MAX_BYTES,
+                )
+            });
+        match checked {
+            Ok(()) => true,
+            Err(e) => {
+                d.problems.push(format!("subagent {name} skipped: {e}"));
+                false
+            }
+        }
+    });
+    d.mcp = mcp(knowledge, &mut d.problems);
     let hooks_dir = knowledge.join("hooks");
+    if case_variant(knowledge, "hooks").is_some() {
+        d.problems.push(
+            "the update holds a folder named like hooks in another case, so machines will skip every hook"
+                .to_owned(),
+        );
+        return d;
+    }
     if fs::symlink_metadata(&hooks_dir).is_ok_and(|m| m.file_type().is_symlink()) {
         d.problems
             .push("the hooks folder is a link, so machines will skip every hook".to_owned());
@@ -261,7 +442,7 @@ pub fn read(knowledge: Option<&Path>, public_skills: Option<&Path>) -> Desired {
     }
     entries.sort();
     for name in entries {
-        match hook(&hooks_dir.join(&name), &name) {
+        match hook(&hooks_dir.join(&name), &name, &committed) {
             Ok(spec) => d.hooks.push(spec),
             Err(e) => d.problems.push(format!("hook {name} skipped: {e}")),
         }

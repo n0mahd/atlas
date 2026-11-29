@@ -314,13 +314,14 @@ fn make_report(
     Report {
         release,
         at: now,
-        harnesses: report::harnesses(&paths.home, &paths.sources),
+        harnesses: report::harnesses(&paths.home, &paths.sources, &out.mcp),
         problems: out.problems.iter().chain(&out.standing).cloned().collect(),
         outside: report::outside(&paths.home, &managed),
         kept: std::mem::take(&mut out.kept)
             .into_iter()
             .take(MAX_KEPT_EDITS)
             .collect(),
+        mcp_skipped: out.mcp.skipped.iter().cloned().collect(),
         kept_edits: keeper
             .recent_under(&paths.sources, MAX_KEPT_EDITS)
             .iter()
@@ -339,6 +340,8 @@ struct Outcome {
     kept: Vec<KeptCopy>,
     /// Problems the report carries every pass that are said only the first time.
     standing: Vec<String>,
+    /// What the MCP part found, for the report.
+    mcp: plan::McpNotes,
 }
 
 /// Names the files kept from Atlas's copies before they were reset, in the output and the
@@ -415,6 +418,7 @@ fn apply_release(
     out.lines.extend(plan.notes.iter().cloned());
     out.problems.extend(plan.conflicts.iter().cloned());
     out.left_alone.extend(plan.conflicts.iter().cloned());
+    out.mcp = plan.mcp.clone();
 
     if dry_run {
         if plan.actions.is_empty() {
@@ -482,7 +486,17 @@ fn machine(
                 .map(|s| s.remote.as_str()),
         )
     };
-    plan::Machine { checkouts, memory }
+    let store_remotes = manifest
+        .sources
+        .iter()
+        .filter(|s| matches!(s.id, SourceId::Knowledge | SourceId::PublicSkills))
+        .map(|s| s.remote.clone())
+        .collect();
+    plan::Machine {
+        checkouts,
+        memory,
+        store_remotes,
+    }
 }
 
 /// "a, b and c".
@@ -499,7 +513,12 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 /// The summary's "what" clause: what was linked, and whether hooks were updated.
-fn what_was_done(skills: usize, subagents: usize, instructions: bool, hooks: bool) -> String {
+fn what_was_done(
+    skills: usize,
+    subagents: usize,
+    instructions: bool,
+    (hooks, mcp): (bool, bool),
+) -> String {
     let mut linked = Vec::new();
     if skills > 0 {
         linked.push(plural(skills, "skill", "skills"));
@@ -510,11 +529,22 @@ fn what_was_done(skills: usize, subagents: usize, instructions: bool, hooks: boo
     if instructions {
         linked.push("the global instructions".to_owned());
     }
-    match (linked.is_empty(), hooks) {
-        (true, false) => "everything was already in place".to_owned(),
-        (true, true) => "updated Atlas's hooks".to_owned(),
-        (false, false) => format!("linked {}", and_list(&linked)),
-        (false, true) => format!("linked {}, and updated Atlas's hooks", and_list(&linked)),
+    let mut updated = Vec::new();
+    if hooks {
+        updated.push("Atlas's hooks".to_owned());
+    }
+    if mcp {
+        updated.push("Atlas's MCP servers".to_owned());
+    }
+    match (linked.is_empty(), updated.is_empty()) {
+        (true, true) => "everything was already in place".to_owned(),
+        (true, false) => format!("updated {}", and_list(&updated)),
+        (false, true) => format!("linked {}", and_list(&linked)),
+        (false, false) => format!(
+            "linked {}, and updated {}",
+            and_list(&linked),
+            and_list(&updated)
+        ),
     }
 }
 
@@ -562,6 +592,7 @@ fn own_changes(home: &Path, action: &Action) -> Vec<String> {
 }
 
 /// The `--summary` lines, from the actions that were carried out.
+#[allow(clippy::too_many_lines)] // one match over every kind of action
 fn summarise(
     home: &Path,
     sources: &Path,
@@ -601,6 +632,7 @@ fn summarise(
     let mut subagents = BTreeSet::new();
     let mut instructions = false;
     let mut hooks = false;
+    let mut mcp = false;
     let mut imports = Vec::new();
     let mut replaced = Vec::new();
     let mut removed = Vec::new();
@@ -633,6 +665,7 @@ fn summarise(
                 instructions = true;
                 imports.push(display(home, path));
             }
+            Action::WriteFile { why, .. } if why.contains("MCP") => mcp = true,
             Action::WriteFile { .. } | Action::RemoveFile { .. } => {
                 hooks = true;
                 changed.extend(own_changes(home, action));
@@ -656,12 +689,13 @@ fn summarise(
                 }
                 changed.extend(own_changes(home, action));
             }
+            Action::RemoveDir { .. } => mcp = true,
             Action::RemoveLink { .. } | Action::CreateDir(_) => {}
         }
     }
 
     let names: Vec<String> = agents.iter().map(|l| l.kind.to_string()).collect();
-    let what = what_was_done(skills.len(), subagents.len(), instructions, hooks);
+    let what = what_was_done(skills.len(), subagents.len(), instructions, (hooks, mcp));
     let applied = if partly { "Partly applied" } else { "Applied" };
     let mut lines = vec![format!(
         "{applied} update {number} for {}: {what}.",

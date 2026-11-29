@@ -207,7 +207,9 @@ pub(super) fn render(
         Some(bytes) => std::str::from_utf8(bytes)?,
         None => "",
     };
-    let mut doc: DocumentMut = text.parse()?;
+    let mut doc: DocumentMut = text
+        .parse()
+        .map_err(|e| crate::change::toml_error(text, &e))?;
     let skills = match doc.get("skills") {
         None => None,
         Some(Item::Table(t)) => Some(t),

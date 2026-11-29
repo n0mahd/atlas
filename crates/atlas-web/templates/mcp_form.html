@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block content %}
+<form class="mcp-form" method="post" action="/mcp/save"{% if send_on_save %} data-send-on-save{% endif %}>
+  <input type="hidden" name="csrf" value="{{ page.csrf }}">
+  <input type="hidden" name="base" value="{{ f.base }}">
+  <input type="hidden" name="old" value="{{ f.old }}">
+  <p class="marginalia warn-note" data-error role="alert"{% if f.error.is_empty() %} hidden{% endif %}>{{ f.error }}</p>
+  <label class="field" for="mcp-name">Name
+    <input id="mcp-name" class="search" name="name" value="{{ f.name }}" required maxlength="64" pattern="[a-z0-9]+(-[a-z0-9]+)*" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="browser" aria-describedby="mcp-name-hint">
+  </label>
+  <span id="mcp-name-hint" class="field-hint">Lowercase letters, digits and hyphens</span>
+  <label class="field" for="mcp-description">Description
+    <input id="mcp-description" class="search" name="description" value="{{ f.description }}" maxlength="200" placeholder="What it lets agents do" autocomplete="off">
+  </label>
+  <label class="field" for="mcp-command">Command
+    <input id="mcp-command" class="search mono" name="command" value="{{ f.command }}" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="npx" aria-describedby="mcp-command-hint">
+  </label>
+  <span id="mcp-command-hint" class="field-hint">A name on the PATH, or a full path such as ~/.local/bin/cua-driver</span>
+  <label class="field" for="mcp-args">Arguments
+    <textarea id="mcp-args" class="search mono" name="args" rows="3" spellcheck="false" autocapitalize="off" aria-describedby="mcp-args-hint">{{ f.args }}</textarea>
+  </label>
+  <span id="mcp-args-hint" class="field-hint">One per line</span>
+  <label class="field" for="mcp-env">Env
+    <textarea id="mcp-env" class="search mono" name="env" rows="3" spellcheck="false" autocapitalize="off" aria-describedby="mcp-env-hint">{{ f.env }}</textarea>
+  </label>
+  <span id="mcp-env-hint" class="field-hint">One NAME=value per line. No keys or tokens: a server that needs one stays on its machine for now.</span>
+  <label class="field" for="mcp-requires">Needs
+    <textarea id="mcp-requires" class="search mono" name="requires" rows="2" spellcheck="false" autocapitalize="off" placeholder="~/.local/bin/cua-driver" aria-describedby="mcp-requires-hint">{{ f.requires }}</textarea>
+  </label>
+  <span id="mcp-requires-hint" class="field-hint">Paths, one per line. A machine without one skips the server and says so.</span>
+  <fieldset class="field agents-pick">
+    <legend>Agents</legend>
+    <span class="tabs">
+      <label class="tab"><input type="radio" name="mode" value="all"{% if f.mode == "all" %} checked{% endif %}><span>Every agent</span></label>
+      <label class="tab"><input type="radio" name="mode" value="only"{% if f.mode == "only" %} checked{% endif %}><span>Only</span></label>
+      <label class="tab"><input type="radio" name="mode" value="except"{% if f.mode == "except" %} checked{% endif %}><span>All except</span></label>
+    </span>
+    <span class="agent-picks">
+      {% for c in f.agents %}<label class="choice"><input type="checkbox" name="agent-{{ c.agent.id }}"{% if c.checked %} checked{% endif %}><span class="mark" aria-hidden="true">{{ c.agent.icon|safe }}</span>{{ c.agent.name }}</label>{% endfor %}
+    </span>
+  </fieldset>
+  <div class="editor-actions">
+    <button class="button-ink" type="submit">Save</button>
+    <a class="link-cap" href="/mcp">Cancel</a>
+  </div>
+</form>
+{% endblock %}

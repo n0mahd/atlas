@@ -142,6 +142,17 @@ pub struct HarnessReport {
     /// in reports from older clients.
     #[serde(default)]
     pub agents_from_atlas: u32,
+    /// MCP servers Atlas wrote into the harness's own MCP config. Absent in reports from
+    /// older clients.
+    #[serde(default)]
+    pub mcp_from_atlas: u32,
+    /// The names of those servers, for the MCP page's grid. Absent from older clients.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_servers: Vec<String>,
+    /// Atlas servers the owner also set up by hand in this harness, so they show as a
+    /// problem on the MCP page. Names only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_by_hand: Vec<String>,
 }
 
 /// What one outside skill entry is.
@@ -193,6 +204,10 @@ pub struct Report {
     pub harnesses: Vec<HarnessReport>,
     /// Things the client couldn't do, in words.
     pub problems: Vec<String>,
+    /// MCP servers this machine skipped: a `requires` path is missing, or it was refused.
+    /// Names only; absent from older clients.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_skipped: Vec<String>,
     /// Skills seen in the agents' home folders that aren't Atlas's, at most a few hundred.
     /// Absent in reports from older clients.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

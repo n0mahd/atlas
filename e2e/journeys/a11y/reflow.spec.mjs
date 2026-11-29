@@ -77,7 +77,7 @@ for (const width of [412, 390, 320]) {
       await settle(owner);
       await shot(owner, `top bar at ${width}px`);
       const bar = owner.locator("nav.rail");
-      for (const name of ["Atlas home", "Skills", "Instructions", "Memory", "Hooks", "Machines", "Settings", "Sign out", "System theme", "Light theme", "Dark theme"])
+      for (const name of ["Atlas home", "Skills", "Instructions", "Memory", "Hooks", "Machines", "MCP", "Settings", "Sign out", "System theme", "Light theme", "Dark theme"])
         await expect(bar.getByRole(/theme|Sign out/.test(name) ? "button" : "link", { name }), `${name} in the top bar`).toBeVisible();
       const cut = (await clipped(owner)).filter((c) => c.startsWith("nav "));
       expect(cut).toEqual([]);

@@ -16,6 +16,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | Pairing and installing on a machine | `crates/atlas-web/src/distribute.rs`, `crates/atlas-web/src/install.rs`, `crates/atlas-web/src/remote.rs` |
 | What atlasd does on a machine | `crates/atlas-client/src/pass.rs` (one run), `crates/atlas-client/src/plan.rs`, `crates/atlas-client/src/apply.rs` |
 | How one agent's config is written | `crates/atlas-harness/src/lib.rs` and that format's module; golden files in `crates/atlas-harness/tests/` |
+| MCP servers | `crates/atlas-core/src/catalog/mcp.rs` (rules), `crates/atlas-core/src/catalog/secret.rs` (the one key detector), `crates/atlas-fs/src/mcp.rs` (parsing, editing `mcp.toml`, scanning agents' own configs, `Unpinned`: which repo a path lives in), `crates/atlas-fs/src/gitconfig.rs` (a checkout's remotes, read from `.git`), `crates/atlas-harness/src/mcp/` (formats, and `outside.rs` reading agents' own servers), `crates/atlas-client/src/plan/mcp.rs` (atlasd), `crates/atlas-web/src/mcp.rs` (the page), `crates/atlas-web/src/review/mcp.rs` (the check before sending) |
 | Reading the store and agent folders | `crates/atlas-fs/src/catalog.rs`, `crates/atlas-fs/src/harness.rs` |
 | Where a skill goes (agents, projects) | `documents/skills.md`, `crates/atlas-core/src/catalog/placement.rs`, `crates/atlas-harness/src/placement.rs`, `crates/atlas-web/src/skills_place.rs` |
 | A change that touches several files | `crates/atlas-web/src/change.rs`, `crates/atlas-fs/src/library.rs` |
@@ -64,6 +65,11 @@ Planned (none of these exists, and nothing below may assume they do):
 | `atlas-testkit` | Fakes for every port plus a contract suite each adapter must pass. Waits on the ports. |
 
 Phase 2 editing is live (decision 0016). Phase 3 is the client (`atlasd`, decision 0023).
+Phase 4, slice 1 (decision 0055): `atlas_core::catalog::mcp` (the `mcp.toml`
+shapes and rules), `atlas_fs::mcp` (parses it, for the hub's catalog and atlasd alike) and
+`atlas_harness::mcp` (one MCP format per harness), the MCP page (`atlas-web::mcp`) and MCP
+servers in the check before sending (`atlas-web::review::mcp`). No key is ever stored:
+`atlas_core::catalog::secret` refuses or hides one wherever a value passes.
 
 Harnesses with a layout: Claude Code, Codex, OpenCode, Pi, Antigravity, Amp, Muse and Grok
 Build. T3 Code and Herdr are hosts that run those agents, so their layouts are only a
@@ -85,7 +91,7 @@ query the store directly instead of going through use cases.
 
 ## Contexts
 In `atlas-core` today:
-- **Catalog**: skills, instruction files, memory, hooks, placements.
+- **Catalog**: skills, instruction files, memory, hooks, placements, MCP servers.
 - **Release**: numbered, signed snapshots of what goes out to machines.
 - **Distribution**: what a machine reports and what pairing exchanges.
 - **Shared kernel** (kept tiny): IDs, `Scope`, `HarnessKind`, `TreeHash`.
@@ -241,7 +247,7 @@ to run it and how to read the evidence, and its `features/` map defines coverage
 | Where each skill goes | `<knowledge>/atlas/placements.toml`: only exceptions (agents off, only-projects, items kept outside); see `documents/skills.md` |
 | Hooks | `<knowledge>/hooks/<name>/` and `<repo>/.agents/hooks/<name>/`: a manifest (event, matcher, harnesses) plus its script |
 | Subagents | `<knowledge>/agents/<name>.md`, linked into `~/.claude/agents` (Claude Code only, decision 0028) |
-| MCP servers | `mcp.toml` (phase 4), secrets in the hub keystore |
+| MCP servers | `<knowledge>/mcp.toml`: local (stdio) servers, written into each harness's MCP config by atlasd (decision 0055); hub and remote servers, and secrets in the hub keystore, come with the gateway |
 | Projects, machines | `atlas.toml` in the hub's data repo |
 
 `<knowledge>` is the user's knowledge repo, configured on the hub.

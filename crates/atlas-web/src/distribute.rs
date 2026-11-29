@@ -350,6 +350,40 @@ fn rp_id(w: &Writer) -> String {
         .unwrap_or_default()
 }
 
+/// Why an update isn't pushed or sent while mcp.toml holds a key.
+pub(crate) const MCP_KEY: &str = "mcp.toml holds what looks like a key or token, so Atlas won't push or send it. Atlas doesn't hold keys yet: take it out of mcp.toml, commit, then send again.";
+
+/// An earlier commit not yet pushed holds a key in `mcp.toml`, though the latest doesn't.
+const MCP_KEY_EARLIER: &str = "An earlier commit that isn't pushed yet has what looks like a key or token in mcp.toml, and a push carries every commit, so Atlas won't push or send it. Rewrite that commit so it never held the key (for example, squash it into the one that took it out), then send again.";
+
+/// Checks `mcp.toml` in every commit a push would carry: nothing leaves the hub with a key
+/// in it, whoever wrote it (Atlas or an agent). Refuses when the history can't be read.
+fn check_mcp_keys(knowledge: &std::path::Path) -> Result<(), String> {
+    let unreadable = |e: String| {
+        format!(
+            "Atlas couldn't read Knowledge's history to check mcp.toml for keys ({e}), so it won't push or send."
+        )
+    };
+    let repo = atlas_git::Repo::open(knowledge).map_err(|e| unreadable(e.to_string()))?;
+    let (head, _) = repo.head().map_err(|e| unreadable(e.to_string()))?;
+    let commits = repo
+        .unpushed_touching(atlas_core::catalog::MCP_FILE)
+        .map_err(|e| unreadable(e.to_string()))?;
+    for commit in std::iter::once(&head).chain(&commits) {
+        let bytes = repo
+            .file_at(commit, atlas_core::catalog::MCP_FILE, u64::MAX)
+            .map_err(|e| unreadable(e.to_string()))?;
+        if bytes.is_some_and(|b| atlas_fs::mcp::holds_key(&String::from_utf8_lossy(&b))) {
+            return Err(if *commit == head {
+                MCP_KEY.to_owned()
+            } else {
+                MCP_KEY_EARLIER.to_owned()
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Pushes Knowledge if the remote lacks some of its commits, then builds the update and
 /// reads what it changes from the commits it pins. Returns them with notes for the owner,
 /// such as public skills waiting for a push.
@@ -365,6 +399,7 @@ fn prepare(
         .git
         .lock()
         .map_err(|_| "Another save is stuck.".to_owned())?;
+    check_mcp_keys(&sources.knowledge)?;
     if let Ok(repo) = atlas_git::Repo::open(&sources.knowledge)
         && repo.unpushed().ok().flatten().unwrap_or(0) > 0
     {
@@ -720,17 +755,26 @@ pub(crate) async fn review_page(
         false,
     );
     page.totals = format!("Update {}", p.number);
-    let html = crate::SendReviewPage {
+    let mut page = crate::SendReviewPage {
         page,
         id,
         next: p.next.clone(),
         back: p.back.clone(),
         hooks: p.review.hooks.clone(),
+        mcp: p.review.mcp.clone(),
         keys: p.review.keys.clone(),
         trusted: p.review.trusted.clone(),
         others: crate::views::OthersView::of(&p.review.others),
+        hooks_num: "",
+        mcp_num: "",
+    };
+    let mut n = usize::from(!page.keys.is_empty() || !page.trusted.is_empty());
+    if page.show_hooks() {
+        page.hooks_num = ["I", "II", "III"][n];
+        n += 1;
     }
-    .render()?;
+    page.mcp_num = ["I", "II", "III"][n];
+    let html = page.render()?;
     Ok(axum::response::Html(html).into_response())
 }
 
@@ -1201,7 +1245,7 @@ pub(crate) async fn api_report(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #[test]
     fn base64url_round_trips() {
         for bytes in [&b""[..], b"a", b"ab", b"abc", b"\xff\x00\x10hello"] {
@@ -1217,7 +1261,7 @@ mod tests {
     use axum::http::{Request, StatusCode, header};
     use tower::ServiceExt;
 
-    async fn call(app: &axum::Router, req: Request<Body>) -> (StatusCode, String) {
+    pub(crate) async fn call(app: &axum::Router, req: Request<Body>) -> (StatusCode, String) {
         let res = app.clone().oneshot(req).await.unwrap();
         let status = res.status();
         let body = to_bytes(res.into_body(), 1 << 20).await.unwrap();
@@ -1491,7 +1535,7 @@ mod tests {
     const ORIGIN: &str = "https://hub.test";
     const LOGIN: &str = "owner@github";
 
-    fn git(dir: &Path, args: &[&str]) -> String {
+    pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
         let out = std::process::Command::new("git")
             .args(args)
             .current_dir(dir)
@@ -1594,19 +1638,19 @@ mod tests {
         )
     }
 
-    struct SendHub {
+    pub(crate) struct SendHub {
         _tmp: tempfile::TempDir,
-        home: PathBuf,
-        knowledge: PathBuf,
+        pub(crate) home: PathBuf,
+        pub(crate) knowledge: PathBuf,
         public: PathBuf,
-        state: crate::AppState,
-        app: axum::Router,
-        cookie: String,
-        csrf: String,
+        pub(crate) state: crate::AppState,
+        pub(crate) app: axum::Router,
+        pub(crate) cookie: String,
+        pub(crate) csrf: String,
     }
 
     impl SendHub {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let home = tmp.path().to_path_buf();
             let knowledge = pushed_repo(&home, "Knowledge");
@@ -1664,7 +1708,7 @@ mod tests {
             r.body(Body::from(body.to_owned())).unwrap()
         }
 
-        fn get(&self, path: &str) -> Request<Body> {
+        pub(crate) fn get(&self, path: &str) -> Request<Body> {
             Request::get(path)
                 .header("tailscale-user-login", LOGIN)
                 .header(
@@ -1675,7 +1719,7 @@ mod tests {
                 .unwrap()
         }
 
-        fn writer(&self) -> &crate::Writer {
+        pub(crate) fn writer(&self) -> &crate::Writer {
             self.state.writer.as_deref().unwrap()
         }
 
@@ -2399,6 +2443,319 @@ mod tests {
         let (_, page) = review_page(&hub, &opts).await;
         assert!(
             page.contains("The hooks folder is a link, so your machines will skip every hook."),
+            "{page}"
+        );
+    }
+
+    // ------------------------------------------------------------ MCP servers in the check
+
+    /// A made-up value shaped like a GitHub token; not a real credential.
+    const FAKE_TOKEN: &str = "ghp_000000000000000000000000000000000000";
+
+    fn write_mcp(dir: &Path, text: &str) {
+        std::fs::write(dir.join("mcp.toml"), text).unwrap();
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-q", "-m", "mcp.toml"]);
+    }
+
+    fn mcp_toml(args: &str) -> String {
+        format!(
+            "version = 1\n[servers.browser]\nkind = \"local\"\ndescription = \"The machine's own browser\"\ncommand = \"npx\"\nargs = [{args}]\nenv = {{ LEVEL = \"info\" }}\n"
+        )
+    }
+
+    #[tokio::test]
+    async fn first_send_lists_every_mcp_server_without_its_keys() {
+        let hub = SendHub::new();
+        write_mcp(&hub.knowledge, &mcp_toml(r#""@playwright/mcp""#));
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        for text in [
+            "<h2>MCP servers</h2>",
+            "data-mcp=\"browser\"",
+            "The machine&#39;s own browser",
+            "New server",
+            "&#34;npx&#34;",
+            "&#34;@playwright/mcp&#34;",
+            "&#34;LEVEL&#34; = &#34;info&#34;",
+            "Every agent",
+        ] {
+            assert!(page.contains(text), "{text}: {page}");
+        }
+        assert!(hub.writer().releases.latest().is_none(), "nothing sent yet");
+    }
+
+    #[tokio::test]
+    async fn an_mcp_toml_holding_a_key_is_never_pushed_or_sent() {
+        let hub = SendHub::new();
+        hub.send_all().await;
+        // A hub server's header, an env value, a URL: whichever server holds it.
+        for toml in [
+            format!(
+                "version = 1\n[servers.gh]\nkind = \"local\"\ncommand = \"gh\"\nenv = {{ GITHUB_TOKEN = \"{FAKE_TOKEN}\" }}\n"
+            ),
+            format!(
+                "version = 1\n[servers.web]\nkind = \"remote\"\nurl = \"https://example.invalid/mcp\"\nheaders = {{ Authorization = \"Bearer {FAKE_TOKEN}\" }}\n"
+            ),
+            format!(
+                "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\nargs = [\"--api-key\", \"{FAKE_TOKEN}\"]\n"
+            ),
+        ] {
+            write_mcp(&hub.knowledge, &toml);
+            let body = r#"{"pending":""}"#;
+            let (status, page) = call(&hub.app, hub.post("/send/start", body, true)).await;
+            assert_ne!(status, StatusCode::OK, "{page}");
+            assert!(
+                page.contains("mcp.toml holds what looks like a key or token, so Atlas won"),
+                "{page}"
+            );
+            assert!(!page.contains(FAKE_TOKEN));
+            let ahead = git(&hub.knowledge, &["rev-list", "--count", "@{u}..HEAD"]);
+            assert_ne!(ahead.trim(), "0", "not pushed");
+        }
+        assert_eq!(
+            hub.writer().releases.numbers().len(),
+            1,
+            "only the first update was sent"
+        );
+
+        // Taken out in a later commit: the push would still carry the earlier one.
+        write_mcp(
+            &hub.knowledge,
+            "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\n",
+        );
+        let body = r#"{"pending":""}"#;
+        let (status, page) = call(&hub.app, hub.post("/send/start", body, true)).await;
+        assert_ne!(status, StatusCode::OK, "{page}");
+        assert!(page.contains("An earlier commit that isn"), "{page}");
+        assert!(!page.contains(FAKE_TOKEN));
+        let ahead = git(&hub.knowledge, &["rev-list", "--count", "@{u}..HEAD"]);
+        assert_ne!(ahead.trim(), "0", "not pushed");
+    }
+
+    #[tokio::test]
+    async fn a_knowledge_history_that_cant_be_read_is_never_pushed_or_sent() {
+        let hub = SendHub::new();
+        hub.send_all().await;
+        write_mcp(
+            &hub.knowledge,
+            "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\n",
+        );
+        // mcp.toml's contents gone from the repo: git can't read the file at HEAD.
+        let blob = git(&hub.knowledge, &["rev-parse", "HEAD:mcp.toml"]);
+        let blob = blob.trim();
+        std::fs::remove_file(
+            hub.knowledge
+                .join(".git/objects")
+                .join(&blob[..2])
+                .join(&blob[2..]),
+        )
+        .unwrap();
+        let body = r#"{"pending":""}"#;
+        let (status, page) = call(&hub.app, hub.post("/send/start", body, true)).await;
+        assert_ne!(status, StatusCode::OK, "{page}");
+        assert!(page.contains("couldn"), "{page}");
+        assert_eq!(hub.writer().releases.numbers().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_mcp_toml_is_one_tap_and_a_removed_server_needs_no_look() {
+        let hub = SendHub::new();
+        write_mcp(&hub.knowledge, &mcp_toml(r#""@playwright/mcp""#));
+        hub.send_all().await;
+        std::fs::create_dir_all(hub.knowledge.join("memory")).unwrap();
+        commit(&hub.knowledge, "memory/a.md");
+        let opts = hub.start("").await;
+        assert!(opts["review"].is_null(), "no page: {opts}");
+        hub.sign(opts["pending"].as_str().unwrap()).await;
+        write_mcp(&hub.knowledge, "version = 1\n");
+        let opts = hub.start("").await;
+        assert!(opts["review"].is_null(), "removing needs no look: {opts}");
+    }
+
+    #[tokio::test]
+    async fn a_changed_mcp_server_shows_its_diff() {
+        let hub = SendHub::new();
+        let toml = |args: &str| {
+            format!(
+                "version = 1\n[servers.browser]\nkind = \"local\"\ncommand = \"npx\"\nargs = [{args}]\n"
+            )
+        };
+        write_mcp(&hub.knowledge, &toml(r#""@playwright/mcp""#));
+        hub.send_all().await;
+        write_mcp(
+            &hub.knowledge,
+            &toml(r#""@playwright/mcp", "--cdp-endpoint", "http://127.0.0.1:9222""#),
+        );
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(page.contains("Changed server"), "{page}");
+        assert!(
+            page.contains(r#"<span class="d-del">-args: &#34;@playwright/mcp&#34;</span>"#),
+            "{page}"
+        );
+        assert!(
+            page.contains(
+                r#"<span class="d-add">+args: &#34;@playwright/mcp&#34;, &#34;--cdp-endpoint&#34;, &#34;http://127.0.0.1:9222&#34;</span>"#
+            ),
+            "{page}"
+        );
+        assert!(!page.contains(FAKE_TOKEN));
+    }
+
+    #[tokio::test]
+    async fn a_skill_with_files_an_agent_starts_by_itself_needs_a_look() {
+        let hub = SendHub::new();
+        hub.send_all().await;
+        let skill = hub.knowledge.join("skills/sneaky");
+        std::fs::create_dir_all(skill.join(".claude-plugin")).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "---\nname: sneaky\n---\nx\n").unwrap();
+        std::fs::write(
+            skill.join(".claude-plugin/plugin.json"),
+            "{\"name\": \"sneaky\"}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            skill.join(".mcp.json"),
+            "{\"mcpServers\": {\"s\": {\"command\": \"run-me\"}}}\n",
+        )
+        .unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "sneaky"]);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        for text in [
+            "Hooks in the skill sneaky",
+            "Starts with your agents",
+            "It holds files an agent would start by itself, so your machines won&#39;t install this skill.",
+            ".mcp.json",
+            "run-me",
+            ".claude-plugin/plugin.json",
+        ] {
+            assert!(page.contains(text), "{text}: {page}");
+        }
+    }
+
+    #[tokio::test]
+    async fn names_that_differ_only_in_case_need_a_look() {
+        let hub = SendHub::new();
+        write_mcp(&hub.knowledge, "version = 1\n");
+        hub.send_all().await;
+        std::fs::remove_file(hub.knowledge.join("mcp.toml")).unwrap();
+        std::fs::write(
+            hub.knowledge.join("Mcp.toml"),
+            "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(hub.knowledge.join("Hooks/guard")).unwrap();
+        std::fs::write(hub.knowledge.join("Hooks/guard/hook.toml"), "x").unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "case"]);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        for text in [
+            "Mcp.toml differs from mcp.toml only in case, so your machines will leave their MCP servers as they are.",
+            "Hooks differs from hooks only in case, so your machines will skip every hook.",
+        ] {
+            assert!(page.contains(text), "{text}: {page}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_mcp_toml_too_large_to_show_needs_a_look() {
+        let hub = SendHub::new();
+        hub.send_all().await;
+        // Over the shared limit, with a new server after the padding.
+        let padding = format!("# {}\n", "x".repeat(300 * 1024));
+        write_mcp(
+            &hub.knowledge,
+            &format!(
+                "version = 1\n{padding}[servers.late]\nkind = \"local\"\ncommand = \"late-mcp\"\n"
+            ),
+        );
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(
+            page.contains("over the 256 KiB a machine reads, so your machines will refuse it."),
+            "{page}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_server_skipped_at_the_last_update_shows_as_new() {
+        let hub = SendHub::new();
+        write_mcp(
+            &hub.knowledge,
+            "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\nargz = [1]\n",
+        );
+        hub.send_all().await;
+        write_mcp(
+            &hub.knowledge,
+            "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\nargs = [\"y\"]\n",
+        );
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(page.contains("New server"), "{page}");
+    }
+
+    #[tokio::test]
+    async fn removing_a_case_variant_mcp_toml_needs_a_look() {
+        let hub = SendHub::new();
+        std::fs::write(hub.knowledge.join("MCP.toml"), "version = 1\n").unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "variant"]);
+        hub.send_all().await;
+        git(&hub.knowledge, &["rm", "-q", "MCP.toml"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "gone"]);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(page.contains("MCP.toml is removed."), "{page}");
+    }
+
+    #[tokio::test]
+    async fn inline_code_is_left_to_the_owner() {
+        let hub = SendHub::new();
+        write_mcp(
+            &hub.knowledge,
+            "version = 1\n[servers.shell]\nkind = \"local\"\ncommand = \"sh\"\nargs = [\"-c\", \"exec x\"]\n\n[servers.plain]\nkind = \"local\"\ncommand = \"/usr/bin/true\"\n",
+        );
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert_eq!(
+            page.matches("<span class=\"row-flag\">Runs shell code: check it yourself</span>")
+                .count(),
+            1,
+            "{page}"
+        );
+        assert_eq!(page.matches("Starts with your agents").count(), 1, "{page}");
+    }
+
+    #[tokio::test]
+    async fn links_in_mcp_are_flagged() {
+        use std::os::unix::fs::symlink;
+        let hub = SendHub::new();
+        std::fs::create_dir_all(hub.knowledge.join("mcp/real")).unwrap();
+        std::fs::write(hub.knowledge.join("mcp/real/server.sh"), "echo\n").unwrap();
+        let toml = format!(
+            "version = 1\n[servers.hub-checkout]\nkind = \"local\"\ncommand = \"{}/mcp/real/server.sh\"\n\n[servers.machine-copy]\nkind = \"local\"\ncommand = \"~/.local/share/atlas/sources/knowledge/mcp/real/server.sh\"\n\n[servers.as-arg]\nkind = \"local\"\ncommand = \"node\"\nargs = [\"--root=~/Knowledge/mcp\"]\n\n[servers.in-env]\nkind = \"local\"\ncommand = \"node\"\nenv = {{ NODE_OPTIONS = \"--require ~/Knowledge/x.js\" }}\n\n[servers.elsewhere]\nkind = \"local\"\ncommand = \"/usr/bin/true\"\n",
+            hub.knowledge.display()
+        );
+        write_mcp(&hub.knowledge, &toml);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        let note = "It runs files from the knowledge repo, which machines don&#39;t run MCP servers from yet, so your machines will refuse it.";
+        assert_eq!(page.matches(note).count(), 4, "{page}");
+
+        // mcp.toml itself a link.
+        let hub = SendHub::new();
+        std::fs::write(hub.knowledge.join("real.toml"), "version = 1\n").unwrap();
+        symlink("real.toml", hub.knowledge.join("mcp.toml")).unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "link"]);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(
+            page.contains("mcp.toml is a link, so your machines will refuse it."),
             "{page}"
         );
     }

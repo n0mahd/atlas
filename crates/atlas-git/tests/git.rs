@@ -801,6 +801,43 @@ fn reads_what_changed_between_two_commits() {
 }
 
 #[test]
+fn a_checkout_holds_the_committed_bytes_whatever_the_attributes_say() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    fs::create_dir_all(&src).unwrap();
+    sh(&src, &["init", "-q", "-b", "main"]);
+    sh(&src, &["config", "user.name", "T"]);
+    sh(&src, &["config", "user.email", "t@example.invalid"]);
+    fs::write(
+        src.join(".gitattributes"),
+        "mcp.toml filter=lfs\nrun.sh text eol=crlf\nhook.toml filter=mine ident\n",
+    )
+    .unwrap();
+    fs::write(src.join("mcp.toml"), "version = 1\n").unwrap();
+    fs::write(src.join("run.sh"), "#!/bin/sh\nexit 0\n").unwrap();
+    fs::write(src.join("hook.toml"), "id = \"$Id$\"\nrun = \"a\"\n").unwrap();
+    sh(&src, &["add", "-A"]);
+    sh(&src, &["commit", "-qm", "one"]);
+    let head = sh(&src, &["rev-parse", "HEAD"]).trim().to_owned();
+
+    let copy = tmp.path().join("copy");
+    let repo = Repo::clone_or_open(src.to_str().unwrap(), &copy).unwrap();
+    // The copy's own config defines a smudge filter that would rewrite the file.
+    sh(&copy, &["config", "filter.lfs.smudge", "sed s/1/2/"]);
+    sh(&copy, &["config", "filter.lfs.process", ""]);
+    // And any other filter, line-ending conversion or keyword expansion.
+    sh(&copy, &["config", "filter.mine.smudge", "sed s/a/b/"]);
+    sh(&copy, &["config", "core.autocrlf", "true"]);
+    repo.fetch_commit(&head).unwrap();
+    repo.checkout_detached(&head, |_| Ok(())).unwrap();
+    // Exactly the blob the commit holds (where git-lfs is installed, its pointer).
+    for file in ["mcp.toml", "run.sh", "hook.toml"] {
+        let blob = sh(&src, &["cat-file", "-p", &format!("HEAD:{file}")]);
+        assert_eq!(fs::read_to_string(copy.join(file)).unwrap(), blob, "{file}");
+    }
+}
+
+#[test]
 fn says_whether_a_path_holds_anything_git_ignores() {
     let dir = fixture();
     let p = dir.path();

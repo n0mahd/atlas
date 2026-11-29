@@ -12,9 +12,12 @@ pub enum Change {
 }
 
 /// The current file can't be updated safely, so Atlas leaves it alone.
+///
+/// Messages say where (line and column), never what the file holds there: the file is the
+/// owner's, and a line of it can hold a key.
 #[derive(Debug, thiserror::Error)]
 pub enum FormatError {
-    #[error("the file isn't valid JSON: {0}")]
+    #[error("the file isn't valid JSON at line {}, column {}", .0.line(), .0.column())]
     InvalidJson(#[from] serde_json::Error),
     #[error("the file isn't valid JSONC: expected {expected} at line {line}, column {column}")]
     InvalidJsonc {
@@ -22,12 +25,21 @@ pub enum FormatError {
         column: usize,
         expected: &'static str,
     },
-    #[error("the file isn't valid TOML: {0}")]
-    InvalidToml(#[from] toml_edit::TomlError),
+    #[error("the file isn't valid TOML at line {line}, column {column}")]
+    InvalidToml { line: usize, column: usize },
     #[error("the file isn't UTF-8 text")]
     NotText(#[from] std::str::Utf8Error),
     #[error("expected {expected} at {at}")]
     UnexpectedShape { at: String, expected: &'static str },
+}
+
+/// A TOML parse error as a place in `text`.
+pub(crate) fn toml_error(text: &str, e: &toml_edit::TomlError) -> FormatError {
+    let at = e.span().map_or(0, |s| s.start).min(text.len());
+    let before = &text[..text.floor_char_boundary(at)];
+    let line = before.matches('\n').count() + 1;
+    let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+    FormatError::InvalidToml { line, column }
 }
 
 /// The setting at `at` isn't `expected`.

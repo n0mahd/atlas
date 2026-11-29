@@ -16,6 +16,7 @@ mod instructions_manage;
 mod library;
 mod library_pages;
 mod markdown;
+mod mcp;
 mod memory_ops;
 pub mod release;
 pub mod remote;
@@ -285,8 +286,13 @@ pub fn router(state: AppState, access: Access) -> Router {
         .route("/memory/{name}", get(memory_detail))
         .route("/memory/{name}/delete", post(memory_ops::delete_one))
         .route("/hooks", get(hooks))
+        .route("/mcp", get(mcp::page))
+        .route("/mcp/new", get(mcp::new_form))
+        .route("/mcp/save", post(mcp::save))
+        .route("/mcp/bring-in", post(mcp::bring_in))
+        .route("/mcp/{name}/edit", get(mcp::edit_form))
+        .route("/mcp/{name}/remove", post(mcp::remove))
         .route("/hooks/{scope}/{name}/delete", post(import::delete_hook))
-        .route("/mcp", get(mcp))
         .route("/machines", get(machines))
         .route("/machines/list", get(machines_list))
         .route("/signin", get(edit::signin_page))
@@ -505,15 +511,21 @@ pub(crate) struct SendReviewPage {
     pub next: String,
     pub back: String,
     pub hooks: Vec<review::HookChange>,
+    pub mcp: Vec<review::McpChange>,
     pub keys: Vec<review::KeyChange>,
     pub trusted: Vec<String>,
     pub others: Option<views::OthersView>,
+    /// Section numerals: hooks, then MCP servers (after Passkeys when shown).
+    pub hooks_num: &'static str,
+    pub mcp_num: &'static str,
 }
 
-#[derive(Template)]
-#[template(path = "mcp.html")]
-struct McpPage {
-    page: Page,
+impl SendReviewPage {
+    /// The Hooks section shows when hooks changed, or as "no hooks" when nothing else is
+    /// listed.
+    pub(crate) fn show_hooks(&self) -> bool {
+        !self.hooks.is_empty() || (self.keys.is_empty() && self.mcp.is_empty())
+    }
 }
 
 #[derive(Template)]
@@ -825,19 +837,6 @@ async fn hooks(
     );
     q.apply(&mut page, &s);
     Ok(Html(HooksPage { page, v, outside }.render()?))
-}
-
-async fn mcp(State(s): State<AppState>, headers: HeaderMap) -> PageResult {
-    let snap = s.snapshot().await?;
-    let page = s.page(
-        &headers,
-        "/mcp",
-        "MCP servers",
-        &snap,
-        &Scope::Global,
-        false,
-    );
-    Ok(Html(McpPage { page }.render()?))
 }
 
 async fn machines(State(s): State<AppState>, headers: HeaderMap) -> Result<Response, AppError> {

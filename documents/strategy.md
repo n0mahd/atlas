@@ -137,6 +137,31 @@ Then the standing items:
   in safe Rust would remove the ignore.
 - `atlas-web::change` checks each touched path with its own `git status`; a bulk change of
   hundreds of skills would want one batched status call. Fine for tens.
+- MCP slice 1 (decision 0055) writes local servers for Claude Code, Codex, OpenCode, Pi and
+  Antigravity only; Amp (`amp.mcpServers`), Muse (`mcpServers` in its `settings.json`) and
+  Grok Build (`[mcp_servers]` in `.grok/config.toml`) come later. OpenCode's MCP format
+  hasn't been run against OpenCode yet (Claude Code, Codex, Pi and Antigravity have, with
+  `e2e/lib/mcp-probe.mjs`).
+- In Claude Code, Atlas's servers come from a plugin, so their tools are named
+  `mcp__plugin_atlas-mcp_<server>__<tool>`, not `mcp__<server>__<tool>`; permission rules
+  or prompts naming the old form need updating.
+- A server the owner also set up by hand is only reported: the owner must remove their
+  copy themselves (Claude Code otherwise runs both). Atlas never writes `~/.claude.json`.
+- Servers that need a key can't be managed by Atlas until the keystore and gateway arrive;
+  they stay in each agent's own settings. The key detector errs towards "secret", so an
+  ordinary long value can be refused; the owner renames or moves it.
+- The MCP checks read text, so they have known edges, all within the decision's "What this
+  can't see": the key detector reads comments line by line (not after a multi-line
+  string's close, and an unquoted flag and value inside a comment); a repo is recognised by its common remote URL forms (not host aliases,
+  `insteadOf` rewrites or checkouts with no `.git` folder); inline code is flagged only
+  when the shell or interpreter is the command itself (not behind a wrapper such as
+  `timeout` or `xargs`, or in a `data:` URL); and the check page escapes control and bidi
+  characters but not every invisible one. Each is a small, separate fix.
+- "Outside Atlas" on the MCP page reads only the hub's own machine; servers set up by hand
+  on other machines show only as "also set up by hand" in the grid.
+- Codex drops Atlas's `# atlas:` marks when it rewrites `[mcp_servers]` itself, so atlasd
+  keeps its own record (`~/.local/state/atlas-client/codex-mcp.json`). A lost record makes
+  Atlas's tables read as the owner's (reported, never overwritten) until removed by hand.
 - Per-agent skill switches rely on marks in each agent's file (`atlas:` keys in Claude
   Code's and Pi's JSON, comments in Codex's TOML and OpenCode's JSONC). If an agent
   rewrites its file and drops the mark (Claude Code's `/skills` menu rewriting

@@ -52,6 +52,14 @@ fn is_link(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
+/// Only an empty real folder: `remove_dir` refuses one with anything in it.
+fn remove_empty_dir(path: &Path) -> io::Result<()> {
+    if !fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+        return Err(io::Error::other("it changed since the plan was made"));
+    }
+    fs::remove_dir(path)
+}
+
 fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) -> io::Result<()> {
     let changed = || io::Error::other("it changed since the plan was made");
     match action {
@@ -96,6 +104,7 @@ fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) ->
             }
             fs::remove_file(path)
         }
+        Action::RemoveDir { path, .. } => remove_empty_dir(path),
         Action::AdoptDir {
             path,
             target,

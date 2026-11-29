@@ -28,6 +28,10 @@ use crate::desired::Desired;
 use crate::place::{Placed, Placer};
 use crate::{display, project, tree};
 
+mod mcp;
+
+pub use mcp::CODEX_RECORD;
+
 const MAX_FILE: u64 = 1024 * 1024;
 
 /// One change on disk.
@@ -61,6 +65,14 @@ pub enum Action {
         reformats: bool,
         /// Atlas hooks whose hand-made original this write removes (`replaces`).
         replaces: Vec<String>,
+        /// What the write does to Atlas's MCP entries, named for a dry run ("adds notes;
+        /// removes cua"). Empty when there is nothing to name.
+        detail: String,
+    },
+    /// Removes an empty folder Atlas made (its MCP plugin for Claude Code).
+    RemoveDir {
+        path: PathBuf,
+        why: &'static str,
     },
     /// A config file whose only content was Atlas's, planned from `was`, goes.
     RemoveFile {
@@ -134,7 +146,8 @@ impl Action {
             Self::CreateDir(_)
             | Self::CreateLink { .. }
             | Self::ReplaceLink { .. }
-            | Self::RemoveLink { .. } => false,
+            | Self::RemoveLink { .. }
+            | Self::RemoveDir { .. } => false,
         }
     }
 
@@ -154,6 +167,7 @@ impl Action {
                 why,
                 reformats,
                 replaces,
+                detail,
                 ..
             } => {
                 let mut also = Vec::new();
@@ -172,8 +186,14 @@ impl Action {
                 } else {
                     format!(", {}", also.join(" and "))
                 };
-                format!("write {} ({why}){also}", d(path))
+                let detail = if detail.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {detail}")
+                };
+                format!("write {} ({why}{detail}){also}", d(path))
             }
+            Self::RemoveDir { path, why } => format!("remove folder {} ({why})", d(path)),
             Self::WriteInstruction {
                 path, why, dropped, ..
             } => format!("write {} ({why}){}", d(path), dropped_words(dropped)),
@@ -231,8 +251,17 @@ pub struct Plan {
     /// What runs that stopped part-way left in the folders this plan looked in: temp files
     /// and folders moved aside before their swap ([`crate::fsx::temp_of`]).
     pub leftovers: BTreeSet<PathBuf>,
+    /// What the MCP part found, for the report.
+    pub mcp: McpNotes,
     /// The folders already looked in for leftovers.
     looked: BTreeSet<PathBuf>,
+}
+
+/// MCP servers skipped on this machine and set up by hand, by name, for the report.
+#[derive(Clone, Debug, Default)]
+pub struct McpNotes {
+    pub skipped: BTreeSet<String>,
+    pub by_hand: BTreeMap<HarnessKind, BTreeSet<String>>,
 }
 
 /// What a pass plans from besides the desired state.
@@ -242,6 +271,9 @@ pub struct Machine {
     pub checkouts: Vec<Checkout>,
     /// Where Claude Code's per-repo memory folders link to.
     pub memory: MemoryStore,
+    /// The knowledge and public skills repos' remotes, from the update: an MCP server may
+    /// not run files from any checkout of them.
+    pub store_remotes: Vec<String>,
 }
 
 /// The folder Claude Code's per-repo memory folders become links into.
@@ -417,6 +449,21 @@ pub fn plan_machine(
             );
         }
     }
+    // MCP servers: Claude Code's plugin now; a step for each other agent's file, which
+    // joins the skill switches when they share it (Codex's config.toml, OpenCode's .jsonc).
+    let (mut mcp_steps, pending) = match &desired.mcp {
+        Some(servers) => {
+            // The knowledge folder by its usual name too, wherever atlasd was told it is.
+            let mut repos = managed.to_vec();
+            repos.push(home.join("Knowledge"));
+            if let MemoryStore::At(knowledge) = &machine.memory {
+                repos.push(knowledge.clone());
+            }
+            let unpinned = atlas_fs::mcp::Unpinned::new(repos, machine.store_remotes.clone());
+            mcp::plan(&mut plan, home, &harnesses, servers, &unpinned)
+        }
+        None => Default::default(),
+    };
     for (file, slot) in std::mem::take(&mut slots.0) {
         if let Some(repo) = &slot.repo
             && repo.tracked
@@ -429,9 +476,14 @@ pub fn plan_machine(
             }
             continue;
         }
-        let step = slot.step(&mut plan, &file);
+        let mut steps = vec![slot.step(&mut plan, &file)];
+        steps.extend(mcp_steps.remove(&file));
+        edit_config(&mut plan, home, &file, &steps);
+    }
+    for (file, step) in mcp_steps {
         edit_config(&mut plan, home, &file, &[step]);
     }
+    mcp::finish(&mut plan, home, pending);
     plan.report_leftovers(home);
     plan
 }
@@ -1065,6 +1117,16 @@ pub(crate) struct Step {
     render: Render,
     /// For hook formats that drop a hand-made hook Atlas's replaces.
     replaces: Option<Replaces>,
+    /// Filled in by `render` when it changes the file: what it did, and whether the owner's
+    /// file must be copied first (Atlas's first edit of an agent's own MCP config).
+    said: Option<std::rc::Rc<std::cell::RefCell<Said>>>,
+}
+
+/// What a step says about the change it made, for the plan.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Said {
+    pub detail: String,
+    pub keep: bool,
 }
 
 /// Claude Code's option for reading a project's `AGENTS.md` (decision 0029), set in
@@ -1076,6 +1138,7 @@ fn agents_md_step(choice: ClaudeAgentsMd) -> Step {
         rerenders: true,
         render: Box::new(move |current| claude_agents_md_setting(current, choice)),
         replaces: None,
+        said: None,
     }
 }
 
@@ -1099,6 +1162,7 @@ fn hook_step(kind: HarnessKind, wanted: Vec<ManagedHook>) -> Option<Step> {
         rerenders: true,
         render: Box::new(move |current| render(current, &wanted)),
         replaces,
+        said: None,
     })
 }
 
@@ -1117,12 +1181,20 @@ fn switch_step(kind: HarnessKind, reach: Reach, off: BTreeSet<SwitchOff>) -> Ste
             render_switches(kind, reach, current, &off)
         }),
         replaces: None,
+        said: None,
     }
 }
 
 /// Why a config file is written, from the parts that changed in it.
 fn why(changed: &[&str]) -> &'static str {
     let has = |w: &str| changed.contains(&w);
+    if has("MCP servers") {
+        return if changed.len() == 1 {
+            "update Atlas's MCP servers"
+        } else {
+            "update Atlas's MCP servers and skill switches"
+        };
+    }
     match (
         has("hooks"),
         has("skill switches"),
@@ -1181,6 +1253,7 @@ pub(crate) fn edit_config(plan: &mut Plan, home: &Path, config: &Path, steps: &[
     let mut changed: Vec<&str> = Vec::new();
     let (mut rerendered, mut in_place) = (false, false);
     let mut replaces = Vec::new();
+    let (mut details, mut keep_first): (Vec<String>, bool) = (Vec::new(), false);
     for step in steps {
         let before = bytes.clone();
         match (step.render)(bytes.as_deref()) {
@@ -1198,6 +1271,13 @@ pub(crate) fn edit_config(plan: &mut Plan, home: &Path, config: &Path, steps: &[
         if let Some(named) = &step.replaces {
             replaces.extend(named(before.as_deref()));
         }
+        if let Some(said) = &step.said {
+            let said = said.borrow();
+            if !said.detail.is_empty() {
+                details.push(said.detail.clone());
+            }
+            keep_first |= said.keep;
+        }
     }
     if changed.is_empty() {
         return;
@@ -1205,7 +1285,7 @@ pub(crate) fn edit_config(plan: &mut Plan, home: &Path, config: &Path, steps: &[
     let reformats = own_layout && rerendered;
     // A copy of the file as it was whenever the new bytes don't hold all of it as written,
     // or a format edits the owner's text in place.
-    let keep = current.is_some() && (reformats || in_place || !replaces.is_empty());
+    let keep = current.is_some() && (reformats || in_place || keep_first || !replaces.is_empty());
     match (bytes, current) {
         (Some(bytes), was) => {
             plan.ensure_dir(config.parent().unwrap_or(home));
@@ -1217,6 +1297,7 @@ pub(crate) fn edit_config(plan: &mut Plan, home: &Path, config: &Path, steps: &[
                 keep,
                 reformats,
                 replaces,
+                detail: details.join("; "),
             });
         }
         (None, Some(was)) => plan.actions.push(Action::RemoveFile {
@@ -1243,6 +1324,7 @@ mod tests {
                 Ok(Change::Write(b))
             }),
             replaces: None,
+            said: None,
         }
     }
 
@@ -1268,6 +1350,7 @@ mod tests {
                 keep: true,
                 reformats: true,
                 replaces: Vec::new(),
+                detail: String::new(),
             }],
             "one write, with both formats' entries and the owner's"
         );
@@ -1278,6 +1361,7 @@ mod tests {
             rerenders: true,
             render: Box::new(|_| Ok(Change::Unchanged)),
             replaces: None,
+            said: None,
         };
         let mut plan = Plan::default();
         edit_config(
@@ -1376,6 +1460,7 @@ mod tests {
                 })
             }),
             replaces: None,
+            said: None,
         };
         let mut plan = Plan::default();
         edit_config(&mut plan, dir.path(), &file, &[step("hooks", "h"), broken]);

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // Keep the model pinned; the default changes too often.
+  "model": "anthropic/claude-opus-5-5",
+  "mcp": {
+    "docs": { "type": "local", "command": ["docs-mcp", "--stdio"] }, /* docs */
+    // Set up by hand before Atlas.
+    "github": { "type": "local", "command": ["github-mcp", "stdio"] },
+    "cua-driver": {"type":"local","command":["/home/u/.local/bin/cua-driver","mcp"],"environment":{"CUA_TELEMETRY_ENABLED":"0"},"enabled":true}, // atlas:cua-driver
+    "notes": {"type":"local","command":["notes-mcp","--root","/home/u/notes"],"enabled":true}, // atlas:notes
+  },
+}

@@ -14,13 +14,13 @@ const MAX_DEPTH: usize = 128;
 
 /// A parsed value and where it sits in the text.
 #[derive(Debug)]
-pub(super) struct Value {
+pub(crate) struct Value {
     pub end: usize,
     pub kind: Kind,
 }
 
 #[derive(Debug)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Object(Object),
     String(String),
     /// Arrays, numbers, `true`, `false`, `null`: never edited, only stepped over.
@@ -28,7 +28,7 @@ pub(super) enum Kind {
 }
 
 #[derive(Debug)]
-pub(super) struct Object {
+pub(crate) struct Object {
     /// Offset of `{`.
     pub open: usize,
     /// Offset of `}`.
@@ -37,7 +37,7 @@ pub(super) struct Object {
 }
 
 #[derive(Debug)]
-pub(super) struct Member {
+pub(crate) struct Member {
     pub key: String,
     /// Offset of the key's opening quote.
     pub start: usize,
@@ -98,11 +98,82 @@ impl Member {
     }
 }
 
+/// The text as strict JSON: comments become spaces and trailing commas go, so `serde_json`
+/// can read values the editor here only steps over.
+pub(crate) fn strip(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    let mut in_string = false;
+    while i < b.len() {
+        let c = b[i];
+        if in_string {
+            if c == b'\\' && i + 1 < b.len() {
+                // The backslash and the whole character after it, however many bytes.
+                let next = text[i + 1..].chars().next().map_or(0, char::len_utf8);
+                out.push_str(&text[i..=i + next]);
+                i += 1 + next;
+                continue;
+            }
+            if c == b'"' {
+                in_string = false;
+            }
+            let ch = text[i..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        match c {
+            b'"' => {
+                in_string = true;
+                out.push('"');
+                i += 1;
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                    i += 1;
+                }
+                i += 2;
+                out.push(' ');
+            }
+            b',' => {
+                // What follows, past whitespace and comments.
+                let mut rest = text[i + 1..].trim_start();
+                loop {
+                    if let Some(r) = rest.strip_prefix("//") {
+                        rest = r.split_once('\n').map_or("", |(_, r)| r).trim_start();
+                    } else if let Some(r) = rest.strip_prefix("/*") {
+                        rest = r.split_once("*/").map_or("", |(_, r)| r).trim_start();
+                    } else {
+                        break;
+                    }
+                }
+                if !(rest.starts_with('}') || rest.starts_with(']')) {
+                    out.push(',');
+                }
+                i += 1;
+            }
+            _ => {
+                let ch = text[i..].chars().next().unwrap_or(' ');
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+    }
+    out
+}
+
 /// Parses JSONC text whose top level is any value.
 ///
 /// # Errors
 /// The text isn't JSONC, or nests deeper than [`MAX_DEPTH`].
-pub(super) fn parse(text: &str) -> Result<Value, FormatError> {
+pub(crate) fn parse(text: &str) -> Result<Value, FormatError> {
     let mut p = Parser {
         text,
         b: text.as_bytes(),
@@ -423,7 +494,7 @@ fn indent_of(text: &str, at: usize) -> &str {
 }
 
 /// The file's indent step: the first indented line's whitespace, else two spaces.
-pub(super) fn indent_unit(text: &str) -> String {
+pub(crate) fn indent_unit(text: &str) -> String {
     text.lines()
         .map(|l| &l[..l.len() - l.trim_start_matches([' ', '\t']).len()])
         .find(|w| !w.is_empty())
@@ -446,7 +517,7 @@ fn eol(text: &str) -> &'static str {
 
 /// Text without `object.members[index]`. A member alone on its line takes the whole line
 /// with it; a last member's removal also takes the comma it leaves trailing.
-pub(super) fn remove_member(text: &str, object: &Object, index: usize) -> String {
+pub(crate) fn remove_member(text: &str, object: &Object, index: usize) -> String {
     let m = &object.members[index];
     let (mut start, mut end) = (m.start, m.end());
     let ls = line_start(text, start);
@@ -489,13 +560,13 @@ pub(super) fn remove_member(text: &str, object: &Object, index: usize) -> String
 
 /// A member to add: its text (maybe several lines, indented from column 0 by the file's
 /// own step) and an optional `//` note after it.
-pub(super) struct NewMember {
+pub(crate) struct NewMember {
     pub body: String,
     pub note: Option<String>,
 }
 
 /// Text with `items` added after the last member of `object`, one per line.
-pub(super) fn append_members(text: &str, object: &Object, items: &[NewMember]) -> String {
+pub(crate) fn append_members(text: &str, object: &Object, items: &[NewMember]) -> String {
     let unit = indent_unit(text);
     let nl = eol(text);
     let member_indent = object.members.first().map_or_else(
@@ -579,6 +650,12 @@ mod tests {
             Kind::Object(o) => o,
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_backslash_before_a_wide_character_is_stepped_over_whole() {
+        assert_eq!(strip("{\"x\\é\": 1}"), "{\"x\\é\": 1}");
+        assert_eq!(strip("\"\\"), "\"\\");
     }
 
     #[test]

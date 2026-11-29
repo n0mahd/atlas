@@ -282,6 +282,7 @@ pub(crate) fn links(
             keep: false,
             reformats: false,
             replaces: Vec::new(),
+            detail: String::new(),
         });
     }
     plan.actions.extend(actions);

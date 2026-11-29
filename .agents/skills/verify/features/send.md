@@ -26,6 +26,23 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
   and the flash says "Saved" again, without the button.
 - Public skills with unpushed commits: "Public skills reach your machines after you push
   them." Once the owner pushes by hand, Home counts the change and Send carries it.
+- Check before sending also lists every MCP server in `mcp.toml` that is new ("New server":
+  runs, env with key-like values as `••••`, agents) or changed (a diff); a removed server
+  needs no look. A linked `mcp.toml`, or a command reaching the knowledge repo through a
+  link, is flagged ("…so your machines will refuse it"). Rust: `distribute::tests`
+  `first_send_lists_every_mcp_server_without_its_keys`, `a_changed_mcp_server_shows_its_diff`,
+  `an_unchanged_mcp_toml_is_one_tap_and_a_removed_server_needs_no_look`,
+  `links_in_mcp_are_flagged`.
+- A key in `mcp.toml`, at HEAD or in any commit not yet pushed, stops the send before the
+  push ("…so Atlas won't push or send it"; an earlier commit asks for a rewrite), and so
+  does a history git can't read. Rust: `distribute::tests`
+  `an_mcp_toml_holding_a_key_is_never_pushed_or_sent`,
+  `a_knowledge_history_that_cant_be_read_is_never_pushed_or_sent`.
+- A server whose command is a shell or interpreter given inline code (`sh -c`, `node -e`,
+  `python -c`, `perl -e`, `deno eval`, `env -C`) gets the problem mark and "Runs shell
+  code: check it yourself" (Atlas doesn't read that code). Removing `MCP.toml` in another
+  case needs a look. Rust: `distribute::tests` `inline_code_is_left_to_the_owner`,
+  `removing_a_case_variant_mcp_toml_needs_a_look`.
 - Settings → Updates lists "Update N · date · passkey name", newest first.
 - `/releases` redirects to Settings → Updates.
 

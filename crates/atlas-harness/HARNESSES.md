@@ -35,6 +35,41 @@ used, so their rows are `docs`.
 atlasd links `<knowledge>/agents/<name>.md` into `.claude/agents` with the same rules as
 skill links (decision 0028).
 
+## MCP servers
+
+What `src/mcp/` writes for the local (stdio) servers in `<knowledge>/mcp.toml` (decision
+00XX, MCP slice 1). Paths are relative to `$HOME`. Atlas writes a harness's file only when the harness
+is set up for the login.
+
+| Harness | File | Shape | Atlas's entries | Source |
+|---|---|---|---|---|
+| Claude Code | `.claude/skills/atlas-mcp`, a plugin folder Atlas owns: `.claude-plugin/plugin.json` and `.mcp.json` | `{"mcpServers": {"<name>": {"type": "stdio", "command", "args", "env"}}}` | the whole folder; `plugin.json` names it `atlas-mcp` with Atlas's description, version `"<n>.0.0"` | verified (`e2e/lib/mcp-probe.mjs`, Claude Code 2.1.332): `claude -p /context` lists the plugin `atlas-mcp@skills-dir` at version 1.0.0, the server `plugin:atlas-mcp:<server>` connected, and the tool `mcp__plugin_atlas-mcp_<server>__<tool>` |
+| Codex | `.codex/config.toml` | `[mcp_servers.<name>]` with `command`, `args`, and `[mcp_servers.<name>.env]` | header lines end `# atlas:<name>`, and atlasd's record `~/.local/state/atlas-client/codex-mcp.json` (name → what it wrote) | verified (`e2e/lib/mcp-probe.mjs`, Codex 0.172.0): `codex mcp list` lists the table; `codex mcp add` keeps its command, args and env but drops the `# atlas:` comments and any unknown key, so the record is what keeps it Atlas's, and atlasd puts the mark back |
+| OpenCode | `.config/opencode/opencode.jsonc` (never `opencode.json`, which OpenCode rewrites) | `"mcp": {"<name>": {"type": "local", "command": [cmd, ...args], "environment", "enabled": true}}` | one line each, ending `// atlas:<name>` | docs (opencode.ai/docs/mcp-servers); not run |
+| Pi | `.pi/agent/mcp.json` | `{"mcpServers": {"<name>": {"command", "args", "env"}}}` | names listed under top-level `"atlas:mcpServers"` | verified (`e2e/lib/mcp-probe.mjs`, Pi 1.7.0): `pi mcp list` lists the server with the extra key present, and `pi mcp add` keeps the key |
+| Antigravity | `.gemini/config/mcp_config.json` (may exist as an empty file, read as `{}`) | `{"mcpServers": {"<name>": {"command", "args", "env"}}}` | names listed under top-level `"atlas:mcpServers"` | verified (`e2e/lib/mcp-probe.mjs`, Antigravity CLI 1.5.19): `agy mcp list` lists the server with the extra key present, and `agy mcp add` keeps the key (reordering keys) |
+| Amp | later: `amp.mcpServers` in `.config/amp/settings.json` | `{"<name>": {"command", "args", "env"}}` | not written yet | docs |
+| Muse | later: `mcpServers` in `.config/muse/settings.json` | Claude Code's `mcpServers` shape | not written yet | verified (file) |
+| Grok Build | later: `[mcp_servers.<name>]` in `.grok/config.toml` | Codex's shape | not written yet | verified (file) |
+
+Notes behind the table:
+
+- Claude Code keeps user MCP servers in `~/.claude.json`, which it rewrites constantly, so
+  an outside edit there is lost. Atlas never writes that file. It only reads its top-level
+  `mcpServers`: a server of the same name set up there by hand is reported ("also set up
+  by hand in Claude Code; remove it there to avoid duplicates"), since the plugin's copy
+  has other tool names and both would run.
+- The plugin folder sits in `.claude/skills` but holds no `SKILL.md`, so no harness that
+  reads that folder takes it for a skill; atlasd's skill links and the hub's harness scan
+  skip it by name. `plugin.json`'s `version` goes up by one whenever the server list
+  changes. A folder of that name that isn't Atlas's (another `plugin.json`, or other
+  files) is reported and left alone.
+- Every format keeps the owner's entries. One with the same name as an Atlas server stays
+  as it is, gets no Atlas copy beside it, and is reported. OpenCode's `opencode.json` is
+  also read for such names, since OpenCode merges it with the `.jsonc`.
+- `~/` and `$HOME/` at the start of a command, an argument, an env value or a `requires`
+  path become the login's home when atlasd writes the entry; nothing else is expanded.
+
 ## Hook formats
 
 | Harness | Shape | Atlas's entries | Events (Atlas → harness) |

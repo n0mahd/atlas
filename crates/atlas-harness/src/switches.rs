@@ -36,9 +36,10 @@
 
 mod claude;
 mod codex;
-mod jsonc;
 mod opencode;
 mod pi;
+
+pub(crate) use opencode::SKELETON as OPENCODE_SKELETON;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;

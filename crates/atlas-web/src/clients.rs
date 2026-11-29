@@ -414,6 +414,7 @@ mod tests {
             at,
             harnesses: Vec::new(),
             problems: problems.iter().map(|p| (*p).to_owned()).collect(),
+            mcp_skipped: Vec::new(),
             outside: Vec::new(),
             kept: Vec::new(),
             kept_edits: Vec::new(),

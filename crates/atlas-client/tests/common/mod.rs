@@ -86,6 +86,14 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
+/// Makes `dir` a git checkout at a commit holding everything in it, as every copy atlasd
+/// keeps is: files that run are held to the committed bytes.
+pub fn check_in(dir: &Path) {
+    git(dir, &["init", "--quiet"]);
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "--quiet", "--allow-empty", "-m", "copy"]);
+}
+
 /// Writes a file; `*.sh` files are made executable, as hook scripts are committed.
 pub fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();

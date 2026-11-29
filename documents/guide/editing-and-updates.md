@@ -86,6 +86,7 @@ same way.
 | Public skills | Your public skills repo | The next update, after you push that repo yourself |
 | Memory | Your knowledge repo | Through git; atlasd doesn't install memory pages |
 | Subagents (`agents/<name>.md`) | Your knowledge repo | The next update; atlasd links them for Claude Code only, for now |
+| MCP servers (`mcp.toml`) | Your knowledge repo | The next update; atlasd writes them into each harness's MCP config |
 | Project skills, instructions | That project's repo, on `main` | Through the project repo itself |
 
 Atlas never pushes the public skills repo. Check it for private details, then push it by
@@ -97,6 +98,61 @@ pulls the project gets them.
 Memory goes straight to git. Your agents also write memory themselves, without a passkey,
 and read it from the knowledge repo on each machine. Saving a memory page in the hub
 still sends an update, because the knowledge repo changed.
+
+## MCP servers
+
+List your local (stdio) MCP servers once and Atlas sets them up for every agent on every
+machine (Claude Code, Codex, OpenCode, Pi, Antigravity). Open **MCP** in the hub:
+
+- **Add a server**: its name, the command and arguments, env values, which agents get it,
+  and paths a machine must have. Save commits it to `mcp.toml` in your knowledge repo and
+  sends it, like any other edit. Each row has **Edit** and **Remove**.
+- Each server shows where it is set up: one row per machine, one column per agent, from the
+  machines' last reports (on, skipped because a path is missing, also set up by hand, or
+  not for that agent).
+- **Outside Atlas** lists the servers your agents on the hub's machine already have.
+  **Bring in** copies one into `mcp.toml`; the copy in the agent stays until you remove it.
+- Before an update with a new or changed server is signed, the hub shows it to you first,
+  as it does hooks.
+
+**Servers that need a key stay on their machine for now.** Atlas doesn't hold keys yet (they
+arrive with the gateway and its keystore). A server whose settings hold a key or token is
+shown with "Stays on this machine" and can't be brought in, and Atlas refuses to save a
+value that looks like one: "This looks like a key or token. Atlas doesn't hold keys yet, so
+it can't go in mcp.toml." Keep such a server in the agent's own settings.
+
+You can also edit the file by hand, commit it, then send an update:
+
+```toml
+version = 1
+
+[servers.cua-driver]
+kind = "local"                                   # only local servers for now
+command = "~/.local/bin/cua-driver"
+args = ["mcp"]
+env = { CUA_TELEMETRY_ENABLED = "0" }            # no keys
+requires = ["~/.local/bin/cua-driver"]           # optional: skip machines without it
+harnesses = { only = ["claude-code", "codex"] }  # optional; or { except = [...] }
+description = "Desktop automation"               # optional
+```
+
+- Names are lowercase-with-hyphens. Agent names are the ones `hook.toml` uses
+  (`claude-code`, `codex`, `open-code`, `pi`, `antigravity`).
+- `~/` or `$HOME/` at the start of `command`, an argument, an `env` value or a `requires`
+  path becomes that machine's home folder. Nothing else is expanded.
+- A server runs a program installed on each machine: its command is a name on the
+  machine's PATH or a full path, and it can't run files from your knowledge repo yet.
+- A skill whose folder holds its own plugin, MCP servers or hooks file isn't installed;
+  the check before sending shows those files.
+- A server that's wrong is skipped and reported on the Machines page; the others still go
+  out.
+- In Claude Code the servers come from a plugin Atlas keeps in `~/.claude/skills/atlas-mcp`,
+  so their tools are named `mcp__plugin_atlas-mcp_<server>__<tool>`. If you also set a
+  server up by hand (`claude mcp add`), Atlas says so: remove your copy to avoid duplicates.
+- In other agents a server you set up by hand under the same name is left as it is and
+  reported; remove it there if you want Atlas's.
+- The first time Atlas changes an agent's own MCP config file it keeps a copy of it as it
+  was, with the other copies atlasd keeps (`~/.local/state/atlas-client/replaced/`).
 
 ## "N changes aren't on your machines yet"
 

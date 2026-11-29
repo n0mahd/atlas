@@ -624,22 +624,38 @@ impl Repo {
             return Err(e.into());
         }
         let done = self
-            .git(
-                &[
-                    "-c",
-                    "advice.detachedHead=false",
-                    "-c",
-                    "core.sparseCheckout=false",
-                    "-c",
-                    "core.sparseCheckoutCone=false",
-                    "checkout",
-                    "--quiet",
-                    "--force",
-                    "--detach",
-                    commit,
-                ],
-                LOCAL_TIMEOUT,
-            )
+            .no_conversions()
+            .and_then(|()| {
+                self.git(
+                    // The working tree holds the committed bytes: no smudge filter (LFS or any
+                    // other), no line-ending conversion and no attributes file outside the repo
+                    // get to change them (`info/attributes` turns off the rest).
+                    &[
+                        "-c",
+                        "advice.detachedHead=false",
+                        "-c",
+                        "core.autocrlf=false",
+                        "-c",
+                        "filter.lfs.smudge=",
+                        "-c",
+                        "filter.lfs.process=",
+                        "-c",
+                        "filter.lfs.required=false",
+                        "-c",
+                        "core.attributesFile=/dev/null",
+                        "-c",
+                        "core.sparseCheckout=false",
+                        "-c",
+                        "core.sparseCheckoutCone=false",
+                        "checkout",
+                        "--quiet",
+                        "--force",
+                        "--detach",
+                        commit,
+                    ],
+                    LOCAL_TIMEOUT,
+                )
+            })
             .and_then(|_| self.git(&["update-ref", APPLIED, commit], LOCAL_TIMEOUT));
         let git = self.root.join(".git");
         if let Err(e) = done {
@@ -1060,6 +1076,22 @@ impl Repo {
         Ok(self.git(&["cat-file", "blob", oid], LOCAL_TIMEOUT)?.stdout)
     }
 
+    /// Writes the copy's own attributes (`info/attributes`, which outranks the repo's
+    /// `.gitattributes`) so no file is converted or filtered on checkout.
+    fn no_conversions(&self) -> Result<(), GitError> {
+        let out = self.git(
+            &["rev-parse", "--git-path", "info/attributes"],
+            LOCAL_TIMEOUT,
+        )?;
+        let path = self.root.join(trimmed(&out.stdout));
+        std::fs::create_dir_all(path.parent().unwrap_or(&self.root))?;
+        std::fs::write(
+            &path,
+            "* -text -eol -ident -filter -working-tree-encoding\n",
+        )?;
+        Ok(())
+    }
+
     /// HEAD, whether it is detached, and every path that differs from it, from one
     /// `git status` that takes no lock and doesn't refresh the index, so it writes nothing.
     /// Ignored files are listed one by one, as untracked ones are.
@@ -1140,6 +1172,28 @@ impl Repo {
             }
             _ => None,
         })
+    }
+
+    /// The commits a push would carry that change `rel`: those HEAD has that its upstream
+    /// doesn't, or every commit when the branch tracks nothing. Newest first.
+    ///
+    /// # Errors
+    /// No commits yet, or git fails.
+    pub fn unpushed_touching(&self, rel: &str) -> Result<Vec<String>, GitError> {
+        let range = match self.upstream_head()? {
+            Some((upstream, _)) => format!("{upstream}..HEAD"),
+            None => "HEAD".to_owned(),
+        };
+        let out = self.git(
+            &["rev-list", "--full-history", &range, "--", rel],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect())
     }
 
     /// How many commits HEAD has that `base` doesn't. None if `base` isn't known here.
