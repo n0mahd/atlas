@@ -161,7 +161,7 @@ fn gateway_facts(kind: &str, t: &toml::Table, out: &mut Vec<(String, String)>) {
     }
     out.push((
         "Agents get".to_owned(),
-        "The hub's gateway address and this machine's gateway token file, written by atlasd (Claude Code, OpenCode, Pi); never a key".to_owned(),
+        "Gateway address and token file (Claude Code, OpenCode, Pi); never a key".to_owned(),
     ));
 }
 
@@ -421,7 +421,7 @@ tools = ["search"]"#,
             "{shown}"
         );
         assert!(
-            shown.contains("agents get: The hub's gateway address"),
+            shown.contains("agents get: Gateway address and token file"),
             "{shown}"
         );
         assert!(!shown.contains("runs:"), "{shown}");

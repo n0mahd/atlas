@@ -1,8 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="confirm">
-  <p><a class="link-cap" href="/mcp#outside-atlas">Back to MCP</a></p>
-  <h2 class="confirm-head">Bring in {{ name }} with its key</h2>
   <ol class="confirm-list steps">
     <li><strong>Store the key</strong> from {{ key_field }} in {{ file }} in the hub's keystore, as <span class="mono">{{ name }}</span>.</li>
     <li><strong>Add to mcp.toml</strong> as a {{ kind }} server that names the key:

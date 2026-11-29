@@ -127,14 +127,8 @@ pub(crate) async fn review(
     };
     let plan: Plan = bring_key::plan(kind, rel, &bytes, &q.name).map_err(|e| AppError::Bad(e.0))?;
     let snap = s.snapshot().await?;
-    let mut page = s.page(
-        &headers,
-        "/mcp",
-        "Bring in with its key",
-        &snap,
-        &Scope::Global,
-        false,
-    );
+    let title = format!("Bring in {}", q.name);
+    let mut page = s.page(&headers, "/mcp", title, &snap, &Scope::Global, false);
     "mcp.toml".clone_into(&mut page.totals);
     let copy_at = copy_path(&s, rel).map_or_else(String::new, |p| s.sources.display(&p));
     let entry = format!("[servers.{}]\n{}", q.name, plan.entry);
