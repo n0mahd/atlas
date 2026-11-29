@@ -3,6 +3,8 @@
 ## Routes
 - `GET /hooks`
 - `POST /hooks/{scope}/{name}/delete`
+- `POST /hooks/{scope}/{name}/script` (Home's **Bring its script in**)
+- `POST /hooks/{scope}/{name}/machine` (Home's **This machine only**)
 
 ## Sub-features
 - **In Atlas**: each `hooks/<name>/hook.toml` with description, event in words,
@@ -14,6 +16,14 @@
   longer listed), with the
   agent's mark, command, event · matcher, config path and timeout; "No agent on this
   machine has hooks of its own." when none.
+- **Hooks carry their scripts**: a drawer shows **Machines** ("<name> only") for a hook
+  limited to machines, **Also names** for other local paths its command names, and a red
+  "!" with "Calls <path>, outside Atlas" for a hook whose `run.sh` still calls a script in
+  the home. Home's To Review offers **Bring its script in** for it (the script copied
+  beside `run.sh`, which calls the copy; one commit), or **This machine only** when the
+  script can't be brought in from the hub's machine, and lists "<name> runs only on <m>".
+  Check before sending marks a new or changed hook whose script names paths outside its
+  folder with the red "!" (`[data-outside]`).
 - Both sections fold from their header and stay folded for the visit.
 - No editor.
 
@@ -28,6 +38,13 @@ Rail **Hooks** → expand a row → **Delete hook** → **Delete** (signed in).
 - Delete hook in its drawer removes it from Atlas in one commit (through Check before
   sending, as every hook change)
 
+`e2e/journeys/catalog/hook-scripts.spec.mjs`:
+- a hook brought in before is flagged on Check before sending, skipped by atlasd where its
+  script is missing ("hook legacy skipped here: … is not on this machine"), and repaired
+  from Home with **Bring its script in**; the paired machine then runs it
+- bringing in a hook that calls a script carries it, Check before sending shows the copy,
+  and a paired machine without the script runs the hook
+
 `e2e/journeys/catalog/folds.spec.mjs`:
 - Hooks: In Atlas and Outside Atlas fold on their own and stay folded
 
@@ -38,6 +55,9 @@ removing `hooks/no-rm/hook.toml` and `check.sh`, the folder gone, Knowledge's re
 that commit (sent), the flash "Removed from Atlas…" and "0 in Atlas".
 
 ## Gaps
+- **This machine only** from Home and the refused shapes (a missing file, a folder, a link,
+  outside the home, unclear commands, other paths) are driven in
+  `crates/atlas-web/tests/hook_scripts.rs`, not in a browser journey.
 - Editing hooks, project hooks (`.agents/hooks`) and the "Script missing" flag aren't
   driven (no seeded broken hook). **Bring into Atlas** and **Bring all in** are driven in
   `import.md`.
