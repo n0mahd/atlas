@@ -832,7 +832,7 @@ git had nothing to record; a note, a hook or a copy Tidy up drops that holds any
 ignores is refused, since its deletion couldn't be undone; a hook delete takes only a hook
 Atlas lists; Tidy up refuses a choice that leaves a skill with no copy. Hooks already brought in are no longer offered under Outside Atlas.
 
-## 00XX · 2026-11-29 · Updating a copy survives any step failing or being interrupted
+## 0054 · 2026-11-29 · Updating a copy survives any step failing or being interrupted
 Decision 0053 checks out a fresh tree only after keeping the old one's differences. This
 closes the rest of the ways an update could lose a save, keep a false edit, or leave a copy
 missing:
