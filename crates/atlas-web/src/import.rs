@@ -1114,6 +1114,13 @@ pub(crate) fn plan_delete_hook(
     name: &str,
 ) -> Result<Plan, String> {
     let slug = Slug::new(name).map_err(|_| "That isn't a hook Atlas knows.".to_owned())?;
+    // A project named `global` would share the Global hooks' address.
+    if scope == "global" && sources.projects.iter().any(|p| p.name.as_str() == scope) {
+        return Err(
+            "A project is named global, so Atlas can't tell which hook this is; delete it by hand."
+                .to_owned(),
+        );
+    }
     let (kind, root, rel, message) = if scope == "global" {
         (
             RepoKind::Knowledge,
@@ -1466,6 +1473,33 @@ mod tests {
     }
 
     use super::*;
+
+    /// With a project named `global`, `/hooks/global/<name>/delete` could mean either
+    /// repo's hook, so it deletes neither.
+    #[test]
+    fn a_project_named_global_never_picks_a_hook_by_guess() {
+        let tmp = tempfile::tempdir().unwrap();
+        let knowledge = tmp.path().join("Knowledge");
+        let project = tmp.path().join("global");
+        for root in [&knowledge, &project] {
+            std::fs::create_dir_all(root).unwrap();
+        }
+        std::fs::create_dir_all(knowledge.join("hooks/lint")).unwrap();
+        std::fs::create_dir_all(project.join(".agents/hooks/lint")).unwrap();
+        let sources = atlas_fs::Sources {
+            home: tmp.path().to_path_buf(),
+            knowledge,
+            public_skills: None,
+            projects: vec![atlas_fs::Project {
+                name: Slug::new("global").unwrap(),
+                root: project,
+            }],
+        };
+        let Err(refused) = plan_delete_hook(&sources, "global", "lint") else {
+            panic!("a hook was picked");
+        };
+        assert!(refused.contains("named global"), "{refused}");
+    }
 
     #[test]
     fn done_codes_read_as_sentences() {
