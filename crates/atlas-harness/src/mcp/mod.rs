@@ -43,6 +43,40 @@ pub struct McpEntry {
     pub command: String,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
+    /// Set for a hub or remote server: the agent reaches it over HTTP through the hub's
+    /// gateway, and `command`, `args` and `env` are empty.
+    pub gateway: Option<GatewayRef>,
+}
+
+/// How an agent reaches one server through the hub's gateway: its URL, and the files
+/// atlasd keeps this machine's gateway token in (0600). Each agent is pointed at the file
+/// in the form it reads: Claude Code runs `headersHelper` (`cat` of a JSON headers file),
+/// `OpenCode` fills `{file:<token>}` in, Pi runs a header value that starts with `!`. The
+/// token itself is never written into an agent's config.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GatewayRef {
+    pub url: String,
+    /// The bare token.
+    pub token_file: String,
+    /// `Bearer <token>`.
+    pub auth_file: String,
+    /// `{"Authorization": "Bearer <token>"}`.
+    pub headers_file: String,
+}
+
+/// The agents that can read a gateway token from a file. Codex and Antigravity take one
+/// only inline or from their environment, so they get no gateway servers.
+#[must_use]
+pub const fn reads_token_file(kind: HarnessKind) -> bool {
+    matches!(
+        kind,
+        HarnessKind::ClaudeCode | HarnessKind::OpenCode | HarnessKind::Pi
+    )
+}
+
+/// A path as one single-quoted shell word.
+fn shell_word(path: &str) -> String {
+    format!("'{}'", path.replace('\'', "'\\''"))
 }
 
 /// What rendering one MCP file gave.
@@ -57,10 +91,14 @@ pub struct McpRender {
 /// wrote ([`fingerprint`]). Codex drops Atlas's comment marks when it rewrites its file.
 pub type Known = BTreeMap<String, BTreeSet<String>>;
 
-/// The command, arguments and env of a server, as one string to compare by.
+/// The command, arguments and env of a server (or its gateway URL), as one string to
+/// compare by.
 #[must_use]
 pub fn fingerprint(s: &McpEntry) -> String {
-    serde_json::json!([s.command, s.args, s.env]).to_string()
+    match &s.gateway {
+        None => serde_json::json!([s.command, s.args, s.env]).to_string(),
+        Some(g) => serde_json::json!(["gateway", g.url]).to_string(),
+    }
 }
 
 /// The file (or, for Claude Code, folder) under the home where `kind`'s Atlas servers go.
@@ -133,8 +171,23 @@ pub fn opencode_servers(bytes: &[u8]) -> Vec<String> {
     opencode::all(bytes)
 }
 
-/// The JSON object a server becomes in the `mcpServers`-shaped formats.
+/// The JSON object a server becomes in the `mcpServers`-shaped formats: `with_type` is
+/// Claude Code's plugin, without it Pi's file (Antigravity's never holds gateway servers).
 fn stdio_object(s: &McpEntry, with_type: bool) -> serde_json::Value {
+    if let Some(g) = &s.gateway {
+        return if with_type {
+            serde_json::json!({
+                "type": "http",
+                "url": g.url,
+                "headersHelper": format!("cat {}", shell_word(&g.headers_file)),
+            })
+        } else {
+            serde_json::json!({
+                "url": g.url,
+                "headers": { "Authorization": format!("!cat {}", shell_word(&g.auth_file)) },
+            })
+        };
+    }
     let mut o = serde_json::Map::new();
     if with_type {
         o.insert("type".into(), "stdio".into());

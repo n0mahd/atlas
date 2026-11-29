@@ -13,7 +13,7 @@ use atlas_core::kernel::HarnessKind;
 use atlas_harness::mcp::{
     CLAUDE_PLUGIN_DIR, ClaudePlugin, Known, McpEntry, PLUGIN_FILES, claude_plugin,
     claude_user_servers, fingerprint, is_atlas_plugin, managed_servers, mcp_config,
-    opencode_servers, render_mcp_known,
+    opencode_servers, reads_token_file, render_mcp_known,
 };
 use atlas_harness::{Change, Layout};
 
@@ -121,6 +121,7 @@ fn resolve(s: &LocalServer, home: &str) -> McpEntry {
             .iter()
             .map(|(k, v)| (k.clone(), expand_home(v, home)))
             .collect(),
+        gateway: None,
     }
 }
 
@@ -192,16 +193,40 @@ pub(super) fn plan(
         let Some(file) = mcp_config(kind) else {
             continue;
         };
-        let entries: Vec<McpEntry> = usable
+        let mut entries: Vec<McpEntry> = usable
             .iter()
             .filter(|s| s.wants(kind))
             .map(|s| resolve(s, &home_str))
             .collect();
+        // Hub and remote servers: only the gateway's address and a reference to this
+        // login's token files, for the agents that read a token from a file.
+        if reads_token_file(kind)
+            && let Some(access) = &desired.access
+        {
+            entries.extend(
+                desired
+                    .gateway
+                    .iter()
+                    .filter(|s| s.wants(kind) && s.allows_machine(&desired.machine))
+                    .map(|s| McpEntry {
+                        name: s.name.clone(),
+                        command: String::new(),
+                        args: Vec::new(),
+                        env: BTreeMap::new(),
+                        gateway: Some(access.reference(s.name.as_str())),
+                    }),
+            );
+        }
         if kind == HarnessKind::ClaudeCode {
             claude(plan, home, &entries);
         } else {
             let path = home.join(file);
-            let (step, p) = harness_step(plan, home, kind, &path, entries, &desired.skipped);
+            // Without a token, gateway entries written before stay as they are.
+            let mut leave = desired.skipped.clone();
+            if desired.access.is_none() {
+                leave.extend(desired.gateway.iter().map(|s| s.name.to_string()));
+            }
+            let (step, p) = harness_step(plan, home, kind, &path, entries, &leave);
             steps.insert(path, step);
             pending.push(p);
         }

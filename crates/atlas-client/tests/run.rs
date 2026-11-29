@@ -1953,3 +1953,116 @@ fn names_in_another_case_are_refused() {
         d.problems
     );
 }
+
+/// A hub and a remote server: each agent that reads a token from a file gets the gateway's
+/// URL and a reference to this login's token file; Codex and Antigravity get nothing; no
+/// agent file ever holds the token or an upstream key.
+#[test]
+fn hub_and_remote_servers_reach_agents_only_as_the_gateway_and_a_token_file() {
+    let key = Key::new(1, "Laptop");
+    let mcp = r#"version = 1
+
+[servers.search]
+kind = "remote"
+url = "https://mcp.example.com/mcp"
+key = "search"
+tools = ["search"]
+
+[servers.github]
+kind = "hub"
+command = "github-mcp"
+env = { GITHUB_TOKEN = "{secret:github}" }
+harnesses = { only = ["pi"] }
+
+[servers.elsewhere]
+kind = "remote"
+url = "https://mcp.example.com/other"
+machines = ["desk"]
+"#;
+    let mut w = mcp_world(&key, mcp);
+    let h = w.home().to_path_buf();
+    let token = format!("atg_{}", "a".repeat(64));
+    atlas_client::gateway::store(&h, &token).unwrap();
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    let dir = h.join(atlas_client::gateway::DIR);
+    let gw = |f: &str| dir.join(f).display().to_string();
+
+    let claude = read_json(&h.join(".claude/skills/atlas-mcp/.mcp.json"));
+    assert_eq!(
+        claude["mcpServers"]["search"],
+        serde_json::json!({
+            "type": "http",
+            "url": format!("{HUB}/gateway/search"),
+            "headersHelper": format!("cat '{}'", gw("headers.json")),
+        })
+    );
+    assert!(
+        claude["mcpServers"].get("github").is_none(),
+        "only Pi wants it"
+    );
+    assert!(
+        claude["mcpServers"].get("elsewhere").is_none(),
+        "not for this machine"
+    );
+
+    let pi = read_json(&h.join(".pi/agent/mcp.json"));
+    assert_eq!(
+        pi["mcpServers"]["github"],
+        serde_json::json!({
+            "url": format!("{HUB}/gateway/github"),
+            "headers": { "Authorization": format!("!cat '{}'", gw("auth")) },
+        })
+    );
+
+    let opencode = fs::read_to_string(h.join(".config/opencode/opencode.jsonc")).unwrap();
+    assert!(
+        opencode.contains(&format!(
+            r#""search": {{"type":"remote","url":"{HUB}/gateway/search","headers":{{"Authorization":"Bearer {{file:{}}}"}},"enabled":true}}"#,
+            gw("token")
+        )),
+        "{opencode}"
+    );
+
+    let codex = fs::read_to_string(h.join(".codex/config.toml")).unwrap_or_default();
+    let antigravity =
+        fs::read_to_string(h.join(".gemini/config/mcp_config.json")).unwrap_or_default();
+    for text in [&codex, &antigravity] {
+        assert!(!text.contains("gateway"), "{text}");
+    }
+    // The token is only in atlasd's own files.
+    for file in [
+        ".claude/skills/atlas-mcp/.mcp.json",
+        ".pi/agent/mcp.json",
+        ".config/opencode/opencode.jsonc",
+        ".codex/config.toml",
+        ".gemini/config/mcp_config.json",
+    ] {
+        let text = fs::read_to_string(h.join(file)).unwrap_or_default();
+        assert!(!text.contains(&token[4..]), "{file} holds the token");
+    }
+    let before = snapshot(w.home());
+    let again = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(!again.failed, "{:?}", again.problems);
+    assert_eq!(snapshot(w.home()), before, "the second run is idempotent");
+}
+
+/// Without a token (the hub can't be reached here), nothing is written for gateway servers
+/// and the reason is reported.
+#[test]
+fn without_a_gateway_token_gateway_servers_wait() {
+    let key = Key::new(1, "Laptop");
+    let mut w = mcp_world(
+        &key,
+        "version = 1\n[servers.search]\nkind = \"remote\"\nurl = \"https://mcp.example.com/mcp\"\n",
+    );
+    let h = w.home().to_path_buf();
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(
+        has(&pass, "couldn't get a gateway token from the hub"),
+        "{:?}",
+        pass.problems
+    );
+    assert!(!h.join(".claude/skills/atlas-mcp/.mcp.json").exists());
+    assert!(!h.join(atlas_client::gateway::DIR).exists());
+}

@@ -1312,7 +1312,7 @@ mod tests {
             "<h2>Outside Atlas</h2>",
             ">github<",
             "GITHUB_TOKEN",
-            KEY_HELD,
+            super::KEY_HELD,
             ">docs<",
             "action=\"/mcp/bring-in\"",
             "~/.codex/config.toml",
