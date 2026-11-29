@@ -466,8 +466,8 @@ fn apply_release(
     ok
 }
 
-/// Hooks skipped on this machine: in the report every pass, said in the output only the
-/// first time (atlasd runs every minute). The lines already said are kept beside
+/// Hooks skipped on this machine: in the report every pass, said in the output the first
+/// time (atlasd runs every minute) and by every dry run. The lines already said are kept beside
 /// `state.json`, written only when they change and never by a dry run.
 fn said_once(paths: &Paths, lines: Vec<String>, dry_run: bool, out: &mut Outcome) {
     let file = paths.state.with_file_name("hooks-skipped");
@@ -476,8 +476,13 @@ fn said_once(paths: &Paths, lines: Vec<String>, dry_run: bool, out: &mut Outcome
         .lines()
         .map(str::to_owned)
         .collect();
-    out.lines
-        .extend(lines.iter().filter(|l| !before.contains(*l)).cloned());
+    // A dry run (`atlasd run --dry-run`, `atlasd status`) shows every one: it is a look.
+    out.lines.extend(
+        lines
+            .iter()
+            .filter(|l| dry_run || !before.contains(*l))
+            .cloned(),
+    );
     let now: std::collections::BTreeSet<String> = lines.iter().cloned().collect();
     out.standing.extend(lines);
     if dry_run || now == before {

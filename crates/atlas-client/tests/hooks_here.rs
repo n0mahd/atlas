@@ -278,3 +278,65 @@ fn an_empty_machines_list_is_refused_and_said() {
     );
     assert!(!settings.contains("atlas:wrapped"));
 }
+
+/// A dry run (as `atlasd status`) shows every hook skipped here, said before or not.
+#[test]
+fn a_dry_run_shows_every_skip() {
+    let (mut w, key) = world("python3 ~/.claude/hooks/guard.py", None);
+    let line = "hook wrapped skipped here: ~/.claude/hooks/guard.py is not on this machine";
+    run_lines(&mut w, &key);
+    let release = signed(&w.manifest(1, &[&key]), &key);
+    let dry = w.run(&release, true);
+    assert!(dry.lines.contains(&line.to_owned()), "{:?}", dry.lines);
+}
+
+/// A file the line writes by a redirect (a log) is a path, not a script: it needn't exist
+/// or be runnable. One it reads must be there.
+#[test]
+fn a_redirect_target_is_not_a_script() {
+    for (command, input) in [
+        (
+            "python3 \"$(dirname \"$0\")/guard.py\" >> ~/.claude/hook.log",
+            false,
+        ),
+        (
+            "python3 \"$(dirname \"$0\")/guard.py\" 2>>~/.claude/hook.err",
+            false,
+        ),
+        ("python3 \"$(dirname \"$0\")/guard.py\" &>/dev/null", false),
+        (
+            "python3 \"$(dirname \"$0\")/guard.py\" < ~/.claude/in.json",
+            true,
+        ),
+    ] {
+        let key = Key::new(1, "Laptop");
+        let (toml, script) = hook(command, None);
+        let mut w = World::with(
+            &key,
+            &[
+                ("hooks/wrapped/hook.toml", &toml),
+                ("hooks/wrapped/run.sh", &script),
+                ("hooks/wrapped/guard.py", "print(1)\n"),
+            ],
+        );
+        let (problems, settings, _) = run(&mut w, &key);
+        if input {
+            assert!(
+                problems.contains(
+                    &"hook wrapped skipped here: ~/.claude/in.json is not on this machine"
+                        .to_owned()
+                ),
+                "{command}: {problems:?}"
+            );
+            write(&w.home().join(".claude/in.json"), "{}\n");
+            let (_, settings, _) = run(&mut w, &key);
+            assert!(settings.contains("atlas:wrapped"), "{command}");
+        } else {
+            assert!(
+                !problems.iter().any(|p| p.contains("wrapped")),
+                "{command}: {problems:?}"
+            );
+            assert!(settings.contains("atlas:wrapped"), "{command}");
+        }
+    }
+}
