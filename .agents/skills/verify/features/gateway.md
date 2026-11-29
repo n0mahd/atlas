@@ -9,6 +9,8 @@ signed update's `mcp.toml`.
 - /gateway/{server}, routed for any method: POST for messages, GET and DELETE passed through for remote servers (the map test reads only get/post routes)
 - `POST /api/gateway/token`
 - `POST /machines/{id}/gateway/revoke`
+- `POST /mcp/keys`
+- `POST /mcp/keys/{name}/remove`
 
 ## Sub-features
 - **Tokens**: atlasd asks `POST /api/gateway/token` with its client token and gets an
@@ -24,6 +26,7 @@ signed update's `mcp.toml`.
 - **Use log**: Settings → MCP gateway use, the newest 50 of the last 500 uses (machine,
   server, tool, verdict).
 - **Revoke**: Machines, per client, "Revoke gateway", behind a fresh passkey tap.
+- **Keys on the MCP page**: Keys section, Add a key (name + write-only field) and per key Set/Replace and Remove, each behind a fresh passkey tap (`set_key`, `drop_key:<name>`). The answer is a redirect; the page never holds a key, not even as a value attribute.
 - **CLI**: `atlas-hub keystore list|set|remove|export|restore`.
 
 ## How to get to it (owner's view)

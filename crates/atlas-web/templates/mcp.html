@@ -7,20 +7,74 @@
     <li class="st warn">{{ v.st_warn|safe }}<span>Problem</span></li>
     <li class="st off">{{ v.st_off|safe }}<span>Not for this agent</span></li>
   </ul>
-  <span class="keys-off" title="The keystore arrives with the gateway"><button class="button-plain button-small" type="button" disabled aria-describedby="keys-when">{{ v.lock|safe }}Keys</button><span id="keys-when" class="keys-when">With the gateway</span></span>
+  <a class="button-plain button-small" href="#keys">{{ v.lock|safe }}Keys</a>
 </div>
 {% for p in v.problems %}<p class="marginalia warn-note">{{ p }}</p>{% endfor %}
 <div class="sections">
+  <section class="section" id="keys">
+    <div class="section-head"><h2>Keys</h2><span class="count">{{ v.keys.len() }}</span></div>
+    {% if !v.key_flash.is_empty() %}<p class="key-flash" role="status">{{ v.key_flash }}</p>{% endif %}
+    {% if page.signed_in %}
+    <div class="section-actions">
+      <details class="panel-toggle" data-key="key-add">
+        <summary class="button-ink button-small">Add a key</summary>
+        <form method="post" action="/mcp/keys" class="key-form" data-confirm="set_key">
+          <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="grant" value="">
+          <label class="field"><span>Name</span><input class="input-small" name="name" required maxlength="64" pattern="[a-z0-9][a-z0-9._\-]*" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <label class="field"><span>Key</span><input class="input-small" name="value" type="password" required autocomplete="off"></label>
+          <button class="button-ink button-small" type="submit">Save</button>
+          <p class="warn-note" data-error hidden role="alert"></p>
+        </form>
+      </details>
+    </div>
+    {% endif %}
+    {% if v.keys.is_empty() %}
+    <p class="empty">No keys yet.</p>
+    {% else %}
+    <ul class="rows">
+      {% for k in v.keys %}
+      <li><div class="row static key-row" id="key-{{ k.name }}">
+        <span class="row-main"><span class="row-name mono-name">{{ k.name }}</span><span class="row-desc">{% if k.used_by.is_empty() %}Not used{% else %}{% for u in k.used_by %}{{ u }}{% if !loop.last %}, {% endif %}{% endfor %}{% endif %}</span></span>
+        {% if !k.set %}<span class="row-flag-icon" role="img" aria-label="Not set" title="Not set"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>{% endif %}
+        {% if page.signed_in %}
+        <span class="row-actions">
+          <details class="confirm-remove" data-key="key-set/{{ k.name }}">
+            <summary class="button-plain button-small">{% if k.set %}Replace{% else %}Set{% endif %}</summary>
+            <form method="post" action="/mcp/keys" class="confirm-box" data-confirm="set_key">
+              <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="grant" value=""><input type="hidden" name="name" value="{{ k.name }}">
+              <label class="field"><span class="sr">New key for {{ k.name }}</span><input class="input-small" name="value" type="password" required autocomplete="off" placeholder="New key"></label>
+              <button class="button-ink button-small" type="submit">Save</button>
+              <p class="warn-note" data-error hidden role="alert"></p>
+            </form>
+          </details>
+          {% if k.set %}
+          <details class="confirm-remove" data-key="key-remove/{{ k.name }}">
+            <summary class="button-plain button-small warn-btn">Remove</summary>
+            <form method="post" action="/mcp/keys/{{ k.name }}/remove" class="confirm-box" data-confirm="drop_key:{{ k.name }}">
+              <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="grant" value="">
+              <span class="confirm-text">Remove <strong>{{ k.name }}</strong>? Servers using it stop.</span>
+              <button class="button-ink button-small danger" type="submit">Remove</button>
+              <p class="warn-note" data-error hidden role="alert"></p>
+            </form>
+          </details>
+          {% endif %}
+        </span>
+        {% endif %}
+      </div></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
   <section class="section" id="in-atlas" data-fold="mcp-atlas">
     <div class="section-head is-collapsible">
       <button class="section-toggle" type="button" data-fold-toggle aria-expanded="true">
-        <span class="num" aria-hidden="true">I</span><h2>In Atlas</h2><span class="count">{{ v.servers.len() }}</span>
+        <span class="num" aria-hidden="true">I</span><h2>In Atlas</h2><span class="count">{{ v.servers.len() + v.gateway.len() }}</span>
       </button>
       {% if page.signed_in %}<a class="head-action button-ink button-small" href="/mcp/new">Add a server</a>{% endif %}
       <button class="section-chev-btn" type="button" data-fold-toggle aria-expanded="true" aria-label="Collapse or expand In Atlas"><span class="chev" aria-hidden="true"></span></button>
     </div>
     <div class="section-body">
-    {% if v.servers.is_empty() %}
+    {% if v.servers.is_empty() && v.gateway.is_empty() %}
     <details class="row help" open>
       <summary><span class="row-main"><span class="row-name">No MCP servers in Atlas yet</span><span class="row-desc">How to add one</span></span><span class="chev" aria-hidden="true"></span></summary>
       <div class="drawer">
@@ -32,9 +86,15 @@ description = "Playwright over CDP"
 kind = "local"                 # runs on each machine
 command = "npx"
 args = ["@playwright/mcp", "--cdp-endpoint", "http://127.0.0.1:9222"]
-env = { BROWSER_PROFILE = "work" }   # no keys: they stay on their machine for now
+env = { BROWSER_PROFILE = "work" }
 requires = ["~/.local/bin/chromium"]
-harnesses = { except = ["antigravity"] }   # or { only = [...] }</pre>
+harnesses = { except = ["antigravity"] }   # or { only = [...] }
+
+[servers.search]
+kind = "remote"                # reached through the hub
+url = "https://mcp.example.com/mcp"
+key = "search"                 # set it under Keys
+tools = ["search"]</pre>
       </div>
     </details>
     {% else %}
@@ -78,6 +138,53 @@ harnesses = { except = ["antigravity"] }   # or { only = [...] }</pre>
                 <form method="post" action="/mcp/{{ r.name }}/remove" class="confirm-box" data-send-on-save>
                   <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="base" value="{{ v.base }}">
                   <span class="confirm-text">Remove <strong>{{ r.name }}</strong> from mcp.toml? Git keeps the history, and atlasd removes it from your machines.</span>
+                  <button class="button-ink button-small danger" type="submit">Remove</button>
+                  <p class="marginalia warn-note" data-error hidden role="alert"></p>
+                </form>
+              </details>
+            </div>
+            {% endif %}
+          </div>
+        </details>
+      </li>
+      {% endfor %}
+      {% for r in v.gateway %}
+      <li id="server-{{ r.name }}">
+        <details class="row" data-key="{{ r.name }}">
+          <summary>
+            <span class="row-main"><span class="row-name">{{ r.name }}</span>{% if !r.description.is_empty() %}<span class="row-desc">{{ r.description }}</span>{% endif %}</span>
+            {% if !r.flag.is_empty() %}<span class="row-flag-icon" role="img" aria-label="{{ r.flag }}" title="{{ r.flag }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>{% endif %}
+            <span class="kind" title="{% if r.kind == "Hub" %}Runs on the hub{% else %}Reached through the hub{% endif %}">{{ r.kind_icon|safe }}<span>{{ r.kind }}</span></span>
+            {% if r.mode == "only" %}<span class="marks">{% for m in r.marks %}<span class="mark" role="img" aria-label="{{ m.name }}" title="{{ m.name }}">{{ m.icon|safe }}</span>{% endfor %}</span>
+            {% else %}<span class="marks all"><span class="mark" role="img" aria-label="{% if r.mode == "except" %}Every agent but some{% else %}Every agent{% endif %}" title="{% if r.mode == "except" %}Every agent but some{% else %}Every agent{% endif %}">{{ v.all_agents|safe }}</span></span>{% endif %}
+            <span class="chev" aria-hidden="true"></span>
+          </summary>
+          <div class="drawer">
+            <dl class="facts">
+              <dt>{% if r.kind == "Hub" %}Runs{% else %}URL{% endif %}</dt><dd class="mono">{{ r.runs }}</dd>
+              {% if !r.env.is_empty() %}<dt>Env</dt><dd><ul class="chips">{% for e in r.env %}<li class="chip"><span class="chip-name">{{ e.0 }} = {{ e.1 }}</span></li>{% endfor %}</ul></dd>{% endif %}
+              {% if !r.keys.is_empty() %}<dt>Keys</dt><dd><ul class="chips">{% for k in r.keys %}<li class="chip{% if !k.1 %} warn{% endif %}" title="{% if k.1 %}Set{% else %}Not set{% endif %}">{{ v.key|safe }}<span class="chip-name">{{ k.0 }}</span>{% if !k.1 %}<span class="sr"> (not set)</span>{% endif %}</li>{% endfor %}</ul></dd>{% endif %}
+              <dt>Tools</dt><dd>{{ r.tools }}</dd>
+              <dt>Machines</dt><dd>{{ r.machines }}</dd>
+              <dt>Agents</dt><dd>{% if r.mode == "all" %}Claude Code, OpenCode, Pi{% else %}<span class="except">{% if r.mode == "only" %}Only{% else %}All except{% endif %} {% for m in r.marks %}<span class="mark" role="img" aria-label="{{ m.name }}" title="{{ m.name }}">{{ m.icon|safe }}</span>{% endfor %}</span>{% endif %}</dd>
+              <dt>File</dt><dd class="mono">mcp.toml · [servers.{{ r.name }}]</dd>
+            </dl>
+            {% if !r.grid.is_empty() %}
+            <div class="grid-wrap">
+            <table class="mcp-grid"><caption class="sr">Where {{ r.name }} is set up</caption>
+              <thead><tr><td></td>{% for a in v.agents %}<th scope="col"><span class="mark" role="img" aria-label="{{ a.name }}" title="{{ a.name }}">{{ a.icon|safe }}</span></th>{% endfor %}</tr></thead>
+              <tbody>{% for g in r.grid %}<tr><th scope="row">{{ g.machine }}{% if g.hub %} <span class="badge">Hub</span>{% endif %}</th>{% for c in g.cells %}<td class="st {{ c.class }}" title="{{ c.words }}">{{ c.icon|safe }}<span class="sr">{{ c.words }}</span></td>{% endfor %}</tr>{% endfor %}</tbody>
+            </table>
+            </div>
+            {% endif %}
+            {% if page.signed_in %}
+            <div class="drawer-foot">
+              <span class="drawer-note">Edit in mcp.toml.</span>
+              <details class="confirm-remove">
+                <summary class="button-plain button-small warn-btn">Remove</summary>
+                <form method="post" action="/mcp/{{ r.name }}/remove" class="confirm-box" data-send-on-save>
+                  <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="base" value="{{ v.base }}">
+                  <span class="confirm-text">Remove <strong>{{ r.name }}</strong> from mcp.toml? Its key stays under Keys.</span>
                   <button class="button-ink button-small danger" type="submit">Remove</button>
                   <p class="marginalia warn-note" data-error hidden role="alert"></p>
                 </form>

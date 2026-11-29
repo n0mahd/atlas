@@ -1046,3 +1046,15 @@ a.button-ink, a.button-plain { text-decoration: none; }
 /* The gateway token line under each paired account on Machines. */
 .gateway-row { padding-top: 0; }
 .gateway-row .row-desc { white-space: normal; }
+
+/* MCP keys: section actions under the header, write-only key fields. */
+.section-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px 4px; }
+.section-actions > details[open] { flex-basis: 100%; }
+.panel-toggle > summary { list-style: none; width: fit-content; }
+.panel-toggle > summary::-webkit-details-marker { display: none; }
+.key-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; margin: 10px 0 4px; }
+.key-form .field { width: auto; }
+.key-flash { margin: 8px 14px 0; font-size: 14px; color: var(--ink); }
+.key-row { flex-wrap: wrap; }
+.key-row .row-actions { margin-left: auto; }
+.key-row:has(.confirm-remove[open]) .row-actions { flex-basis: 100%; }

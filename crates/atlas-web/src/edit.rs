@@ -450,6 +450,7 @@ pub(crate) async fn confirm_start(
             .keys()
             .iter()
             .any(|k| req.action == confirm_remove_key(&k.id))
+        || crate::mcp_keys::known_action(&s, &req.action)
         || s.gateway.as_ref().is_some_and(|gw| {
             gw.tokens
                 .list()
