@@ -517,7 +517,11 @@ impl Repo {
         if let Err(e) = kept {
             return Err(put_back(&aside, &self.root, e));
         }
-        if let Err(e) = self.fresh_checkout(&aside, commit, head.as_deref(), &mut keep) {
+        let before = Before {
+            head: head.as_deref(),
+            applied: applied.as_deref(),
+        };
+        if let Err(e) = self.fresh_checkout(&aside, commit, &before, &mut keep) {
             return Err(put_back(&aside, &self.root, e));
         }
         read_only(&self.root, true)?;
@@ -584,15 +588,25 @@ impl Repo {
         &self,
         aside: &Path,
         commit: &str,
-        head: Option<&str>,
+        before: &Before<'_>,
         keep: &mut dyn FnMut(&[LocalChange]) -> Result<(), String>,
     ) -> Result<(), GitError> {
         let index = aside.join(".git/index");
         let old_index = aside.join(".git").join(OLD_INDEX);
-        let old_head = aside.join(".git").join(OLD_HEAD);
+        let undo = aside.join(".git").join(UNDO);
         std::fs::create_dir(&self.root)?;
         let moved = (|| {
-            std::fs::write(&old_head, head.unwrap_or_default())?;
+            // What undoing this checkout needs, beside the old index: where HEAD and the
+            // recorded commit were, and which old tree this one replaced.
+            let tree = aside.file_name().unwrap_or_default().to_string_lossy();
+            std::fs::write(
+                &undo,
+                format!(
+                    "head={}\napplied={}\ntree={tree}\n",
+                    before.head.unwrap_or_default(),
+                    before.applied.unwrap_or_default()
+                ),
+            )?;
             if index.exists() {
                 std::fs::rename(&index, &old_index)?;
             } else {
@@ -605,7 +619,7 @@ impl Repo {
                 let _ = std::fs::rename(&old_index, &index);
             }
             let _ = std::fs::remove_file(&old_index);
-            let _ = std::fs::remove_file(&old_head);
+            let _ = std::fs::remove_file(&undo);
             let _ = std::fs::remove_dir(&self.root);
             return Err(e.into());
         }
@@ -630,22 +644,24 @@ impl Repo {
         let git = self.root.join(".git");
         if let Err(e) = done {
             // Anything saved into the new tree meanwhile is kept before it goes.
-            let saved = self.fresh_changes(commit);
-            let kept = match &saved {
-                Ok(changes) if changes.is_empty() => Ok(()),
-                Ok(changes) => keep(changes),
-                Err(e) => Err(e.to_string()),
-            };
-            undo_checkout(&git, head);
-            let _ = std::fs::rename(&git, aside.join(".git"));
-            let _ = read_only(&self.root, false);
+            let kept = self.keep_fresh(commit, keep);
+            undo_checkout(&git, before);
+            let _ = set_writable(&self.root, true);
+            if let Err(moved) = std::fs::rename(&git, aside.join(".git")) {
+                // Never remove a tree that still holds `.git`.
+                return Err(GitError::Io(io::Error::other(format!(
+                    "{e}; and its .git couldn't go back ({moved}), so the copy is at {}",
+                    self.root.display()
+                ))));
+            }
             return Err(match kept {
                 Ok(()) => {
+                    let _ = read_only(&self.root, false);
                     let _ = std::fs::remove_dir_all(&self.root);
                     e
                 }
                 Err(why) => {
-                    let at = aside_of(&self.root).ok();
+                    let at = unkept_of(&self.root).ok();
                     let moved = at
                         .as_ref()
                         .is_some_and(|at| std::fs::rename(&self.root, at).is_ok());
@@ -661,12 +677,37 @@ impl Repo {
             });
         }
         let _ = std::fs::remove_file(git.join(OLD_INDEX));
-        let _ = std::fs::remove_file(git.join(OLD_HEAD));
+        let _ = std::fs::remove_file(git.join(UNDO));
+        Ok(())
+    }
+
+    /// Before a new tree at `commit` (this copy's working tree) is removed: seals it so
+    /// nothing more gets in, keeps whatever in it differs from `commit`, then lists it again
+    /// and keeps anything that changed meanwhile.
+    fn keep_fresh(
+        &self,
+        commit: &str,
+        keep: &mut dyn FnMut(&[LocalChange]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        read_only(&self.root, true).map_err(|e| e.to_string())?;
+        let listed = listing(&self.root);
+        let changes = self.fresh_changes(commit).map_err(|e| e.to_string())?;
+        if !changes.is_empty() {
+            keep(&changes)?;
+        }
+        let late: Vec<LocalChange> = late_changes(&self.root, &listed)
+            .into_iter()
+            .filter(|c| !changes.iter().any(|k| k.path == c.path))
+            .collect();
+        if !late.is_empty() {
+            keep(&late)?;
+        }
         Ok(())
     }
 
     /// Every file in this working tree whose bytes differ from `commit`'s, or that it
-    /// doesn't have: what was saved there. Links count when their target differs.
+    /// doesn't have: what was saved there. The files are hashed in batches by one `git
+    /// hash-object` each; links count when their target differs.
     fn fresh_changes(&self, commit: &str) -> Result<Vec<LocalChange>, GitError> {
         check_oid(commit)?;
         let out = self.git(
@@ -682,25 +723,47 @@ impl Repo {
             let oid = head.rsplit(' ').next().unwrap_or_default().to_owned();
             tree.insert(PathBuf::from(OsStr::from_bytes(&entry[tab + 1..])), oid);
         }
-        let mut changes = Vec::new();
+        let mut differ = Vec::new();
+        let mut to_hash = Vec::new();
         for rel in listing(&self.root).into_keys() {
             let at = self.root.join(&rel);
-            let same = match tree.get(&rel) {
-                None => false,
-                Some(oid) => match std::fs::symlink_metadata(&at) {
-                    Ok(m) if m.file_type().is_symlink() => std::fs::read_link(&at)
-                        .is_ok_and(|t| self.blob(oid).is_ok_and(|b| b == t.as_os_str().as_bytes())),
-                    _ => self.same_bytes(oid, &at)?,
-                },
-            };
-            if !same {
-                changes.push(LocalChange {
-                    content: Content::OnDisk(at),
-                    path: rel,
-                });
+            match (tree.get(&rel), std::fs::symlink_metadata(&at)) {
+                (Some(oid), Ok(m)) if m.file_type().is_symlink() => {
+                    let same = std::fs::read_link(&at)
+                        .is_ok_and(|t| self.blob(oid).is_ok_and(|b| b == t.as_os_str().as_bytes()));
+                    if !same {
+                        differ.push(rel);
+                    }
+                }
+                (Some(_), Ok(m)) if m.is_file() => to_hash.push(rel),
+                _ => differ.push(rel),
             }
         }
-        Ok(changes)
+        for chunk in to_hash.chunks(500) {
+            let mut args: Vec<&OsStr> = vec![
+                OsStr::new("hash-object"),
+                OsStr::new("--no-filters"),
+                OsStr::new("--"),
+            ];
+            args.extend(chunk.iter().map(|p| p.as_os_str()));
+            let out = self.git(&args, LOCAL_TIMEOUT)?;
+            let hashes: Vec<String> = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(str::to_owned)
+                .collect();
+            for (i, rel) in chunk.iter().enumerate() {
+                if hashes.get(i) != tree.get(rel) {
+                    differ.push(rel.clone());
+                }
+            }
+        }
+        Ok(differ
+            .into_iter()
+            .map(|rel| LocalChange {
+                content: Content::OnDisk(self.root.join(&rel)),
+                path: rel,
+            })
+            .collect())
     }
 
     /// Puts back a copy left aside by a run that stopped part-way (a crash, a kill), for
@@ -734,9 +797,33 @@ impl Repo {
             .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
             .collect();
         asides.sort();
+        // An interrupted checkout first, into the very tree it replaced.
+        let git = dir.join(".git");
+        if git.join(OLD_INDEX).exists() {
+            let record = Undo::read(&git);
+            let replaced = record
+                .tree
+                .as_deref()
+                .map(|t| parent.join(t))
+                .filter(|t| asides.contains(t) && !t.join(".git").exists());
+            match replaced {
+                Some(tree) => {
+                    asides.retain(|a| *a != tree);
+                    done.push(match undo_unfinished(dir, &tree, &record, &mut keep) {
+                        Ok(()) => Recovered::Undone(tree),
+                        Err(e) => Recovered::Failed(tree, e),
+                    });
+                }
+                None => done.push(Recovered::Failed(
+                    dir.to_path_buf(),
+                    "an update was interrupted, but the old copy it replaced isn't there"
+                        .to_owned(),
+                )),
+            }
+        }
         for aside in asides {
             let has_git = aside.join(".git").is_dir();
-            let unfinished = dir.join(".git").join(OLD_INDEX).exists();
+            let unkept = aside.to_string_lossy().contains(UNKEPT);
             done.push(if has_git && !dir.join(".git").exists() {
                 let _ = read_only(dir, false);
                 let _ = std::fs::remove_dir_all(dir);
@@ -747,13 +834,10 @@ impl Repo {
                     }
                     Err(e) => Recovered::Failed(aside, e.to_string()),
                 }
-            } else if !has_git && unfinished {
-                match undo_unfinished(dir, &aside, &mut keep) {
-                    Ok(()) => Recovered::Undone(aside),
-                    Err(e) => Recovered::Failed(aside, e),
-                }
             } else if has_git {
                 Recovered::Failed(aside, "the copy is there too".to_owned())
+            } else if unkept {
+                Recovered::Unkept(aside)
             } else {
                 Recovered::Left(aside)
             });
@@ -944,7 +1028,8 @@ impl Repo {
 
     /// What this copy's changes are taken against: the commit Atlas recorded, else the one
     /// atlasd's newest checkout moved to, else the newest common ancestor of HEAD and
-    /// `target` (the commit about to be checked out), else HEAD. None: no commit at all.
+    /// `target` (the commit about to be checked out; `target` itself when they share none),
+    /// else HEAD. None: no commit at all.
     fn base(&self, target: Option<&str>) -> Result<Option<String>, GitError> {
         if let Some(c) = self.applied()? {
             return Ok(Some(c));
@@ -955,8 +1040,10 @@ impl Repo {
         if !self.head_exists()? {
             return Ok(None);
         }
-        if let Some(Ok(Some(c))) = target.map(|t| self.merge_base(t)) {
-            return Ok(Some(c));
+        if let Some(t) = target.filter(|t| self.has_commit(t)) {
+            // No common ancestor (the hub's history was rewritten): everything that differs
+            // from the new commit itself.
+            return Ok(Some(self.merge_base(t)?.unwrap_or_else(|| t.to_owned())));
         }
         Ok(Some(self.head()?.0))
     }
@@ -1504,8 +1591,50 @@ struct LocalStatus {
 pub const APPLIED: &str = "refs/atlas/applied";
 /// In a copy's `.git` while a checkout is unfinished: the index from before it.
 const OLD_INDEX: &str = "index.atlas-old";
-/// Beside it: where HEAD pointed before it.
-const OLD_HEAD: &str = "HEAD.atlas-old";
+/// Beside it: what undoing the checkout needs ([`Undo`]).
+const UNDO: &str = "atlas-undo";
+/// In the name of a new tree moved aside because what was saved in it couldn't be kept.
+const UNKEPT: &str = ".atlas-unkept-";
+
+/// Where a copy's HEAD and recorded commit were before a checkout.
+struct Before<'a> {
+    head: Option<&'a str>,
+    applied: Option<&'a str>,
+}
+
+/// What an unfinished checkout wrote beside the old index.
+#[derive(Default)]
+struct Undo {
+    head: Option<String>,
+    applied: Option<String>,
+    /// The name of the old tree it replaced, beside the copy.
+    tree: Option<String>,
+}
+
+impl Undo {
+    fn read(git: &Path) -> Self {
+        let text = std::fs::read_to_string(git.join(UNDO)).unwrap_or_default();
+        let get = |key: &str| {
+            text.lines()
+                .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+        };
+        Self {
+            head: get("head"),
+            applied: get("applied"),
+            tree: get("tree"),
+        }
+    }
+}
+
+/// A fresh hidden name beside `dir` for a new tree whose saves couldn't be kept.
+fn unkept_of(dir: &Path) -> Result<PathBuf, GitError> {
+    let aside = aside_of(dir)?;
+    let name = aside.file_name().unwrap_or_default().to_string_lossy();
+    Ok(aside.with_file_name(name.replacen(".atlas-", UNKEPT, 1)))
+}
 
 /// What [`Repo::recover`] found beside a copy.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1517,17 +1646,20 @@ pub enum Recovered {
     /// An old tree whose changes were kept, which may hold something saved since: the
     /// owner's to look at and remove.
     Left(PathBuf),
+    /// A new tree moved aside because what was saved in it couldn't be kept: the owner's to
+    /// look at and remove.
+    Unkept(PathBuf),
     /// Left as it is, and why.
     Failed(PathBuf, String),
 }
 
-/// Puts HEAD and the index of the `.git` at `git` back as they were before a checkout
-/// (`head`, and the index set aside beside it).
-fn undo_checkout(git: &Path, head: Option<&str>) {
+/// Puts HEAD, the recorded commit ([`APPLIED`]) and the index of the `.git` at `git` back
+/// as they were before a checkout (`before`, and the index set aside beside it).
+fn undo_checkout(git: &Path, before: &Before<'_>) {
     let repo = Repo {
         root: git.parent().unwrap_or(git).to_path_buf(),
     };
-    match head {
+    match before.head {
         Some(r) if r.starts_with("refs/") => {
             let _ = repo.run(&["symbolic-ref", "HEAD", r], LOCAL_TIMEOUT);
         }
@@ -1536,38 +1668,50 @@ fn undo_checkout(git: &Path, head: Option<&str>) {
         }
         _ => {}
     }
+    match before.applied {
+        Some(c) if !c.is_empty() => {
+            let _ = repo.run(&["update-ref", APPLIED, c], LOCAL_TIMEOUT);
+        }
+        _ => {
+            let _ = repo.run(&["update-ref", "-d", APPLIED], LOCAL_TIMEOUT);
+        }
+    }
     let _ = std::fs::remove_file(git.join("index"));
     let old = git.join(OLD_INDEX);
     if std::fs::metadata(&old).is_ok_and(|m| m.len() > 0) {
         let _ = std::fs::rename(&old, git.join("index"));
     }
     let _ = std::fs::remove_file(&old);
-    let _ = std::fs::remove_file(git.join(OLD_HEAD));
+    let _ = std::fs::remove_file(git.join(UNDO));
 }
 
 /// Undoes a checkout a crash interrupted: `dir` holds `.git` (with the old index still set
-/// aside) and perhaps part of a new tree; `aside` is the old tree without its `.git`.
+/// aside) and perhaps part of a new tree; `aside` is the old tree it replaced, without its
+/// `.git`, as `record` names it.
 fn undo_unfinished(
     dir: &Path,
     aside: &Path,
+    record: &Undo,
     keep: &mut dyn FnMut(&[LocalChange]) -> Result<(), String>,
 ) -> Result<(), String> {
     let git = dir.join(".git");
     let repo = Repo {
         root: dir.to_path_buf(),
     };
-    let head = std::fs::read_to_string(git.join(OLD_HEAD)).unwrap_or_default();
-    let head = head.trim();
     // Whatever was saved in the new tree, against what HEAD holds now.
     if repo.head_exists().unwrap_or(false) {
         let now = repo.head().map_err(|e| e.to_string())?.0;
-        let changes = repo.fresh_changes(&now).map_err(|e| e.to_string())?;
-        if !changes.is_empty() {
-            keep(&changes)?;
-        }
+        repo.keep_fresh(&now, keep)?;
     }
-    undo_checkout(&git, (!head.is_empty()).then_some(head));
+    undo_checkout(
+        &git,
+        &Before {
+            head: record.head.as_deref(),
+            applied: record.applied.as_deref(),
+        },
+    );
     let _ = set_writable(aside, true);
+    let _ = set_writable(dir, true);
     std::fs::rename(&git, aside.join(".git")).map_err(|e| e.to_string())?;
     let _ = read_only(dir, false);
     std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;

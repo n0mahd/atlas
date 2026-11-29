@@ -216,6 +216,16 @@ pub fn recover_all(sources_dir: &Path, keeper: &Keeper) -> Recovery {
                         t = tree.display()
                     ),
                 ),
+                Recovered::Unkept(tree) => standing(
+                    &mut out,
+                    &tree,
+                    &format!(
+                        "an update that failed left a new copy at '{t}' holding something saved \
+                         there that atlasd couldn't keep: look, keep what you need, then remove it \
+                         with `chmod -R u+w '{t}' && rm -rf '{t}'`",
+                        t = tree.display()
+                    ),
+                ),
                 Recovered::Failed(tree, why) => standing(
                     &mut out,
                     &tree,

@@ -247,7 +247,14 @@ fn killed_before_the_checkout(w: &World) -> PathBuf {
     let aside = w.paths.sources.join(".knowledge.atlas-99999-0");
     fs::rename(&copy, &aside).unwrap();
     fs::create_dir(&copy).unwrap();
-    fs::write(aside.join(".git/HEAD.atlas-old"), &head).unwrap();
+    fs::write(
+        aside.join(".git/atlas-undo"),
+        format!(
+            "head={head}\napplied={head}\ntree={}\n",
+            aside.file_name().unwrap().to_string_lossy()
+        ),
+    )
+    .unwrap();
     fs::rename(aside.join(".git/index"), aside.join(".git/index.atlas-old")).unwrap();
     writable(&aside);
     fs::rename(aside.join(".git"), copy.join(".git")).unwrap();
