@@ -485,3 +485,20 @@ async fn a_tools_list_bounds_every_method() {
         .await;
     assert!(!body.contains("-32601"), "{body}");
 }
+
+/// Reloads run one at a time, and servers from an older update never replace newer ones.
+#[tokio::test]
+async fn an_older_update_never_replaces_the_servers_of_a_newer_one() {
+    let w = world("").await;
+    let names = |gw: &Gateway| gw.servers().keys().cloned().collect::<Vec<_>>();
+    let (one, _) =
+        parse("version = 1\n[servers.one]\nkind = \"remote\"\nurl = \"https://a.example/mcp\"\n");
+    let (two, _) =
+        parse("version = 1\n[servers.two]\nkind = \"remote\"\nurl = \"https://b.example/mcp\"\n");
+    w.gw.reload_with(async || Some((5, two.clone()))).await;
+    assert_eq!(names(&w.gw), ["two"]);
+    w.gw.reload_with(async || Some((4, one.clone()))).await;
+    assert_eq!(names(&w.gw), ["two"], "update 4 is older than 5");
+    w.gw.reload_with(async || Some((5, one.clone()))).await;
+    assert_eq!(names(&w.gw), ["one"], "the same update read again applies");
+}

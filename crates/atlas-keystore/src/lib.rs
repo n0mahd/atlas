@@ -38,6 +38,8 @@ pub enum KeystoreError {
         "key names are 1 to {MAX_NAME} lowercase letters, digits, dots, hyphens or underscores, starting with a letter or digit"
     )]
     BadName,
+    #[error("a key's name can't look like a key itself; name it after what it is for")]
+    NameLooksLikeKey,
     #[error("a key must be 1 to {MAX_VALUE} bytes of text on one line")]
     BadValue,
     #[error("the keystore couldn't be read or written: {0}")]
@@ -224,6 +226,9 @@ impl Keystore {
     /// A bad name or value, or the file can't be written.
     pub fn set(&self, name: &str, value: &Secret<String>) -> Result<(), KeystoreError> {
         let path = self.path(name)?;
+        if atlas_core::catalog::secret::looks_secret(name) {
+            return Err(KeystoreError::NameLooksLikeKey);
+        }
         if !valid_value(value.expose()) {
             return Err(KeystoreError::BadValue);
         }

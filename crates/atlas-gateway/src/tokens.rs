@@ -47,6 +47,9 @@ pub enum IssueError {
 pub struct GatewayTokens {
     path: PathBuf,
     list: Mutex<Vec<Record>>,
+    /// The file is there but can't be read: every token is refused and none is issued,
+    /// rather than starting from an empty list.
+    unreadable: bool,
 }
 
 const LAST_USED_EVERY: u64 = 60;
@@ -89,13 +92,23 @@ impl GatewayTokens {
     #[must_use]
     pub fn open(state_dir: &Path) -> Self {
         let path = state_dir.join("gateway-tokens.json");
-        let list = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let (list, unreadable) = match std::fs::read(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), false),
+            Err(_) => (Vec::new(), true),
+            Ok(b) => match serde_json::from_slice(&b) {
+                Ok(list) => (list, false),
+                Err(_) => (Vec::new(), true),
+            },
+        };
+        if unreadable {
+            tracing::warn!(
+                "gateway-tokens.json can't be read, so the gateway refuses every token until it is fixed"
+            );
+        }
         Self {
             path,
             list: Mutex::new(list),
+            unreadable,
         }
     }
 
@@ -132,6 +145,11 @@ impl GatewayTokens {
     /// # Errors
     /// [`IssueError::Revoked`] if the owner revoked this client's token.
     pub fn issue(&self, client: &str, machine: &str, user: &str) -> Result<String, IssueError> {
+        if self.unreadable {
+            return Err(IssueError::Save(
+                "gateway-tokens.json can't be read".to_owned(),
+            ));
+        }
         let token = fresh_token();
         let mut list = self.lock();
         if let Some(r) = list.iter_mut().find(|r| r.client == client) {
@@ -158,6 +176,9 @@ impl GatewayTokens {
     /// The live record behind a raw token.
     #[must_use]
     pub fn authenticate(&self, token: &str) -> Option<Record> {
+        if self.unreadable {
+            return None;
+        }
         let body = token.strip_prefix(PREFIX)?;
         if body.len() != 64 || !body.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
@@ -246,5 +267,16 @@ mod tests {
         assert_eq!(again.keep_only(&["c2".to_owned()]).unwrap(), 1);
         assert!(again.issue("c2", "laptop", "me").is_ok());
         assert!(again.authenticate("atg_nope").is_none());
+    }
+
+    #[test]
+    fn an_unreadable_token_file_refuses_everything() {
+        let tmp = tempfile::tempdir().unwrap();
+        let t = GatewayTokens::open(tmp.path());
+        let token = t.issue("c1", "laptop", "me").unwrap();
+        std::fs::write(tmp.path().join("gateway-tokens.json"), "{not json").unwrap();
+        let broken = GatewayTokens::open(tmp.path());
+        assert!(broken.authenticate(&token).is_none());
+        assert!(broken.issue("c2", "desk", "me").is_err());
     }
 }

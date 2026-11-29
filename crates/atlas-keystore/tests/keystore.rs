@@ -98,6 +98,10 @@ fn names_must_be_plain_and_values_one_line() {
             "{bad:?} was taken"
         );
     }
+    assert!(matches!(
+        ks.set("ghp_000000000000000000000000000000000000", &secret(KEY)),
+        Err(KeystoreError::NameLooksLikeKey)
+    ));
     for bad in ["", "two\nlines", "nul\0"] {
         assert!(matches!(
             ks.set("ok", &secret(bad)),

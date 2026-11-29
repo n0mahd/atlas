@@ -179,38 +179,41 @@ pub(crate) async fn reload(s: &AppState) {
         return;
     };
     let knowledge = s.sources.knowledge.clone();
-    let loaded = tokio::task::spawn_blocking(move || signed_servers(&w, &knowledge)).await;
-    let Ok((servers, problems)) = loaded else {
-        return;
-    };
-    let mut servers = servers;
     let sources = Arc::clone(&s.sources);
-    servers.retain(|sv| match &sv.kind {
-        atlas_core::catalog::mcp_gateway::GatewayKind::Hub { command, args, env } => {
-            let cmd = atlas_gateway::stdio::HubCommand {
-                command: command.clone(),
-                args: args.clone(),
-                env: env.clone(),
-            };
-            let from_repo = runs_from_repo(&sources, &cmd);
-            if from_repo {
-                tracing::warn!(
-                    "hub server {} not run: it runs files from the knowledge or public skills repo",
-                    sv.name
-                );
+    gw.reload_with(async move || {
+        let number = w.releases.numbers().last().copied().unwrap_or(0);
+        let (mut servers, problems) =
+            tokio::task::spawn_blocking(move || signed_servers(&w, &knowledge))
+                .await
+                .ok()?;
+        servers.retain(|sv| match &sv.kind {
+            atlas_core::catalog::mcp_gateway::GatewayKind::Hub { command, args, env } => {
+                let cmd = atlas_gateway::stdio::HubCommand {
+                    command: command.clone(),
+                    args: args.clone(),
+                    env: env.clone(),
+                };
+                let from_repo = runs_from_repo(&sources, &cmd);
+                if from_repo {
+                    tracing::warn!(
+                        "hub server {} not run: it runs files from the knowledge or public skills repo",
+                        sv.name
+                    );
+                }
+                !from_repo
             }
-            !from_repo
+            atlas_core::catalog::mcp_gateway::GatewayKind::Remote { .. } => true,
+        });
+        for p in &problems {
+            tracing::warn!("mcp.toml: {p}");
         }
-        atlas_core::catalog::mcp_gateway::GatewayKind::Remote { .. } => true,
-    });
-    for p in &problems {
-        tracing::warn!("mcp.toml: {p}");
-    }
-    tracing::info!(
-        "gateway serves {} MCP servers from the latest update",
-        servers.len()
-    );
-    gw.set_servers(servers);
+        tracing::info!(
+            "gateway serves {} MCP servers from the latest update",
+            servers.len()
+        );
+        Some((number, servers))
+    })
+    .await;
 }
 
 // ---------------------------------------------------------------- routes

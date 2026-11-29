@@ -59,6 +59,9 @@ pub struct Gateway {
     pub log: UseLog,
     http: reqwest::Client,
     supervisor: stdio::Supervisor,
+    /// One reload at a time, and the update number the servers came from: an older one
+    /// never replaces a newer one.
+    reload: tokio::sync::Mutex<Option<u64>>,
 }
 
 impl std::fmt::Debug for Gateway {
@@ -119,6 +122,7 @@ impl Gateway {
             tokens: GatewayTokens::open(state_dir),
             log: UseLog::open(state_dir),
             http,
+            reload: tokio::sync::Mutex::new(None),
         })
     }
 
@@ -157,6 +161,24 @@ impl Gateway {
         if let Ok(mut slot) = self.servers.write() {
             *slot = Arc::new(map);
         }
+    }
+
+    /// Runs `load` (which reads the latest signed update) with no other reload at the same
+    /// time, and serves what it gives only if its update number isn't older than the one
+    /// served now.
+    pub async fn reload_with<F>(&self, load: F)
+    where
+        F: AsyncFnOnce() -> Option<(u64, Vec<Server>)>,
+    {
+        let mut last = self.reload.lock().await;
+        let Some((number, servers)) = load().await else {
+            return;
+        };
+        if last.is_some_and(|l| number < l) {
+            return;
+        }
+        *last = Some(number);
+        self.set_servers(servers);
     }
 
     #[must_use]
@@ -317,17 +339,7 @@ impl Gateway {
         body: Bytes,
         filter: bool,
     ) -> Response {
-        let mut up = HeaderMap::new();
-        for name in FORWARD_UP {
-            for v in headers.get_all(*name) {
-                up.append(HeaderName::from_static(name), v.clone());
-            }
-        }
-        for (name, v) in headers {
-            if name.as_str().starts_with("mcp-param-") {
-                up.append(name.clone(), v.clone());
-            }
-        }
+        let mut up = upstream_headers(headers);
         if let Some(key_name) = r.key {
             let key = match self.keystore.get(key_name) {
                 Ok(Some(k)) => k,
@@ -391,6 +403,11 @@ impl Gateway {
                 StatusCode::BAD_GATEWAY,
                 "The server answered with a redirect, which the gateway doesn't follow.\n",
             );
+        }
+        if !status.is_success() {
+            // A failing server's own words could repeat what it was sent, so only its
+            // status comes back.
+            return plain(status, "The server refused the request.\n");
         }
         let mut down = HeaderMap::new();
         for name in FORWARD_DOWN {
@@ -484,6 +501,22 @@ async fn read_bounded(res: reqwest::Response) -> Result<Vec<u8>, &'static str> {
         buf.extend_from_slice(&chunk);
     }
     Ok(buf)
+}
+
+/// The agent's headers that go upstream: the protocol's own, nothing else.
+fn upstream_headers(headers: &HeaderMap) -> HeaderMap {
+    let mut up = HeaderMap::new();
+    for name in FORWARD_UP {
+        for v in headers.get_all(*name) {
+            up.append(HeaderName::from_static(name), v.clone());
+        }
+    }
+    for (name, v) in headers {
+        if name.as_str().starts_with("mcp-param-") {
+            up.append(name.clone(), v.clone());
+        }
+    }
+    up
 }
 
 /// Where a remote server's requests go and how its key is sent.

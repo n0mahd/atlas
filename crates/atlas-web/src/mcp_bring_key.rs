@@ -198,12 +198,13 @@ fn rewrite(path: &std::path::Path, was: &[u8], bytes: &[u8]) -> Result<(), Strin
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
+        .mode(0o600)
         .open(&tmp)
         .map_err(|e| e.to_string())?;
-    f.set_permissions(mode).map_err(|e| e.to_string())?;
     f.write_all(bytes)
         .and_then(|()| f.sync_all())
         .map_err(|e| e.to_string())?;
+    f.set_permissions(mode).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         e.to_string()
@@ -271,6 +272,11 @@ pub(crate) async fn confirm(
         Err(e) => return Ok(refuse(&e.0)),
     };
     let copy = bring_key::without_key(&was, &key, name);
+    if bring_key::holds(&plan.entry.to_string(), &key) {
+        return Ok(refuse(
+            "The new mcp.toml entry would hold the key, so nothing was moved. Move it by hand.",
+        ));
+    }
     // 1. The key goes into the keystore.
     if let Err(e) = gw.keystore().set(name, &key) {
         tracing::warn!("bring in {name}: key not stored: {e}");

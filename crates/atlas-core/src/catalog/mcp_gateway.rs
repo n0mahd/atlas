@@ -147,6 +147,9 @@ fn checked_url(url: &str) -> Result<String, McpError> {
         return bad("`url` must start with https://");
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if !authority.is_ascii() {
+        return bad("`url`'s host must be written in ASCII (punycode, xn--…)");
+    }
     if authority.is_empty() || authority.contains('@') {
         return bad("`url` needs a host and no user name or password");
     }
@@ -348,6 +351,7 @@ fn remote(def: &GatewayDef) -> Result<GatewayKind, McpError> {
     }
     let header = match def.header.as_deref() {
         None | Some("bearer") => KeyHeader::Bearer,
+        Some(h) if looks_secret(h) => return Err(McpError::Secret("`header`".to_owned())),
         Some(h) if is_header_name(h) => KeyHeader::Named(h.to_owned()),
         Some(_) => {
             return Err(McpError::Invalid(
@@ -523,6 +527,7 @@ mod tests {
             "https://user:pw@example.com/",
             "https://example.com/?k={secret:t}",
             "ftp://example.com",
+            "https://exаmple.com/mcp",
         ] {
             assert!(url(bad).is_err(), "{bad}");
         }

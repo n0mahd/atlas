@@ -35,7 +35,13 @@ pub struct UseLog {
 /// Text from a request, made safe to store: no control characters, bounded length.
 #[must_use]
 pub fn clean(text: &str, max: usize) -> String {
-    text.chars().filter(|c| !c.is_control()).take(max).collect()
+    text.chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+        })
+        .take(max)
+        .collect()
 }
 
 impl UseLog {
@@ -164,5 +170,6 @@ mod tests {
     #[test]
     fn stored_text_is_cleaned() {
         assert_eq!(clean("a\nb\x1b[31mc", 5), "ab[31");
+        assert_eq!(clean("ab\u{202E}cd", 10), "abcd");
     }
 }

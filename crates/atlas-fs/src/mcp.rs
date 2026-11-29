@@ -501,17 +501,27 @@ pub fn holds_key(text: &str) -> bool {
     fn reference(s: &str) -> bool {
         atlas_core::catalog::mcp_gateway::secret_ref(s).is_some()
     }
-    fn walk(v: &toml::Value, command: Option<&str>) -> bool {
+    /// Where a table sits: the file itself, `servers`, one server, or deeper.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum At {
+        File,
+        Servers,
+        Server,
+        Inside,
+    }
+    fn walk(v: &toml::Value, command: Option<&str>, at: At) -> bool {
         match v {
             toml::Value::String(s) => !reference(s) && looks_secret(s),
             toml::Value::Array(a) => {
                 let args: Vec<String> = a.iter().filter_map(plain).collect();
-                secret_in_command(command, &args) || a.iter().any(|x| walk(x, None))
+                secret_in_command(command, &args) || a.iter().any(|x| walk(x, None, At::Inside))
             }
             toml::Value::Table(t) => {
                 let command = t.get("command").and_then(toml::Value::as_str);
-                // A remote server's `key` and `header` name a keystore entry and a header.
-                let remote = t.get("kind").and_then(toml::Value::as_str) == Some("remote");
+                // A remote server's own `key` and `header` name a keystore entry and a
+                // header; nowhere else does that hold.
+                let remote = at == At::Server
+                    && t.get("kind").and_then(toml::Value::as_str) == Some("remote");
                 t.iter().any(|(k, v)| {
                     let named = remote
                         && match k.as_str() {
@@ -521,9 +531,15 @@ pub fn holds_key(text: &str) -> bool {
                             }),
                             "header" => v.as_str().is_some_and(|h| {
                                 h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                                    && !looks_secret(h)
                             }),
                             _ => false,
                         };
+                    let next = match (at, k.as_str()) {
+                        (At::File, "servers") => At::Servers,
+                        (At::Servers, _) => At::Server,
+                        _ => At::Inside,
+                    };
                     !named
                         && (looks_secret(k)
                             || v.as_str()
@@ -531,8 +547,8 @@ pub fn holds_key(text: &str) -> bool {
                             || (v.is_integer() || v.is_float()) && secret_name(k)
                             || match v {
                                 // `-p` is read by the command its arguments go to.
-                                toml::Value::Array(_) if k == "args" => walk(v, command),
-                                _ => walk(v, None),
+                                toml::Value::Array(_) if k == "args" => walk(v, command, next),
+                                _ => walk(v, None, next),
                             })
                 })
             }
@@ -543,13 +559,13 @@ pub fn holds_key(text: &str) -> bool {
         looks_secret(c)
             || secret_in_args(&quoted_strings(c))
             || toml::from_str::<toml::Table>(c.trim())
-                .is_ok_and(|t| walk(&toml::Value::Table(t), None))
+                .is_ok_and(|t| walk(&toml::Value::Table(t), None, At::Inside))
     });
     if in_comments {
         return true;
     }
     match toml::from_str::<toml::Table>(text) {
-        Ok(t) => walk(&toml::Value::Table(t), None),
+        Ok(t) => walk(&toml::Value::Table(t), None, At::File),
         Err(_) => text.lines().any(looks_secret) || secret_in_args(&quoted_strings(text)),
     }
 }
@@ -875,6 +891,13 @@ mod key_tests {
         assert!(holds_key(
             &ok.replace("{secret:github}", "Bearer {secret:github}")
         ));
+        // Only a remote server's own `key` and `header` are names.
+        let nested = "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\nenv = { kind = \"remote\", key = \"plainword\" }\n";
+        assert!(holds_key(nested));
+        assert!(holds_key(&ok.replace(
+            "X-Api-Key",
+            "ghp_000000000000000000000000000000000000"
+        )));
         // A local server's `key` field isn't a keystore name.
         assert!(holds_key(
             "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\nenv = { API_KEY = \"hunter2hunter2\" }\n"

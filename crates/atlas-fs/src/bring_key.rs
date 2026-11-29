@@ -340,7 +340,29 @@ pub fn without_entry(kind: HarnessKind, bytes: &[u8], name: &str) -> Result<Vec<
 /// copy kept of the old file holds no key.
 #[must_use]
 pub fn without_key(bytes: &[u8], key: &Secret<String>, name: &str) -> Vec<u8> {
-    let needle = key.expose().as_bytes();
+    // The one place the value is reached: to find it, as written plain and as JSON or
+    // TOML escape it in a quoted string.
+    let raw = key.expose();
+    let escaped = serde_json::to_string(raw).unwrap_or_default();
+    let escaped = escaped
+        .strip_prefix('"')
+        .and_then(|e| e.strip_suffix('"'))
+        .unwrap_or_default();
+    let once = replace_all(bytes, raw.as_bytes(), name);
+    if escaped == raw.as_str() {
+        once
+    } else {
+        replace_all(&once, escaped.as_bytes(), name)
+    }
+}
+
+/// Whether `text` holds the key, as written or escaped.
+#[must_use]
+pub fn holds(text: &str, key: &Secret<String>) -> bool {
+    without_key(text.as_bytes(), key, "") != text.as_bytes()
+}
+
+fn replace_all(bytes: &[u8], needle: &[u8], name: &str) -> Vec<u8> {
     let note = format!("(moved to the Atlas keystore as {name})");
     if needle.is_empty() {
         return bytes.to_vec();
@@ -398,6 +420,10 @@ mod tests {
                 .unwrap();
         assert!(!after.contains("github") && after.contains("notes") && !after.contains(FAKE));
         let kept = String::from_utf8(without_key(bytes.as_bytes(), &key, "github")).unwrap();
+        let escaped = Secret::new("test\"key\\not-real".to_owned());
+        let json = r#"{"k": "test\"key\\not-real"}"#;
+        let kept_json = String::from_utf8(without_key(json.as_bytes(), &escaped, "k")).unwrap();
+        assert!(!kept_json.contains("not-real"), "{kept_json}");
         assert!(!kept.contains(FAKE) && kept.contains("moved to the Atlas keystore as github"));
 
         // A file changed since the page was opened moves nothing.

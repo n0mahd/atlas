@@ -97,6 +97,7 @@ pub(crate) async fn set(
             .into_response())
         }
         Err(atlas_keystore::KeystoreError::BadValue) => Ok(back("bad_value")),
+        Err(atlas_keystore::KeystoreError::NameLooksLikeKey) => Ok(back("name_like_key")),
         Err(e) => {
             tracing::warn!("MCP key {name} not saved: {e}");
             Ok(back("failed"))
@@ -150,6 +151,9 @@ pub(crate) fn flash(key: &str, name: &str) -> String {
         "unconfirmed" => "Confirm with your passkey to do that.".to_owned(),
         "bad_name" => "Name the key with lowercase letters, digits, `.`, `-` or `_`.".to_owned(),
         "bad_value" => "A key is one line of text, up to 16 KiB.".to_owned(),
+        "name_like_key" => {
+            "That name looks like a key. Name the key after what it is for.".to_owned()
+        }
         "failed" => "The key couldn't be saved. Try again.".to_owned(),
         _ => String::new(),
     }

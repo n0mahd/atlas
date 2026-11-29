@@ -21,7 +21,7 @@
         <form method="post" action="/mcp/keys" class="key-form" data-confirm="set_key">
           <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="grant" value="">
           <label class="field"><span>Name</span><input class="input-small" name="name" required maxlength="64" pattern="[a-z0-9][a-z0-9._\-]*" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-          <label class="field"><span>Key</span><input class="input-small" name="value" type="password" required autocomplete="off"></label>
+          <label class="field"><span>Key</span><input class="input-small" name="value" type="password" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore></label>
           <button class="button-ink button-small" type="submit">Save</button>
           <p class="warn-note" data-error hidden role="alert"></p>
         </form>
@@ -42,7 +42,7 @@
             <summary class="button-plain button-small">{% if k.set %}Replace{% else %}Set{% endif %}</summary>
             <form method="post" action="/mcp/keys" class="confirm-box" data-confirm="set_key">
               <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="grant" value=""><input type="hidden" name="name" value="{{ k.name }}">
-              <label class="field"><span class="sr">New key for {{ k.name }}</span><input class="input-small" name="value" type="password" required autocomplete="off" placeholder="New key"></label>
+              <label class="field"><span class="sr">New key for {{ k.name }}</span><input class="input-small" name="value" type="password" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore placeholder="New key"></label>
               <button class="button-ink button-small" type="submit">Save</button>
               <p class="warn-note" data-error hidden role="alert"></p>
             </form>
