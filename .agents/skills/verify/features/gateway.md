@@ -24,8 +24,11 @@ signed update's `mcp.toml`.
   headers must agree with the body.
 - **Keys**: `Authorization: Bearer <key>` or a named header; never in a response, the log,
   a page or a file other than the keystore's age files. Redirects are not followed.
-- **Hub servers**: started only from the signed update, restarted with backoff, stopped
-  when the update drops them; a missing key keeps one waiting.
+- **Hub servers**: started only from the signed update, walled off in bubblewrap (own
+  folder under `<state>/mcp-servers/`, nothing else of the hub's files), restarted with
+  backoff and when their key is set, replaced or removed on the MCP page, stopped with
+  everything they started when the update drops them; a missing key keeps one waiting. A
+  hub without a working bubblewrap starts none, and the MCP page marks each "Not started".
 - **Use log**: Settings → MCP gateway use, the newest 50 of the last 500 uses (machine,
   server, tool, verdict).
 - **Revoke**: Machines, per client, "Revoke gateway", behind a fresh passkey tap.
@@ -38,7 +41,9 @@ Machines → a paired client's "Gateway:" line; Settings → MCP gateway use.
 
 ## Journeys
 `e2e/journeys/distribute/gateway.spec.mjs`: a key set with the CLI, a remote server sent in an update, an agent calling it with its gateway token, the use log in Settings and revoking with a tap, at 1280, 390 and 320 wide.
-Rust: `crates/atlas-gateway/tests/` (remote.rs, hub_run.rs, sdk.rs against rmcp at both
+`e2e/journeys/security/hub-sandbox.spec.mjs` and `hub-sandbox-refused.spec.mjs`: a real
+hub-run server walled off, and a hub that can't wall one off.
+Rust: `crates/atlas-gateway/tests/` (remote.rs, hub_run.rs, sandbox.rs, sdk.rs against rmcp at both
 protocol versions), `crates/atlas-web/src/gateway.rs` tests (signed-only servers,
 revocation, the log page), `crates/atlas-hub/tests/keystore_cli.rs`.
 
@@ -52,3 +57,10 @@ Screenshots of Machines with a gateway line and the revoke tap, and of Settings'
 ## Gotchas
 - The gateway serves nothing until an update is signed after `mcp.toml` gains a hub or
   remote entry.
+- A hub-run server sees no file the journey writes in the world (the world is inside the
+  hub's home or config folder), so a stand-in server lives in `e2e/lib/` and is given
+  relative paths to probe; an absolute path into the knowledge repo in its args or env
+  makes the hub refuse to run it. It can write only in `<state>/mcp-servers/<name>/`, so
+  markers go there.
+- The journeys and the Rust tests need `bwrap` on the PATH, with unprivileged user
+  namespaces allowed (CI turns off Ubuntu's AppArmor restriction).

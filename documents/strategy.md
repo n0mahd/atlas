@@ -52,7 +52,8 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   `the_hub_runs_a_command_only_from_the_signed_update` in `crates/atlas-web/src/gateway.rs`.
 - A hub-run MCP server runs only walled off, out of sight of the hub's keystore, state,
   config, home and repos, and dies with its server; without a working bubblewrap none
-  runs. Enforced by `crates/atlas-gateway/tests/sandbox.rs`.
+  runs. Enforced by `crates/atlas-gateway/tests/sandbox.rs` and
+  `e2e/journeys/security/hub-sandbox.spec.mjs`.
 - Project skills belong to their project repo; Atlas commits edits there (to `main`).
   Enforced by tests in `crates/atlas-web`.
 - `atlas-core` stays pure. Enforced by
