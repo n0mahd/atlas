@@ -30,8 +30,10 @@ LockPersonality=yes
 # under it.
 SystemCallFilter=@system-service @mount
 SystemCallArchitectures=native
-MemoryMax=512M
-TasksMax=64
+# Hub-run MCP servers run inside this unit and share these limits: room for several node
+# servers alongside the hub.
+MemoryMax=2G
+TasksMax=512
 
 [Install]
 WantedBy=default.target

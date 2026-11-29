@@ -159,9 +159,9 @@ Then the standing items:
   from its own node and asking for a passkey session before showing pages to it, which
   closes "reads the hub's pages" for every local process, walled or not. There is no
   seccomp filter beyond the hub unit's.
-- Hub-run servers share the hub unit's `TasksMax=64` and `MemoryMax=512M`; a few node
-  servers, or one that misbehaves, can starve the hub. A slice or per-server limits would
-  separate them.
+- Hub-run servers share the hub unit's `TasksMax=512` and `MemoryMax=2G`, enough for
+  several node servers, but one that misbehaves can still starve the hub. A slice or
+  per-server limits would separate them.
 - A command found as a mise or asdf shim doesn't see the installs it leads to, and mise
   then downloads the tool again into the server's own home (about 446 MB for `npx` or
   `uvx` through a shim). The owner should name the install's own path; the MCP page could
