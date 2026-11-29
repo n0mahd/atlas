@@ -66,8 +66,8 @@ test("the owner adds an MCP server, checks it and sends it", async ({ owner }, i
   await owner.getByRole("button", { name: "Save" }).click();
   await owner.waitForURL(/\/send\/review\//);
   const row = owner.locator('[data-mcp="browser"]');
-  await expect(row).toContainText("npx @playwright/mcp --cdp-endpoint http://127.0.0.1:9222");
-  await expect(row).toContainText("BROWSER_PROFILE = work");
+  await expect(row).toContainText('"@playwright/mcp", "--cdp-endpoint", "http://127.0.0.1:9222"');
+  await expect(row).toContainText('"BROWSER_PROFILE" = "work"');
   await expect(row).toContainText("All except antigravity");
   await shots(owner, "check before sending mcp");
   await owner.locator("section[data-pending] [data-action='send']").click();
@@ -104,7 +104,7 @@ test("servers outside Atlas: one brought in, one with a key left on its machine"
   manualReview(owner);
   await outside.getByRole("button", { name: "Bring in" }).click();
   await owner.waitForURL(/\/send\/review\//);
-  await expect(owner.locator('[data-mcp="docs"]')).toContainText("~/.local/bin/docs-mcp --stdio");
+  await expect(owner.locator('[data-mcp="docs"]')).toContainText('"~/.local/bin/docs-mcp"');
   await owner.locator("section[data-pending] [data-action='send']").click();
   await owner.waitForURL((u) => u.pathname === "/mcp" && u.searchParams.has("sent"));
   manualReview(owner, false);

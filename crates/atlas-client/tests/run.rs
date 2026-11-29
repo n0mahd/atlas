@@ -1700,3 +1700,25 @@ fn codex_rewriting_its_config_doesnt_cost_atlas_its_servers() {
         .unwrap();
     assert_eq!(codex.mcp_servers, ["codex-only", "cua"]);
 }
+
+#[test]
+fn an_mcp_toml_over_the_shared_limit_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = tmp.path();
+    let padding = format!("# {}\n", "x".repeat(300 * 1024));
+    write(
+        &k.join("mcp.toml"),
+        &format!(
+            "version = 1\n{padding}[servers.late]\nkind = \"local\"\ncommand = \"late-mcp\"\n"
+        ),
+    );
+    let d = atlas_client::desired::read(Some(k), None);
+    assert!(d.mcp.is_none(), "left as they are");
+    assert!(
+        d.problems
+            .iter()
+            .any(|p| p.contains("at most 256 KiB, so this machine refuses it")),
+        "{:?}",
+        d.problems
+    );
+}

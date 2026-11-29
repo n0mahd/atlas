@@ -9,12 +9,12 @@
 use std::path::Path;
 
 use atlas_core::catalog::MCP_FILE;
-use atlas_core::catalog::mcp::expand_home;
-use atlas_core::catalog::secret::{HIDDEN, mask_args, secret_env};
+use atlas_core::catalog::mcp::{MCP_MAX_BYTES, expand_home};
+use atlas_core::catalog::secret::{HIDDEN, looks_secret, mask_args, secret_env};
 use atlas_fs::Sources;
 use atlas_git::Repo;
 
-use super::{DiffLine, LINK, SHOW_MAX, is_link, line_diff};
+use super::{DiffLine, LINK, is_link, line_diff};
 
 /// Where atlasd keeps its copy of the knowledge repo on a machine, under the home.
 const MACHINE_COPY: &str = ".local/share/atlas/sources/knowledge";
@@ -66,24 +66,80 @@ fn agents(v: Option<&toml::Value>) -> String {
 }
 
 /// The server's settings as label and value, secrets hidden, in a fixed order.
+/// A value in quotes, with quotes, backslashes, line breaks and every control or
+/// direction-changing character written as an escape, so what shows is what runs.
+pub(crate) fn quoted(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        let bidi = matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() || bidi => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{{{:04X}}}", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Whether the agent fills the value in itself (`${VAR}`, `{env:…}`, `{file:…}`).
+fn filled_in(value: &str) -> bool {
+    value.contains("${") || value.contains("{env:") || value.contains("{file:")
+}
+
+/// A value as shown: quoted, and marked when the agent fills it in.
+fn shown(value: &str) -> String {
+    if filled_in(value) {
+        format!("{} (filled in by the agent)", quoted(value))
+    } else {
+        quoted(value)
+    }
+}
+
 fn facts(t: &toml::Table) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let kind = text(t.get("kind"));
     if kind != "local" {
         out.push(("Kind".to_owned(), kind));
     }
-    let mut runs = vec![text(t.get("command"))];
-    runs.extend(mask_args(&strings(t.get("args"))));
-    out.push(("Runs".to_owned(), runs.join(" ")));
+    out.push(("Runs".to_owned(), shown(&text(t.get("command")))));
+    let args = mask_args(&strings(t.get("args")));
+    if !args.is_empty() {
+        let list: Vec<String> = args
+            .iter()
+            .map(|a| {
+                if a.contains(HIDDEN) {
+                    a.clone()
+                } else {
+                    shown(a)
+                }
+            })
+            .collect();
+        out.push(("Args".to_owned(), list.join(", ")));
+    }
     if let Some(env) = t.get("env").and_then(toml::Value::as_table) {
         for (k, v) in env {
             let value = text(Some(v));
-            let shown = if secret_env(k, &value) {
-                HIDDEN.to_owned()
+            let (name, value) = if secret_env(k, &value) {
+                (
+                    if looks_secret(k) {
+                        HIDDEN.to_owned()
+                    } else {
+                        quoted(k)
+                    },
+                    HIDDEN.to_owned(),
+                )
             } else {
-                value
+                (quoted(k), shown(&value))
             };
-            out.push(("Env".to_owned(), format!("{k} = {shown}")));
+            out.push(("Env".to_owned(), format!("{name} = {value}")));
         }
     }
     let needs = strings(t.get("requires"));
@@ -115,8 +171,22 @@ fn as_lines(f: &[(String, String)]) -> String {
         .join("\n")
 }
 
+/// Servers in `mcp.toml` at `commit`: None when there is no such file; Err when it can't be
+/// read (too large or git failed), which needs a look.
+fn read_mcp(repo: &Repo, commit: &str) -> Result<Option<Vec<u8>>, String> {
+    match repo.file_at(commit, MCP_FILE, MCP_MAX_BYTES) {
+        Ok(found) => Ok(found),
+        Err(atlas_git::GitError::TooLarge(_, size)) => Err(format!(
+            "mcp.toml is {size} bytes, over the 256 KiB a machine reads, so your machines will refuse it."
+        )),
+        Err(e) => Err(format!(
+            "mcp.toml couldn't be read here ({e}), so it can't be shown; check it before sending."
+        )),
+    }
+}
+
 fn servers(repo: &Repo, commit: &str) -> Option<toml::Table> {
-    let bytes = repo.file_at(commit, MCP_FILE, SHOW_MAX).ok()??;
+    let bytes = read_mcp(repo, commit).ok()??;
     let table: toml::Table = toml::from_str(std::str::from_utf8(&bytes).ok()?).ok()?;
     match table.get("servers") {
         Some(toml::Value::Table(t)) => Some(t.clone()),
@@ -172,8 +242,18 @@ pub(crate) fn changes(
             ..McpChange::default()
         }];
     }
-    let Ok(Some(bytes)) = repo.file_at(head, MCP_FILE, SHOW_MAX) else {
-        return Vec::new();
+    let bytes = match read_mcp(repo, head) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Vec::new(),
+        // What can't be read can't be shown, so it needs a look.
+        Err(note) => {
+            return vec![McpChange {
+                name: MCP_FILE.to_owned(),
+                new: true,
+                notes: vec![note],
+                ..McpChange::default()
+            }];
+        }
     };
     let text_now = String::from_utf8_lossy(&bytes);
     let checked = atlas_fs::mcp::parse_mcp(&text_now);
@@ -190,7 +270,13 @@ pub(crate) fn changes(
             ..McpChange::default()
         }];
     };
-    let before = base.and_then(|b| servers(repo, b)).unwrap_or_default();
+    let mut before = base.and_then(|b| servers(repo, b)).unwrap_or_default();
+    // A server machines skipped at the base never ran there, so it reads as new.
+    if let Some(Ok(Some(old))) = base.map(|b| read_mcp(repo, b))
+        && let Ok(list) = atlas_fs::mcp::parse_mcp(&String::from_utf8_lossy(&old))
+    {
+        before.retain(|name, _| !list.skipped.contains(name));
+    }
     let problems = checked.map_or_else(|_| Vec::new(), |l| l.problems);
     let mut out = Vec::new();
     for (name, value) in &now {
@@ -252,14 +338,36 @@ headers = { Authorization = "Bearer made-up" }
             !shown.contains("made-up") && !shown.contains("abc123"),
             "{shown}"
         );
+        assert!(shown.contains("runs: \"gh-mcp\""), "{shown}");
         assert!(
-            shown.contains("runs: gh-mcp --token •••• --port 80"),
+            shown.contains("args: \"--token\", ••••, \"--port\", \"80\""),
             "{shown}"
         );
-        assert!(shown.contains("env: GITHUB_TOKEN = ••••"), "{shown}");
-        assert!(shown.contains("env: LEVEL = info"), "{shown}");
+        assert!(shown.contains("env: \"GITHUB_TOKEN\" = ••••"), "{shown}");
+        assert!(shown.contains("env: \"LEVEL\" = \"info\""), "{shown}");
         assert!(shown.contains("also: headers (not shown)"), "{shown}");
         assert!(shown.contains("agents: Every agent"), "{shown}");
+    }
+
+    #[test]
+    fn what_runs_is_shown_exactly() {
+        assert_eq!(quoted("a b"), "\"a b\"");
+        assert_eq!(quoted("x\ny"), "\"x\\ny\"");
+        assert_eq!(quoted("a\u{202E}b"), "\"a\\u{202E}b\"");
+        assert_eq!(quoted("say \"hi\""), "\"say \\\"hi\\\"\"");
+        let t = table(
+            "kind = \"local\"\ncommand = \"x\"\nargs = [\"--token=\", \"${HOME}\"]\nenv = { A = \"{env:B}\" }\n",
+        );
+        let shown = as_lines(&facts(&t));
+        assert!(shown.contains("--token=••••"), "{shown}");
+        assert!(
+            shown.contains("\"${HOME}\" (filled in by the agent)"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("\"A\" = \"{env:B}\" (filled in by the agent)"),
+            "{shown}"
+        );
     }
 
     #[test]

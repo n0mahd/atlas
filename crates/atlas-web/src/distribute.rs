@@ -2425,9 +2425,10 @@ pub(crate) mod tests {
             "data-mcp=\"browser\"",
             "The machine&#39;s own browser",
             "New server",
-            "npx @playwright/mcp",
-            "LEVEL = info",
-            "GITHUB_TOKEN = ••••",
+            "&#34;npx&#34;",
+            "&#34;@playwright/mcp&#34;",
+            "&#34;LEVEL&#34; = &#34;info&#34;",
+            "&#34;GITHUB_TOKEN&#34; = ••••",
             "Every agent",
             "env GITHUB_TOKEN: This looks like a key or token.",
         ] {
@@ -2455,26 +2456,68 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_changed_mcp_server_shows_its_diff() {
         let hub = SendHub::new();
-        write_mcp(&hub.knowledge, &mcp_toml(r#""@playwright/mcp""#));
+        let toml = |args: &str| {
+            format!(
+                "version = 1\n[servers.browser]\nkind = \"local\"\ncommand = \"npx\"\nargs = [{args}]\n"
+            )
+        };
+        write_mcp(&hub.knowledge, &toml(r#""@playwright/mcp""#));
         hub.send_all().await;
         write_mcp(
             &hub.knowledge,
-            &mcp_toml(r#""@playwright/mcp", "--cdp-endpoint", "http://127.0.0.1:9222""#),
+            &toml(r#""@playwright/mcp", "--cdp-endpoint", "http://127.0.0.1:9222""#),
         );
         let opts = hub.start("").await;
         let (_, page) = review_page(&hub, &opts).await;
         assert!(page.contains("Changed server"), "{page}");
         assert!(
-            page.contains(r#"<span class="d-del">-runs: npx @playwright/mcp</span>"#),
+            page.contains(r#"<span class="d-del">-args: &#34;@playwright/mcp&#34;</span>"#),
             "{page}"
         );
         assert!(
             page.contains(
-                r#"<span class="d-add">+runs: npx @playwright/mcp --cdp-endpoint http://127.0.0.1:9222</span>"#
+                r#"<span class="d-add">+args: &#34;@playwright/mcp&#34;, &#34;--cdp-endpoint&#34;, &#34;http://127.0.0.1:9222&#34;</span>"#
             ),
             "{page}"
         );
         assert!(!page.contains(FAKE_TOKEN));
+    }
+
+    #[tokio::test]
+    async fn an_mcp_toml_too_large_to_show_needs_a_look() {
+        let hub = SendHub::new();
+        hub.send_all().await;
+        // Over the shared limit, with a new server after the padding.
+        let padding = format!("# {}\n", "x".repeat(300 * 1024));
+        write_mcp(
+            &hub.knowledge,
+            &format!(
+                "version = 1\n{padding}[servers.late]\nkind = \"local\"\ncommand = \"late-mcp\"\n"
+            ),
+        );
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(
+            page.contains("over the 256 KiB a machine reads, so your machines will refuse it."),
+            "{page}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_server_skipped_at_the_last_update_shows_as_new() {
+        let hub = SendHub::new();
+        write_mcp(
+            &hub.knowledge,
+            "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\nargz = [1]\n",
+        );
+        hub.send_all().await;
+        write_mcp(
+            &hub.knowledge,
+            "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\nargs = [\"y\"]\n",
+        );
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(page.contains("New server"), "{page}");
     }
 
     #[tokio::test]

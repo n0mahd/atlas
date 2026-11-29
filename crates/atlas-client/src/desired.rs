@@ -15,7 +15,6 @@ use atlas_fs::library::LibraryError;
 use atlas_harness::hooks::ManagedHook;
 
 const MAX_HOOK_TOML: u64 = 64 * 1024;
-const MAX_MCP_TOML: u64 = 1024 * 1024;
 
 /// The servers in `mcp.toml`.
 #[derive(Clone, Debug, Default)]
@@ -232,9 +231,9 @@ fn mcp(knowledge: &Path, problems: &mut Vec<String>) -> Option<McpDesired> {
         );
         return None;
     }
-    if !meta.is_file() || meta.len() > MAX_MCP_TOML {
+    if !meta.is_file() || meta.len() > atlas_core::catalog::mcp::MCP_MAX_BYTES {
         problems
-            .push("mcp.toml isn't a small regular file; MCP servers left as they are".to_owned());
+            .push("mcp.toml isn't a regular file of at most 256 KiB, so this machine refuses it; MCP servers left as they are".to_owned());
         return None;
     }
     let text = match fs::read_to_string(&file) {

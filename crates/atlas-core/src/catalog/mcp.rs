@@ -27,6 +27,10 @@ use crate::kernel::{HarnessKind, Slug};
 /// The file's path inside the knowledge repo.
 pub const MCP_FILE: &str = "mcp.toml";
 
+/// The largest `mcp.toml` Atlas reads, on the hub's check before sending and on every
+/// machine alike, so a machine never runs servers the owner wasn't shown.
+pub const MCP_MAX_BYTES: u64 = 256 * 1024;
+
 /// The only `version` this Atlas reads.
 pub const MCP_VERSION: i64 = 1;
 
