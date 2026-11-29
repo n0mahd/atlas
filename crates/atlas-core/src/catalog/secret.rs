@@ -632,11 +632,203 @@ pub fn mask_secrets(command: &str) -> String {
     out.join(" ")
 }
 
-/// Whether any line of `text` (a hook's command, or a script Bring in would carry into
-/// git) holds what [`mask_secrets`] would hide.
+/// Whether a script's text holds a key, token or password (decision "A hook brought into
+/// Atlas carries its script"): the one detector for whole scripts Bring in would put in
+/// git. It looks for the shapes keys come in, in any language: a known token prefix
+/// ([`PREFIXES`]) with enough after it, a Slack webhook, a private key block, a password in
+/// a URL (`//user:pw@`), a Telegram bot token, a literal after `Bearer`, and a literal
+/// assigned to a secret-named key (`API_KEY = "…"`, `"token": "…"`, `PASSWORD=…`,
+/// `const token = '…'`). It leaves alone references (`$TOKEN`, `os.environ[…]`,
+/// `process.env.X`), `None`/`null`/empty values, numbers, plain words, hex digests and
+/// UUIDs, so ordinary code (`key=len`, `max_tokens=1024`, `password=None`) is carried.
 #[must_use]
-pub fn holds_secret(text: &str) -> bool {
-    text.lines().any(|l| mask_secrets(l) != l)
+pub fn secret_in_script(text: &str) -> bool {
+    if text.contains("-----BEGIN") && text.contains("PRIVATE KEY-----") {
+        return true;
+    }
+    text.lines().any(secret_in_line)
+}
+
+fn secret_in_line(line: &str) -> bool {
+    line.contains("hooks.slack.com/services/")
+        || password_in_url(line)
+        || bot_token(line)
+        || bearer_literal(line)
+        || token_words(line).any(known_token)
+        || assigned_literal(line)
+}
+
+/// Runs of characters a token is made of.
+fn token_words(line: &str) -> impl Iterator<Item = &str> {
+    line.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
+        .filter(|w| !w.is_empty())
+}
+
+/// A word starting with a known key prefix and holding enough after it to be a key.
+fn known_token(word: &str) -> bool {
+    let word = word.trim_end_matches('.');
+    PREFIXES.iter().any(|p| {
+        word.strip_prefix(p).is_some_and(|rest| {
+            (rest.len() >= 10 && rest.bytes().any(|b| b.is_ascii_digit()))
+                || (matches!(*p, "AKIA" | "ASIA")
+                    && rest.len() == 16
+                    && rest
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
+        })
+    })
+}
+
+/// `scheme://user:password@host` with a literal password.
+fn password_in_url(line: &str) -> bool {
+    line.match_indices("://").any(|(i, _)| {
+        let rest = &line[i + 3..];
+        let end = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, '/' | '"' | '\'' | '?' | '#' | '`'))
+            .unwrap_or(rest.len());
+        rest[..end].rsplit_once('@').is_some_and(|(info, _)| {
+            info.split_once(':')
+                .is_some_and(|(_, pw)| !pw.is_empty() && !pw.starts_with(['$', '{', '<', '%']))
+        })
+    })
+}
+
+/// A Telegram bot token: 8 to 10 digits, `:`, then 30 or more token characters.
+fn bot_token(line: &str) -> bool {
+    let b = line.as_bytes();
+    line.match_indices(':').any(|(i, _)| {
+        let digits = b[..i]
+            .iter()
+            .rev()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        let before_ok = i == digits || !b[i - digits - 1].is_ascii_alphanumeric();
+        let after = b[i + 1..]
+            .iter()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            .count();
+        (8..=10).contains(&digits) && before_ok && after >= 30
+    })
+}
+
+/// A literal right after the word `Bearer` (not `$TOKEN`, `{token}` or a closing quote).
+fn bearer_literal(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.match_indices("bearer").any(|(i, w)| {
+        let rest = &line[i + w.len()..];
+        if !rest.starts_with([' ', '\t']) {
+            return false;
+        }
+        let value: String = rest
+            .trim_start()
+            .chars()
+            .take_while(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '`' | ','))
+            .collect();
+        value.len() >= 6 && !value.starts_with(['$', '{', '<', '%', '+'])
+    })
+}
+
+/// Whether a value assigned to a secret-named key is a literal key rather than a
+/// reference, a placeholder or ordinary data.
+fn literal_value(value: &str, quoted: bool) -> bool {
+    let v = value.trim();
+    let lower = v.to_ascii_lowercase();
+    let reference = v.starts_with(['$', '{', '<', '%', '@'])
+        || v.contains("${")
+        || v.contains("{{")
+        || (!quoted && v.contains(['.', '(', '[', '{', '$']));
+    let plain = v.len() < 6
+        || v.chars().any(char::is_whitespace)
+        || v.bytes()
+            .all(|b| b.is_ascii_lowercase() || matches!(b, b'_' | b'.'))
+        || v.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        || matches!(
+            lower.as_str(),
+            "none" | "null" | "nil" | "true" | "false" | "undefined"
+        );
+    let digest = v.len() >= 32 && v.bytes().all(|b| b.is_ascii_hexdigit());
+    let uuid = v.len() == 36
+        && v.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        });
+    !(reference || plain || digest || uuid)
+}
+
+/// Whether `name` says its value is a credential, for an assignment in a script: a strong
+/// name, but not a bare `key` (`sorted(xs, key=len)`, `d[key] = …`).
+fn secret_key_name(name: &str) -> bool {
+    let words = words(name);
+    hint(name) == Some(Hint::Strong)
+        && !matches!(words.as_slice(), [w] if w == "KEY" || w == "KEYS" || w == "HEADERS")
+}
+
+/// The value after an assignment operator at `at` (`=`, `:=` or `:`), if `line` holds a
+/// literal there: quoted, or unquoted and written shell-style (`NAME=value`).
+fn literal_after(line: &str, at: usize, op: usize, shell_style: bool) -> bool {
+    let b = line.as_bytes();
+    let mut k = at + op;
+    while matches!(b.get(k), Some(b' ' | b'\t')) {
+        k += 1;
+    }
+    let rest = &line[k.min(line.len())..];
+    match rest.chars().next() {
+        Some(q @ ('"' | '\'' | '`')) => {
+            let inner = &rest[1..];
+            let end = inner.find(q).unwrap_or(inner.len());
+            literal_value(&inner[..end], true)
+        }
+        Some(_) if shell_style => {
+            let end = rest
+                .find(|c: char| c.is_whitespace() || matches!(c, ',' | ')' | ';' | '}'))
+                .unwrap_or(rest.len());
+            literal_value(&rest[..end], false)
+        }
+        _ => false,
+    }
+}
+
+/// `name = "literal"`, `name: 'literal'`, `"name": "literal"` or `NAME=literal`, where the
+/// name says its value is a credential (`API_KEY`, `token`, `aws_secret_access_key`).
+fn assigned_literal(line: &str) -> bool {
+    let b = line.as_bytes();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-');
+    let mut i = 0;
+    while i < b.len() {
+        if !ident(b[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < b.len() && ident(b[i]) {
+            i += 1;
+        }
+        let mut j = i;
+        if matches!(b.get(j), Some(b'"' | b'\'')) {
+            j += 1;
+        }
+        let spaced = matches!(b.get(j), Some(b' ' | b'\t'));
+        while matches!(b.get(j), Some(b' ' | b'\t')) {
+            j += 1;
+        }
+        let op = match (b.get(j), b.get(j + 1)) {
+            (Some(b'='), Some(b'=')) | (Some(b':'), Some(b':')) => 0,
+            (Some(b':'), Some(b'=')) => 2,
+            (Some(b'=' | b':'), _) => 1,
+            _ => 0,
+        };
+        if op == 0 || !secret_key_name(&line[start..i]) {
+            continue;
+        }
+        let shell_style = !spaced && b.get(j) == Some(&b'=');
+        if literal_after(line, j, op, shell_style) {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -950,6 +1142,62 @@ mod tests {
             &["--stdio"],
         ] {
             assert!(!secret_in_args(&args(a)), "{a:?}");
+        }
+    }
+    /// Keys as they sit in scripts are found; ordinary code isn't taken for one.
+    #[test]
+    fn a_scripts_secrets_are_found_and_its_code_is_not() {
+        // Built here, so no token-shaped literal sits in the source.
+        let webhook = format!(
+            "URL = \"https://hooks.slack.com/{}/T0000/B0000/XXXXXXXXXXXXXXXXXXXXXXXX\"\n",
+            "services"
+        );
+        let slack = format!(
+            "const token = '{}-123456789012-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx';\n",
+            "xoxb"
+        );
+        let secrets: Vec<&str> = vec![
+            "import os\nAPI_KEY = \"abc123def456\"\n",
+            "PASSWORD = 'hunter2hunter2'\n",
+            webhook.as_str(),
+            "aws_secret_access_key = \"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\"\n",
+            "cfg = {\"api_key\":\"sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789\"}\n",
+            "cfg = {\"token\": \"ghp_abcdefghijklmnop1234567890\"}\n",
+            "#!/bin/sh\nexport OPENAI_API_KEY=sk-proj-abc\n",
+            "#!/bin/sh\ncurl https://user:s3cretpw@example.com/x\n",
+            "\theaders['Authorization'] = 'Bearer abcdef'\n",
+            slack.as_str(),
+            "KEY = '''-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA/x+y\n-----END RSA PRIVATE KEY-----'''\n",
+            "BOT = \"123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw\"\n",
+            "#!/bin/sh\ncurl -s -H \"Authorization: Bearer ghp_abcdefghijklmnop1234567890\" https://x\n",
+            "aws_access_key_id: AKIAIOSFODNN7EXAMPLE\n",
+        ];
+        for text in &secrets {
+            assert!(secret_in_script(text), "missed: {text:?}");
+        }
+        let ordinary = [
+            "import sys\nitems = sorted(sys.argv, key=len)\n",
+            "resp = client.messages.create(model=m, max_tokens=1024)\n",
+            "def login(user, password=None):\n    pass\n",
+            "#!/bin/sh\ncurl --token=$TOKEN https://x\n",
+            "SESSION = '550e8400-e29b-41d4-a716-446655440000'\n",
+            "def handle_pre_tool_use_event_v2():\n    return check_dangerous_commands_v2\n",
+            "EXPECTED = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'\n",
+            "token = os.environ[\"API_TOKEN\"]\n",
+            "const token = process.env.SLACK_TOKEN;\n",
+            "password = getpass.getpass('Password: ')\n",
+            "api_key = \"\"\n",
+            "TOKEN_FIELD = \"access_token\"\n",
+            "if token == \"expected-value\":\n    pass\n",
+            "headers = {\"Authorization\": f\"Bearer {token}\"}\n",
+            "curl -H \"Authorization: Bearer $GITHUB_TOKEN\" https://api.github.com\n",
+            "git clone https://github.com/owner/repo\n",
+            "print(f'{user}:{count}')\n",
+            "author = \"Jane Doe 2024\"\n",
+            "d[key] = \"x1y2z3w4\"\n",
+        ];
+        for text in ordinary {
+            assert!(!secret_in_script(text), "flagged: {text:?}");
         }
     }
 }

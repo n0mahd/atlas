@@ -530,8 +530,33 @@ fn is_assignment(text: &str) -> bool {
     })
 }
 
+/// What a redirection does with the word after it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Redirect {
+    /// `>`, `>>`, `2>`, `&>`: a file the line writes, which needn't exist yet.
+    Out,
+    /// `<`: a file the line reads.
+    In,
+    /// `<<<`: a string, though it may name a path.
+    Here,
+}
+
+/// The kind of a redirection operator (after any descriptor digits), if it is one whose
+/// target is the next word.
+fn redirect(op: &str) -> Option<Redirect> {
+    match op.trim_start_matches(|c: char| c.is_ascii_digit()) {
+        ">" | ">>" | ">|" | "&>" | "&>>" | ">&" => Some(Redirect::Out),
+        "<" | "<&" => Some(Redirect::In),
+        "<<<" => Some(Redirect::Here),
+        _ => None,
+    }
+}
+
 /// Whether a redirection and its target are harmless: to `/dev/null`, or `2>&1`.
 fn harmless_redirect(op: &str, next: Option<&Tok>) -> bool {
+    if let ("&>" | "&>>", Some(Tok::Word(w))) = (op, next) {
+        return w.text == "/dev/null";
+    }
     let fd = op.trim_end_matches(['>', '&']);
     if !fd.chars().all(|c| c.is_ascii_digit()) || fd.len() > 1 {
         return false;
@@ -793,14 +818,21 @@ pub fn read(command: &str) -> CommandLine {
     // Simple commands: the words between operators (harmless redirects aside).
     let mut joined = false;
     let mut simple: Vec<Vec<&Word>> = vec![Vec::new()];
+    let mut targets: Vec<(Redirect, &Word)> = Vec::new();
     let mut i = 0;
     while i < toks.len() {
         match &toks[i] {
             Tok::Word(w) => simple.last_mut().unwrap_or_else(|| unreachable!()).push(w),
             Tok::Op(op) if harmless_redirect(op, toks.get(i + 1)) => i += 1,
-            Tok::Op(_) => {
-                joined = true;
-                simple.push(Vec::new());
+            Tok::Op(op) => {
+                // The word after a redirection is its target, never a program.
+                if let (Some(kind), Some(Tok::Word(w))) = (redirect(op), toks.get(i + 1)) {
+                    targets.push((kind, w));
+                    i += 1;
+                } else {
+                    joined = true;
+                    simple.push(Vec::new());
+                }
             }
         }
         i += 1;
@@ -811,6 +843,14 @@ pub fn read(command: &str) -> CommandLine {
         r.simple();
         out = r.out;
     }
+    let mut r = Reader {
+        words: Vec::new(),
+        out,
+    };
+    for (kind, w) in targets {
+        r.target(kind, w);
+    }
+    let mut out = r.out;
     if joined && (!out.scripts.is_empty() || !out.also.is_empty()) && out.unclear.is_none() {
         out.unclear = Some("it joins commands (|, &&, ;)".to_owned());
     }
@@ -818,6 +858,25 @@ pub fn read(command: &str) -> CommandLine {
 }
 
 impl Reader<'_> {
+    /// Records a redirection's target: a path the line names, never a program. A file it
+    /// reads must be there; one it writes, or a string, needn't be.
+    fn target(&mut self, kind: Redirect, w: &Word) {
+        if w.subst {
+            self.note("a command inside the command".to_owned());
+        }
+        for n in paths_in(&w.text) {
+            match (kind, n) {
+                (Redirect::Out | Redirect::Here, Named::At(p)) => {
+                    let shown = p.shown();
+                    if !self.out.also.contains(&shown) {
+                        self.out.also.push(shown);
+                    }
+                }
+                (_, n) => self.add(n),
+            }
+        }
+    }
+
     /// Reads one simple command into `out`.
     fn simple(&mut self) {
         let at = self.prefix();
@@ -829,7 +888,11 @@ impl Reader<'_> {
         if let Some(k) = script_at {
             let w = self.words[k];
             if w.glob {
+                // A pattern isn't a file Atlas can carry or look for: named, and unclear.
                 self.note(format!("a pattern ({})", shown(&w.text)));
+                for n in paths_in(&w.text) {
+                    self.add(n);
+                }
             } else if let Some(Named::At(path)) = named(&w.text) {
                 self.out.scripts.push(Script {
                     path,
@@ -885,7 +948,7 @@ python3 "~/x.py" ⟹ - ; ~/x.py ; unclear
 python3 ~/x.py --config=~/c.json ⟹ by:~/x.py ; ~/c.json ; unclear
 python3 $HOOKS/x.py ⟹ - ; $…/x.py ; unclear
 $CLAUDE_PROJECT_DIR/.claude/hooks/x.sh ⟹ - ; - ; unclear
-python3 ~/hooks/*.py ⟹ - ; - ; unclear
+python3 ~/hooks/*.py ⟹ - ; ~/hooks/*.py ; unclear
 python3 ~/x.py $(cat ~/y) ⟹ by:~/x.py ; ~/y ; unclear
 python3 ~/../etc/x.py ⟹ - ; ~/../etc/x.py ; unclear
 sh -c "python3 ~/x.py" ⟹ - ; python3 ~/x.py ; unclear
@@ -907,6 +970,13 @@ python3 ~/x.py "price: $€" ⟹ by:~/x.py ; - ; ok
 ~/.venv/bin/python ~/x.py ⟹ by:~/x.py ; ~/.venv/bin/python ; ok
 /usr/bin/jq -r . ⟹ - ; - ; ok
 /opt/tool/bin/guard ⟹ - ; - ; ok
+python3 ~/x.py >> ~/.claude/hook.log ⟹ by:~/x.py ; ~/.claude/hook.log ; ok
+python3 "$(dirname "$0")/x.py" 2>>~/.claude/hook.err ⟹ by:x.py ; ~/.claude/hook.err ; ok
+python3 ~/x.py < ~/.claude/in.json ⟹ by:~/x.py ; ~/.claude/in.json ; ok
+python3 ~/x.py &>/dev/null ⟹ by:~/x.py ; - ; ok
+python3 ~/x.py <<< '{}' ⟹ by:~/x.py ; - ; ok
+python3 ~/x.py <<<~/in.json ⟹ by:~/x.py ; ~/in.json ; ok
+python3 ~/x.py 2>&1 | tee ~/log ⟹ by:~/x.py ; ~/log ; unclear
 python3 'unclosed ⟹ - ; - ; unclear
 "#;
 
@@ -1028,6 +1098,19 @@ python3 'unclosed ⟹ - ; - ; unclear
         for c in (0..0x11_0000u32).step_by(97).filter_map(char::from_u32) {
             let _ = read(&format!("echo ${c} \"${c}\""));
         }
+    }
+
+    /// A file a line writes needn't be on a machine; one it reads must.
+    #[test]
+    fn a_redirect_target_is_a_path_not_a_program() {
+        let out = read("python3 ~/x.py >> ~/.claude/hook.log");
+        assert_eq!(out.scripts.len(), 1);
+        assert_eq!(out.also, vec!["~/.claude/hook.log".to_owned()]);
+        assert!(out.also_at.is_empty(), "a log needn't exist: {out:?}");
+        let inp = read("python3 ~/x.py < ~/.claude/in.json");
+        assert_eq!(inp.also_at, vec![PathAt::Home(".claude/in.json".into())]);
+        let null = read("python3 ~/x.py &>/dev/null");
+        assert!(null.also.is_empty() && null.unclear.is_none(), "{null:?}");
     }
 
     #[test]
