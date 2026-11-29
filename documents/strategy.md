@@ -150,6 +150,13 @@ Then the standing items:
 - Servers that need a key can't be managed by Atlas until the keystore and gateway arrive;
   they stay in each agent's own settings. The key detector errs towards "secret", so an
   ordinary long value can be refused; the owner renames or moves it.
+- The MCP checks read text, so they have known edges, all within the decision's "What this
+  can't see": the key detector reads comments line by line (not after a multi-line
+  string's close); a repo is recognised by its common remote URL forms (not host aliases,
+  `insteadOf` rewrites or checkouts with no `.git` folder); inline code is flagged only
+  when the shell or interpreter is the command itself (not behind a wrapper such as
+  `timeout` or `xargs`, or in a `data:` URL); and the check page escapes control and bidi
+  characters but not every invisible one. Each is a small, separate fix.
 - "Outside Atlas" on the MCP page reads only the hub's own machine; servers set up by hand
   on other machines show only as "also set up by hand" in the grid.
 - Codex drops Atlas's `# atlas:` marks when it rewrites `[mcp_servers]` itself, so atlasd
