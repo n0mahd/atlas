@@ -1042,10 +1042,24 @@ matching tool call on that machine was blocked. Now:
   When the line runs one file in the home, that file is copied into the hook's folder with
   its execute bit, and `run.sh` calls the copy as `"$(dirname "$0")/<file>"`
   (`atlas_fs::hook_carry`). It must be a regular file (not a link), text, at most 256 KB,
-  not in a place for keys (`.ssh`, `.gnupg`, `.aws`, `.env*`, `*.pem`, `*.key`), free of
-  anything the command's own secret check would hide (`atlas_core::catalog::secret::
-  mask_secrets`, on every line), and must not use a file beside it (named in full, or by
-  stem on an import line), since that file wouldn't come along. Other local paths on the line are
+  not in a place for keys (`.ssh`, `.gnupg`, `.aws`, `.kube`, `.docker`, `.config/gh`,
+  `.env*`, `.netrc`, `.git-credentials`, `.pgpass`, `id_rsa`-like files, `*.pem`,
+  `*.key`), hold no secret, and not use a code file beside it (named as a whole word, or
+  by stem on an import line; short, generic and backup names are ignored), since that
+  file wouldn't come along. A redirect's target (`>> ~/hook.log`, `< in.json`) is a path
+  the line names, never a program: a file it writes needn't exist anywhere, one it reads
+  must.
+- **One secret detector for scripts (settled).** Whole scripts are checked by
+  `atlas_core::catalog::secret::secret_in_script`, built for code in any language: known
+  token prefixes with enough after them (`sk-`, `ghp_`/`github_pat_`, `xox?-`, `AKIA…`
+  and the rest of the MCP detector's list), Slack webhooks, private key blocks, a password
+  in a URL, Telegram bot tokens, a literal after `Bearer`, and a quoted (or shell-style
+  unquoted) literal assigned to a secret-named key, JSON included. It doesn't flag
+  references (`$TOKEN`, `os.environ[…]`, `process.env.X`), empty or `None`/`null`
+  values, numbers, plain words, hex digests or UUIDs. A hook's one-line command keeps
+  `mask_secrets`, which also masks what the pages show; the two answer different
+  questions (hide a value in a line, find a key in a file), and the command check is
+  unchanged. Other local paths on the line are
   listed on the Hooks page ("Also names"); what the script reads while it runs can't be
   known and isn't carried.
 - **Anything that can't be carried stays on this machine.** A missing file, a folder, a
@@ -1074,10 +1088,14 @@ matching tool call on that machine was blocked. Now:
   "!", every local path outside the hook's folder named by its wrapper's command (or by
   each command line of a shell script), and says when a hook runs only on some machines.
 - **A one-time repair.** Home's To Review offers **Bring its script in** for a Global hook
-  whose one-line `run.sh` still names something outside its folder: one change copies the file in and
+  whose one-line `run.sh` still names something in the home (system files such as
+  `/usr/share/...` or `/etc/hostname` raise nothing): one change copies the file in and
   rewrites the command line (and adds the machine limit when the line names other paths).
   When the file can't be brought in from the hub's machine it offers **This machine only**
-  instead. Home also lists each hook limited to machines ("<name> runs only on <m>").
+  instead, or says to pair this machine under the hub's name first when a limit is
+  needed and no paired machine has that name. Home also lists each hook limited to
+  machines ("<name> runs only on <m>"). `atlasd status` and `--dry-run` show every hook
+  skipped on the machine.
 
 What this can't see: paths a script opens while it runs, files a carried script imports or
 sources beside itself, and a script that differs between machines (the hub's copy wins).

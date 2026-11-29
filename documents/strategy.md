@@ -215,6 +215,13 @@ Then the standing items:
   at all, or refused, is still open.
 - Reading a script to carry opens it by path after checking it, not with a no-follow,
   non-blocking open, so a file swapped for a link or a FIFO in between is read as found.
+- A carried script's use of files beside it is found by name and by import lines only:
+  a package folder beside it (`import rules` with `rules/__init__.py`) and imports by
+  string (`importlib.import_module("guardlib")`) aren't seen, so such a script is carried
+  without them.
+- The hook refusals read with the update (an empty `machines` list, a `run.sh` calling a
+  copy not in its folder, a script that isn't executable) are printed by every pass, every
+  minute, unlike "skipped here", which is said once.
 - A wrapper is recognised only with a plain `#!/bin/sh`, `#!/bin/bash` or `env sh|bash`
   shebang; one with options (`#!/bin/sh -e`) or more than one command line isn't read, so
   atlasd doesn't check what it runs.
