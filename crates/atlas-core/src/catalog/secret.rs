@@ -213,11 +213,19 @@ pub fn looks_secret(value: &str) -> bool {
     v.split(SPLIT).any(token_secret)
 }
 
+/// Whether an env variable's name is itself key-like: a secret-looking value, or long
+/// mixed-case text without `_` (names are `UPPER_SNAKE` by habit; a pasted key isn't).
+#[must_use]
+pub fn key_like_name(name: &str) -> bool {
+    let (_, lower, upper) = classes(name);
+    looks_secret(name) || (name.len() >= 16 && lower && upper && !name.contains('_'))
+}
+
 /// Whether an env entry holds a key: a name that is itself key-like, a secret-looking
 /// value, or a credential name with a literal value that isn't a path.
 #[must_use]
 pub fn secret_env(name: &str, value: &str) -> bool {
-    looks_secret(name)
+    key_like_name(name)
         || looks_secret(value)
         || (secret_name(name) && !value.trim().is_empty() && !is_path(value))
 }
@@ -391,6 +399,12 @@ mod tests {
             secret_env("QWxhZGRpbjpvcGVuIHNlc2FtZQ", ""),
             "a key pasted as a name"
         );
+        assert!(
+            key_like_name("QWxhZGRpbjpvcGVuIHNlcmFtZQ"),
+            "mixed case, no digit"
+        );
+        assert!(!key_like_name("CUA_TELEMETRY_ENABLED"));
+        assert!(!key_like_name("Path"));
         assert!(!secret_env("API_KEY_FILE", "~/.config/key.pem"));
         assert!(!secret_env("TOKEN_LIMIT", ""));
         assert!(!secret_env("CUA_TELEMETRY_ENABLED", "0"));

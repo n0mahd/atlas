@@ -504,7 +504,19 @@ fn input_of(form: &[(String, String)]) -> Result<ServerInput, String> {
         let Some((k, v)) = line.split_once('=') else {
             return Err("Write each env line as NAME=value.".to_owned());
         };
-        env.insert(k.trim().to_owned(), v.trim().to_owned());
+        let k = k.trim();
+        let plain = k.len() <= 128
+            && k.chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !plain {
+            return Err(
+                "Write each env line as NAME=value, the name letters, digits and _ only."
+                    .to_owned(),
+            );
+        }
+        env.insert(k.to_owned(), v.trim().to_owned());
     }
     let chosen: std::collections::BTreeSet<HarnessKind> = MCP_AGENTS
         .iter()
@@ -925,6 +937,12 @@ mod tests {
                 ("name", "gh"),
                 ("command", "gh-mcp"),
                 ("env", &*format!("PLAIN={FAKE}")),
+            ],
+            // A base64 key pasted with its `=` padding reads as NAME=value.
+            vec![
+                ("name", "gh"),
+                ("command", "gh-mcp"),
+                ("env", "QWxhZGRpbjpvcGVuIHNlcmFtZQ=="),
             ],
         ] {
             let (status, body) =

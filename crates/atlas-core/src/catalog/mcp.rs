@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
-use super::secret::{REFUSAL, looks_secret, secret_env, secret_in_args};
+use super::secret::{REFUSAL, key_like_name, looks_secret, secret_env, secret_in_args};
 use crate::kernel::{HarnessKind, Slug};
 
 /// The file's path inside the knowledge repo.
@@ -162,7 +162,7 @@ impl LocalServer {
                     .to_owned(),
             ));
         }
-        if def.env.keys().any(|k| looks_secret(k)) {
+        if def.env.keys().any(|k| key_like_name(k)) {
             return Err(McpError::Secret("an env name".to_owned()));
         }
         if looks_secret(&def.command) {
