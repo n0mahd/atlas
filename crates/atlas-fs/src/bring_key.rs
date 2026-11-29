@@ -57,7 +57,7 @@ pub fn editable(kind: HarnessKind, rel: &str) -> Result<(), Refused> {
         | (HarnessKind::Antigravity, ".gemini/config/mcp_config.json")
         | (HarnessKind::Codex, ".codex/config.toml") => Ok(()),
         (HarnessKind::ClaudeCode, _) => Err(refuse(
-            "Atlas never edits ~/.claude.json (Claude Code rewrites it), so it can't move this key. Run `claude mcp remove` for it, then add it to Atlas with its key under Keys.",
+            "Atlas never edits ~/.claude.json. Run `claude mcp remove`, then add it here with its key.",
         )),
         _ => Err(refuse(
             "Atlas can't take a key out of this agent's file without losing what else is in it. Move the key to Keys and the server to mcp.toml by hand.",

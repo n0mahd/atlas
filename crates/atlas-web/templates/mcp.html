@@ -239,7 +239,7 @@ tools = ["search"]</pre>
             {% else if o.also_in_atlas %}
             <p class="drawer-note">A server of this name is already in Atlas. Remove this copy in {{ o.agent.name }} to avoid duplicates.</p>
             {% else if page.signed_in %}
-            <p class="drawer-note">Brought in, it goes in mcp.toml for every agent, from an update you sign; this copy stays until you remove it.</p>
+            <p class="drawer-note">Goes to every agent in your next signed update; this copy stays.</p>
             <div class="row-actions">
               <form class="inline-form" method="post" action="/mcp/bring-in" data-send-on-save>
                 <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="base" value="{{ v.base }}">
