@@ -30,7 +30,7 @@ async function expectPairRefused(world, name, code) {
 
 test("a pairing code works once", async ({ owner, world }) => {
   const code = await pairCodeFromUi(owner);
-  await expect(owner.getByText("The code works once, for 15 minutes.")).toBeVisible();
+  await expect(owner.getByText("Single-use, valid for 15 minutes. Appears below once it finishes.")).toBeVisible();
   await shot(owner, "pairing command");
   await pairedMachine(world, "laptop", code);
   await expectPairRefused(world, "replay", code);

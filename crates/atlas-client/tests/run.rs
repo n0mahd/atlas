@@ -131,6 +131,30 @@ struct World {
 const HOOK: &str =
     "description = \"Guard\"\nevent = \"pre-tool-use\"\nmatcher = \"Bash\"\nrun = \"run.sh\"\n";
 
+impl Drop for World {
+    /// Atlas's copies are sealed read-only; give their folders the write bit back so the
+    /// temp folder can be removed.
+    fn drop(&mut self) {
+        let mut dirs = vec![self.paths.home.clone()];
+        while let Some(d) = dirs.pop() {
+            let Ok(m) = fs::symlink_metadata(&d) else {
+                continue;
+            };
+            if m.is_dir() {
+                let mode = m.permissions().mode() | 0o700;
+                let _ = fs::set_permissions(&d, fs::Permissions::from_mode(mode));
+                dirs.extend(
+                    fs::read_dir(&d)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|e| e.path()),
+                );
+            }
+        }
+    }
+}
+
 impl World {
     fn new(key: &Key) -> Self {
         let tmp = tempfile::tempdir().unwrap();
@@ -542,6 +566,7 @@ fn a_run_with_nothing_new_leaves_the_copies_alone_but_restores_a_drifted_one() {
     // The copy's files are read-only; one made writable and edited is kept, then put right.
     let skill = w.copy("knowledge/skills/alpha/SKILL.md");
     fs::set_permissions(&skill, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::set_permissions(skill.parent().unwrap(), fs::Permissions::from_mode(0o755)).unwrap();
     write(&skill, "edited by hand\n");
     write(&w.copy("knowledge/skills/alpha/stray.md"), "x\n");
     let pass = w.run(&release, false);
@@ -1661,9 +1686,22 @@ fn a_dry_run_names_every_destructive_step() {
     let next = signed(&w.manifest(2, &[&key]), &key);
     let copies = w.paths.sources.join("knowledge");
     git(&copies, &["fetch", "-q", "origin"]);
+    // Copies are read-only; this stands in for atlasd's own checkout.
+    let ok = Command::new("chmod")
+        .args(["-R", "u+w"])
+        .arg(&copies)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
     git(
         &copies,
         &["checkout", "-q", "--detach", w.sources[0].commit.as_str()],
+    );
+    // As atlasd's own checkout would record it, so the copy holds no edits of its own.
+    git(
+        &copies,
+        &["update-ref", "refs/atlas/applied", w.sources[0].commit.as_str()],
     );
     let dry = w.run(&next, true);
     for line in [
@@ -1675,8 +1713,9 @@ fn a_dry_run_names_every_destructive_step() {
     ] {
         assert!(
             dry.lines.iter().any(|l| l == line),
-            "{line}: {:?}",
-            dry.lines
+            "{line}: {:?} {:?}",
+            dry.lines,
+            dry.problems
         );
     }
     assert!(

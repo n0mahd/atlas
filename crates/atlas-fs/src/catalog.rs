@@ -309,12 +309,8 @@ impl Reader<'_> {
             let skipped = crate::library::installable_folder(&shown, "SKILL.md")
                 .err()
                 .map(|why| match home {
-                    SkillHome::Project(_) => format!(
-                        "Atlas won't link this skill for agents that need a link (such as Claude Code): {why}."
-                    ),
-                    SkillHome::Private | SkillHome::Public => {
-                        format!("Machines skip this skill: {why}.")
-                    }
+                    SkillHome::Project(_) => format!("Not linked: {why}"),
+                    SkillHome::Private | SkillHome::Public => format!("Skipped: {why}"),
                 });
             if let Some(why) = &skipped {
                 self.problem(&shown, why.clone());

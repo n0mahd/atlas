@@ -22,6 +22,8 @@ when this page and the code disagree about which crates exist or which paths it 
 | A change that touches several files | `crates/atlas-web/src/change.rs`, `crates/atlas-fs/src/library.rs` |
 | Per-agent skill switches | `crates/atlas-harness/src/switches.rs`, `crates/atlas-harness/HARNESSES.md` |
 | Creating, moving, deleting skills | `crates/atlas-web/src/skill_ops.rs`, `crates/atlas-web/src/library_pages.rs` |
+| Deleting memory notes and hooks | `crates/atlas-web/src/memory_ops.rs`, `crates/atlas-web/src/import.rs` (`delete_hook`) |
+| The look: design system, theme switch, folding | `documents/design.md`, `crates/atlas-web/static/atlas.css`, `crates/atlas-web/static/atlas.js`, `crates/atlas-web/templates/base.html` |
 | Bringing things into Atlas, Tidy up | `crates/atlas-fs/src/outside.rs`, `crates/atlas-web/src/import.rs`, `crates/atlas-web/src/tidy.rs` |
 | Instruction files | `crates/atlas-harness/src/readers.rs`, `crates/atlas-harness/src/instructions.rs`, `crates/atlas-web/src/instructions_manage.rs` |
 | Skill updates from GitHub | `crates/atlas-fs/src/lock.rs`, `crates/atlas-web/src/updates.rs` |
@@ -46,7 +48,7 @@ Built:
 | `atlas-core` | Domain types, wire formats and pure rules. No I/O, no tokio, no axum: `crates/atlas-core/tests/dependency_allowlist.rs` fails if it gains a dependency outside its allowlist. It defines no ports (traits) and no use cases yet. |
 | `atlas-harness` | One pure format per harness: desired entries + current bytes → new bytes. No I/O. Golden tests on real configs. |
 | `atlas-fs` | Reads the store, each harness's folders and each project's agent folders; writes edits atomically. Writes into a repo go through a cap-std directory handle; the read-only scans of agent folders use plain `std::fs`. |
-| `atlas-git` | Git through the `git` CLI: commit, push, clone, fetch and checkout of a pinned commit. A checkout of one of atlasd's copies hands the caller every local change to keep before it resets, and leaves the copy's files read-only. |
+| `atlas-git` | Git through the `git` CLI: commit, push, clone, fetch and checkout of a pinned commit. Updating one of atlasd's copies moves its old tree aside, hands the caller every difference from the commit last checked out (`refs/atlas/applied`) to keep, and only then checks out a fresh tree; the copy's files and folders are left read-only. |
 | `atlas-signer` | WebAuthn passkeys: enrolment, sign-in and signing an update. |
 | `atlas-verify` | Checks an update's passkey signature. Used by the hub before storing and by atlasd before applying. |
 | `atlas-web` | The hub's UI and API (axum + askama + htmx). It also holds the write logic (saving, sending, pairing, tokens, sessions), which the target design puts behind ports in the core. |
@@ -115,8 +117,9 @@ Elsewhere or planned:
    update adds or changes a hook, or changes the passkeys machines trust, the owner first
    sees a check page built from the exact manifest bytes being signed (decision 0040).
 5. atlasd pulls the update and checks the signature, that N is higher than the last
-   one it applied, and the tree hash. Before bringing a local copy to the pinned commit it
-   keeps anything changed or added in it on this machine; the copy's files are read-only
+   one it applied, and the tree hash. One pass at a time: before bringing a local copy to
+   the pinned commit it keeps everything in it that differs from the commit it last checked
+   out there, then checks out a fresh tree; the copy's files and folders are read-only
    between checkouts.
 6. atlasd computes a pure plan, viewable as a dry run: home skill folders per skill from
    `atlas/placements.toml`, then each project checkout it finds under `project_roots`

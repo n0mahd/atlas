@@ -97,16 +97,16 @@ fn resolves_inside(link: &Path, within: &Path) -> bool {
 /// Missing, not a regular file, or a link that leads out of `within`.
 pub fn installable_file(file: &Path, within: &Path) -> Result<(), String> {
     match std::fs::symlink_metadata(file) {
-        Err(_) => Err("it is missing".to_owned()),
+        Err(_) => Err("missing".to_owned()),
         Ok(m) if m.file_type().is_symlink() => {
             if resolves_inside(file, within) && std::fs::metadata(file).is_ok_and(|m| m.is_file()) {
                 Ok(())
             } else {
-                Err("it is a link to somewhere else".to_owned())
+                Err("external symlink".to_owned())
             }
         }
         Ok(m) if m.is_file() => Ok(()),
-        Ok(_) => Err("it isn't a regular file".to_owned()),
+        Ok(_) => Err("not a regular file".to_owned()),
     }
 }
 
@@ -119,10 +119,10 @@ pub fn installable_file(file: &Path, within: &Path) -> Result<(), String> {
 /// The first reason the folder can't be installed, naming the entry.
 pub fn installable_folder(folder: &Path, required: &str) -> Result<(), String> {
     if !is_real_dir(folder) {
-        return Err("it is a link to somewhere else".to_owned());
+        return Err("external symlink".to_owned());
     }
     installable_file(&folder.join(required), folder)
-        .map_err(|why| format!("its {required}: {why}"))?;
+        .map_err(|why| format!("{required} ({why})"))?;
     if let Some(found) = starting_file(folder) {
         return Err(format!(
             "it holds {found}, which an agent would start by itself, so machines don't install it"
@@ -132,10 +132,7 @@ pub fn installable_folder(folder: &Path, required: &str) -> Result<(), String> {
         .into_iter()
         .find(|rel| !resolves_inside(&folder.join(rel), folder))
     {
-        return Err(format!(
-            "{} inside it is a link to somewhere else",
-            rel.display()
-        ));
+        return Err(format!("{} (external symlink)", rel.display()));
     }
     Ok(())
 }
@@ -468,6 +465,25 @@ pub fn remove_tree(root: &Path, rel: &str) -> Result<(), LibraryError> {
         return Err(LibraryError::Missing(rel.to_owned()));
     }
     dir.remove_dir_all(rel_p)?;
+    Ok(())
+}
+
+/// Deletes regular file `rel` inside `root`. Refuses links anywhere on the path and
+/// directories, so a deletion stays inside the repo.
+///
+/// # Errors
+/// Missing, a link, not a regular file, or the removal fails.
+pub fn remove_file(root: &Path, rel: &str) -> Result<(), LibraryError> {
+    let rel_p = check_rel(rel)?;
+    let dir = open(root)?;
+    refuse_links_on_the_way(&dir, rel_p)?;
+    let meta = dir
+        .symlink_metadata(rel_p)
+        .map_err(|_| LibraryError::Missing(rel.to_owned()))?;
+    if !meta.is_file() {
+        return Err(LibraryError::Missing(rel.to_owned()));
+    }
+    dir.remove_file(rel_p)?;
     Ok(())
 }
 
@@ -819,6 +835,36 @@ mod tests {
         ));
         assert!(write_placements(repo.path(), &p, &now).is_ok());
         assert!(parse_placements("[global.x]\noff = [\"nobody\"]\n").is_err());
+    }
+
+    #[test]
+    fn remove_file_deletes_regular_files_and_refuses_links_and_dirs() {
+        let repo = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::create_dir_all(repo.path().join("memory")).unwrap();
+        fs::write(repo.path().join("memory/fact.md"), "hello\n").unwrap();
+        fs::write(outside.path().join("secret.md"), "keep\n").unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("secret.md"),
+            repo.path().join("memory/link.md"),
+        )
+        .unwrap();
+
+        assert!(remove_file(repo.path(), "memory/fact.md").is_ok());
+        assert!(!repo.path().join("memory/fact.md").exists());
+        assert!(matches!(
+            remove_file(repo.path(), "memory/link.md"),
+            Err(LibraryError::Symlink(_))
+        ));
+        assert!(outside.path().join("secret.md").exists());
+        assert!(matches!(
+            remove_file(repo.path(), "memory"),
+            Err(LibraryError::Missing(_))
+        ));
+        assert!(matches!(
+            remove_file(repo.path(), "../escape.md"),
+            Err(LibraryError::BadPath(_))
+        ));
     }
 
     #[test]

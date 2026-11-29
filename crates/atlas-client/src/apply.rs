@@ -25,14 +25,15 @@ pub struct Applied<'a> {
     pub kept: Vec<(PathBuf, PathBuf)>,
 }
 
-/// Keeps a copy of the file at `path`, which holds `bytes`.
-fn keep_file(
-    keeper: &Keeper,
-    path: &Path,
-    bytes: &[u8],
-    kept: &mut Vec<(PathBuf, PathBuf)>,
-) -> io::Result<()> {
-    let copy = keeper.file(path, bytes).map_err(|e| not_kept(&e))?;
+/// Keeps a copy of the file at `path` as it is now, execute bit and all, before it is
+/// re-checked and changed.
+fn keep_file(keeper: &Keeper, path: &Path, kept: &mut Vec<(PathBuf, PathBuf)>) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bytes = read_small_bytes(path)?;
+    let executable = fs::symlink_metadata(path)?.permissions().mode() & 0o111 != 0;
+    let copy = keeper
+        .file(path, &bytes, executable)
+        .map_err(|e| not_kept(&e))?;
     kept.push((path.to_path_buf(), copy));
     Ok(())
 }
@@ -83,22 +84,23 @@ fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) ->
             keep,
             ..
         } => {
-            // Planned from other bytes (the agent saved a setting meanwhile): left as it is
-            // now, and the next run plans from that.
+            // The copy first, then the check, then the write, so the write follows the
+            // check as closely as it can. Planned from other bytes (the agent saved a
+            // setting meanwhile): left as it is now, and the next run plans from that.
+            if *keep && was.is_some() {
+                keep_file(keeper, path, kept)?;
+            }
             if !still(path, was.as_deref())? {
                 return Err(io::Error::other(NEXT_RUN));
-            }
-            if let (true, Some(was)) = (*keep, was) {
-                keep_file(keeper, path, was, kept)?;
             }
             fsx::write_atomic(path, bytes, None)
         }
         Action::RemoveFile { path, was, keep } => {
+            if *keep {
+                keep_file(keeper, path, kept)?;
+            }
             if !still(path, Some(was))? {
                 return Err(io::Error::other(NEXT_RUN));
-            }
-            if *keep {
-                keep_file(keeper, path, was, kept)?;
             }
             fs::remove_file(path)
         }
@@ -118,6 +120,9 @@ fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) ->
             keep,
             ..
         } => {
+            if *keep && was.is_some() {
+                keep_file(keeper, path, kept)?;
+            }
             if !still(path, was.as_deref())? {
                 return Err(changed());
             }
@@ -132,9 +137,6 @@ fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) ->
                     ));
                 }
             }
-            if let (true, Some(was)) = (*keep, was) {
-                keep_file(keeper, path, was, kept)?;
-            }
             fsx::write_atomic(path, bytes, None)
         }
         Action::FileToLink {
@@ -143,6 +145,9 @@ fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) ->
             target,
             keep,
         } => {
+            if *keep {
+                keep_file(keeper, path, kept)?;
+            }
             if !still(path, Some(was))? {
                 return Err(changed());
             }
@@ -152,9 +157,6 @@ fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) ->
                 return Err(io::Error::other(
                     "the global instructions no longer hold all its text, so it was kept",
                 ));
-            }
-            if *keep {
-                keep_file(keeper, path, was, kept)?;
             }
             // A temp link renamed over the file: never a moment without either.
             fsx::replace_link(path, target)

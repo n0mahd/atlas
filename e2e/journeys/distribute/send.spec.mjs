@@ -23,7 +23,7 @@ test("Send on the front page pushes Knowledge and signs the next update", async 
   const taps = await signCount(auth);
   await needs.getByRole("button", { name: "Send" }).click();
   await owner.waitForURL(/\/\?sent=1/);
-  await expect(owner.locator(".flash")).toHaveText("On your machines within a minute");
+  await expect(owner.locator(".flash")).toHaveText("Sent");
   await expect(owner.locator("section[data-passkey]")).toHaveCount(0);
   await shot(owner, "home after sending");
   expect(await signCount(auth), "one passkey tap").toBe(taps + 1);
@@ -46,7 +46,7 @@ test("Save sends: one tap saves the note and sends it", async ({ owner, world, a
   const taps = await signCount(auth);
   await owner.getByRole("button", { name: "Save" }).click();
   await owner.waitForURL(/sent=1/);
-  await expect(owner.locator(".flash")).toHaveText("Saved · on your machines within a minute");
+  await expect(owner.locator(".flash")).toHaveText("Saved");
   await shot(owner, "saved and sent");
   expect(await signCount(auth), "the save and the send share one tap").toBe(taps + 1);
 
@@ -99,8 +99,12 @@ test("Closing the passkey prompt sends nothing", async ({ owner, world, auth }) 
   // The flash's Send button sends it once the owner taps.
   await owner.goBack();
   await owner.locator(".flash").getByRole("button", { name: "Send" }).click();
-  await owner.waitForURL(/sent=1/);
-  await expect(owner.locator(".flash")).toContainText("on your machines within a minute");
+  await owner.waitForURL(/[?&]sent=1/);
+  expect(owner.url(), "the save it sent").toMatch(/[?&]saved=[0-9a-f]+/);
+  // A sent save says "Saved" (a send on its own says "Sent"); it offers no Send any more.
+  await expect(owner.locator(".flash")).toContainText(/^Saved/);
+  await expect(owner.locator(".flash")).not.toContainText("Not on your machines yet");
+  await expect(owner.locator(".flash").getByRole("button", { name: "Send" })).toHaveCount(0);
   await shot(owner, "sent from the flash");
   expect(await updateCount(owner)).toBe(before + 1);
 });

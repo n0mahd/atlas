@@ -15,12 +15,15 @@ the entries it manages in each present harness (decisions 0020, 0023, 0026, 0028
   skills copies, Atlas's own, and shows the whole first plan, the same steps the run then
   takes), `atlasd run`, `atlasd status` (hub, machine, last applied update, trusted
   passkeys, plan).
-- Atlas's copies (`~/.local/share/atlas/sources/*`) are read-only after every run: an edit
-  through a skill or `AGENTS.md` link fails. A file changed or added there anyway is kept
-  under `~/.local/state/atlas-client/replaced/<date>/` before the copy is reset, named as
+- Atlas's copies (`~/.local/share/atlas/sources/*`) are read-only after every run, files
+  and folders: an edit, new file, rename or delete through a skill or `AGENTS.md` link
+  fails. Anything that differs from the commit last checked out there (`refs/atlas/applied`:
+  an edit, a new or odd-named file, a commit or a staged file made in the copy) is kept under
+  `~/.local/state/atlas-client/replaced/<date>/` before a fresh tree is checked out, named as
   "Kept N files edited on this machine in Atlas's copies before updating them: …" in the
-  output and summary, and in the report (`kept`, `kept_edits`); one that can't be kept (a
-  link) refuses the update and leaves the copy as it is.
+  output and summary, and in the report (`kept`, at most 50; `kept_edits`, the last seven
+  days). A dry run says "would keep …". A link there refuses the update with the command
+  that removes it. One pass at a time (`<sources>/.lock`); a stale git lock is cleared.
 - A settings file saved between planning and writing is left as it is ("it changed since
   the plan was made, … the next run plans again"); the next run writes Atlas's entries
   beside the saved setting.
@@ -75,7 +78,7 @@ Machines page after each run.
 - A dry run plans an existing copy as it stands, so it can't preview the files of a new
   update until a real run has checked that update out.
 - Kept edits and the read-only copies are covered by `crates/atlas-client/tests/`
-  (`nothing_lost.rs`, `copies.rs`), not yet by a journey.
+  (`nothing_lost.rs`, `copies.rs`, `kept_before_update.rs`), not yet by a journey.
 - Release refusal paths (bad signature, rollback, tree mismatch, key rotation) are covered
   by `crates/atlas-client/tests/run.rs`, not by a journey: they need a forged release.
 - `adopt` roots (taking over links an older script made) aren't driven end to end.

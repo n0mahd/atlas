@@ -1,8 +1,14 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="sections">
-  <section class="section">
-    <div class="section-head"><span class="num" aria-hidden="true">I</span><h2>In Atlas</h2><span class="count">{{ v.atlas.len() }}</span></div>
+  <section class="section" data-fold="hooks-atlas">
+    <div class="section-head is-collapsible">
+      <button class="section-toggle" type="button" data-fold-toggle aria-expanded="true">
+        <span class="num" aria-hidden="true">I</span><h2>In Atlas</h2><span class="count">{{ v.atlas.len() }}</span>
+      </button>
+      <button class="section-chev-btn" type="button" data-fold-toggle aria-expanded="true" aria-label="Collapse or expand In Atlas"><span class="chev" aria-hidden="true"></span></button>
+    </div>
+    <div class="section-body">
     {% if v.atlas.is_empty() %}
     <details class="row help">
       <summary><span class="row-main"><span class="row-name">No hooks in Atlas yet</span><span class="row-desc">How to add one</span></span><span class="chev" aria-hidden="true"></span></summary>
@@ -36,12 +42,26 @@ harnesses = ["claude-code"]</pre>
               <dt>Agents</dt><dd>{{ h.harnesses }}</dd>
               <dt>File</dt><dd class="mono">{{ crate::views::breakable(h.path)|safe }}</dd>
             </dl>
+            {% if page.signed_in %}
+            <div class="drawer-foot">
+              <details class="confirm-remove">
+                <summary class="button-plain button-small warn-btn">Delete hook</summary>
+                <form method="post" action="/hooks/{{ h.scope_key }}/{{ h.name }}/delete" class="confirm-box" data-send-on-save>
+                  <input type="hidden" name="csrf" value="{{ page.csrf }}">
+                  <span class="confirm-text">Delete <strong>{{ h.name }}</strong>? Git keeps the history, and atlasd removes it from your machines.</span>
+                  <button class="button-ink button-small danger" type="submit">Delete</button>
+                  <p class="marginalia warn-note" data-error hidden role="alert"></p>
+                </form>
+              </details>
+            </div>
+            {% endif %}
           </div>
         </details>
       </li>
       {% endfor %}
     </ul>
     {% endif %}
+    </div>
   </section>
 
   {% include "outside_hooks.html" %}

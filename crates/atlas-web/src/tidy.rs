@@ -40,8 +40,10 @@ pub struct OutsideChoice {
 
 #[derive(Debug)]
 pub struct Choice {
-    /// The checkbox value: `project/name` or `project/name/agent`.
+    /// The checkbox value or radio group base: `project/name` or `project/name/agent`.
     pub id: String,
+    /// Radio group name for duplicate choices (`d0`, `d1`, …); empty for checkboxes.
+    pub field: String,
     pub name: String,
     pub note: String,
     pub compare: Option<String>,
@@ -81,19 +83,13 @@ pub(crate) fn offer(snap: &Snapshot) -> Option<String> {
     let o = &snap.outside;
     let outside = import::outside_count(snap);
     let projects = o.duplicates.len() + o.claude_only.iter().filter(|c| !c.taken).count();
-    let outside_words = match outside {
-        1 => "1 skill on this machine isn't in Atlas".to_owned(),
-        n => format!("{n} skills on this machine aren't in Atlas"),
-    };
-    let project_words = match projects {
-        1 => "1 project skill could be tidier".to_owned(),
-        n => format!("{n} project skills could be tidier"),
-    };
+    let outside_words = plural(outside, "outside skill", "outside skills");
+    let project_words = plural(projects, "project skill", "project skills");
     match (outside, projects) {
         (0, 0) => None,
-        (_, 0) => Some(format!("{outside_words}.")),
-        (0, _) => Some(format!("{project_words}.")),
-        _ => Some(format!("{outside_words}; {project_words}.")),
+        (_, 0) => Some(outside_words),
+        (0, _) => Some(project_words),
+        _ => Some(format!("{outside_words}, {project_words}")),
     }
 }
 
@@ -124,10 +120,11 @@ pub(crate) fn view(snap: &Snapshot) -> TidyView {
             )
         })
         .collect();
+    let mut dup_idx = 0usize;
     let mut projects: Vec<ProjectTidy> = snap
         .projects
         .iter()
-        .filter_map(|p| project_tidy(o, &p.project))
+        .filter_map(|p| project_tidy(o, &p.project, &mut dup_idx))
         .collect();
     let first = if outside.is_empty() && differs.is_empty() {
         1
@@ -148,25 +145,31 @@ pub(crate) fn view(snap: &Snapshot) -> TidyView {
 fn project_tidy(
     o: &atlas_fs::outside::Outside,
     project: &atlas_core::kernel::Slug,
+    dup_idx: &mut usize,
 ) -> Option<ProjectTidy> {
     let name = project.as_str();
     let duplicates: Vec<Choice> = o
         .duplicates
         .iter()
         .filter(|d| d.project == *project)
-        .map(|d| Choice {
-            id: format!("{name}/{}", d.name),
-            name: d.name.to_string(),
-            note: if d.same {
-                "The same files as Global's".to_owned()
-            } else {
-                "Differs from Global's".to_owned()
-            },
-            compare: Some(format!(
-                "/import/compare-copies?project={name}&name={}",
-                d.name
-            )),
-            disabled: false,
+        .map(|d| {
+            let field = format!("d{}", *dup_idx);
+            *dup_idx += 1;
+            Choice {
+                id: format!("{name}/{}", d.name),
+                field,
+                name: d.name.to_string(),
+                note: if d.same {
+                    format!("In both Global and {name} · identical")
+                } else {
+                    format!("In both Global and {name} · copies differ")
+                },
+                compare: Some(format!(
+                    "/import/compare-copies?project={name}&name={}",
+                    d.name
+                )),
+                disabled: false,
+            }
         })
         .collect();
     let claude_only: Vec<Choice> = o
@@ -175,11 +178,12 @@ fn project_tidy(
         .filter(|c| c.project == *project)
         .map(|c| Choice {
             id: format!("{name}/{}", c.name),
+            field: String::new(),
             name: c.name.clone(),
             note: if c.taken {
-                ".agents/skills has one of that name already; sort it out by hand".to_owned()
+                ".agents/skills already has this name; sort out by hand".to_owned()
             } else {
-                "In .claude/skills, which only Claude-style agents read".to_owned()
+                "Only in .claude/skills (other agents don't read it)".to_owned()
             },
             compare: None,
             disabled: c.taken,
@@ -192,6 +196,7 @@ fn project_tidy(
         .flat_map(|x| {
             x.agents.iter().map(move |&agent| Choice {
                 id: format!("{name}/{}/{}", x.name, agent.id()),
+                field: String::new(),
                 name: x.name.to_string(),
                 note: format!("Off for {}", crate::views::short(agent)),
                 compare: None,
@@ -239,7 +244,7 @@ pub(crate) async fn page(
     page.flash = if q.unchanged.is_some() {
         "Nothing was chosen, so nothing changed.".to_owned()
     } else if q.sent.is_some() {
-        "Tidied · on your machines within a minute".to_owned()
+        "Tidied".to_owned()
     } else if !q.saved.is_empty() && q.saved.bytes().all(|b| b.is_ascii_hexdigit()) {
         "Tidied and committed.".to_owned()
     } else {
@@ -270,7 +275,10 @@ struct Picked {
     csrf: String,
     bring: Vec<String>,
     leave: Vec<String>,
+    /// Drop the project's copy (keep Global's).
     drop: BTreeSet<String>,
+    /// Drop Global's copy (keep the project's).
+    drop_global: BTreeSet<String>,
     share: BTreeSet<String>,
     on: BTreeSet<String>,
 }
@@ -283,6 +291,9 @@ fn picked(fields: Vec<(String, String)>) -> Picked {
             "drop" => {
                 p.drop.insert(v);
             }
+            "drop_global" => {
+                p.drop_global.insert(v);
+            }
             "share" => {
                 p.share.insert(v);
             }
@@ -294,6 +305,13 @@ fn picked(fields: Vec<(String, String)>) -> Picked {
                     p.bring.push(key.to_owned());
                 } else if let Some(key) = v.strip_prefix("leave:") {
                     p.leave.push(key.to_owned());
+                }
+            }
+            _ if k.starts_with('d') => {
+                if let Some(id) = v.strip_prefix("keep-global:") {
+                    p.drop.insert(id.to_owned());
+                } else if let Some(id) = v.strip_prefix("keep-project:") {
+                    p.drop_global.insert(id.to_owned());
                 }
             }
             _ => {}
@@ -363,7 +381,13 @@ pub(crate) async fn run(
 
     // Per project: what goes and what moves; placements follow in Knowledge.
     let mut drop_homes = Vec::new();
+    let mut dropped_private = BTreeSet::new();
+    let mut dropped_public = BTreeSet::new();
     let mut on_items: Vec<(SkillHome, atlas_core::kernel::Slug, HarnessKind)> = Vec::new();
+    // Global copies chosen to go, and Global copies some project chose to keep (by
+    // dropping its own): one skill in both would be left with no copy at all.
+    let mut global_gone = BTreeSet::new();
+    let mut global_kept = BTreeSet::new();
     let mut plans_after = Vec::new();
     // Every ticked box must still name something; else the page was stale.
     let mut matched = 0;
@@ -373,12 +397,37 @@ pub(crate) async fn run(
         let mut dropped = 0;
         let mut moved = 0;
         for d in o.duplicates.iter().filter(|d| d.project == project.name) {
-            if p.drop.contains(&format!("{pname}/{}", d.name)) {
-                writes.push(Write::Remove {
+            let id = format!("{pname}/{}", d.name);
+            if p.drop.contains(&id) {
+                global_kept.insert((d.global.key(), d.name.clone()));
+                writes.push(Write::Delete {
                     rel: format!(".agents/skills/{}", d.name),
                 });
                 drop_homes.push((SkillHome::Project(project.name.clone()), d.name.clone()));
                 dropped += 1;
+                matched += 1;
+            }
+            if p.drop_global.contains(&id) {
+                global_gone.insert((d.global.key(), d.name.clone()));
+                match &d.global {
+                    SkillHome::Private => {
+                        if dropped_private.insert(d.name.clone()) {
+                            kwrites.push(Write::Delete {
+                                rel: format!("skills/{}", d.name),
+                            });
+                            drop_homes.push((SkillHome::Private, d.name.clone()));
+                        }
+                    }
+                    SkillHome::Public => {
+                        if s.sources.public_skills.is_none() {
+                            return import::refuse(&headers, STALE);
+                        }
+                        if dropped_public.insert(d.name.clone()) {
+                            drop_homes.push((SkillHome::Public, d.name.clone()));
+                        }
+                    }
+                    SkillHome::Project(_) => return import::refuse(&headers, STALE),
+                }
                 matched += 1;
             }
         }
@@ -459,8 +508,42 @@ pub(crate) async fn run(
             message: format!("Tidy up {pname}: {}", what.join(", ")),
         });
     }
-    if matched != p.drop.len() + p.share.len() + p.on.len() {
+    if matched != p.drop.len() + p.drop_global.len() + p.share.len() + p.on.len() {
         return import::refuse(&headers, STALE);
+    }
+    if let Some((_, name)) = global_gone.intersection(&global_kept).next() {
+        return import::refuse(
+            &headers,
+            format!("Keep one copy of {name}; nothing changed."),
+        );
+    }
+    if !dropped_private.is_empty() {
+        parts.push(format!(
+            "remove {} from Global",
+            plural(dropped_private.len(), "duplicate", "duplicates")
+        ));
+    }
+    // The public repo's removal commits before Knowledge forgets its placement, so a
+    // failed public commit leaves the skill with its switches as they were.
+    let mut public_plan = None;
+    if !dropped_public.is_empty()
+        && let Some(public_root) = &s.sources.public_skills
+    {
+        let writes: Vec<Write> = dropped_public
+            .iter()
+            .map(|name| Write::Delete {
+                rel: name.to_string(),
+            })
+            .collect();
+        public_plan = Some(Plan {
+            kind: RepoKind::PublicSkills,
+            root: public_root.clone(),
+            writes,
+            message: format!(
+                "Tidy up: remove {} from public skills",
+                plural(dropped_public.len(), "duplicate", "duplicates")
+            ),
+        });
     }
     if !on_items.is_empty() {
         parts.push(format!(
@@ -468,6 +551,21 @@ pub(crate) async fn run(
             plural(on_items.len(), "skill", "skills")
         ));
     }
+    // A Private and a Public skill of one name share one placement entry: dropping one
+    // must leave the other's switches as they are.
+    drop_homes.retain(|(home, name)| {
+        let (other, leaving) = match home {
+            SkillHome::Private => (SkillHome::Public, dropped_public.contains(name)),
+            SkillHome::Public => (SkillHome::Private, dropped_private.contains(name)),
+            SkillHome::Project(_) => return true,
+        };
+        leaving
+            || !snap
+                .catalog
+                .skills
+                .iter()
+                .any(|k| k.home == other && &k.name == name)
+    });
     if !drop_homes.is_empty() {
         parts.push(format!(
             "forget {}",
@@ -490,7 +588,7 @@ pub(crate) async fn run(
             }
         })));
     }
-    let mut plans = Vec::new();
+    let mut plans: Vec<Plan> = public_plan.into_iter().collect();
     if !kwrites.is_empty() {
         plans.push(Plan {
             kind: RepoKind::Knowledge,
@@ -523,6 +621,8 @@ mod tests {
             ("r1".into(), "leave:skill:~/.claude/skills/b".into()),
             ("r2".into(), String::new()),
             ("drop".into(), "shop/x".into()),
+            ("d0".into(), "keep-project:shop/dup".into()),
+            ("d1".into(), "keep-global:shop/dup2".into()),
             ("share".into(), "shop/y".into()),
             ("on".into(), "shop/z/codex".into()),
         ]);
@@ -531,6 +631,8 @@ mod tests {
         assert_eq!(p.leave, ["skill:~/.claude/skills/b"]);
         assert!(
             p.drop.contains("shop/x")
+                && p.drop.contains("shop/dup2")
+                && p.drop_global.contains("shop/dup")
                 && p.share.contains("shop/y")
                 && p.on.contains("shop/z/codex")
         );

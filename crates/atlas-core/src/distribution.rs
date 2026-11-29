@@ -212,18 +212,18 @@ pub struct Report {
     /// Absent in reports from older clients.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outside: Vec<OutsideSkill>,
-    /// Copies kept this run of what atlasd replaced or removed. Absent in reports from
-    /// older clients.
+    /// Copies kept this run of what atlasd replaced or removed, at most
+    /// [`MAX_KEPT_EDITS`]. Absent in reports from older clients.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept: Vec<KeptCopy>,
-    /// Files changed or added on this machine inside Atlas's local copies, which atlasd
-    /// kept before updating a copy, for as long as those kept copies are still there (at
-    /// most [`MAX_KEPT_EDITS`], newest first). Absent in reports from older clients.
+    /// Files changed or added on this machine inside Atlas's local copies that atlasd kept
+    /// before updating a copy in the last seven days and still holds (at most
+    /// [`MAX_KEPT_EDITS`], newest first). Absent in reports from older clients.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept_edits: Vec<KeptCopy>,
 }
 
-/// At most this many of [`Report::kept_edits`] are sent.
+/// At most this many of [`Report::kept`] and of [`Report::kept_edits`] are sent.
 pub const MAX_KEPT_EDITS: usize = 50;
 
 // ---------------------------------------------------------------- hub ↔ admin CLI messages

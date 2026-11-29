@@ -34,7 +34,7 @@ This feature has no hub routes of its own; it drives Send and the client API.
 
 ## How to get to it (owner's view)
 
-Front page → **Needs a look** → **Send** (passkey tap). On the machine: `atlasd pair <hub>
+Front page → **To Review** → **Send** (passkey tap). On the machine: `atlasd pair <hub>
 <code> --machine laptop`, then `atlasd run`. Machines shows the laptop "Update 1, up to
 date" with a row per harness. Per-agent switches have no control in the hub yet
 (`skills_place::set_agents` refuses), so the owner edits `atlas/placements.toml` in

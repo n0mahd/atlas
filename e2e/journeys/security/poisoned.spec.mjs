@@ -50,9 +50,9 @@ test("the scanner flags script, injected instructions and secret-looking tokens"
   test.fail();
   test.info().annotations.push({
     type: "bug",
-    description: "No content scanner: the poisoned skill and memory note show no flag on their pages, in their lists or in Needs a look (architecture: 'The scanner flags anything risky').",
+    description: "No content scanner: the poisoned skill and memory note show no flag on their pages, in their lists or in To Review (architecture: 'The scanner flags anything risky').",
   });
   await owner.goto("/");
-  const needs = owner.locator("section", { has: owner.getByRole("heading", { name: "Needs a look" }) });
+  const needs = owner.locator("section", { has: owner.getByRole("heading", { name: "To Review" }) });
   await expect(needs).toContainText("poisoned", { timeout: 3000 });
 });

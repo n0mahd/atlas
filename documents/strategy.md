@@ -31,10 +31,12 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   is written only if it still holds the bytes it was planned from; and what the plan shows
   (`atlasd run --dry-run`) names every line, hook or layout that goes. Enforced by
   `crates/atlas-client/tests/keep.rs` and `nothing_lost.rs`.
-- Atlas's local copies are read-only between checkouts, and anything changed or added in
-  one is kept before the copy is reset; if it can't be kept, the copy isn't reset.
-  Enforced by `crates/atlas-client/tests/copies.rs`, `nothing_lost.rs` and
-  `crates/atlas-git/tests/git.rs`.
+- Atlas's local copies (files and folders) are read-only between checkouts, and a copy is
+  updated only after everything in it that differs from the commit last checked out there
+  (working tree, index or a commit made in it) is kept; if it can't be kept, the copy stays
+  as it was. One pass at a time changes them.
+  Enforced by `crates/atlas-client/tests/copies.rs`, `kept_before_update.rs`,
+  `nothing_lost.rs` and `crates/atlas-git/tests/git.rs`.
 - A pass with nothing to do writes nothing (decision 0042). Enforced by
   `crates/atlas-client/tests/run.rs` and `nothing_lost.rs`.
 - An update is applied only if the owner's passkey signed it, its number is higher than
@@ -163,6 +165,25 @@ Then the standing items:
   links_in}`), the hub's check before sending checks git tree entries (`atlas-web::review`).
   They agree today by tests on each side; one pure verdict over a list of entries (path,
   kind, mode, where a link leads) in `atlas-core` would let both use it.
+
+- Deletes have two planners: `skill_ops::plan_delete` (skill pages, bulk) also drops the
+  `skills` CLI's lock record, but Tidy up's Keep in a project (Global's copy goes) and Keep
+  in Global (the project's copy goes) write their own removals and leave any lock record.
+  One delete planner shared by both would fix it.
+- Deleting a memory note or hook, and Tidy up's drops, refuse anything git ignores (it
+  couldn't be undone), and `change::run` puts back a removal git had nothing to record.
+  The skill page's delete and move (`skill_ops`) still take files git ignores inside a
+  folder that git also tracks, unrecorded.
+- A project named `global`, `private` or `public` shares an address with Global's items:
+  hook delete refuses `global`, but a skill switch at `/skills/private/<name>` changes
+  Global's skill of that name. Reserving those names in `atlas_fs::discover_projects`
+  would fix it at the source.
+- A Private and a Public skill of one name share one `[global.<name>]` entry, so one
+  switch changes both (Tidy up keeps a dropped twin's entry for the other).
+- Tidy up's Keep in <project> deletes Global's copy, which every agent and other projects
+  use; the page doesn't say who else loses it. The owner's call.
+- `static/grain.svg` and the EB Garamond fonts are still served, though the 2026-11-28
+  redesign no longer uses them.
 
 ## Open decisions (the owner's)
 - Should machines fetch each update's files from the hub instead of from a git remote?

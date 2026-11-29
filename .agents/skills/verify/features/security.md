@@ -85,8 +85,8 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 - Pair: Machines → **Pair** shows `curl … | sh -s -- <code>`; the journeys run
   `atlasd pair <hub> <code>` with that code.
 - CLI token: Settings → CLI tokens → name → **Create token**; revoke with the bin icon.
-- Unpair: Machines → the × on a client row.
-- Problems: the front page's **Needs a look**; hooks show **Script missing**.
+- Unpair: Machines → **Unpair** on a client row.
+- Problems: the front page's **To Review**; hooks show **Script missing**.
 
 ## Journeys
 - `e2e/journeys/security/identity.spec.mjs`: no Tailscale login: every route is refused; a login that differs from an allowed one is refused; the socket is closed to other users.
@@ -107,7 +107,7 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 ## Evidence
 - Screenshots per step in `target/verify/<run>/results/journeys-security-*/NN-*.png`: Send
   from Settings, the one-time pairing command, the CLI token shown once and revoked, the
-  Machines page listing each machine's refusal reason, Needs a look listing skipped links
+  Machines page listing each machine's refusal reason, To Review listing skipped links
   and the escaping hook, the poisoned pages rendered inert, a stranger refused, the
   framed hub replaced by Chromium's error page.
 - Side effects asserted: atlasd's exit code and its "refused release N: …" line; a hash

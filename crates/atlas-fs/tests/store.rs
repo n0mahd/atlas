@@ -352,7 +352,7 @@ fn accepts_what_harnesses_accept() {
         linked
             .skipped
             .as_deref()
-            .is_some_and(|w| w.starts_with("Atlas won't link this skill")),
+            .is_some_and(|w| w.starts_with("Not linked:")),
         "{:?}",
         linked.skipped
     );
@@ -412,13 +412,13 @@ fn a_skill_machines_would_skip_is_listed_with_their_reason() {
         .unwrap();
     assert_eq!(
         kept.skipped.as_deref(),
-        Some("Machines skip this skill: its SKILL.md: it is a link to somewhere else.")
+        Some("Skipped: SKILL.md (external symlink)")
     );
     assert!(
         catalog
             .problems
             .iter()
-            .any(|p| p.path.ends_with("skills/kept") && p.message.starts_with("Machines skip")),
+            .any(|p| p.path.ends_with("skills/kept") && p.message.starts_with("Skipped:")),
         "{:#?}",
         catalog.problems
     );

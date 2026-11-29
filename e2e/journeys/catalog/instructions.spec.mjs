@@ -22,7 +22,7 @@ test("the list shows the global file, and Showing adds the project's", async ({ 
   const project = owner.locator("section.section", { has: owner.locator("h2", { hasText: "This project" }) });
   await expect(project.locator(".row-name")).toHaveText(["AGENTS.md"]);
   await expect(project.locator("a.row")).toHaveAttribute("href", "/instructions/shop/AGENTS.md");
-  await expect(owner.locator(".running")).toContainText("2 files");
+  await expect(owner.locator(".title-totals")).toContainText("2 files");
   await shot(owner, "instructions for shop");
 });
 
@@ -59,7 +59,7 @@ test("saving the global file commits it to Knowledge and sends it", async ({ own
   const text = "# Global agent instructions\n\nAlways use the simplest solution that works.\n\nRead the strategy first.\n";
   await saveText(owner, text);
   await expect(owner).toHaveURL(/\/instructions\/global\/AGENTS\.md\?saved=[0-9a-f]+.*sent=1/);
-  await expect(owner.locator(".flash")).toHaveText("Saved · on your machines within a minute");
+  await expect(owner.locator(".flash")).toHaveText("Saved");
   await expect(owner.locator("article.prose")).toContainText("Read the strategy first.");
   await shot(owner, "global AGENTS.md saved");
 

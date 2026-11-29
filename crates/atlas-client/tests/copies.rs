@@ -56,6 +56,11 @@ fn a_change_that_cant_be_kept_stops_the_update() {
     w.apply(1, &key);
     // A link added in the copy: a kept copy can't carry it.
     let alias = w.copy("knowledge/skills/gamma/alias");
+    assert!(
+        symlink("SKILL.md", &alias).is_err(),
+        "the copy's folders are read-only"
+    );
+    fs::set_permissions(alias.parent().unwrap(), fs::Permissions::from_mode(0o755)).unwrap();
     symlink("SKILL.md", &alias).unwrap();
     w.change_knowledge(&[(
         "skills/alpha/SKILL.md",
@@ -68,8 +73,8 @@ fn a_change_that_cant_be_kept_stops_the_update() {
         pass.problems
             .iter()
             .any(|p| p.starts_with("refused update 2:")
-                && p.contains("skills/gamma/alias couldn't be kept")
-                && p.contains("so the copy was left as it is")),
+                && p.contains("skills/gamma/alias is a link or a special file")
+                && p.contains("remove it (`chmod u+w ~/.local/share/atlas/sources/knowledge/skills/gamma && rm ~/.local/share/atlas/sources/knowledge/skills/gamma/alias`)")),
         "{:?}",
         pass.problems
     );
@@ -81,6 +86,7 @@ fn a_change_that_cant_be_kept_stops_the_update() {
     assert_eq!(w.state.last_applied, Some(1));
 
     // Moved out of the way, the update goes ahead.
+    fs::set_permissions(alias.parent().unwrap(), fs::Permissions::from_mode(0o755)).unwrap();
     fs::remove_file(&alias).unwrap();
     w.apply(2, &key);
     assert_eq!(

@@ -42,7 +42,13 @@ fn edits_made_through_atlas_links_are_kept_before_the_copy_is_updated() {
         "an edit through a skill link must fail, not wait to be undone"
     );
 
+    assert!(
+        fs::write(link.join("notes.txt"), "scratch\n").is_err(),
+        "nor does a new file"
+    );
+
     // Made writable by hand (or left so by an older atlasd), edits and a new file get in.
+    make_writable(&link);
     make_writable(&skill);
     fs::write(&skill, "---\nname: gamma\n---\nMy improvement.\n").unwrap();
     write(&link.join("notes.txt"), "scratch\n");

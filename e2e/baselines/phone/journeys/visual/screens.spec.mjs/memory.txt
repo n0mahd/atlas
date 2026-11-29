@@ -1,5 +1,5 @@
-Folio III · Memory3 notes
 Memory
+3 notes
 Showing
 Scope
 Globalshop
@@ -9,10 +9,13 @@ verify-hublaptop (not paired)
 <button type="submit">Go</button>
 Filter memory
 Host
-Every hostSharedlaptop
+All HostsSharedlaptop
 Kind
 Alluserfeedbackprojectreferenceuntyped
+Select
 <button type="submit">Apply</button>
+In Atlas
+3
 disk
 laptop
 reference

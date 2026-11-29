@@ -15,14 +15,15 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
 - `POST /memory/{name}/edit`
 
 ## Sub-features
-- Send on Home ("Needs a look" row with **Send**) when changes are waiting, and **Send now**
+- Send on Home ("To Review" row with **Send**) when changes are waiting, and **Send now**
   in Settings → Updates; one passkey tap signs update N.
 - Send pushes Knowledge first when it has unpushed commits; public skills are never pushed.
 - Save sends: with "Send changes to my machines when I save" on, Save on an edit page saves
-  and sends with the same tap ("Saved · on your machines within 10 minutes").
+  and sends with the same tap (the flash says "Saved"; a send on its own says "Sent").
 - Nothing new: no tap, no new update; Settings says "Your machines have every saved change".
 - Passkey prompt closed: "The passkey prompt was closed. Try again." on Home; after a save,
-  "Saved. Not on your machines yet" with a **Send** button in the flash.
+  "Saved. Not on your machines yet" with a **Send** button in the flash; pressing it sends
+  and the flash says "Saved" again, without the button.
 - Public skills with unpushed commits: "Public skills reach your machines after you push
   them." Once the owner pushes by hand, Home counts the change and Send carries it.
 - Check before sending also lists every MCP server in `mcp.toml` that is new ("New server":
@@ -41,7 +42,7 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
 - `/releases` redirects to Settings → Updates.
 
 ## How to get to it (owner's view)
-Home → Needs a look → Send. Or Settings → Updates → Send now. Or any Knowledge edit page
+Home → To Review → Send. Or Settings → Updates → Send now. Or any Knowledge edit page
 (Memory → a note → Edit) → Save.
 
 ## Journeys
@@ -70,8 +71,8 @@ Also used by every other distribute journey (`sendNow` in `e2e/lib/distribute.mj
 - The note a send carries (`SignOptions.note`, e.g. the public-skills note or a source
   left out) is shown only when there is nothing else to send: `passkey.js` ignores it on a
   real send, so the owner never sees it then. Not asserted as a bug; noted.
-- Send now with nothing new still lands on `?flash=sent` ("On your machines within 10
-  minutes"), which reads as if something was sent. The journey asserts no update and no tap.
+- Send now with nothing new still lands on `?flash=sent` ("Sent"), which reads as if
+  something was sent. The journey asserts no update and no tap.
 - Two tabs sending at once (one pending update per hub) isn't driven.
 
 ## Gotchas

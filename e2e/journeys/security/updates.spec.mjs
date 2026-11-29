@@ -28,9 +28,12 @@ test.describe.configure({ mode: "serial" });
 let good; // a machine that follows the owner's updates throughout
 const sent = {}; // each signed update as the hub served it, by number
 
+/** Atlas's own bookkeeping: git's files in its copies, and the lock one pass holds. */
+const atlasOwn = (rel) => gitInternals(rel) || rel === ".local/share/atlas/sources/.lock";
+
 /** Runs atlasd while the hub serves `forge(real)`; checks it refused and wrote nothing. */
 async function expectRefused(world, m, forge, reason) {
-  const before = tree(m.home, gitInternals);
+  const before = tree(m.home, atlasOwn);
   const restore = forge ? interceptRelease(world, forge) : () => {};
   let r;
   try {
@@ -40,7 +43,7 @@ async function expectRefused(world, m, forge, reason) {
   }
   expect(r.code, r.out).not.toBe(0);
   expect(r.out).toMatch(reason);
-  expect(tree(m.home, gitInternals), "atlasd wrote nothing").toEqual(before);
+  expect(tree(m.home, atlasOwn), "atlasd wrote nothing").toEqual(before);
   return r.out;
 }
 
@@ -117,7 +120,7 @@ test("the owner sends update 2 from an edit; the machine applies it", async ({ o
   await shot(owner, "editing a memory note");
   await owner.getByRole("button", { name: "Save" }).click();
   await owner.waitForURL(/sent=1/);
-  await expect(owner.getByRole("status")).toContainText("on your machines");
+  await expect(owner.getByRole("status")).toHaveText("Saved");
   await shot(owner, "saved and sent as update 2");
   sent[2] = await servedRelease(world, good);
   expect(sent[2].number).toBe(2);

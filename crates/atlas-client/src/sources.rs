@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 
 use atlas_core::release::{Manifest, Source, SourceId};
 use atlas_fs::library::{MAX_BYTES, read_tree};
-use atlas_git::Repo;
+use std::os::unix::fs::PermissionsExt as _;
+
+use atlas_git::{Content, LocalChange, Repo};
 
 use crate::display;
 use crate::keep::Keeper;
@@ -43,9 +45,14 @@ fn feeds_home(id: &SourceId) -> bool {
 pub struct Copies {
     pub dirs: BTreeMap<SourceId, PathBuf>,
     pub problems: Vec<String>,
+    /// Worth saying: an interrupted run's copy put back, what a dry run would keep.
+    pub notes: Vec<String>,
     /// Files changed or added in a copy on this machine, kept before the copy was reset:
-    /// each original and where its copy is.
+    /// each original and where its copy is. Kept even when a later copy refuses.
     pub kept: Vec<(PathBuf, PathBuf)>,
+    /// Why the update can't be applied: the knowledge or public skills copy couldn't be
+    /// fetched, checked or brought to its commit.
+    pub refused: Option<String>,
 }
 
 fn fetch_and_check(source: &Source, dir: &Path) -> Result<Repo, String> {
@@ -64,44 +71,57 @@ fn fetch_and_check(source: &Source, dir: &Path) -> Result<Repo, String> {
     Ok(repo)
 }
 
-/// Keeps every path in the copy at `dir` that `git status` named (`changes`), through
-/// `keeper`, before the checkout discards them. Paths that are gone (deleted) hold nothing
-/// to keep. Anything a copy can't carry (a link, an unreadable or too big file) refuses,
-/// so nothing is reset.
+/// Keeps every [`LocalChange`] of the copy at `dir` through `keeper`, under its path in
+/// the copy, before the checkout removes the old tree. Anything a copy can't carry (a
+/// link, a file over the library limits, an entry that vanished) refuses, naming it, so
+/// nothing is reset.
 fn keep_changes(
     dir: &Path,
-    changes: &[String],
+    changes: &[LocalChange],
     keeper: &Keeper,
-    home: &Path,
 ) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let home = keeper.home();
     let mut kept = Vec::new();
-    for rel in changes {
-        let path = dir.join(rel);
-        let shown = display(home, &path);
-        let copy = match fs::symlink_metadata(&path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(format!("{shown} can't be read ({e})")),
-            Ok(m) if m.is_file() => {
-                let bytes = read_bounded(&path).map_err(|e| format!("{shown} {e}"))?;
-                keeper.file(&path, &bytes)
-            }
-            Ok(m) if m.is_dir() => read_tree(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|tree| keeper.folder(&path, &tree)),
-            Ok(_) => Err("it is a link or a special file, which a copy can't carry".to_owned()),
+    for change in changes {
+        let original = dir.join(&change.path);
+        let shown = display(home, &original);
+        let copy = match &change.content {
+            Content::InGit {
+                bytes, executable, ..
+            } => keeper.file(&original, bytes, *executable),
+            Content::OnDisk(at) => match fs::symlink_metadata(at) {
+                Ok(m) if m.is_file() => read_bounded(at).and_then(|bytes| {
+                    keeper.file(&original, &bytes, m.permissions().mode() & 0o111 != 0)
+                }),
+                Ok(m) if m.is_dir() => read_tree(at)
+                    .map_err(|e| e.to_string())
+                    .and_then(|tree| keeper.folder(&original, &tree)),
+                Ok(_) => {
+                    let folder = original
+                        .parent()
+                        .map_or_else(String::new, |p| display(home, p));
+                    return Err(format!(
+                        "{shown} is a link or a special file, which atlasd can't keep a copy \
+                         of: remove it (`chmod u+w {folder} && rm {shown}`) and the next run \
+                         updates the copy (Atlas's copies are read-only, so nothing should be \
+                         installed in them)"
+                    ));
+                }
+                Err(e) => Err(format!("it was listed but can't be read ({e})")),
+            },
         }
-        .map_err(|e| format!("{shown} couldn't be kept ({e})"))?;
-        kept.push((path, copy));
+        .map_err(|e| format!("{shown} couldn't be kept ({e}); move it out of Atlas's copy to let atlasd update it"))?;
+        kept.push((original, copy));
     }
     Ok(kept)
 }
 
 fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
-    let m = fs::symlink_metadata(path).map_err(|e| format!("can't be read ({e})"))?;
+    let m = fs::symlink_metadata(path).map_err(|e| format!("it can't be read ({e})"))?;
     if m.len() > MAX_BYTES {
-        return Err("is too big to keep a copy of".to_owned());
+        return Err("it is too big to keep a copy of".to_owned());
     }
-    fs::read(path).map_err(|e| format!("can't be read ({e})"))
+    fs::read(path).map_err(|e| format!("it can't be read ({e})"))
 }
 
 /// Checks out a fetched copy at the source's commit, keeping first whatever was changed or
@@ -113,31 +133,37 @@ fn check_out(
     keeper: &Keeper,
     kept: &mut Vec<(PathBuf, PathBuf)>,
 ) -> Result<(), String> {
-    let home = keeper.home().to_path_buf();
     repo.checkout_detached(source.commit.as_str(), |changes| {
-        kept.extend(keep_changes(dir, changes, keeper, &home)?);
+        kept.extend(keep_changes(dir, changes, keeper)?);
         Ok(())
     })
     .map_err(|e| format!("couldn't check out {}: {e}", label(&source.id)))
 }
 
+/// Puts back a copy an interrupted run left aside, before the copy is used.
+fn recover(dir: &Path, notes: &mut Vec<String>) {
+    notes.extend(Repo::recover(dir));
+}
+
 /// Fetches every source and checks its tree before checking any of them out, so a
 /// release whose knowledge or public skills don't match leaves every copy as it was.
 /// Whatever was changed or added in a copy is kept through `keeper` before that copy is
-/// reset ([`Copies::kept`]); if it can't be, the copy stays as it is.
-///
-/// # Errors
-/// The knowledge or public skills source couldn't be fetched, doesn't match or couldn't
-/// be checked out: the whole release is refused. A project source that fails is only a
-/// problem.
-pub fn sync(manifest: &Manifest, sources_dir: &Path, keeper: &Keeper) -> Result<Copies, String> {
+/// reset ([`Copies::kept`]); if it can't be, the copy stays as it is. When the knowledge
+/// or public skills copy can't be used, [`Copies::refused`] says why and the update must
+/// not be applied; what was kept on the way is still listed.
+#[must_use]
+pub fn sync(manifest: &Manifest, sources_dir: &Path, keeper: &Keeper) -> Copies {
     let mut copies = Copies::default();
     let mut ready = Vec::new();
     for source in &manifest.sources {
         let dir = sources_dir.join(key(&source.id));
+        recover(&dir, &mut copies.notes);
         match fetch_and_check(source, &dir) {
             Ok(repo) => ready.push((source, repo, dir)),
-            Err(e) if feeds_home(&source.id) => return Err(e),
+            Err(e) if feeds_home(&source.id) => {
+                copies.refused = Some(e);
+                return copies;
+            }
             Err(e) => copies.problems.push(e),
         }
     }
@@ -146,28 +172,47 @@ pub fn sync(manifest: &Manifest, sources_dir: &Path, keeper: &Keeper) -> Result<
             Ok(()) => {
                 copies.dirs.insert(source.id.clone(), dir);
             }
-            Err(e) if feeds_home(&source.id) => return Err(e),
+            Err(e) if feeds_home(&source.id) => {
+                copies.refused = Some(e);
+                return copies;
+            }
             Err(e) => copies.problems.push(e),
         }
     }
-    Ok(copies)
+    copies
 }
 
 /// For a dry run: the copies as they stand. A copy that skills, instructions and hooks
 /// come from and that isn't here yet is fetched and checked out first (it is Atlas's own,
 /// and no agent reads it before a real run links it), so the plan is the whole first run.
-/// Notes each copy that isn't at the release's commit yet, and each fetched.
+/// Notes each copy that isn't at the release's commit yet, each fetched, and what a real
+/// run would keep from each before updating it.
 #[must_use]
 pub fn existing(manifest: &Manifest, sources_dir: &Path, keeper: &Keeper) -> (Copies, Vec<String>) {
     let mut copies = Copies::default();
     let mut notes = Vec::new();
     for source in &manifest.sources {
         let dir = sources_dir.join(key(&source.id));
+        recover(&dir, &mut notes);
         if let Ok(repo) = Repo::open(&dir) {
             if repo.head().map(|(c, _)| c).ok().as_deref() != Some(source.commit.as_str()) {
                 notes.push(format!(
                     "the local copy of {} isn't at this update's commit yet; this plan uses it as it stands",
                     label(&source.id)
+                ));
+            }
+            if let Ok(changes) = repo.local_changes()
+                && !changes.is_empty()
+            {
+                let names: Vec<String> = changes
+                    .iter()
+                    .map(|c| c.path.to_string_lossy().into_owned())
+                    .collect();
+                notes.push(format!(
+                    "would keep {} edited on this machine in Atlas's copy of {} before updating it: {}",
+                    if names.len() == 1 { "1 file".to_owned() } else { format!("{} files", names.len()) },
+                    label(&source.id),
+                    names.join(", ")
                 ));
             }
             copies.dirs.insert(source.id.clone(), dir);

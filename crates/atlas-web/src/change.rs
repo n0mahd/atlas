@@ -231,6 +231,34 @@ fn open_checked(repos: &[RepoChange]) -> Result<Vec<atlas_git::Repo>, ChangeErro
     Ok(opened)
 }
 
+/// The first touched path that held something before the change and is gone now.
+fn vanished<'a>(root: &Path, saved: &'a [(String, atlas_fs::library::Saved)]) -> Option<&'a str> {
+    saved
+        .iter()
+        .find(|(rel, s)| {
+            !matches!(s, atlas_fs::library::Saved::Missing)
+                && std::fs::symlink_metadata(root.join(rel)).is_err()
+        })
+        .map(|(rel, _)| rel.as_str())
+}
+
+/// The owner's sentence for a removal git couldn't record, saying which repos kept their
+/// part.
+fn not_in_git(root: &Path, rel: &str, committed_in: &[String]) -> String {
+    let mut msg = format!(
+        "{} isn't in git, so Atlas couldn't undo deleting it; delete it by hand.",
+        Path::new(&shown(root)).join(rel).display()
+    );
+    if committed_in.is_empty() {
+        msg.push_str(" Nothing changed.");
+    } else {
+        msg.push(' ');
+        msg.push_str(&committed_in.join(" and "));
+        msg.push_str(" already has its part committed.");
+    }
+    msg
+}
+
 /// The owner's sentence for a failed commit, saying which repos kept their part.
 fn commit_failed(root: &Path, e: &atlas_git::GitError, committed_in: &[String]) -> String {
     use std::fmt::Write as _;
@@ -330,7 +358,14 @@ pub(crate) fn run(
                 kinds.push(change.kind.clone());
                 committed_in.push(shown(&change.root));
             }
-            Err(atlas_git::GitError::NothingToCommit) => {}
+            Err(atlas_git::GitError::NothingToCommit) => {
+                // Git saw nothing, yet a path this change touched is gone: it held only
+                // files git doesn't keep, so the removal could never be undone.
+                if let Some(rel) = vanished(&change.root, &saved[i]) {
+                    restore_from(i);
+                    return Err(refuse(not_in_git(&change.root, rel, &committed_in)));
+                }
+            }
             Err(e) => {
                 restore_from(i);
                 return Err(refuse(commit_failed(&change.root, &e, &committed_in)));
@@ -505,6 +540,37 @@ mod tests {
         );
         // The destination kept its commit.
         assert!(git(dest.path(), &["log", "--oneline"]).contains("Move a in Atlas"));
+    }
+
+    /// A removal git can't record (the folder holds only files git ignores) would be
+    /// reported as "nothing changed" while the files were gone for good: it is put back.
+    #[test]
+    fn a_removal_git_cannot_record_is_put_back() {
+        let r = repo();
+        fs::write(r.path().join(".gitignore"), "stash/\n").unwrap();
+        git(r.path(), &["add", ".gitignore"]);
+        git(r.path(), &["commit", "--quiet", "-m", "ignore"]);
+        fs::create_dir_all(r.path().join("stash")).unwrap();
+        fs::write(r.path().join("stash/only.md"), "only copy\n").unwrap();
+        let repos = vec![change(r.path(), RepoKind::Knowledge, &["stash"])];
+        let p = r.path().to_path_buf();
+        let got = run(
+            &Mutex::new(()),
+            false,
+            &repos,
+            Box::new(move || {
+                fs::remove_dir_all(p.join("stash")).unwrap();
+                Ok(())
+            }),
+        );
+        let Err(ChangeError::Refused(msg)) = got else {
+            panic!("{got:?}")
+        };
+        assert!(msg.contains("isn't in git"), "{msg}");
+        assert_eq!(
+            fs::read_to_string(r.path().join("stash/only.md")).unwrap(),
+            "only copy\n"
+        );
     }
 
     #[test]

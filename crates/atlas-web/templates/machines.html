@@ -14,19 +14,19 @@
   {% else %}
   {% if let Some(cmd) = pair_command %}
   <section class="section">
-    <div class="section-head"><span class="num" aria-hidden="true">§</span><h2>Add a machine</h2></div>
-    <p>On the machine, in a terminal, as the account whose agents Atlas should manage, paste:</p>
+    <div class="section-head"><span class="num" aria-hidden="true">§</span><h2>Add a machine</h2><a class="icon-button head-action" href="/machines" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a></div>
+    <p>Run on the machine in a terminal, as the account to manage:</p>
     <div class="code-row">
       <pre class="ink-block wrap">{{ cmd }}</pre>
       <button class="button-plain button-sm copy-btn" type="button" data-copy="{{ cmd }}">Copy</button>
     </div>
-    <p class="editor-note">The code works once, for 15 minutes. The machine shows up below a few seconds after the command finishes.</p>
+    <p class="editor-note">Single-use, valid for 15 minutes. Appears below once it finishes.</p>
   </section>
   {% else %}
   <form method="post" action="/machines/pair" class="setting-row">
     <input type="hidden" name="csrf" value="{{ page.csrf }}">
     <span class="row-main"><span class="row-name">Add a machine</span><span class="row-desc">Gives you one command to paste on it. It installs atlasd and pairs it.</span></span>
-    <button class="button-plain" type="submit">Add a machine</button>
+    <button class="button-ink" type="submit">Add a machine</button>
   </form>
   {% endif %}
   {% if pair_command.is_some() || ssh_result.is_some() %}

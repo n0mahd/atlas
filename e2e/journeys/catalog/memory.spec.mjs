@@ -14,7 +14,7 @@ test("the list filters by text, host and kind", async ({ owner }) => {
   await owner.goto("/");
   await owner.getByRole("link", { name: "Memory" }).first().click();
   await expect(title(owner)).toHaveText("Memory");
-  await expect(owner.locator(".running")).toContainText("3 notes");
+  await expect(owner.locator(".title-totals")).toContainText("3 notes");
   await expect.poll(async () => (await names(owner).allInnerTexts()).sort()).toEqual(["disk", "user-tz", "verify-outcomes"]);
   // A note kept for one machine says which.
   await expect(owner.locator("a.row", { hasText: "disk" }).locator(".row-meta")).toHaveText("laptop");
@@ -113,7 +113,7 @@ test("saving a note commits it to Knowledge, and new links show", async ({ owner
     ),
   );
   await expect(owner).toHaveURL(/\/memory\/verify-outcomes\?saved=[0-9a-f]+.*sent=1/);
-  await expect(owner.locator(".flash")).toHaveText("Saved · on your machines within a minute");
+  await expect(owner.locator(".flash")).toHaveText("Saved");
   const prose = owner.locator("article.prose");
   await expect(prose.getByRole("link", { name: "user-tz" })).toHaveAttribute("href", "/memory/user-tz");
   // A link to a note that doesn't exist stays plain text, and the aside says so.
