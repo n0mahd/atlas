@@ -778,7 +778,7 @@ the rest by hand.
   which the installers do not run automatically. A separate owner signing key verified by
   the installers remains planned debt.
 
-## 00XX · 2026-11-29 · atlasd updates a copy only after keeping every difference from what it last checked out
+## 0053 · 2026-11-29 · atlasd updates a copy only after keeping every difference from what it last checked out
 Decision 0051 kept what `git status` listed before resetting a copy in place. That missed
 what only git held (a commit made inside the copy moves HEAD, so nothing differs from it; a
 file staged and then deleted) and names that aren't UTF-8, and a write landing between the
