@@ -167,6 +167,14 @@ fi
 mkdir -p "$HOME/.local/bin"
 install -m 755 "$tmp" "$HOME/.local/bin/atlasd"
 
+# An earlier install's timer or agent stops first, so nothing is applied while this one
+# shows the plan and asks; it starts again below once the person says yes.
+if [ "$os" = macos ]; then
+  launchctl bootout "gui/$uid/atlasd" 2>/dev/null || launchctl bootout "user/$uid/atlasd" 2>/dev/null || true
+else
+  systemctl --user disable --now atlasd.timer >/dev/null 2>&1 || true
+fi
+
 "$HOME/.local/bin/atlasd" pair "$hub" "$code"
 {first_pass}"#
     )
@@ -184,10 +192,11 @@ if ! "$HOME/.local/bin/atlasd" run --dry-run; then
   echo "The plan had problems (above)." >&2
 fi
 echo
-# Asked once when a person is at a terminal (under curl | sh too, so read from /dev/tty).
-# Over SSH or from another program it goes ahead, as before.
+# Asked once when a person is at a terminal: whenever /dev/tty can be opened (under
+# curl | sh, and | tee too, stdin and stdout aren't it). Over SSH or from another program
+# there is none, and it goes ahead, as before.
 start=yes
-if [ -t 0 ] || {{ [ -t 1 ] && (: </dev/tty) 2>/dev/null; }}; then
+if (: </dev/tty) 2>/dev/null; then
   printf "Apply this now, and keep this machine up to date from here on? [Y/n] "
   answer=n
   read -r answer </dev/tty || answer=n
@@ -367,10 +376,7 @@ mod tests {
         let text = script();
         let pair = at(&text, "atlasd\" pair \"$hub\" \"$code\"");
         let plan = at(&text, "atlasd\" run --dry-run");
-        let ask = at(
-            &text,
-            "if [ -t 0 ] || { [ -t 1 ] && (: </dev/tty) 2>/dev/null; }; then",
-        );
+        let ask = at(&text, "if (: </dev/tty) 2>/dev/null; then");
         let read = at(&text, "read -r answer </dev/tty");
         let run = at(&text, "atlasd\" run --summary");
         assert!(
@@ -389,7 +395,7 @@ mod tests {
     #[test]
     fn without_a_terminal_it_does_not_ask() {
         let text = script();
-        let start = at(&text, "start=yes\nif [ -t 0 ]");
+        let start = at(&text, "start=yes\nif (: </dev/tty)");
         let end = at(&text, "if [ \"$start\" = yes ]; then");
         // Just the question, run with no terminal: stdin and stdout are pipes, and setsid
         // leaves no controlling terminal for /dev/tty.
@@ -409,7 +415,7 @@ mod tests {
     fn at_a_terminal_it_asks_and_no_means_no() {
         use std::io::Write as _;
         let text = script();
-        let start = at(&text, "start=yes\nif [ -t 0 ]");
+        let start = at(&text, "start=yes\nif (: </dev/tty)");
         let end = at(&text, "if [ \"$start\" = yes ]; then");
         let dir = tempfile::tempdir().unwrap();
         let question = dir.path().join("question.sh");
@@ -441,6 +447,25 @@ mod tests {
             assert!(said.contains("Apply this now"), "{said}");
             assert!(said.contains(want), "{typed:?}: {said}");
         }
+    }
+
+    /// An earlier install's timer or launchd agent stops before pairing, so it can't apply
+    /// while the person reads the plan; whether to ask depends only on /dev/tty.
+    #[test]
+    fn stops_an_earlier_timer_before_pairing_and_asks_only_with_a_terminal() {
+        let text = script();
+        let pair = at(&text, "atlasd\" pair \"$hub\" \"$code\"");
+        let timer = at(&text, "systemctl --user disable --now atlasd.timer");
+        let agent = at(&text, "launchctl bootout \"gui/$uid/atlasd\"");
+        assert!(timer < pair && agent < pair, "{text}");
+        assert!(
+            text.contains("if (: </dev/tty) 2>/dev/null; then"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("[ -t 0 ]") && !text.contains("[ -t 1 ]"),
+            "{text}"
+        );
     }
 
     #[test]
