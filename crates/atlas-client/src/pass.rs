@@ -110,18 +110,9 @@ pub fn run(
     let mut next = state.clone();
     let keeper = Keeper::new(&paths.replaced, &paths.home, now);
 
-    // One pass at a time; and before anything else, whatever the hub says, a copy an
-    // interrupted run left aside goes back, so agents' links work again offline too.
-    let existed = paths.sources.is_dir();
-    let mut lock = None;
-    if existed {
-        match one_at_a_time(&paths.sources) {
-            Ok(Some(l)) => lock = Some(l),
-            Ok(None) => return busy(paths, config, state, now, &keeper, out),
-            Err(e) => out.problems.push(e),
-        }
-        out.lines.extend(sources::recover_all(&paths.sources));
-    }
+    let Ok(mut lock) = begin(paths, &keeper, &mut out) else {
+        return busy(paths, config, state, now, &keeper, out);
+    };
 
     match fetched {
         Fetched::Unreachable(e) => {
@@ -156,7 +147,10 @@ pub fn run(
                 // One pass at a time changes the copies and the agents' files.
                 if lock.is_none() {
                     match one_at_a_time(&paths.sources) {
-                        Ok(Some(l)) => lock = Some(l),
+                        Ok(Some(l)) => {
+                            lock = Some(l);
+                            not_busy(paths);
+                        }
                         Ok(None) => return busy(paths, config, state, now, &keeper, out),
                         Err(e) => {
                             out.problems.push(format!("refused update {n}: {e}"));
@@ -215,6 +209,33 @@ pub fn run(
     pass
 }
 
+/// One pass at a time; and before anything else, whatever the hub says, a copy an
+/// interrupted update left aside goes back, so agents' links work again offline too. The
+/// lock, when Atlas's copies are there to lock; Err: another pass holds it.
+fn begin(paths: &Paths, keeper: &Keeper, out: &mut Outcome) -> Result<Option<std::fs::File>, ()> {
+    if !paths.sources.is_dir() {
+        return Ok(None);
+    }
+    let lock = match one_at_a_time(&paths.sources) {
+        Ok(Some(l)) => {
+            not_busy(paths);
+            Some(l)
+        }
+        Ok(None) => return Err(()),
+        Err(e) => {
+            out.problems.push(e);
+            None
+        }
+    };
+    let recovery = sources::recover_all(&paths.sources, keeper);
+    out.lines.extend(recovery.lines);
+    out.standing.extend(recovery.standing);
+    if let Some(line) = kept_edits(paths, &recovery.kept, out) {
+        out.summary.push(line);
+    }
+    Ok(lock)
+}
+
 /// A pass that changed nothing because another holds atlasd's lock.
 fn busy(
     paths: &Paths,
@@ -228,7 +249,42 @@ fn busy(
         "another atlasd run is busy with this login's files, so this one changed nothing"
             .to_owned(),
     );
+    // Said to the hub once it has gone on for a few runs: a run paused in a terminal holds
+    // the lock until it is finished or stopped.
+    let counter = busy_counter(paths);
+    let n = std::fs::read_to_string(&counter)
+        .ok()
+        .and_then(|t| t.trim().parse::<u32>().ok())
+        .unwrap_or(0)
+        .saturating_add(1);
+    if let Some(dir) = counter.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = crate::fsx::write_atomic(&counter, n.to_string().as_bytes(), None);
+    if n >= BUSY_RUNS {
+        out.problems.push(format!(
+            "atlasd couldn't take its lock for {n} runs in a row: another atlasd run holds it \
+             (an `atlasd run` or `atlasd status` paused in a terminal?). Finish or stop it, and \
+             the next run carries on"
+        ));
+    }
     finish(paths, config, state.clone(), (false, now), keeper, out)
+}
+
+/// After this many runs in a row that found atlasd's lock held, each says so to the hub.
+const BUSY_RUNS: u32 = 3;
+
+/// Counts the runs in a row that found atlasd's lock held, beside its state file.
+fn busy_counter(paths: &Paths) -> PathBuf {
+    paths.state.with_file_name("busy-runs")
+}
+
+/// A run that took the lock ends any run of busy ones (a write only when there was one).
+fn not_busy(paths: &Paths) {
+    let counter = busy_counter(paths);
+    if std::fs::symlink_metadata(&counter).is_ok() {
+        let _ = std::fs::remove_file(counter);
+    }
 }
 
 /// The pass, with its report.
@@ -301,7 +357,7 @@ fn make_report(
         release,
         at: now,
         harnesses: report::harnesses(&paths.home, &paths.sources, &out.mcp),
-        problems: out.problems.clone(),
+        problems: out.problems.iter().chain(&out.standing).cloned().collect(),
         outside: report::outside(&paths.home, &managed),
         kept: std::mem::take(&mut out.kept)
             .into_iter()
@@ -324,6 +380,8 @@ struct Outcome {
     summary: Vec<String>,
     /// Originals atlasd copied before replacing them, for the report.
     kept: Vec<KeptCopy>,
+    /// Problems the report carries every pass that are said only the first time.
+    standing: Vec<String>,
     /// What the MCP part found, for the report.
     mcp: plan::McpNotes,
 }

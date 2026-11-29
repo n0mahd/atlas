@@ -566,9 +566,11 @@ fn a_stale_lock_is_cleared_and_an_interrupted_run_is_put_back() {
     let aside = copy.with_file_name(".src.atlas-1-0");
     unseal(&copy);
     std::fs::rename(&copy, &aside).unwrap();
-    let said = atlas_git::Repo::recover(&copy);
-    assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].ends_with("was put back where it was"), "{said:?}");
+    let said = atlas_git::Repo::recover(&copy, |_| Ok(()));
+    assert!(
+        matches!(&said[..], [atlas_git::Recovered::PutBack(p)] if *p == aside),
+        "{said:?}"
+    );
     assert_eq!(std::fs::read_to_string(copy.join("a")).unwrap(), "two");
     assert!(std::fs::symlink_metadata(&aside).is_err());
 }

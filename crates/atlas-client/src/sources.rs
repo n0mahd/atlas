@@ -12,7 +12,7 @@ use atlas_core::release::{Manifest, Source, SourceId};
 use atlas_fs::library::{MAX_BYTES, read_tree};
 use std::os::unix::fs::PermissionsExt as _;
 
-use atlas_git::{Content, LocalChange, Repo};
+use atlas_git::{Content, LocalChange, Recovered, Repo};
 
 use crate::display;
 use crate::keep::Keeper;
@@ -151,25 +151,106 @@ fn check_out(
     .map_err(|e| format!("couldn't check out {}: {e}", label(&source.id)))
 }
 
-/// Puts back every copy an interrupted run left aside in `sources_dir`
+/// What putting back interrupted updates found, for the pass.
+#[derive(Debug, Default)]
+pub struct Recovery {
+    /// Said this pass.
+    pub lines: Vec<String>,
+    /// Sent to the hub with every report while it lasts (said once, the first time).
+    pub standing: Vec<String>,
+    /// Saves an interrupted checkout's new tree held, kept: each original and its copy.
+    pub kept: Vec<(PathBuf, PathBuf)>,
+}
+
+/// Puts back every copy an interrupted update left aside in `sources_dir`
 /// (`.<key>.atlas-<pid>-<n>`), before anything else in a pass, whether or not the hub can
-/// be reached. Says what it found, in words.
+/// be reached, keeping through `keeper` whatever an unfinished new tree held. An old tree
+/// left for the owner is reported with every report and said once: a marker beside it
+/// (`<tree>.reported`) records that it was, and goes when the tree does.
 #[must_use]
-pub fn recover_all(sources_dir: &Path) -> Vec<String> {
+pub fn recover_all(sources_dir: &Path, keeper: &Keeper) -> Recovery {
+    let mut out = Recovery::default();
     let mut keys = std::collections::BTreeSet::new();
     for entry in fs::read_dir(sources_dir).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if let Some((key, _)) = name
-            .strip_prefix('.')
-            .and_then(|n| n.rsplit_once(".atlas-"))
+        let Some(rest) = name.strip_prefix('.') else {
+            continue;
+        };
+        if let Some(tree) = rest
+            .strip_suffix(".reported")
+            .map(|t| sources_dir.join(format!(".{t}")))
         {
+            if fs::symlink_metadata(&tree).is_err() {
+                let _ = fs::remove_file(entry.path());
+            }
+            continue;
+        }
+        if let Some((key, _)) = rest.rsplit_once(".atlas-") {
             keys.insert(key.to_owned());
         }
     }
-    keys.iter()
-        .flat_map(|key| Repo::recover(&sources_dir.join(key)))
-        .collect()
+    for key in keys {
+        let dir = sources_dir.join(&key);
+        let found = Repo::recover(&dir, |changes| {
+            out.kept.extend(keep_changes(&dir, changes, keeper)?);
+            Ok(())
+        });
+        for r in found {
+            match r {
+                Recovered::PutBack(_) => out.lines.push(format!(
+                    "put back Atlas's copy {} that an interrupted update had moved aside",
+                    dir.display()
+                )),
+                Recovered::Undone(_) => out.lines.push(format!(
+                    "undid an interrupted update of Atlas's copy {}; it is as it was before",
+                    dir.display()
+                )),
+                Recovered::Left(tree) => standing(
+                    &mut out,
+                    &tree,
+                    &format!(
+                        "an interrupted update left Atlas's old copy at '{t}'. What it held was \
+                         kept, but something may have been saved there since: look, then remove \
+                         it with `chmod -R u+w '{t}' && rm -rf '{t}'`",
+                        t = tree.display()
+                    ),
+                ),
+                Recovered::Unkept(tree) => standing(
+                    &mut out,
+                    &tree,
+                    &format!(
+                        "an update that failed left a new copy at '{t}' holding something saved \
+                         there that atlasd couldn't keep: look, keep what you need, then remove it \
+                         with `chmod -R u+w '{t}' && rm -rf '{t}'`",
+                        t = tree.display()
+                    ),
+                ),
+                Recovered::Failed(tree, why) => standing(
+                    &mut out,
+                    &tree,
+                    &format!(
+                        "an interrupted update left Atlas's copy at '{t}', and it couldn't be put \
+                         back ({why}). Look, then remove it with `chmod -R u+w '{t}' && rm -rf '{t}'`",
+                        t = tree.display()
+                    ),
+                ),
+            }
+        }
+    }
+    out
+}
+
+/// Reports `what` about the tree at `tree` with every report, and says it the first time.
+fn standing(out: &mut Recovery, tree: &Path, what: &str) {
+    let mut marker = tree.as_os_str().to_owned();
+    marker.push(".reported");
+    let marker = PathBuf::from(marker);
+    if fs::symlink_metadata(&marker).is_err() {
+        out.lines.push(what.to_owned());
+        let _ = fs::write(&marker, "");
+    }
+    out.standing.push(what.to_owned());
 }
 
 /// Fetches every source and checks its tree before checking any of them out, so a
@@ -226,7 +307,7 @@ pub fn existing(manifest: &Manifest, sources_dir: &Path, keeper: &Keeper) -> (Co
                     label(&source.id)
                 ));
             }
-            if let Ok(changes) = repo.local_changes()
+            if let Ok(changes) = repo.local_changes(Some(source.commit.as_str()))
                 && !changes.is_empty()
             {
                 let names: Vec<String> = changes
