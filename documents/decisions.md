@@ -695,7 +695,7 @@ cap-std or proc-macro crates. Only Linux and macOS targets are checked, the plat
 Atlas runs on. Shared dependencies are declared once in `[workspace.dependencies]`, which
 also unified `sha2` on 0.11.
 
-## 00XX · 2026-11-28 · Atlas's local copies are read-only, and nothing is reset or overwritten before it is kept
+## 0051 · 2026-11-28 · Atlas's local copies are read-only, and nothing is reset or overwritten before it is kept
 Agents reach skills, subagents and global instructions through links into atlasd's own
 copies under `~/.local/share/atlas/sources`, which every pass brings back to the signed
 commit. atlasd now treats whatever is changed there as the owner's:
