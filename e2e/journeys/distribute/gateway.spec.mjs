@@ -77,7 +77,7 @@ test("An agent reaches a keyed server through the gateway; the owner sees it and
 
   // A remote server in mcp.toml, sent in a signed update.
   commitFiles(world, world.knowledge, {
-    "mcp.toml": `[servers.search]\nkind = "remote"\nurl = "http://127.0.0.1:${up.port}/mcp"\nkey = "search"\ntools = ["search"]\n`,
+    "mcp.toml": `version = 1\n[servers.search]\nkind = "remote"\nurl = "http://127.0.0.1:${up.port}/mcp"\nkey = "search"\ntools = ["search"]\n`,
   }, "A keyed search server");
   await sendNow(owner);
 
@@ -112,7 +112,7 @@ test("An agent reaches a keyed server through the gateway; the owner sees it and
   // Settings → MCP gateway use.
   await owner.goto("/settings#gateway-log");
   const log = owner.locator("#gateway-log");
-  await expect(log.getByRole("heading", { name: "MCP gateway use" })).toBeVisible();
+  await expect(log.getByRole("heading", { name: "Gateway use" })).toBeVisible();
   await expect(log.locator("tbody tr")).toHaveCount(2);
   await expect(log.locator("tbody tr").first()).toContainText("delete");
   await expect(log.locator("tbody tr").first()).toContainText("Refused");
@@ -122,13 +122,14 @@ test("An agent reaches a keyed server through the gateway; the owner sees it and
 
   // Machines: the client's gateway line, and Revoke behind a passkey tap.
   await owner.goto("/machines");
-  const row = owner.locator(".gateway-row", { hasText: "Gateway token · issued" });
+  const row = owner.locator(".gateway-row", { hasText: "Gateway token · " });
   await expect(row).toBeVisible();
   await row.scrollIntoViewIfNeeded();
   await shots(owner, "machines gateway token");
-  await row.getByRole("button", { name: "Revoke the gateway token of" }).click();
+  await row.locator("summary", { hasText: "Revoke" }).click();
+  await row.locator("form button", { hasText: "Revoke" }).click();
   await owner.waitForURL(/flash=revoked/);
-  await expect(owner.getByText("Gateway token revoked.")).toBeVisible();
+  await expect(owner.getByText("Gateway token revoked.", { exact: true })).toBeVisible();
   await expect(owner.locator(".gateway-row", { hasText: "Gateway token revoked" })).toBeVisible();
   await shots(owner, "gateway token revoked");
 

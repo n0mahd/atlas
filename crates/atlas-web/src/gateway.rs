@@ -255,25 +255,18 @@ pub(crate) fn forget_unpaired(s: &AppState) {
 /// One client's gateway token, as the Machines page shows it.
 pub(crate) fn token_line(gw: Option<&Arc<Gateway>>, client: &str) -> (String, bool) {
     let Some(r) = gw.and_then(|g| g.tokens.list().into_iter().find(|r| r.client == client)) else {
-        return ("No MCP gateway token yet".to_owned(), false);
+        return ("No gateway token".to_owned(), false);
     };
     if let Some(at) = r.revoked {
         return (
-            format!(
-                "Gateway token revoked {} · pair again for a new one",
-                crate::edit::day_month(at)
-            ),
+            format!("Gateway token revoked {}", crate::edit::day_month(at)),
             false,
         );
     }
-    let used = r.last_used.map_or_else(
-        || "not used yet".to_owned(),
-        |t| format!("used {}", crate::edit::day_month(t)),
-    );
     (
-        format!(
-            "Gateway token · issued {} · {used}",
-            crate::edit::day_month(r.issued)
+        r.last_used.map_or_else(
+            || format!("Gateway token · {}", crate::edit::day_month(r.issued)),
+            |t| format!("Gateway token · used {}", crate::edit::day_month(t)),
         ),
         true,
     )
@@ -474,7 +467,7 @@ mod tests {
             page.contains(&format!("data-confirm=\"revoke_gateway:{client}\"")),
             "{page}"
         );
-        assert!(page.contains("Gateway token · issued"));
+        assert!(page.contains("Gateway token · "));
         assert!(!page.contains(&token[4..]), "the token is never shown");
 
         let csrf = &hub.csrf;
@@ -573,7 +566,7 @@ mod tests {
 
         let (status, page) = call(&hub.app, hub.get("/settings")).await;
         assert_eq!(status, StatusCode::OK);
-        assert!(page.contains("MCP gateway use"));
+        assert!(page.contains("<h2>Gateway use</h2>"));
         assert!(page.contains("<td class=\"mono\">delete</td>"), "{page}");
         assert!(page.contains("Refused"));
         assert!(!page.contains(KEY) && !page.contains("private words"));

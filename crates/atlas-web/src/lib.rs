@@ -881,9 +881,7 @@ async fn machines(
     Query(q): Query<MachinesQuery>,
 ) -> Result<Response, AppError> {
     let flash = match q.flash.as_str() {
-        "revoked" => {
-            "Gateway token revoked. Its agents can't reach MCP servers through the hub until the machine is paired again."
-        }
+        "revoked" => "Gateway token revoked.",
         "unconfirmed" => "Confirm with your passkey to revoke a gateway token.",
         _ => "",
     };
