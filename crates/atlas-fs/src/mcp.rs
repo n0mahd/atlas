@@ -7,28 +7,46 @@ use std::path::{Path, PathBuf};
 use atlas_core::catalog::mcp::{LocalServer, MCP_VERSION, McpError, McpServerDef};
 use atlas_core::catalog::secret::looks_secret;
 
-/// Puts `…` in place of every value of `table` (and every secret-looking word) in a
-/// parser's message, so a problem never repeats what the file holds: the toml crate's
-/// messages can quote the value they choked on.
-fn scrub(message: &str, table: Option<&toml::Value>) -> String {
-    fn strings<'v>(v: &'v toml::Value, out: &mut Vec<&'v str>) {
+/// Puts `…` in place of every value of `table` (strings, numbers and dates), every quoted
+/// part that isn't a plain field name, and every secret-looking word in a parser's message,
+/// so a problem never repeats what the file holds: the toml crate's messages can quote the
+/// value they choked on.
+fn scrub(message: &str, table: &toml::Value) -> String {
+    fn scalars(v: &toml::Value, out: &mut Vec<String>) {
         match v {
-            toml::Value::String(s) => out.push(s),
-            toml::Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
-            toml::Value::Table(t) => t.values().for_each(|x| strings(x, out)),
-            _ => {}
+            toml::Value::String(s) => out.push(s.clone()),
+            toml::Value::Integer(i) => out.push(i.to_string()),
+            toml::Value::Float(f) => out.extend([f.to_string(), v.to_string()]),
+            toml::Value::Datetime(d) => out.push(d.to_string()),
+            toml::Value::Boolean(_) => {}
+            toml::Value::Array(a) => a.iter().for_each(|x| scalars(x, out)),
+            toml::Value::Table(t) => t.values().for_each(|x| scalars(x, out)),
         }
     }
     let mut values = Vec::new();
-    if let Some(t) = table {
-        strings(t, &mut values);
-    }
+    scalars(table, &mut values);
     // Longest first, so a value inside another is replaced as part of the longer one.
     values.sort_by_key(|v| std::cmp::Reverse(v.len()));
     let mut out = message.to_owned();
-    for v in values.into_iter().filter(|v| v.len() >= 3) {
-        out = out.replace(v, "…");
+    for v in values.iter().filter(|v| v.len() >= 3) {
+        out = out.replace(v.as_str(), "…");
     }
+    // Inside backticks only a field name stays (`argz`, `command`).
+    let out: String = out
+        .split('`')
+        .enumerate()
+        .map(|(i, part)| {
+            let field = !part.is_empty()
+                && part.len() <= 32
+                && part.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+            if i % 2 == 1 && !field && part != "…" {
+                "…"
+            } else {
+                part
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("`");
     out.split(' ')
         .map(|w| {
             if looks_secret(w.trim_matches(|c: char| "\"'`,;()".contains(c))) {
@@ -39,6 +57,15 @@ fn scrub(message: &str, table: Option<&toml::Value>) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Where the file stops being TOML, without the text there (it may be a key).
+fn at_line(text: &str, span: Option<std::ops::Range<usize>>) -> String {
+    let at = span.map_or(0, |s| s.start).min(text.len());
+    let before = &text[..text.floor_char_boundary(at)];
+    let line = before.matches('\n').count() + 1;
+    let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+    format!("not valid TOML at line {line}, column {column}")
 }
 
 /// A server's name as it may be shown: a name that itself looks like a key isn't.
@@ -73,7 +100,7 @@ pub struct McpFileError(pub String);
 /// The file as a whole isn't usable.
 pub fn parse_mcp(text: &str) -> Result<McpList, McpFileError> {
     let table: toml::Table =
-        toml::from_str(text).map_err(|e| McpFileError(scrub(e.message(), None)))?;
+        toml::from_str(text).map_err(|e| McpFileError(at_line(text, e.span())))?;
     if let Some(key) = table.keys().find(|k| *k != "version" && *k != "servers") {
         return Err(McpFileError(format!(
             "unknown key `{}`; expected `version` and `servers`",
@@ -102,7 +129,7 @@ pub fn parse_mcp(text: &str) -> Result<McpList, McpFileError> {
                 out.skipped.insert(name.clone());
                 // Atlas's own messages name fields, never values; a parser's may quote one.
                 let message = match e {
-                    McpError::Invalid(m) => scrub(&m, Some(value)),
+                    McpError::Invalid(m) => scrub(&m, value),
                     other => other.to_string(),
                 };
                 out.problems.push((shown_name(name), message));
@@ -300,6 +327,29 @@ timeout = "{3}"
         let broken = format!("version = 1\nservers = {{ a = {} }}\n", FAKE[0]);
         let e = parse_mcp(&broken).unwrap_err().to_string();
         assert!(!e.contains(FAKE[0]), "{e}");
+        assert!(e.starts_with("not valid TOML at line 2, column"), "{e}");
+    }
+
+    #[test]
+    fn numbers_are_never_repeated_and_count_as_keys_under_a_credential_name() {
+        // Made-up numbers in places a password or PIN would go.
+        let text = "version = 1\n[servers.a]\nkind = \"local\"\ncommand = \"x\"\nenv = { DB_PASSWORD = 48213977 }\n\n[servers.b]\nkind = \"local\"\ncommand = \"x\"\nargs = [\"--pin\", 731904]\n\n[servers.c]\nkind = \"local\"\ncommand = \"x\"\ntimeout = 2026-11-29T10:00:00Z\n";
+        let list = parse_mcp(text).unwrap();
+        assert_eq!(list.problems.len(), 3, "{:?}", list.problems);
+        for (_, message) in &list.problems {
+            for v in ["48213977", "731904", "2026-11-29"] {
+                assert!(!message.contains(v), "{message}");
+            }
+        }
+        assert!(holds_key(
+            "version = 1\n[servers.a]\ncommand = \"x\"\nenv = { DB_PASSWORD = 48213977 }\n"
+        ));
+        assert!(holds_key(
+            "version = 1\n[servers.a]\ncommand = \"x\"\nargs = [\"--password\", 48213977]\n"
+        ));
+        assert!(!holds_key(
+            "version = 1\n[servers.a]\ncommand = \"x\"\nargs = [\"--port\", 9222]\n"
+        ));
     }
 
     #[test]
@@ -322,19 +372,27 @@ timeout = "{3}"
 /// TOML is judged line by line.
 #[must_use]
 pub fn holds_key(text: &str) -> bool {
-    use atlas_core::catalog::secret::{secret_env, secret_in_args};
+    use atlas_core::catalog::secret::{secret_env, secret_in_args, secret_name};
+    /// A string or a number as text (a PIN or password can be written as a number).
+    fn plain(v: &toml::Value) -> Option<String> {
+        match v {
+            toml::Value::String(s) => Some(s.clone()),
+            toml::Value::Integer(_) | toml::Value::Float(_) => Some(v.to_string()),
+            _ => None,
+        }
+    }
     fn walk(v: &toml::Value) -> bool {
         match v {
             toml::Value::String(s) => looks_secret(s),
             toml::Value::Array(a) => {
-                let strings: Vec<String> = a
-                    .iter()
-                    .filter_map(|x| x.as_str().map(str::to_owned))
-                    .collect();
-                secret_in_args(&strings) || a.iter().any(walk)
+                let args: Vec<String> = a.iter().filter_map(plain).collect();
+                secret_in_args(&args) || a.iter().any(walk)
             }
             toml::Value::Table(t) => t.iter().any(|(k, v)| {
-                looks_secret(k) || v.as_str().is_some_and(|s| secret_env(k, s)) || walk(v)
+                looks_secret(k)
+                    || v.as_str().is_some_and(|s| secret_env(k, s))
+                    || (v.is_integer() || v.is_float()) && secret_name(k)
+                    || walk(v)
             }),
             _ => false,
         }
@@ -472,7 +530,7 @@ fn doc_of(text: &str) -> Result<toml_edit::DocumentMut, EditRefused> {
     text.parse::<toml_edit::DocumentMut>().map_err(|e| {
         EditRefused(format!(
             "mcp.toml isn't valid TOML, so Atlas won't change it: {}",
-            scrub(e.message(), None)
+            at_line(text, e.span())
         ))
     })
 }
