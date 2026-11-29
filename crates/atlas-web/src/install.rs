@@ -167,15 +167,16 @@ fi
 mkdir -p "$HOME/.local/bin"
 install -m 755 "$tmp" "$HOME/.local/bin/atlasd"
 
-# An earlier install's timer or agent stops first, so nothing is applied while this one
-# shows the plan and asks; it starts again below once the person says yes.
+"$HOME/.local/bin/atlasd" pair "$hub" "$code"
+
+# Paired: an earlier install's timer or agent stops now, so nothing is applied while this
+# one shows the plan and asks; it starts again below once the person says yes. (A failed
+# download or pairing above leaves it running.)
 if [ "$os" = macos ]; then
   launchctl bootout "gui/$uid/atlasd" 2>/dev/null || launchctl bootout "user/$uid/atlasd" 2>/dev/null || true
 else
   systemctl --user disable --now atlasd.timer >/dev/null 2>&1 || true
 fi
-
-"$HOME/.local/bin/atlasd" pair "$hub" "$code"
 {first_pass}"#
     )
 }
@@ -217,12 +218,19 @@ fi
 if [ "$os" = macos ]; then
   # A launchd agent for this login runs atlasd every minute (atlasd.timer on Linux).
   agents="$HOME/Library/LaunchAgents"
-  mkdir -p "$agents" "$HOME/Library/Logs"
-  cat <<'PLIST' | sed "s|__HOME__|$HOME|g" > "$agents/atlasd.plist"
+  mkdir -p "$HOME/Library/Logs"
+  if [ "$start" = no ]; then
+    # Not in LaunchAgents, where launchd would load it at the next login.
+    plist="$HOME/.local/share/atlas/atlasd.plist"
+  else
+    plist="$agents/atlasd.plist"
+  fi
+  mkdir -p "$(dirname "$plist")"
+  cat <<'PLIST' | sed "s|__HOME__|$HOME|g" > "$plist"
 {PLIST}PLIST
   if [ "$start" = no ]; then
     echo "Nothing was changed. atlasd is paired but doesn't run on its own yet. When you're ready:"
-    echo "  ~/.local/bin/atlasd run --summary && launchctl bootstrap gui/$uid ~/Library/LaunchAgents/atlasd.plist"
+    echo "  ~/.local/bin/atlasd run --summary && mkdir -p ~/Library/LaunchAgents && mv ~/.local/share/atlas/atlasd.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$uid ~/Library/LaunchAgents/atlasd.plist"
     exit 0
   fi
   launchctl bootout "gui/$uid/atlasd" 2>/dev/null || launchctl bootout "user/$uid/atlasd" 2>/dev/null || true
@@ -392,6 +400,8 @@ mod tests {
     }
 
     /// Without a terminal (as over SSH) nothing is asked and the script goes on to apply.
+    // `setsid` (util-linux) leaves no controlling terminal; macOS has no such command.
+    #[cfg(target_os = "linux")]
     #[test]
     fn without_a_terminal_it_does_not_ask() {
         let text = script();
@@ -411,6 +421,9 @@ mod tests {
     }
 
     /// At a terminal the question is asked once, and the answer is read from it.
+    // Driven through util-linux's `script`; BSD's, run without a terminal of its own (as
+    // over SSH), doesn't give the snippet one the same way.
+    #[cfg(target_os = "linux")]
     #[test]
     fn at_a_terminal_it_asks_and_no_means_no() {
         use std::io::Write as _;
@@ -430,8 +443,9 @@ mod tests {
             ("y\n", "start=yes"),
         ] {
             // `script` gives the snippet a terminal of its own and types `typed` into it.
+            let shell = format!("sh {}", question.display());
             let mut child = Command::new("script")
-                .args(["-qec", &format!("sh {}", question.display()), "/dev/null"])
+                .args(["-qec", &shell, "/dev/null"])
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .spawn()
@@ -449,15 +463,20 @@ mod tests {
         }
     }
 
-    /// An earlier install's timer or launchd agent stops before pairing, so it can't apply
-    /// while the person reads the plan; whether to ask depends only on /dev/tty.
+    /// An earlier install's timer or launchd agent stops once pairing succeeded and before
+    /// the plan, so it can't apply while the person reads it, and a failed download or
+    /// pairing leaves it running; whether to ask depends only on /dev/tty.
     #[test]
-    fn stops_an_earlier_timer_before_pairing_and_asks_only_with_a_terminal() {
+    fn stops_an_earlier_timer_after_pairing_and_asks_only_with_a_terminal() {
         let text = script();
         let pair = at(&text, "atlasd\" pair \"$hub\" \"$code\"");
+        let plan = at(&text, "atlasd\" run --dry-run");
         let timer = at(&text, "systemctl --user disable --now atlasd.timer");
         let agent = at(&text, "launchctl bootout \"gui/$uid/atlasd\"");
-        assert!(timer < pair && agent < pair, "{text}");
+        assert!(
+            pair < timer && timer < plan && pair < agent && agent < plan,
+            "{text}"
+        );
         assert!(
             text.contains("if (: </dev/tty) 2>/dev/null; then"),
             "{text}"
@@ -465,6 +484,29 @@ mod tests {
         assert!(
             !text.contains("[ -t 0 ]") && !text.contains("[ -t 1 ]"),
             "{text}"
+        );
+    }
+
+    /// On macOS a "no" writes nothing into `LaunchAgents`, where launchd would load it at the
+    /// next login; the printed command puts it there.
+    #[test]
+    fn a_no_on_macos_leaves_launch_agents_alone() {
+        let text = script();
+        let mac = at(
+            &text,
+            "  # A launchd agent for this login runs atlasd every minute",
+        );
+        let mac = &text[mac..at(&text, "units=")];
+        let no = at(
+            mac,
+            "if [ \"$start\" = no ]; then\n    # Not in LaunchAgents",
+        );
+        let written = at(mac, "> \"$plist\"");
+        assert!(no < written, "{mac}");
+        assert!(!mac.contains("> \"$agents/atlasd.plist\""), "{mac}");
+        assert!(
+            mac.contains("plist=\"$HOME/.local/share/atlas/atlasd.plist\""),
+            "{mac}"
         );
     }
 

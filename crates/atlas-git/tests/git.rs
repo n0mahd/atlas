@@ -397,7 +397,7 @@ fn copy_at_first(tmp: &std::path::Path) -> (std::path::PathBuf, atlas_git::Repo,
 /// What a checkout offered to keep: each path with the bytes it holds.
 type Offered = std::cell::RefCell<Vec<(Vec<u8>, Vec<u8>)>>;
 
-fn offer(offered: &Offered) -> impl FnOnce(&[atlas_git::LocalChange]) -> Result<(), String> + '_ {
+fn offer(offered: &Offered) -> impl FnMut(&[atlas_git::LocalChange]) -> Result<(), String> + '_ {
     move |changes| {
         for c in changes {
             let bytes = match &c.content {
