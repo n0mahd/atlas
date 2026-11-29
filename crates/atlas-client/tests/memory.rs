@@ -118,3 +118,23 @@ fn without_the_owners_knowledge_checkout_nothing_is_linked() {
         pass.lines
     );
 }
+
+#[test]
+fn a_memory_store_inside_atlas_copies_is_refused() {
+    // Atlas's knowledge copy has the knowledge repo as its origin, but it is read-only
+    // and reset every pass, so it is never where notes go.
+    let key = Key::new(1, "Laptop");
+    let (mut w, memory, _) = world(&key);
+    w.apply(1, &key);
+    fs::remove_file(&memory).unwrap();
+    w.config.memory_store = Some("~/.local/share/atlas/sources/knowledge".into());
+    let pass = w.apply(2, &key);
+    assert!(!exists(&memory));
+    assert!(
+        pass.lines.iter().any(|l| l.starts_with(
+            "memory_store ~/.local/share/atlas/sources/knowledge in client.toml is inside Atlas's own copies"
+        )),
+        "{:?}",
+        pass.lines
+    );
+}

@@ -17,7 +17,7 @@ use atlas_harness::mcp::{
 };
 use atlas_harness::{Change, Layout};
 
-use super::{Action, Before, MAX_FILE, Plan, Said, Step};
+use super::{Action, MAX_FILE, Plan, Said, Step};
 
 /// Why a config file wasn't read.
 enum ConfigError {
@@ -281,6 +281,7 @@ fn harness_step(
         wanted: !entries.is_empty(),
         rerenders: matches!(kind, HarnessKind::Pi | HarnessKind::Antigravity),
         render,
+        replaces: None,
         said: Some(said),
     };
     let pending = Pending {
@@ -321,10 +322,12 @@ pub(super) fn finish(plan: &mut Plan, home: &Path, pending: Vec<Pending>) {
             bytes.push(b'\n');
             plan.actions.push(Action::WriteFile {
                 path,
+                was: p.record_bytes.clone(),
                 bytes,
                 why: "remember which Codex MCP servers are Atlas's",
                 keep: false,
-                before: Before::of(p.record_bytes.as_deref()),
+                reformats: false,
+                replaces: Vec::new(),
                 detail: String::new(),
             });
         }
@@ -445,10 +448,12 @@ fn claude(plan: &mut Plan, home: &Path, entries: &[McpEntry]) {
                     };
                     plan.actions.push(Action::WriteFile {
                         path: dir.join(rel),
+                        was: old,
                         bytes,
                         why,
                         keep: false,
-                        before: Before::of(old.as_deref()),
+                        reformats: false,
+                        replaces: Vec::new(),
                         detail,
                     });
                 }
@@ -467,18 +472,20 @@ fn claude(plan: &mut Plan, home: &Path, entries: &[McpEntry]) {
 /// Removes Atlas's plugin folder: its two files, then the folders, each step re-checked.
 fn remove_plugin(plan: &mut Plan, dir: PathBuf, manifest: Option<&[u8]>, servers: Option<&[u8]>) {
     let why = "no MCP server is meant for Claude Code";
-    if servers.is_some() {
+    if let Some(servers) = servers {
         plan.actions.push(Action::RemoveFile {
             path: dir.join(PLUGIN_FILES[1]),
+            was: servers.to_vec(),
             keep: false,
-            before: Before::of(servers),
         });
     }
-    plan.actions.push(Action::RemoveFile {
-        path: dir.join(PLUGIN_FILES[0]),
-        keep: false,
-        before: Before::of(manifest),
-    });
+    if let Some(manifest) = manifest {
+        plan.actions.push(Action::RemoveFile {
+            path: dir.join(PLUGIN_FILES[0]),
+            was: manifest.to_vec(),
+            keep: false,
+        });
+    }
     plan.actions.push(Action::RemoveDir {
         path: dir.join(".claude-plugin"),
         why,

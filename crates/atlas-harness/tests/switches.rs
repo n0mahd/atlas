@@ -496,3 +496,29 @@ fn name_keyed_formats_write_one_entry_per_name_whatever_the_paths() {
         assert_eq!(text(&got), text(&one), "{kind}");
     }
 }
+
+#[test]
+fn codex_keeps_the_owners_comments_above_a_table_that_goes() {
+    let pdf = "[[skills.config]] # atlas:pdf-tools\npath = \"/home/u/.agents/skills/pdf-tools/SKILL.md\"\nenabled = false\n";
+    let before = format!(
+        "model = \"x\"\n\n# Switched off while I try another PDF skill.\n{pdf}\n[mcp_servers.docs]\ncommand = \"docs\"\n"
+    );
+    let after = text(&written(
+        render(Codex, Home, Some(before.as_bytes()), &[]).unwrap(),
+    ))
+    .to_owned();
+    assert_eq!(
+        after,
+        "model = \"x\"\n\n# Switched off while I try another PDF skill.\n\n[mcp_servers.docs]\ncommand = \"docs\"\n",
+        "the comment stays, above what followed the table"
+    );
+
+    // Last in the file: the comment stays at its end.
+    let last = format!("model = \"x\"\n\n# Mine.\n{pdf}");
+    let after = text(&written(
+        render(Codex, Home, Some(last.as_bytes()), &[]).unwrap(),
+    ))
+    .to_owned();
+    assert!(after.contains("# Mine."), "{after}");
+    assert!(!after.contains("pdf-tools"), "{after}");
+}

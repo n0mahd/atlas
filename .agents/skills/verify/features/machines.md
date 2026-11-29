@@ -34,10 +34,15 @@ watches what each machine reports, and manages machines from a workstation CLI
 - **Unpair** a client (×, with confirmation): its token stops working; its files stay.
 - **Status**: running head pluralises ("1 machine" vs "N machines"); per machine "N paired",
   per client "Update N, up to date · seen just now" or "Update N, 1 behind", problems it
-  reported, and one row per harness present (skills from Atlas / outside, instructions
+  reported, one line "Kept N files edited on this machine in Atlas's copies (…)" while
+  atlasd holds such copies, and one row per harness present (skills from Atlas / outside, instructions
   linked or imported, hooks, subagents). Before a machine has applied its first update,
   agent rows show outside skills and separate/missing instructions in normal ink, not warn.
-- **Install script** `GET /install`: the hub's address and each build's SHA-256 filled in;
+- **Install script** `GET /install`: after pairing it prints the first run's plan
+  (`atlasd run --dry-run`); at a terminal it asks "Apply this now, and keep this machine up
+  to date from here on? [Y/n]" once (read from `/dev/tty`), and "n" leaves atlasd paired
+  with the timer or agent not started; without a terminal (SSH, the journeys) it applies
+  as before. The hub's address and each build's SHA-256 are filled in;
   `/install/atlasd-linux-<arch>` (GET) serves `<state>/dist/atlasd-linux-<arch>`; no build
   yet → "This hub has no atlasd builds to hand out yet."; other names 404.
 - **Install over SSH** from **Other ways** on the page and `atlas-hub add-machine`: fresh
@@ -53,25 +58,26 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
 
 ## Journeys
 - `e2e/journeys/distribute/machines.spec.mjs`: `The open Machines page picks up a newly paired machine without a reload`.
-- `e2e/journeys/distribute/machines.spec.mjs`: Pair shows a one-time install command that
-  works once · Track a machine by name, then forget it · Unpair a client: its token stops
-  working · Forgetting a tracked machine also unpairs its clients
+- `e2e/journeys/distribute/machines.spec.mjs`: Add a machine shows one install command
+  that works once (Other ways closed until opened: the `ssh you@machine '…'` variant and
+  the SSH form) · Removing a machine asks first, then forgets it · Unpair a client: its
+  token stops working (after its confirmation) · Removing a paired machine also unpairs
+  its clients
 - `e2e/journeys/distribute/install.spec.mjs`: before a build is published, /install says so ·
   the script carries the hub's address and the build's checksum · running the script
   installs, pairs and sets up the timer on a fresh machine
-- `e2e/journeys/distribute/ssh.spec.mjs`: Install over SSH from the Machines page · A
-  machine's own Install button uses its name as the address · A failed SSH install explains
-  itself and offers the command to run by hand · atlas-hub add-machine installs over SSH
-  from the hub's terminal
+- `e2e/journeys/distribute/ssh.spec.mjs`: Install over SSH from the Machines page (Add a
+  machine → Other ways) · A failed SSH install explains itself and offers the command to
+  run by hand · atlas-hub add-machine installs over SSH from the hub's terminal
 - `e2e/journeys/distribute/cli.spec.mjs`: a CLI token from Settings drives atlasd machines
   and pair-code · atlasd machines add installs over the workstation's own ssh · the admin
   API refuses calls without a CLI token
 - Status and drift: `atlasd.spec.mjs` (laptop one update behind, then up to date).
 
 ## Evidence
-- Screenshots: machines before pairing, pairing command, two machines paired, studio
-  tracked / refused names / forgotten, spare paired / unpaired, installed over ssh, ssh
-  install failed, bad ssh address refused, cli token created / revoked, machines: fresh
+- Screenshots: machines before pairing, pairing command (and with other ways open), two
+  machines paired, laptop remove asked / forgotten, spare paired / unpair asked /
+  unpaired, installed over ssh, ssh install failed, bad ssh address refused, cli token created / revoked, machines: fresh
   installed by the script.
 - Files on the fake machine: `~/.local/bin/atlasd` (mode 755, same SHA-256 as the build),
   `~/.config/atlas/client.toml` (mode 600, `machine`, `hub`, `adopt`),
@@ -91,7 +97,17 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
 - Reloading Settings right after creating a CLI token resubmits the POST (no redirect after
   it), which would create a second token; the journey navigates instead.
 
+- `POST /machines/add` (track a machine by name from the page) has no form on the page any
+  more; tracking is driven through `atlasd machines track` in `cli.spec.mjs`, and the
+  route only by the hub's HTTP tests. The hub-name and bad-name refusals on the page
+  aren't driven.
+
 ## Gotchas
+- The SSH form and the ssh variant only exist after **Add a machine** (or a failed SSH
+  install): they live in the closed **Other ways** row, so open its summary first.
+- Remove and Unpair are `<details class="confirm-remove">`: the × summary (named
+  "Remove <machine>" / "Unpair <user> on <machine>") opens a box whose own **Remove** /
+  **Unpair** button posts.
 - `machine().atlasd(...)` in `world.mjs` is synchronous and blocks the event loop the proxy
   runs on: any atlasd command that talks to the hub then times out ("error sending request").
   Use the async `atlasd(m, args)` in `e2e/lib/distribute.mjs`. Same for running the install

@@ -359,6 +359,17 @@ fn claude_md_repoints_an_import_from_an_adopted_folder() {
         "replaced in place, other imports kept"
     );
     assert_eq!(plan(&out), InstructionAction::Keep, "idempotent");
+
+    // Only the folder's own AGENTS.md is Atlas's: the owner's other imports from it stay.
+    let own =
+        "@~/Knowledge/AGENTS.md\n@~/Knowledge/memory/me.md\n@/u/Knowledge/skills/x/AGENTS.md\n";
+    let InstructionAction::Write(out) = plan(own) else {
+        panic!("expected a write")
+    };
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        format!("@{AGENTS}\n@~/Knowledge/memory/me.md\n@/u/Knowledge/skills/x/AGENTS.md\n")
+    );
     let doubled = format!("@{AGENTS}\nx\n@{AGENTS}\n");
     let InstructionAction::Write(once) = plan(&doubled) else {
         panic!("repeats dropped")

@@ -1614,6 +1614,9 @@ pub struct PairedClient {
     pub next: &'static str,
     pub class: &'static str,
     pub problems: Vec<String>,
+    /// One line saying atlasd kept files edited on this machine in its copies; empty when
+    /// it holds none.
+    pub kept_edits: String,
     /// It has sent at least one report (paired but silent doesn't count as reporting).
     pub reporting: bool,
 }
@@ -1814,8 +1817,31 @@ fn paired(c: &crate::clients::Client, latest: Option<u64>) -> PairedClient {
             .report
             .as_ref()
             .map_or_else(Vec::new, |r| r.problems.clone()),
+        kept_edits: c
+            .report
+            .as_ref()
+            .map_or_else(String::new, |r| kept_edits_line(&r.kept_edits)),
         reporting: c.report.is_some(),
     }
+}
+
+/// "Kept 2 files edited on this machine (in ~/.local/state/atlas-client/replaced)", or
+/// nothing when atlasd holds none.
+fn kept_edits_line(kept: &[atlas_core::distribution::KeptCopy]) -> String {
+    let n = kept.len();
+    if n == 0 {
+        return String::new();
+    }
+    let many = if n >= atlas_core::distribution::MAX_KEPT_EDITS {
+        " or more"
+    } else {
+        ""
+    };
+    format!(
+        "Kept {n}{many} {} edited on this machine in Atlas's copies (in \
+         ~/.local/state/atlas-client/replaced); make the change in Atlas to keep it",
+        if n == 1 { "file" } else { "files" }
+    )
 }
 
 fn report_line(h: &atlas_core::distribution::HarnessReport, applied: bool) -> HarnessLine {

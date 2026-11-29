@@ -299,17 +299,22 @@ pub fn with_paths(exclude: &str, paths: &BTreeSet<String>) -> Option<String> {
     Some(exclude_with(exclude, &add))
 }
 
-/// The current `.git/info/exclude`, or why Atlas won't edit it.
+/// The current `.git/info/exclude` (None: there is none), or why Atlas won't edit it.
 ///
 /// # Errors
-/// It is a link, not a regular file, or too big.
-pub fn read_exclude(root: &Path) -> Result<String, String> {
+/// It is a link, not a regular file, too big, or not UTF-8 text (a rewrite would change
+/// bytes Atlas can't read).
+pub fn read_exclude(root: &Path) -> Result<Option<String>, String> {
     let path = root.join(".git/info/exclude");
     match fs::symlink_metadata(&path) {
-        Err(_) => Ok(String::new()),
-        Ok(m) if m.is_file() => read_small(&path, MAX_EXCLUDE)
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .ok_or_else(|| "its .git/info/exclude is too big".to_owned()),
+        Err(_) => Ok(None),
+        Ok(m) if m.is_file() => {
+            let bytes = read_small(&path, MAX_EXCLUDE)
+                .ok_or_else(|| "its .git/info/exclude is too big".to_owned())?;
+            String::from_utf8(bytes).map(Some).map_err(|_| {
+                "its .git/info/exclude isn't UTF-8 text, so Atlas won't edit it".to_owned()
+            })
+        }
         Ok(_) => Err("its .git/info/exclude isn't a regular file".to_owned()),
     }
 }

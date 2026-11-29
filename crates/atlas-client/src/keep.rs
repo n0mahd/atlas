@@ -17,6 +17,8 @@ use atlas_fs::library::{Tree, read_tree, write_file, write_tree};
 
 /// How many copies of one path one day can hold.
 const MAX_SUFFIX: u32 = 1000;
+/// At most this many entries are looked at to list kept copies.
+const MAX_LOOKED: usize = 5000;
 
 /// Where this pass keeps its copies.
 #[derive(Clone, Debug)]
@@ -42,6 +44,12 @@ impl Keeper {
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The home folder copies' paths are given inside.
+    #[must_use]
+    pub fn home(&self) -> &Path {
+        &self.home
     }
 
     /// Keeps a copy of a file that held `bytes`. Returns where it is.
@@ -115,17 +123,63 @@ impl Keeper {
         ))
     }
 
-    /// The copy's path inside the root: the date, then the path inside the home, or
-    /// `abs/` and the whole path.
-    fn rel(&self, original: &Path) -> Result<String, String> {
-        let inside = match original.strip_prefix(&self.home) {
+    /// Where copies of `original` go under each day's folder: the path inside the home,
+    /// or `abs/` and the whole path.
+    fn inside(&self, original: &Path) -> PathBuf {
+        match original.strip_prefix(&self.home) {
             Ok(rest) if !rest.as_os_str().is_empty() => rest.to_path_buf(),
             _ => Path::new("abs").join(original.strip_prefix("/").unwrap_or(original)),
-        };
-        let rel = Path::new(&self.date).join(inside);
+        }
+    }
+
+    /// The copy's path inside the root: the date, then [`Self::inside`].
+    fn rel(&self, original: &Path) -> Result<String, String> {
+        let rel = Path::new(&self.date).join(self.inside(original));
         rel.to_str()
             .map(str::to_owned)
             .ok_or_else(|| "its path isn't UTF-8".to_owned())
+    }
+
+    /// The copies kept on any day of files that were inside the folder `original`, each
+    /// with the path it was kept from: newest day first, at most `max`. Read only; links
+    /// aren't followed.
+    #[must_use]
+    pub fn kept_under(&self, original: &Path, max: usize) -> Vec<(PathBuf, PathBuf)> {
+        let inside = self.inside(original);
+        let mut days: Vec<String> = fs::read_dir(&self.root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| n.len() == 10 && n.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+            .collect();
+        days.sort_unstable_by(|a, b| b.cmp(a));
+        let mut out = Vec::new();
+        let mut looked = 0;
+        for day in days {
+            let base = self.root.join(day).join(&inside);
+            let mut dirs = vec![PathBuf::new()];
+            while let Some(rel) = dirs.pop() {
+                let Ok(entries) = fs::read_dir(base.join(&rel)) else {
+                    continue;
+                };
+                let mut names: Vec<_> = entries.flatten().map(|e| e.file_name()).collect();
+                names.sort();
+                for name in names {
+                    looked += 1;
+                    if out.len() >= max || looked > MAX_LOOKED {
+                        return out;
+                    }
+                    let rel = rel.join(name);
+                    match fs::symlink_metadata(base.join(&rel)) {
+                        Ok(m) if m.is_dir() => dirs.push(rel),
+                        Ok(m) if m.is_file() => out.push((original.join(&rel), base.join(&rel))),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Creates the root as a private folder (0700) if it is missing. Refuses a link

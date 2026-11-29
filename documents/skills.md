@@ -106,11 +106,12 @@ there byte for byte, checked again just before the swap. Otherwise atlasd report
 in <path> aren't in Atlas yet" and leaves it.
 
 `<knowledge>` here is **the owner's own checkout** of the knowledge repo, never Atlas's
-local copy: that copy is reset to the signed commit on every pass (`checkout --force` and
-`git clean`), so notes an agent wrote through a link into it would be deleted on the next
-pass and never reach git. atlasd uses `memory_store` from `client.toml` (`atlasd pair
---memory-store ~/Knowledge`), else the first `adopt` folder inside a checkout, and only
-when that checkout's `origin` is the knowledge repo's remote. With none, nothing is linked
+local copy: that copy's files are read-only and it is reset to the signed commit whenever
+it drifts (`checkout --force` and `git clean`, after anything changed in it is kept under
+`replaced/`), so notes written there would never reach git. atlasd uses `memory_store` from
+`client.toml` (`atlasd pair --memory-store ~/Knowledge`), else the first `adopt` folder
+inside a checkout, and only when that checkout's `origin` is the knowledge repo's remote; a
+`memory_store` inside Atlas's copies is refused. With none, nothing is linked
 and the pass says why. The trade-off: new notes reach git through the owner's own sync
 (such as `~/Knowledge/bin/sync`), not through Atlas's signed updates, so a machine without
 such a checkout keeps Claude's notes in Claude's own folder until the hub imports them.
@@ -176,7 +177,9 @@ the hub's own machine). An agent's own home file offers **Use Global instead**: 
 is appended to Global and committed; atlasd then swaps the file for the link (Claude's
 `CLAUDE.md` for just the import) on each machine only where every non-blank line of it
 is in Global (`instructions::contained`, re-checked when applied), keeping a copy of the
-file first (above). A project's
+file first (above). In `CLAUDE.md` only the import of the store's `AGENTS.md` (or an
+adopted folder's own `AGENTS.md`, an older Atlas path) is Atlas's; the owner's other `@`
+imports stay, and the plan names any line a write would drop. A project's
 `CLAUDE.md` can become `AGENTS.md` or merge into it, and the same confirmation offers
 Claude's option when Claude would still skip `AGENTS.md`; **Move to Global** and **Copy
 to this project** move text the other ways. Moved text is appended after a blank line

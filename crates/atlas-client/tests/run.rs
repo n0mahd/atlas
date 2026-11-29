@@ -253,10 +253,10 @@ fn snapshot(dir: &Path) -> BTreeMap<PathBuf, String> {
     out
 }
 
-/// The home, minus Atlas's own cache of local copies.
+/// The home, minus Atlas's own cache of local copies (and the folders holding it).
 fn harness_files(w: &World) -> BTreeMap<PathBuf, String> {
     let mut s = snapshot(w.home());
-    s.retain(|p, _| !p.starts_with(&w.paths.sources));
+    s.retain(|p, _| !p.starts_with(&w.paths.sources) && !w.paths.sources.starts_with(p));
     s
 }
 
@@ -539,15 +539,24 @@ fn a_run_with_nothing_new_leaves_the_copies_alone_but_restores_a_drifted_one() {
     assert!(!w.run(&release, false).failed);
     assert_eq!(index(&w), before, "no checkout when nothing changed");
 
+    // The copy's files are read-only; one made writable and edited is kept, then put right.
     let skill = w.copy("knowledge/skills/alpha/SKILL.md");
+    fs::set_permissions(&skill, fs::Permissions::from_mode(0o644)).unwrap();
     write(&skill, "edited by hand\n");
     write(&w.copy("knowledge/skills/alpha/stray.md"), "x\n");
-    assert!(!w.run(&release, false).failed);
+    let pass = w.run(&release, false);
+    assert!(!pass.failed, "{:?}", pass.problems);
     assert_eq!(
         fs::read_to_string(&skill).unwrap(),
         "---\nname: alpha\n---\n"
     );
     assert!(!w.copy("knowledge/skills/alpha/stray.md").exists());
+    assert_eq!(pass.report.kept.len(), 2, "{:?}", pass.report.kept);
+    assert_eq!(
+        fs::metadata(&skill).unwrap().permissions().mode() & 0o222,
+        0,
+        "read-only again"
+    );
 }
 
 #[test]
@@ -589,10 +598,15 @@ fn a_dry_run_changes_nothing() {
     let mut w = World::new(&key);
     let first = signed(&w.manifest(1, &[&key]), &key);
 
-    let before = snapshot(w.home());
+    let before = harness_files(&w);
     let pass = w.run(&first, true);
-    assert!(!pass.failed);
-    assert_eq!(snapshot(w.home()), before, "no copies are fetched either");
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert_eq!(
+        harness_files(&w),
+        before,
+        "only Atlas's own copies are fetched"
+    );
+    assert!(w.copy("knowledge/AGENTS.md").is_file());
     assert_eq!(w.state.last_applied, None);
 
     assert!(!w.run(&first, false).failed);
@@ -669,7 +683,7 @@ fn each_harness_gets_its_skills_in_one_folder() {
         ..Default::default()
     };
     let plan = atlas_client::plan::plan(home.path(), &desired, &[home.path().join("src")]);
-    let text = format!("{plan:?}");
+    let text = format!("{:?}", plan.actions);
     assert!(text.contains(".agents/skills"), "{text}");
     assert!(text.contains(".claude/skills"), "{text}");
     assert!(
@@ -1568,7 +1582,7 @@ fn a_file_changed_after_planning_is_not_written() {
     let failed = atlas_client::apply::apply(&plan, &home, &keeper).failed;
     assert!(
         failed.iter().any(|f| f.contains(
-            "it changed since the plan was made, so nothing was written; the next run plans again"
+            "it changed since the plan was made, so it was left as it is; the next run plans again"
         )),
         "{failed:?}"
     );
@@ -1609,15 +1623,11 @@ fn the_first_edit_of_an_agents_file_keeps_a_copy_once() {
         "{:?}",
         pass.lines
     );
-    // Only Atlas's first edit: the next change to a file that holds Atlas's entries keeps none.
+    // A later edit keeps its own copy (decision 0051); the first is never overwritten.
     set_mcp(&mut w, "version = 1\n");
     let pass = w.run(&signed(&w.manifest(2, &[&key]), &key), false);
     assert!(!pass.failed, "{:?}", pass.problems);
-    assert!(
-        copy_of(&pass, "~/.codex/config.toml").is_none(),
-        "{:?}",
-        pass.report.kept
-    );
+    assert_ne!(copy_of(&pass, "~/.codex/config.toml"), Some(codex.clone()));
     assert_eq!(
         fs::read_to_string(&codex).unwrap(),
         mine,
@@ -1647,8 +1657,8 @@ fn a_dry_run_names_every_destructive_step() {
     );
     let dry = w.run(&next, true);
     for line in [
-        "would write ~/.codex/config.toml (update Atlas's MCP servers: edits the file in place; removes cua)",
-        "would remove ~/.config/opencode/opencode.jsonc (Atlas's entries were all it held)",
+        "would keep a copy in ~/.local/state/atlas-client/replaced and write ~/.codex/config.toml (update Atlas's MCP servers: edits the file in place; removes cua)",
+        "would keep a copy in ~/.local/state/atlas-client/replaced and remove ~/.config/opencode/opencode.jsonc (Atlas's entries were all it held)",
         "would write ~/.pi/agent/mcp.json (update Atlas's MCP servers: edits the file in place; removes cua)",
         "would remove ~/.claude/skills/atlas-mcp/.mcp.json (Atlas's entries were all it held)",
         "would remove folder ~/.claude/skills/atlas-mcp (no MCP server is meant for Claude Code)",

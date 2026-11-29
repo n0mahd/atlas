@@ -695,6 +695,89 @@ cap-std or proc-macro crates. Only Linux and macOS targets are checked, the plat
 Atlas runs on. Shared dependencies are declared once in `[workspace.dependencies]`, which
 also unified `sha2` on 0.11.
 
+## 0051 · 2026-11-28 · Atlas's local copies are read-only, and nothing is reset or overwritten before it is kept
+Agents reach skills, subagents and global instructions through links into atlasd's own
+copies under `~/.local/share/atlas/sources`, which every pass brings back to the signed
+commit. atlasd now treats whatever is changed there as the owner's:
+
+- **Read-only copies.** After each checkout every file in a copy's working tree loses its
+  write bits (`.git` is left alone, links aren't followed), so an edit made through a link
+  fails when it is made. `atlas_git::Repo::checkout_detached` gives the owner's write bit
+  back only for its own checkout and takes it away right after; on an idle run it only
+  clears a bit a file regained, so an idle run still writes nothing (0042). Folders stay
+  writable: `rm -rf` of a copy keeps working, and a file added through a link is kept as
+  below. The status before a checkout now lists ignored files one by one
+  (`--ignored=traditional`).
+- **Keep before reset.** `checkout_detached` hands the caller every path that differs from
+  HEAD (changed, staged, untracked or ignored) before anything is discarded, and resets
+  only if the caller says it kept them. atlasd keeps each through the Keeper (0047) under
+  `replaced/<date>/`, names them in the run's output and summary, and lists them in the
+  report (`Report::kept` this run, `Report::kept_edits` while the copies are there, newest
+  first, at most 50); the Machines row says so in one line. Anything a copy can't carry (a
+  link, a file over the library limits) stops the reset, and for knowledge or public
+  skills the whole update, with the path named.
+- **Config files.** A `WriteFile` or `RemoveFile` carries the bytes it was planned from, and
+  applying re-checks them as `WriteInstruction` already did; a file saved since is left as
+  it is, the run says so and the next run plans again.
+- **Said before it happens.** `describe()` and the summary name each line an instruction
+  file loses, a hand-made hook removed because an Atlas hook `replaces` it, and a
+  whole-file re-format, and a copy is kept for each. Whether an adopted folder keeps a copy
+  is decided by the plan; applying refuses a swap that would need a copy the plan didn't
+  show. An existing Codex `config.toml` or OpenCode `opencode.jsonc` is now kept before it
+  is edited in place (0047 kept none), since an edit in place still rewrites the owner's file.
+- **Imports.** In `~/.claude/CLAUDE.md` only an import of the store's `AGENTS.md` (or the
+  `AGENTS.md` at the top of a managed folder, an older Atlas path) is Atlas's; the owner's
+  other imports of files in an adopted folder stay.
+- **First run preview.** `atlasd run --dry-run` fetches and checks out a knowledge or public
+  skills copy that isn't on the machine yet (no agent reads it before a real run links
+  it), so it shows the whole first plan. The install script prints that plan after
+  pairing and, when a person is at a terminal (`[ -t 0 ]`, or a usable `/dev/tty` under
+  `curl | sh`), asks once before the first pass; "no" leaves atlasd paired with its timer
+  or agent not started and says how to start it. Without a terminal (SSH, a program) it
+  applies as before.
+- **Smaller rules.** A folder moved aside for a swap is never left aside: when something
+  else is at its path by then, it is kept and removed, and what a stopped run left
+  (`.<name>.atlas-<pid>-<n>`) is reported in the folders a pass looks at. `memory_store`
+  inside Atlas's copies is refused. A `.git/info/exclude` that isn't UTF-8 is left alone.
+  The owner's comment lines above a `[[skills.config]]` table Atlas removes stay, above
+  whatever followed it.
+
+## 0050 · 2026-11-28 · Prebuilt release binaries and download-first hub install
+Requiring a Rust toolchain and a multi-minute compile to try Atlas adds friction for new
+hubs and leaves `dist/` with only the hub's own architecture until the owner cross-builds
+the rest by hand.
+
+- **Release workflow (`.github/workflows/release.yml`).** On `v*` tags and
+  `workflow_dispatch`, GitHub Actions builds `--locked` static musl binaries for Linux
+  x86_64 and aarch64 (`atlas-hub-linux-<arch>`, `atlasd-linux-<arch>`) on native
+  `ubuntu-24.04` and `ubuntu-24.04-arm` runners, and macOS x86_64 and aarch64 `atlasd`
+  binaries (`atlasd-macos-<arch>`) on `macos-15` (so Apple's Security framework links
+  natively). A packaging job checks that the Linux binaries are statically linked, packs
+  `atlas-deploy.tar.gz` (`deploy/install.sh`, `deploy/atlas-hub.service`,
+  `deploy/hub.example.toml`), writes `SHA256SUMS`, and uploads a workflow artifact. On `v*`
+  tags a separate job records GitHub build-provenance attestations
+  (`actions/attest-build-provenance`, tag-only) and creates a **draft** GitHub release
+  (marking `-rc`, `-beta` and `-alpha` tags as pre-releases so they never become `latest`)
+  so a person reviews and publishes it. Every action is pinned by full commit SHA.
+- **Bootstrap (`deploy/get.sh`) and installer (`deploy/install.sh`).** People without a
+  clone run `deploy/get.sh` (POSIX `sh`, body wrapped in `main` called on the last line),
+  which resolves `/releases/latest` once to a pinned `/releases/download/<tag>` URL, checks
+  `atlas-deploy.tar.gz` against `SHA256SUMS`, connects stdin to `/dev/tty` when a terminal
+  is available so the `Continue?` prompt still runs under `curl | sh`, and passes the
+  resolved URL to `deploy/install.sh --download`. From a clone (`Cargo.toml` present),
+  `deploy/install.sh` builds from source by default so a checkout ahead of the latest
+  release never downgrades the hub or writes unknown `hub.toml` keys; it downloads
+  automatically only when the checkout sits on the exact tag of the latest release, or
+  when `--download` is passed. All downloads enforce HTTPS (`--proto '=https' --tlsv1.2`)
+  and check `SHA256SUMS` before anything is installed.
+- **Verification boundary.** `SHA256SUMS` arrives over the same HTTPS connection from the
+  same release as the binaries, so it only catches a corrupted or mismatched file; the
+  trust root is the repository's release (whoever can publish one) and `deploy/get.sh` on
+  `main`. Tagged release files carry GitHub build-provenance attestations verifiable with
+  `gh attestation verify <file> -R n0mahd/atlas --signer-workflow n0mahd/atlas/.github/workflows/release.yml --source-ref refs/tags/<tag>`,
+  which the installers do not run automatically. A separate owner signing key verified by
+  the installers remains planned debt.
+
 ## 00XX · 2026-11-28 · MCP slice 1: local servers via mcp.toml; Claude via an Atlas-owned skills-directory plugin; hand-made duplicates are reported, not removed; no keys
 - **Source**: the owner lists MCP servers once in `<knowledge>/mcp.toml` (`version = 1`,
   `[servers.<slug>]`). Slice 1 accepts only `kind = "local"` (stdio); `hub` and `remote`
@@ -757,8 +840,8 @@ also unified `sha2` on 0.11.
   and agents, or a diff. A removed one needs none. A linked `mcp.toml`, or a command that
   reaches the knowledge repo through a link (on the hub, or in atlasd's copy), is flagged;
   atlasd refuses both.
-- **atlasd's writes** (security review): each MCP write or removal carries the bytes it was
-  planned from and is refused if the file changed since (the next run plans again); before
+- **atlasd's writes** (decision 0051's rules): each MCP write or removal carries the bytes it
+  was planned from and is refused if the file changed since (the next run plans again); before
   Atlas first edits an agent's existing MCP config (the file holds none of Atlas's servers
   yet) it keeps a copy with atlasd's other copies (`crate::keep`, under
   `~/.local/state/atlas-client/replaced/<date>/`, never overwritten, listed in the report);

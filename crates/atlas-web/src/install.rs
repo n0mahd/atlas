@@ -6,9 +6,11 @@
 //! `atlasd-macos-aarch64`), behind the same Tailscale login check as every page. The
 //! script checks each download against the SHA-256 the hub computed.
 //!
-//! The script checks that the machine can run atlasd on a timer before it pairs, runs the
-//! first pass in the foreground and prints its summary, then starts the timer (decisions:
-//! "The install script runs the first pass in the foreground").
+//! The script checks that the machine can run atlasd on a timer before it pairs, prints
+//! the first pass's plan (`atlasd run --dry-run`), asks once before applying it when a
+//! person is at a terminal, runs the first pass in the foreground and prints its summary,
+//! then starts the timer (decisions: "The install script runs the first pass in the
+//! foreground"). Run without a terminal (over SSH, from a program) it doesn't ask.
 
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
@@ -99,6 +101,7 @@ fn no_builds_script() -> String {
 /// The install script for a hub at `origin`; `sums` holds one `  <os>-<arch>) sum=<hex> ;;`
 /// line per atlasd build. It must run under any POSIX `sh`, macOS's bash 3.2 included.
 fn script_text(origin: &str, sums: &str) -> String {
+    let first_pass = first_pass();
     format!(
         r#"#!/bin/sh
 # Installs atlasd for this account and pairs it with the Atlas hub at {origin}.
@@ -165,13 +168,42 @@ mkdir -p "$HOME/.local/bin"
 install -m 755 "$tmp" "$HOME/.local/bin/atlasd"
 
 "$HOME/.local/bin/atlasd" pair "$hub" "$code"
+{first_pass}"#
+    )
+}
 
-# The first pass, here, so its summary shows; then the timer or agent takes over.
+/// The script from the first pass on: the plan, the one question, the pass itself, then
+/// the timer or launchd agent.
+fn first_pass() -> String {
+    format!(
+        r#"
+# What the first pass will change, before it changes anything.
 echo
-if ! "$HOME/.local/bin/atlasd" run --summary; then
-  echo "The first run had problems (above). atlasd tries again within a minute." >&2
+echo "What atlasd will change on this machine:"
+if ! "$HOME/.local/bin/atlasd" run --dry-run; then
+  echo "The plan had problems (above)." >&2
 fi
 echo
+# Asked once when a person is at a terminal (under curl | sh too, so read from /dev/tty).
+# Over SSH or from another program it goes ahead, as before.
+start=yes
+if [ -t 0 ] || {{ [ -t 1 ] && (: </dev/tty) 2>/dev/null; }}; then
+  printf "Apply this now, and keep this machine up to date from here on? [Y/n] "
+  answer=n
+  read -r answer </dev/tty || answer=n
+  case "$answer" in
+    [nN]*) start=no ;;
+  esac
+fi
+
+if [ "$start" = yes ]; then
+  # The first pass, here, so its summary shows; then the timer or agent takes over.
+  echo
+  if ! "$HOME/.local/bin/atlasd" run --summary; then
+    echo "The first run had problems (above). atlasd tries again within a minute." >&2
+  fi
+  echo
+fi
 
 if [ "$os" = macos ]; then
   # A launchd agent for this login runs atlasd every minute (atlasd.timer on Linux).
@@ -179,6 +211,11 @@ if [ "$os" = macos ]; then
   mkdir -p "$agents" "$HOME/Library/Logs"
   cat <<'PLIST' | sed "s|__HOME__|$HOME|g" > "$agents/atlasd.plist"
 {PLIST}PLIST
+  if [ "$start" = no ]; then
+    echo "Nothing was changed. atlasd is paired but doesn't run on its own yet. When you're ready:"
+    echo "  ~/.local/bin/atlasd run --summary && launchctl bootstrap gui/$uid ~/Library/LaunchAgents/atlasd.plist"
+    exit 0
+  fi
   launchctl bootout "gui/$uid/atlasd" 2>/dev/null || launchctl bootout "user/$uid/atlasd" 2>/dev/null || true
   # gui/ is the logged-in desktop session; over SSH with nobody logged in, only user/ exists.
   launchctl bootstrap "gui/$uid" "$agents/atlasd.plist" 2>/dev/null ||
@@ -194,6 +231,11 @@ cat > "$units/atlasd.service" <<'UNIT'
 cat > "$units/atlasd.timer" <<'UNIT'
 {TIMER}UNIT
 systemctl --user daemon-reload
+if [ "$start" = no ]; then
+  echo "Nothing was changed. atlasd is paired but doesn't run on its own yet. When you're ready:"
+  echo "  ~/.local/bin/atlasd run --summary && systemctl --user enable --now atlasd.timer"
+  exit 0
+fi
 systemctl --user enable --now atlasd.timer
 if ! loginctl enable-linger "${{USER:-$(id -un)}}" >/dev/null 2>&1; then
   echo "Couldn't turn on lingering (loginctl enable-linger), so atlasd only runs while you're logged in."
@@ -315,6 +357,90 @@ mod tests {
         assert!(check < download && launchd < download && download < pair);
         assert!(pair < run && run < timer && run < agent);
         assert!(!text.contains("start --no-block"), "no second first run");
+    }
+
+    /// The plan comes before anything is applied; the question is asked only with a
+    /// terminal, read from /dev/tty (stdin is the script under curl | sh), and a no leaves
+    /// the first pass and the timer for later.
+    #[test]
+    fn shows_the_plan_and_asks_once_before_the_first_pass() {
+        let text = script();
+        let pair = at(&text, "atlasd\" pair \"$hub\" \"$code\"");
+        let plan = at(&text, "atlasd\" run --dry-run");
+        let ask = at(
+            &text,
+            "if [ -t 0 ] || { [ -t 1 ] && (: </dev/tty) 2>/dev/null; }; then",
+        );
+        let read = at(&text, "read -r answer </dev/tty");
+        let run = at(&text, "atlasd\" run --summary");
+        assert!(
+            pair < plan && plan < ask && ask < read && read < run,
+            "{text}"
+        );
+        let timer = at(&text, "systemctl --user enable --now atlasd.timer\nif !");
+        let no = at(
+            &text,
+            "if [ \"$start\" = no ]; then\n  echo \"Nothing was changed.",
+        );
+        assert!(run < no && no < timer, "{text}");
+    }
+
+    /// Without a terminal (as over SSH) nothing is asked and the script goes on to apply.
+    #[test]
+    fn without_a_terminal_it_does_not_ask() {
+        let text = script();
+        let start = at(&text, "start=yes\nif [ -t 0 ]");
+        let end = at(&text, "if [ \"$start\" = yes ]; then");
+        // Just the question, run with no terminal: stdin and stdout are pipes, and setsid
+        // leaves no controlling terminal for /dev/tty.
+        let question = format!("{}echo \"start=$start\"\n", &text[start..end]);
+        let out = Command::new("setsid")
+            .args(["sh", "-c", &question])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(said, "start=yes\n", "{out:?}");
+    }
+
+    /// At a terminal the question is asked once, and the answer is read from it.
+    #[test]
+    fn at_a_terminal_it_asks_and_no_means_no() {
+        use std::io::Write as _;
+        let text = script();
+        let start = at(&text, "start=yes\nif [ -t 0 ]");
+        let end = at(&text, "if [ \"$start\" = yes ]; then");
+        let dir = tempfile::tempdir().unwrap();
+        let question = dir.path().join("question.sh");
+        std::fs::write(
+            &question,
+            format!("{}echo \"start=$start\"\n", &text[start..end]),
+        )
+        .unwrap();
+        for (typed, want) in [
+            ("n\n", "start=no"),
+            ("\n", "start=yes"),
+            ("y\n", "start=yes"),
+        ] {
+            // `script` gives the snippet a terminal of its own and types `typed` into it.
+            let mut child = Command::new("script")
+                .args(["-qec", &format!("sh {}", question.display()), "/dev/null"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(typed.as_bytes())
+                .unwrap();
+            let out = child.wait_with_output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(said.contains("Apply this now"), "{said}");
+            assert!(said.contains(want), "{typed:?}: {said}");
+        }
     }
 
     #[test]

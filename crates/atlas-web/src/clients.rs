@@ -30,7 +30,10 @@ const SEEN_EVERY: u64 = 60;
 
 /// The same report apart from when it was made.
 fn same_report(a: &Report, b: &Report) -> bool {
-    a.release == b.release && a.harnesses == b.harnesses && a.problems == b.problems
+    a.release == b.release
+        && a.harnesses == b.harnesses
+        && a.problems == b.problems
+        && a.kept_edits == b.kept_edits
 }
 
 #[derive(Debug)]
@@ -414,6 +417,7 @@ mod tests {
             mcp_skipped: Vec::new(),
             outside: Vec::new(),
             kept: Vec::new(),
+            kept_edits: Vec::new(),
         };
         let t = 1_000_000;
 

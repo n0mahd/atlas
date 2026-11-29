@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use atlas_core::distribution::{KeptCopy, Report};
+use atlas_core::distribution::{KeptCopy, MAX_KEPT_EDITS, Report};
 use atlas_core::release::{Manifest, SignedRelease, SourceId};
 
 use crate::config::{Config, HOW_TO_PAIR, Paths, State};
@@ -50,8 +50,10 @@ pub struct Pass {
 ///
 /// A release is applied only if [`release::check`] accepts it and the knowledge and
 /// public skills copies match their pinned trees. Its number and owner keys are kept
-/// only once every change in the plan succeeded. A dry run fetches nothing, changes
-/// nothing and plans from the local copies as they stand.
+/// only once every change in the plan succeeded. Anything changed or added in a local
+/// copy on this machine is kept before the copy is updated. A dry run changes nothing
+/// outside Atlas's own copies: it fetches only a copy that isn't here yet (no agent reads
+/// it before a real run), and plans from the others as they stand.
 #[must_use]
 pub fn run(
     paths: &Paths,
@@ -64,6 +66,7 @@ pub fn run(
     let mut out = Outcome::default();
     let mut failed = false;
     let mut next = state.clone();
+    let keeper = Keeper::new(&paths.replaced, &paths.home, now);
 
     match fetched {
         Fetched::Unreachable(e) => {
@@ -96,11 +99,12 @@ pub fn run(
             Ok(checked) => {
                 let n = checked.manifest.number;
                 let copies = if dry_run {
-                    let (copies, notes) = sources::existing(&checked.manifest, &paths.sources);
+                    let (copies, notes) =
+                        sources::existing(&checked.manifest, &paths.sources, &keeper);
                     out.lines.extend(notes);
                     Ok(copies)
                 } else {
-                    sources::sync(&checked.manifest, &paths.sources)
+                    sources::sync(&checked.manifest, &paths.sources, &keeper)
                 };
                 match copies {
                     Err(e) => {
@@ -109,14 +113,18 @@ pub fn run(
                     }
                     Ok(copies) => {
                         let before = out.lines.len();
+                        let edits = kept_edits(paths, &copies.kept, &mut out);
                         let ok = apply_release(
                             paths,
                             config,
                             &copies,
                             &checked.manifest,
-                            (dry_run, now),
+                            (dry_run, &keeper),
                             &mut out,
                         );
+                        if let Some(line) = edits {
+                            out.summary.push(line);
+                        }
                         // An idle run (the same update, nothing to change) prints nothing, so a
                         // run every minute doesn't fill the log.
                         let changed = out.lines.len() > before || state.last_applied != Some(n);
@@ -138,17 +146,7 @@ pub fn run(
         },
     }
 
-    let mut managed = vec![paths.sources.clone()];
-    managed.extend(config.adopt_roots(&paths.home));
-    let report = Report {
-        release: next.last_applied,
-        at: now,
-        harnesses: report::harnesses(&paths.home, &paths.sources, &out.mcp),
-        problems: out.problems.clone(),
-        outside: report::outside(&paths.home, &managed),
-        kept: out.kept,
-        mcp_skipped: out.mcp.skipped.iter().cloned().collect(),
-    };
+    let report = make_report(paths, config, (next.last_applied, now), &keeper, &mut out);
     Pass {
         lines: out.lines,
         problems: out.problems,
@@ -157,6 +155,36 @@ pub fn run(
         failed,
         state: next,
         report,
+    }
+}
+
+/// What this pass tells the hub.
+fn make_report(
+    paths: &Paths,
+    config: &Config,
+    (release, now): (Option<u64>, u64),
+    keeper: &Keeper,
+    out: &mut Outcome,
+) -> Report {
+    let mut managed = vec![paths.sources.clone()];
+    managed.extend(config.adopt_roots(&paths.home));
+    let shown = |(original, copy): &(PathBuf, PathBuf)| KeptCopy {
+        original: display(&paths.home, original),
+        copy: display(&paths.home, copy),
+    };
+    Report {
+        release,
+        at: now,
+        harnesses: report::harnesses(&paths.home, &paths.sources, &out.mcp),
+        problems: out.problems.clone(),
+        outside: report::outside(&paths.home, &managed),
+        kept: std::mem::take(&mut out.kept),
+        mcp_skipped: out.mcp.skipped.iter().cloned().collect(),
+        kept_edits: keeper
+            .kept_under(&paths.sources, MAX_KEPT_EDITS)
+            .iter()
+            .map(shown)
+            .collect(),
     }
 }
 
@@ -172,13 +200,52 @@ struct Outcome {
     mcp: plan::McpNotes,
 }
 
+/// Names the files kept from Atlas's copies before they were reset, in the output and the
+/// report, and gives the summary's line about them.
+fn kept_edits(paths: &Paths, kept: &[(PathBuf, PathBuf)], out: &mut Outcome) -> Option<String> {
+    if kept.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = kept
+        .iter()
+        .map(|(original, _)| {
+            original.strip_prefix(&paths.sources).map_or_else(
+                |_| display(&paths.home, original),
+                |r| r.display().to_string(),
+            )
+        })
+        .collect();
+    let shown: Vec<String> = names.iter().take(5).cloned().collect();
+    let more = names.len().saturating_sub(shown.len());
+    let list = if more > 0 {
+        format!("{} and {more} more", shown.join(", "))
+    } else {
+        and_list(&shown)
+    };
+    let line = format!(
+        "Kept {} edited on this machine in Atlas's copies before updating them: {list}. \
+         The copies are in {}; Atlas's copies are read-only, so make the change in Atlas \
+         to keep it.",
+        plural(kept.len(), "file", "files"),
+        display(&paths.home, &paths.replaced)
+    );
+    out.lines.push(line.clone());
+    for (original, copy) in kept {
+        out.kept.push(KeptCopy {
+            original: display(&paths.home, original),
+            copy: display(&paths.home, copy),
+        });
+    }
+    Some(line)
+}
+
 /// Plans from the copies and, unless a dry run, applies. False when a change failed.
 fn apply_release(
     paths: &Paths,
     config: &Config,
     copies: &Copies,
     manifest: &Manifest,
-    (dry_run, now): (bool, u64),
+    (dry_run, keeper): (bool, &Keeper),
     out: &mut Outcome,
 ) -> bool {
     let number = manifest.number;
@@ -220,8 +287,7 @@ fn apply_release(
         );
         return true;
     }
-    let keeper = Keeper::new(&paths.replaced, &paths.home, now);
-    let applied = crate::apply::apply(&plan, &paths.home, &keeper);
+    let applied = crate::apply::apply(&plan, &paths.home, keeper);
     out.lines.extend(
         applied
             .done
@@ -270,7 +336,7 @@ fn machine(
         project::memory_store(
             config.memory_store_path(&paths.home),
             &config.adopt_roots(&paths.home),
-            &paths.home,
+            (&paths.home, &paths.sources),
             manifest
                 .source(&SourceId::Knowledge)
                 .map(|s| s.remote.as_str()),
@@ -328,7 +394,51 @@ fn what_was_done(
     }
 }
 
+/// What a write changed of the person's own text beyond Atlas's entries, for the summary:
+/// lines an instruction file lost, a re-formatted file, hand-made hooks Atlas replaced.
+fn own_changes(home: &Path, action: &Action) -> Vec<String> {
+    let mut out = Vec::new();
+    match action {
+        Action::WriteFile {
+            path,
+            reformats,
+            replaces,
+            ..
+        } => {
+            if *reformats {
+                out.push(format!("{} was re-formatted", display(home, path)));
+            }
+            if !replaces.is_empty() {
+                let one = replaces.len() == 1;
+                out.push(format!(
+                    "your own copy of {} {} in {} was removed, since Atlas runs {} now",
+                    if one { "hook" } else { "hooks" },
+                    and_list(replaces),
+                    display(home, path),
+                    if one { "it" } else { "them" },
+                ));
+            }
+        }
+        Action::WriteInstruction { path, dropped, .. } if !dropped.is_empty() => {
+            let shown: Vec<String> = dropped
+                .iter()
+                .take(3)
+                .map(|l| l.trim_end().to_owned())
+                .collect();
+            out.push(format!(
+                "{} lost {} ({}) for the import",
+                display(home, path),
+                plural(dropped.len(), "line", "lines"),
+                and_list(&shown)
+            ));
+        }
+        _ => {}
+    }
+    out
+}
+
 /// The `--summary` lines, from the actions that were carried out.
+#[allow(clippy::too_many_lines)] // one match over every kind of action
 fn summarise(
     home: &Path,
     sources: &Path,
@@ -372,6 +482,8 @@ fn summarise(
     let mut imports = Vec::new();
     let mut replaced = Vec::new();
     let mut removed = Vec::new();
+    // The person's own files that changed in more than one added line.
+    let mut changed = Vec::new();
     for action in done {
         match action {
             Action::CreateLink { path, .. } | Action::ReplaceLink { path, .. } => {
@@ -400,8 +512,10 @@ fn summarise(
                 imports.push(display(home, path));
             }
             Action::WriteFile { why, .. } if why.contains("MCP") => mcp = true,
-            Action::RemoveDir { .. } => mcp = true,
-            Action::WriteFile { .. } | Action::RemoveFile { .. } => hooks = true,
+            Action::WriteFile { .. } | Action::RemoveFile { .. } => {
+                hooks = true;
+                changed.extend(own_changes(home, action));
+            }
             // A folder that was an exact copy of what Atlas holds, now its link.
             Action::AdoptDir { path, .. } => {
                 if in_one(path, &skill_dirs) {
@@ -414,10 +528,14 @@ fn summarise(
                 instructions = true;
                 replaced.push(format!("{} (all of it is in Global)", display(home, path)));
             }
-            Action::WriteInstruction { path, .. } => {
+            Action::WriteInstruction { path, dropped, .. } => {
                 instructions = true;
-                imports.push(display(home, path));
+                if dropped.is_empty() {
+                    imports.push(display(home, path));
+                }
+                changed.extend(own_changes(home, action));
             }
+            Action::RemoveDir { .. } => mcp = true,
             Action::RemoveLink { .. } | Action::CreateDir(_) => {}
         }
     }
@@ -431,19 +549,17 @@ fn summarise(
     )];
 
     lines.extend(yours_lines(
-        &replaced,
-        &removed,
+        (&replaced, &removed, &changed),
         &imports,
         (left_alone, kept),
     ));
     lines
 }
 
-/// The summary's lines about the person's own things: what was replaced or removed, and
-/// what was left alone.
+/// The summary's lines about the person's own things: what was replaced, removed or
+/// changed, and what was left alone.
 fn yours_lines(
-    replaced: &[String],
-    removed: &[String],
+    (replaced, removed, changed): (&[String], &[String], &[String]),
     imports: &[String],
     (left_alone, kept): (usize, &[String]),
 ) -> Vec<String> {
@@ -467,6 +583,13 @@ fn yours_lines(
             "Removed older links no longer wanted: {}.",
             first(removed)
         ));
+    }
+    if !changed.is_empty() {
+        let mut said = changed.join("; ");
+        if let Some(c) = said.get(..1) {
+            said = format!("{}{}", c.to_uppercase(), &said[1..]);
+        }
+        yours.push(format!("{said}."));
     }
     let import = if imports.is_empty() {
         String::new()

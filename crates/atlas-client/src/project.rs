@@ -197,8 +197,9 @@ pub(crate) fn links(
             return;
         }
     };
-    let exclude = match checkout::read_exclude(&co.root) {
-        Ok(text) => text,
+    let (exclude, was) = match checkout::read_exclude(&co.root) {
+        Ok(Some(text)) => (text.clone(), Some(text.into_bytes())),
+        Ok(None) => (String::new(), None),
         Err(e) => {
             plan.conflicts.push(format!("{shown} was left alone: {e}"));
             return;
@@ -274,11 +275,13 @@ pub(crate) fn links(
         plan.ensure_dir(&info);
         plan.actions.push(Action::WriteFile {
             path: info.join("exclude"),
+            was,
             bytes: text.into_bytes(),
             why: "keep Atlas's links out of git status",
             // Lines are only added to the owner's exclude file.
             keep: false,
-            before: crate::plan::Before::Unchecked,
+            reformats: false,
+            replaces: Vec::new(),
             detail: String::new(),
         });
     }
@@ -326,6 +329,7 @@ pub(crate) fn memory(
     let shown = display(home, &link);
     let target_ok = fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir());
     let parent = link.parent().unwrap_or(home);
+    plan.look_for_leftovers(parent);
     match fs::symlink_metadata(&link) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             if target_ok {
@@ -424,21 +428,36 @@ fn adopt_notes(plan: &mut Plan, shown: &str, link: PathBuf, target: PathBuf, tar
 /// The owner's own checkout of the knowledge repo, for memory links: `memory_store` from
 /// `client.toml` when set, else the first adopted folder inside such a checkout. It must
 /// be a git checkout whose `origin` is the knowledge repo's remote, so new notes land in
-/// a repo the owner's sync commits and pushes. Atlas's local copy never qualifies: it is
-/// reset to the signed commit on every pass, which would delete new notes.
+/// a repo the owner's sync commits and pushes. Nothing inside `sources` (Atlas's local
+/// copies) ever qualifies: a copy is read-only and reset to the signed commit on every
+/// pass.
 #[must_use]
 pub fn memory_store(
     explicit: Option<PathBuf>,
     adopted: &[PathBuf],
-    home: &Path,
+    (home, sources): (&Path, &Path),
     knowledge_remote: Option<&str>,
 ) -> MemoryStore {
     let Some(remote) = knowledge_remote else {
         return MemoryStore::None;
     };
     let key = remote_key(remote);
-    let is_store = |dir: &Path| checkout::origin(dir).is_some_and(|o| remote_key(&o) == key);
+    let atlas_own = |dir: &Path| {
+        let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| normalize(p));
+        real(dir).starts_with(real(sources))
+    };
+    let is_store = |dir: &Path| {
+        !atlas_own(dir) && checkout::origin(dir).is_some_and(|o| remote_key(&o) == key)
+    };
     if let Some(dir) = explicit {
+        if atlas_own(&dir) {
+            return MemoryStore::Unusable(format!(
+                "memory_store {} in client.toml is inside Atlas's own copies, which are \
+                 read-only and reset on every pass, so Claude Code's memory folders weren't \
+                 linked; set it to your own checkout of the knowledge repo",
+                display(home, &dir)
+            ));
+        }
         return if is_store(&dir) {
             MemoryStore::At(dir)
         } else {

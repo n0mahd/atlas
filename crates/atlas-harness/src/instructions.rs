@@ -111,11 +111,11 @@ pub fn claude_import(store: &Path) -> String {
 }
 
 /// For Claude Code's `~/.claude/CLAUDE.md`: the file should hold one `@<store>` import
-/// line. A missing file is created with just that line. In an existing file, an import
-/// that points into one of `managed_roots` (an older Atlas path, or a folder Atlas has
-/// adopted from earlier scripts, such as `@~/Knowledge/AGENTS.md`) is replaced in place
-/// rather than duplicated, so Claude Code doesn't load the instructions twice; otherwise
-/// the line is appended. Nothing else changes, unless every other non-blank line is
+/// line. A missing file is created with just that line. In an existing file, Atlas's own
+/// import at an older path ([`is_atlas_import`]: the `AGENTS.md` at the top of a managed
+/// root, such as an adopted `@~/Knowledge/AGENTS.md`) is replaced in place rather than
+/// duplicated, so Claude Code doesn't load the instructions twice; otherwise the line is
+/// appended. The owner's other imports, of files in those folders too, stay. Nothing else changes, unless every other non-blank line is
 /// already in `store_text` (the store file's text, after "Use Global instead"): then the
 /// file becomes just the import, so Claude doesn't read that text twice. A link is left
 /// alone unless it already points at `store`, because writing would go through it.
@@ -146,8 +146,6 @@ pub fn plan_claude_md(
         }
         InstructionFile::File(text) => {
             let dir = file.parent().unwrap_or(Path::new("/"));
-            let imported = |line: &str| imports_path(line, dir, home);
-            let managed = |p: &Path| managed_roots.iter().any(|r| p.starts_with(normalize(r)));
             let is_atlas_import =
                 |line: &str| is_atlas_import(line, &store, managed_roots, dir, home);
             let has_own = text
@@ -159,21 +157,21 @@ pub fn plan_claude_md(
             let mut placed = false;
             let mut lines: Vec<String> = Vec::new();
             for line in text.lines() {
-                match imported(line) {
-                    Some(p) if p == store || managed(&p) => {
-                        // One Atlas import, where the first one was: a line already
-                        // importing the store stays as written; an older managed path
-                        // becomes the store's import; repeats go.
-                        if !placed {
-                            lines.push(if p == store {
-                                line.to_owned()
-                            } else {
-                                import.clone()
-                            });
-                            placed = true;
-                        }
-                    }
-                    _ => lines.push(line.to_owned()),
+                if !is_atlas_import(line) {
+                    lines.push(line.to_owned());
+                    continue;
+                }
+                // One Atlas import, where the first one was: a line already importing the
+                // store stays as written; an older path becomes the store's import;
+                // repeats go.
+                if !placed {
+                    let at_store = imports_path(line, dir, home).is_some_and(|p| p == store);
+                    lines.push(if at_store {
+                        line.to_owned()
+                    } else {
+                        import.clone()
+                    });
+                    placed = true;
                 }
             }
             if !placed {
@@ -266,9 +264,10 @@ pub fn without_imports_of(text: &str, target: &Path, dir: &Path, home: &Path) ->
 }
 
 /// Whether `line` is Atlas's own import of the global instructions: an `@<path>` line by
-/// itself importing `store`, or an older Atlas path in one of `managed_roots` (such as an
-/// adopted `@~/Knowledge/AGENTS.md`). Such a line is Atlas's to replace, so it never
-/// counts as the owner's text that must be kept. `dir` is the importing file's folder.
+/// itself importing `store`, or the `AGENTS.md` at the top of one of `managed_roots` (an
+/// older Atlas path, such as an adopted `@~/Knowledge/AGENTS.md`). Only such a line is
+/// Atlas's to replace; any other import, of a file in those folders too, is the owner's.
+/// `dir` is the importing file's folder.
 #[must_use]
 pub fn is_atlas_import(
     line: &str,
@@ -278,8 +277,12 @@ pub fn is_atlas_import(
     home: &Path,
 ) -> bool {
     let store = normalize(store);
-    imports_path(line, dir, home)
-        .is_some_and(|p| p == store || managed_roots.iter().any(|r| p.starts_with(normalize(r))))
+    imports_path(line, dir, home).is_some_and(|p| {
+        p == store
+            || managed_roots
+                .iter()
+                .any(|r| p == normalize(r).join("AGENTS.md"))
+    })
 }
 
 /// The path a line imports, if it is an `@<path>` line by itself.

@@ -21,6 +21,16 @@ pub fn temp_beside(path: &Path) -> io::Result<PathBuf> {
     Ok(parent.join(format!(".{name}.atlas-{}-{n}", std::process::id())))
 }
 
+/// The name a [`temp_beside`] name was made beside, when `name` is one: what a run that
+/// stopped part-way leaves (a temp file, or a folder moved aside before its swap).
+#[must_use]
+pub fn temp_of(name: &str) -> Option<&str> {
+    let (base, tail) = name.strip_prefix('.')?.rsplit_once(".atlas-")?;
+    let (pid, n) = tail.split_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (!base.is_empty() && digits(pid) && digits(n)).then_some(base)
+}
+
 /// Writes `bytes` to `path` through a temp file in the same folder and a rename.
 /// `mode` sets the permissions; None keeps an existing file's mode, or the umask's
 /// default for a new file. Never writes through a link: the rename replaces the entry.
@@ -68,4 +78,26 @@ pub fn replace_link(path: &Path, target: &Path) -> io::Result<()> {
     fs::rename(&tmp, path).inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temp_names_are_told_apart() {
+        let made = temp_beside(Path::new("/h/.claude/skills/alpha")).unwrap();
+        let name = made.file_name().unwrap().to_str().unwrap();
+        assert_eq!(temp_of(name), Some("alpha"));
+        assert_eq!(temp_of(".memory.atlas-12-0"), Some("memory"));
+        for not in [
+            "alpha",
+            ".alpha",
+            ".alpha.atlas-",
+            ".alpha.atlas-x-1",
+            "..atlas-1-2",
+        ] {
+            assert_eq!(temp_of(not), None, "{not}");
+        }
+    }
 }

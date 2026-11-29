@@ -1,32 +1,42 @@
-// The Machines page: a one-time pairing command, tracking and forgetting machines, and
-// unpairing a client, whose token then stops working.
+// The Machines page: one "Add a machine" command, removing machines (with a confirmation),
+// and unpairing a client, whose token then stops working.
 
 import { test, expect, shot } from "../../lib/owner.mjs";
 import { hubCli, machine } from "../../lib/world.mjs";
-import { atlasd, installHarnesses, pairCode, pairMachine, sendNow } from "../../lib/distribute.mjs";
+import { addMachineSection, atlasd, installHarnesses, pairCode, pairMachine, sendNow } from "../../lib/distribute.mjs";
 
 test.use({ worldOptions: { tag: "machines" } });
 
 const ledgerOf = (owner, name) =>
   owner.locator("section.ledger", { has: owner.getByRole("heading", { name, exact: true }) });
 
-test("Pair shows a one-time install command that works once", async ({ owner, world }) => {
+test("Add a machine shows one install command that works once", async ({ owner, world }) => {
   await owner.goto("/machines");
   await expect(ledgerOf(owner, "verify-hub").locator(".badge")).toHaveText("Hub");
   await expect(ledgerOf(owner, "laptop").locator(".ledger-sum")).toHaveText("Not paired yet");
+  await expect(owner.locator("pre.ink-block"), "no command until the owner asks for one").toHaveCount(0);
+  await expect(owner.locator("details.other-ways"), "Other ways come with a command").toHaveCount(0);
   await shot(owner, "machines before pairing");
 
   const { command, code } = await pairCode(owner);
   expect(command).toBe(`curl -fsSL ${world.url}/install | sh -s -- ${code}`);
-  await expect(owner.locator("pre.ink-block").nth(1)).toHaveText(`ssh you@machine '${command}'`);
-  await expect(owner.locator(".copy-btn").first()).toHaveAttribute("data-copy", command);
-  await expect(owner.getByText("The code works once, for 15 minutes.")).toBeVisible();
+  const section = addMachineSection(owner);
+  await expect(section.locator(".copy-btn")).toHaveAttribute("data-copy", command);
+  await expect(section.getByText("The code works once, for 15 minutes.")).toBeVisible();
+  await expect(owner.locator("form.setting-row[action='/machines/pair']"), "the button gives way to the command").toHaveCount(0);
+  // The SSH variant and the install-over-SSH form wait, closed, under Other ways.
+  const other = owner.locator("details.other-ways");
+  await expect(other).not.toHaveAttribute("open", "");
+  await expect(other.locator("form[action='/machines/pair/ssh']")).toBeHidden();
   await shot(owner, "pairing command");
+  await other.locator("summary").click();
+  await expect(other.locator("pre.ink-block")).toHaveText(`ssh you@machine '${command}'`);
+  await expect(other.locator(".copy-btn")).toHaveAttribute("data-copy", `ssh you@machine '${command}'`);
+  await expect(other.locator("form[action='/machines/pair/ssh']").getByLabel("The machine's SSH address")).toBeVisible();
+  await shot(owner, "pairing command, other ways open");
 
-  // Pair on a machine's own row: the SSH variant names that machine.
-  const forLaptop = await pairCode(owner, { machine: "laptop" });
-  await expect(owner.locator("pre.ink-block").nth(1)).toHaveText(`ssh laptop '${forLaptop.command}'`);
-  expect(forLaptop.code).not.toBe(code);
+  const second = await pairCode(owner);
+  expect(second.code, "each press gives a fresh code").not.toBe(code);
 
   const a = machine(world, "first");
   const ok = await atlasd(a, ["pair", world.url, code, "--machine", "first"]);
@@ -37,9 +47,9 @@ test("Pair shows a one-time install command that works once", async ({ owner, wo
   expect(again.out).toContain("That pairing code is wrong, has expired or was already used");
   expect(b.exists(".config/atlas/client.toml")).toBe(false);
 
-  const wrongHub = await atlasd(b, ["pair", world.url.replace("localhost", "127.0.0.1"), forLaptop.code, "--machine", "second"]);
+  const wrongHub = await atlasd(b, ["pair", world.url.replace("localhost", "127.0.0.1"), second.code, "--machine", "second"]);
   expect(wrongHub.out, "a wrong address is refused before the code is spent").toContain(`This hub's address is ${world.url}`);
-  expect((await atlasd(b, ["pair", world.url, forLaptop.code, "--machine", "second"])).code).toBe(0);
+  expect((await atlasd(b, ["pair", world.url, second.code, "--machine", "second"])).code).toBe(0);
 
   await owner.goto("/machines");
   await expect(ledgerOf(owner, "first").locator(".ledger-sum")).toHaveText("1 paired");
@@ -47,27 +57,21 @@ test("Pair shows a one-time install command that works once", async ({ owner, wo
   await shot(owner, "two machines paired");
 });
 
-test("Track a machine by name, then forget it", async ({ owner }) => {
+test("Removing a machine asks first, then forgets it", async ({ owner }) => {
+  // laptop is on the hub's list (the world tracks it) but not paired.
   await owner.goto("/machines");
-  const track = owner.locator("form[action='/machines/add']");
-  await track.getByLabel("Machine name").fill("studio");
-  await track.getByRole("button", { name: "Add" }).click();
-  await expect(ledgerOf(owner, "studio").locator(".ledger-sum")).toHaveText("Not paired yet");
-  await expect(ledgerOf(owner, "studio").getByRole("button", { name: "Install" })).toBeVisible();
-  await shot(owner, "studio tracked");
-
-  await track.getByLabel("Machine name").fill("verify-hub");
-  await track.getByRole("button", { name: "Add" }).click();
-  await expect(owner.getByRole("status")).toHaveText("verify-hub is already this hub.");
-  await owner.locator("form[action='/machines/add']").getByLabel("Machine name").fill("bad name!");
-  await owner.locator("form[action='/machines/add']").getByRole("button", { name: "Add" }).click();
-  await expect(owner.getByRole("status")).toContainText("isn't a valid machine name");
-  await shot(owner, "refused machine names");
-
-  await owner.goto("/machines");
-  await owner.getByRole("button", { name: "Remove studio" }).click();
-  await expect(owner.getByRole("heading", { name: "studio", exact: true })).toHaveCount(0);
-  await shot(owner, "studio forgotten");
+  const ledger = ledgerOf(owner, "laptop");
+  await expect(ledger.locator(".ledger-sum")).toHaveText("Not paired yet");
+  await expect(ledgerOf(owner, "verify-hub").locator("details.confirm-remove"), "the hub can't be removed").toHaveCount(0);
+  const confirm = ledger.locator("details.confirm-remove");
+  await confirm.locator("summary[aria-label='Remove laptop']").click();
+  await expect(confirm.locator(".confirm-text")).toHaveText("Remove laptop?");
+  await shot(owner, "laptop remove asked");
+  await confirm.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(owner.getByRole("heading", { name: "laptop", exact: true })).toHaveCount(0);
+  await owner.reload();
+  await expect(owner.getByRole("heading", { name: "laptop", exact: true }), "forgotten for good").toHaveCount(0);
+  await shot(owner, "laptop forgotten");
 });
 
 test("Unpair a client: its token stops working", async ({ owner, world }) => {
@@ -82,7 +86,11 @@ test("Unpair a client: its token stops working", async ({ owner, world }) => {
   const ledger = ledgerOf(owner, "spare");
   await expect(ledger.locator(".client-row")).toContainText("up to date");
   await shot(owner, "spare paired and reporting");
-  await ledger.getByRole("button", { name: /^Unpair .* on spare$/ }).click();
+  const confirm = ledger.locator(".client-row details.confirm-remove");
+  await confirm.locator("summary[aria-label$=' on spare']").click();
+  await expect(confirm.locator(".confirm-text")).toHaveText(/^Unpair \S+\? Its token stops working; files stay\.$/);
+  await shot(owner, "spare unpair asked");
+  await confirm.getByRole("button", { name: "Unpair", exact: true }).click();
   await expect(owner.getByRole("heading", { name: "spare", exact: true })).toHaveCount(0);
   await shot(owner, "spare unpaired");
 
@@ -92,19 +100,18 @@ test("Unpair a client: its token stops working", async ({ owner, world }) => {
   expect(m.read(".claude/CLAUDE.md"), "the machine's files stay").toBe(files);
 });
 
-test("Forgetting a tracked machine also unpairs its clients", async ({ owner, world }) => {
-  await owner.goto("/machines");
-  const track = owner.locator("form[action='/machines/add']");
-  await track.getByLabel("Machine name").fill("desk");
-  await track.getByRole("button", { name: "Add" }).click();
+test("Removing a paired machine also unpairs its clients", async ({ owner, world }) => {
   const m = machine(world, "desk");
-  const { code } = await pairCode(owner, { machine: "desk" });
+  const { code } = await pairCode(owner);
   expect((await atlasd(m, ["pair", world.url, code, "--machine", "desk"])).code).toBe(0);
   await owner.goto("/machines");
-  await expect(ledgerOf(owner, "desk").locator(".ledger-sum")).toHaveText("1 paired");
-  await expect(ledgerOf(owner, "desk").getByRole("button", { name: "Install" }), "a paired machine offers no install").toHaveCount(0);
+  const ledger = ledgerOf(owner, "desk");
+  await expect(ledger.locator(".ledger-sum")).toHaveText("1 paired");
 
-  await owner.getByRole("button", { name: "Remove desk" }).click();
+  const confirm = ledger.locator("details.confirm-remove").first();
+  await confirm.locator("summary[aria-label='Remove desk']").click();
+  await expect(confirm.locator(".confirm-text")).toHaveText("Remove desk? Paired accounts stop working; files on it stay.");
+  await confirm.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(owner.getByRole("heading", { name: "desk", exact: true })).toHaveCount(0);
   expect((await atlasd(m, ["run"])).out).toContain("this login isn't paired with");
 });
