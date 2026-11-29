@@ -145,11 +145,15 @@ Then the standing items:
   unmaintained (RUSTSEC-2024-0449, ignored in `deny.toml` with its reason). A YAML parser
   in safe Rust would remove the ignore.
 - Hub-run servers run walled off in bubblewrap (decision "Hub-run servers run walled
-  off"), but their network is open: one can reach whatever the hub's machine can, the
-  tailnet and the hub's own pages (read-only, as the hub's login) included, and abstract
-  Unix sockets, since it shares the hub's network namespace. A network namespace with only
-  the server's own hosts let out (pasta or slirp4netns) would close it. There is no seccomp
-  filter beyond the hub unit's, and a command found as a mise or asdf shim doesn't run.
+  off"), but their network is the hub's own: every service on the machine's loopback (a
+  browser's remote-debugging port, `adb`), the LAN, the tailnet and the hub's own pages
+  (read-only, as the owner's login) are in reach, and abstract Unix sockets would be. The
+  fix is a private network namespace whose only way out is filtered: either an egress
+  proxy in the hub (CONNECT over a socket in the server's folder, refusing loopback,
+  private, link-local, CGNAT/tailnet and the machine's own addresses after resolving), or
+  pasta with `--no-map-gw` where installed (which still leaves the tailnet open). There is
+  no seccomp filter beyond the hub unit's, and a command found as a mise or asdf shim
+  doesn't run.
 - The gateway's message checks are spread across a few places; one strict validator (a
   string method, a reply carrying a result or an error and nothing else) would replace
   them. Until then a message without a string method passes as a reply, notifications

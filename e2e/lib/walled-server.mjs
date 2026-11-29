@@ -28,6 +28,13 @@ function probe() {
     home: process.env.HOME,
     cwd: process.cwd(),
     env: Object.keys(process.env).sort(),
+    path_all_visible: (process.env.PATH ?? "").split(":").every((d) => {
+      try {
+        return fs.statSync(d).isDirectory();
+      } catch {
+        return false;
+      }
+    }),
   };
 }
 

@@ -1208,8 +1208,8 @@ sandbox with the least it needs, or doesn't run (`atlas_gateway::sandbox`).
 |---|---|
 | Sees, read-only | the system folders (`/usr`, `/etc`, `/opt`, `/bin`, `/sbin`, `/lib*`), the target of `/etc/resolv.conf` when it leads into `/run`, and what its command needs: the executable as found on the hub's PATH and where its links lead, each one's install tree, a script's `#!` interpreter and its tree, and each existing path its arguments name |
 | Has, writable | `<state>/mcp-servers/<name>/home` (its `HOME`, kept between starts), `<state>/mcp-servers/<name>/work` (where it starts, emptied each start) and its own `/tmp` |
-| Environment | `HOME` (its own folder), the hub's `PATH`, its `env` with its own keys, and `PWD`; nothing else of the hub's |
-| Network | on: servers call their APIs |
+| Environment | `HOME` (its own folder), the entries of the hub's `PATH` it can see, its `env` with its own keys, and `PWD`; nothing else of the hub's (not `ATLAS_HUB_CONFIG`, `STATE_DIRECTORY`, `XDG_*` or any token) |
+| Network | on, the hub's own: servers call their APIs (see "What remains") |
 | Never sees | the hub's home (an empty tmpfs: SSH keys, browser profiles, other agents' keys), the hub's state folder (keystore, identity, sessions, tokens, updates) but for its own folder, the hub's config folder and `hub.toml`, the knowledge and public skills checkouts, the projects folder and each project repo, other servers' folders, `/run` (the hub's socket, the user's D-Bus and systemd) and other processes |
 | Can't | gain privileges (no capabilities, `no_new_privs`), make further user namespaces, reach the terminal (own session), or outlive its server |
 
@@ -1220,18 +1220,26 @@ bwrap --unshare-all --share-net --unshare-user --disable-userns --die-with-paren
       --ro-bind /usr /usr --ro-bind /etc /etc …   (a link such as /bin -> usr/bin made with --symlink)
       [--ro-bind <resolv.conf target> <same>]
       --proc /proc --dev /dev --tmpfs /tmp --tmpfs <hub's home>
-      --ro-bind <each read> <same> …
-      --tmpfs <hidden folder> | --ro-bind /dev/null <hidden file>   (each hidden path inside something shown)
+      --ro-bind <each read, links resolved> <as named> …
+      --tmpfs <hidden folder> | --ro-bind /dev/null <hidden file>   (a hidden path inside a system folder)
       --bind <own home> <same> --bind <work> <same> --chdir <work>
       -- <resolved command> <args…>
 ```
+- **What may be shown** is judged as named and with its links resolved, and must pass both:
+  never the root, the hub's home or a folder holding it; a folder at least two levels down
+  (in the home, or from the root), so `~/.local` and `~/.cargo` never are while
+  `~/.local/bin` and `…/mise/installs/node/22` are; and never a hidden path, a credential
+  place in the home (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.netrc`, `~/.npmrc`,
+  browser profiles, agents' own folders, …), a path inside one or a folder holding one.
+  What fails is not shown at all, never shown with parts covered: an argument naming `~`,
+  `~/.ssh`, the state folder, a parent of it or a link into it is simply absent inside.
 - **The install tree** of an executable is `<prefix>` for `<prefix>/bin/<exe>` (a node, python
-  or uv install), else its own folder, else only the file, whichever is first narrow: never
-  the root, the hub's home or a folder holding it, and at least two levels down (in the home,
-  or from the root), so `~/.local` and `~/.cargo` (which holds a registry token) never are,
-  while `~/.local/bin` and `…/mise/installs/node/22` are. A folder an argument names is shown
-  under the same rule; a file always. Nothing inside a hidden path is shown, and a hidden
-  path inside something shown is covered again.
+  or uv install), else its own folder, else only the file, whichever is first showable. A
+  command that lives in a project repo or another hidden place has nothing shown, so it
+  can't start.
+- **`/etc` is read whole.** On the hub it was checked on, nothing in it the hub's user can
+  read is a credential: SSH host keys and network secrets are root's alone, and stay
+  unreadable inside the user namespace.
 - **The cache** is the server's own `HOME`, under the hub's state folder, not the owner's
   `~/.npm` or `~/.cache`: those hold every other tool's downloads (a server could plant code
   another tool then runs) and `~/.npmrc` can hold a registry token. Kept between starts, so
@@ -1265,10 +1273,19 @@ bwrap --unshare-all --share-net --unshare-user --disable-userns --die-with-paren
   needs inside its user namespace (without it the unit's filter killed bwrap with SIGSYS),
   and drops `MemoryDenyWriteExecute`, which children inherit and under which node's JIT
   aborts, so no `npx` server could have run.
-- **What remains.** The network is open: a server can reach whatever the hub's machine can,
-  the tailnet included, and so may read the hub's own pages as the hub's Tailscale login
-  (not change anything: that needs a passkey). It shares the hub's network namespace, so
-  abstract Unix sockets are in reach. There is no seccomp filter beyond the hub unit's. A
+- **What remains: the network is the hub's own.** Probed from inside a sandbox: the hub's
+  socket, the user's D-Bus and systemd's private socket (all under `/run/user`) are out of
+  sight, and on that hub the session bus listens on a path, not an abstract socket, so it
+  isn't reachable either (the one abstract socket there was a datagram one). But every TCP
+  service on the machine's loopback is reachable (a browser's remote-debugging port and
+  `adb` were), as are the tailnet and the LAN, and a request from the hub machine to its
+  own `tailscale serve` address likely carries the owner's Tailscale login, enough to read
+  the hub's pages (not to change anything). Neither pasta nor slirp4netns was installed, so
+  a private network namespace with outbound-only internet wasn't possible without a new
+  dependency; Landlock can only allow TCP ports, not addresses, and applying it needs a
+  launcher because the workspace forbids `unsafe`. So the check page says it in words ("The
+  hub, walled off; its network is open"), the security guide says what that reaches, and
+  the debt register holds the fix. There is no seccomp filter beyond the hub unit's. A
   command found as a mise or asdf shim doesn't see the installs the shim leads to (mise then
   tries to download the tool again, into the server's own folder): name the install's own
   path. Paths the server should write (a filesystem server's folder) are

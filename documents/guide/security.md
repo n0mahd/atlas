@@ -99,15 +99,16 @@ A server of `kind = "hub"` runs on the hub itself, walled off in a sandbox
 It can't see your home folder (SSH keys, browser profiles, other agents' keys), the hub's
 keystore, passkeys, sessions or tokens, the hub's config, your knowledge, skills or
 project repos, or other servers. It can't gain privileges, and anything it starts stops
-with it. The check before sending says "The hub, walled off" for each one.
+with it. The check before sending says "The hub, walled off; its network is open" for each one.
 
 If the hub has no bubblewrap, it starts no hub server, and the MCP page marks each one
 "Not started". Install it (`bubblewrap` in every distribution) and restart the hub.
 
-Its network is open: a hub server can reach whatever the hub's machine can, your tailnet
-included, so it could read (not change) the hub's own pages. Add only hub servers you
-trust with that and with their key; one that needs files on a machine stays a `local`
-server without a key.
+Its network is open. A hub server can reach whatever the hub's machine can: services that
+listen only on that machine (a browser's remote-debugging port, `adb`, a local database)
+and your tailnet, so it could read (not change) the hub's own pages. Add only hub servers
+you trust with that and with their key, and keep such services off the hub's machine; one
+that needs files on a machine stays a `local` server without a key.
 
 Each tool call through the gateway shows in **Settings → MCP gateway use**: when, which
 machine, which server and tool, and whether it was let through, never what was sent or

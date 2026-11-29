@@ -14,7 +14,10 @@ import { BIN, REPO, machine, sandboxEnv } from "../../lib/world.mjs";
 import { atlasd, commitFiles, hubCommand } from "../../lib/distribute.mjs";
 import { pairCodeFrom } from "../../lib/screens.mjs";
 
-test.use({ worldOptions: { label: "hub-sandbox" } });
+/** Made up: something of the hub's own environment that must never reach a server. */
+const HUB_ONLY = "atg_" + "7".repeat(64);
+// The hub runs with its config, state folder and a token-shaped value in its environment.
+test.use({ worldOptions: { label: "hub-sandbox", env: (w) => ({ STATE_DIRECTORY: w.state, ATLAS_VERIFY_HUB_TOKEN: HUB_ONLY }) } });
 test.describe.configure({ mode: "serial" });
 test.beforeEach(({}, info) => test.skip(info.project.name !== "desktop", "one run covers every width"));
 
@@ -102,7 +105,7 @@ test("setup: a hub server with a key, sent in a signed update; the check page sa
   await owner.locator("#updates").getByRole("button", { name: "Send now" }).click();
   await owner.waitForURL(/\/send\/review\//);
   const row = owner.locator('[data-mcp="probe"]');
-  await expect(row).toContainText("The hub, walled off");
+  await expect(row).toContainText("The hub, walled off; its network is open");
   await expect(row).not.toContainText("access to the hub's files");
   await shots(owner, "check before sending hub server");
   await owner.locator("section[data-pending] [data-action='send']").click();
@@ -138,7 +141,9 @@ test("the server can't read the keystore, the hub's config, the repos or ~/.ssh;
   expect(seen.read.home, "the hub's home is empty but for that way").toEqual([".local"]);
   expect(seen.home).toBe(path.join(world.state, "mcp-servers/probe/home"));
   expect(seen.cwd).toBe(path.join(world.state, "mcp-servers/probe/work"));
-  expect(seen.env).toEqual(["HOME", "PATH", "PROBE_KEY", "PWD"]);
+  expect(seen.env, "none of the hub's environment (ATLAS_HUB_CONFIG, STATE_DIRECTORY, XDG_*, the token)").toEqual(["HOME", "PATH", "PROBE_KEY", "PWD"]);
+  expect(seen.path_all_visible, "its PATH holds only folders it can see").toBe(true);
+  expect(JSON.stringify(answer)).not.toContain(HUB_ONLY);
   expect(JSON.stringify(answer), "the answer holds no key").not.toContain(KEY);
 });
 

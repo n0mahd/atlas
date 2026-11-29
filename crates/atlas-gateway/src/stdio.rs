@@ -353,7 +353,7 @@ fn command(
     if let Some(state) = start.folder.parent().and_then(std::path::Path::parent) {
         hidden.push(state.to_path_buf());
     }
-    let args = crate::sandbox::bwrap_args(&crate::sandbox::Plan {
+    let (args, child_path) = crate::sandbox::bwrap_args(&crate::sandbox::Plan {
         exe: &exe,
         args: &config.args,
         home,
@@ -367,7 +367,7 @@ fn command(
     cmd.args(args)
         .env_clear()
         .env("HOME", &folders.home)
-        .env("PATH", &path)
+        .env("PATH", child_path)
         .current_dir(&folders.work)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

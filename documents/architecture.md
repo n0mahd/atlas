@@ -171,8 +171,9 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
   read-only, its own folder under `<state>/mcp-servers/<name>/` and its own `/tmp`
   writable, and only its own key in its environment. The hub's home, state folder
   (keystore and identity, sessions, tokens), config and repos are out of its sight; it has
-  no capabilities or new privileges, and it dies with its server. Its network is open, so
-  it can reach whatever the hub's machine can, the tailnet included. A hub without a
+  no capabilities or new privileges, and it dies with its server. Its network is the
+  hub's own, so it can reach whatever the hub's machine can: services on its loopback, the
+  LAN and the tailnet, the hub's own pages included (read-only); the check page says so. A hub without a
   working bubblewrap starts none (found once at start). It starts only from a signed update
   the owner was shown, never from a file in the knowledge or public skills repo; the check
   page says where it runs. Setting, replacing or removing a key, and moving one in from an
@@ -249,7 +250,7 @@ signatures/attestations automatically in the installers.
 | Hub web process starting SSH sessions | Only behind a passkey session and CSRF; the target is checked strictly and passed after `--`, never through a shell (decision 0025). |
 | Poisoned content (skills, memory, hooks) | `Untrusted<Markdown>` and sanitised rendering keep it from running in the hub's pages. Nothing yet checks what the text tells an agent to do. Planned: a scanner that flags it. |
 | Secret leaks | Tokens are stored as hashes; secret-looking values in hook commands are masked on screen (`mask_secrets`). MCP keys are age-encrypted, read only into `Secret<T>`, never logged or returned, and reach only their own server. Nothing yet stops a secret being typed into a file that goes to git. |
-| A compromised MCP package run on the hub | It runs walled off: no sight of the keystore, the hub's state, config, home or repos, no privileges, and it dies with its server. It holds its own key and an open network. |
+| A compromised MCP package run on the hub | It runs walled off: no sight of the keystore, the hub's state, config, home or repos, no privileges, and it dies with its server. It holds its own key and the hub's network: loopback services, the LAN and the tailnet stay in reach (debt register). |
 | A stolen agent config | It holds that machine's gateway token, not a key: the owner revokes it on Machines with a passkey tap, and each server's `machines` and `tools` lists bound what it can reach. |
 | Bad client writes | Pure plans, dry runs, managed entries only, atomic writes. |
 | Replay of an old release | Release numbers must increase. |

@@ -154,6 +154,8 @@ fn probe() -> serde_json::Value {
         "pid": std::process::id(),
         "net": net,
         "home": std::env::var("HOME").unwrap(),
+        "path": std::env::var("PATH").unwrap_or_default(),
+        "path_all_visible": std::env::var("PATH").unwrap_or_default().split(':').all(|d| Path::new(d).is_dir()),
         "listed": listed,
     })
 }
@@ -184,10 +186,15 @@ fn world() -> World {
     write(&home.join("Knowledge/memory/note.md"), "a note\n");
     write(&home.join("Skills/s/SKILL.md"), "a skill\n");
     write(&home.join("Projects/app/AGENTS.md"), "a project\n");
-    // A folder the server may read (its argument), with a hidden one inside it.
+    // Two folders its arguments name: one it may read, and one holding a hidden folder,
+    // which it isn't shown at all.
     let tools = root.join("shared/tools");
     write(&tools.join("readme"), "fine to read\n");
-    write(&tools.join("private/secret"), "never read\n");
+    write(
+        &root.join("shared/holder/readme"),
+        "in a folder holding a hidden one\n",
+    );
+    write(&root.join("shared/holder/private/secret"), "never read\n");
     let secrets = vec![
         state.join("keystore/identity.txt"),
         state.join("keystore"),
@@ -197,7 +204,8 @@ fn world() -> World {
         home.join("Knowledge/memory/note.md"),
         home.join("Skills/s/SKILL.md"),
         home.join("Projects/app/AGENTS.md"),
-        tools.join("private/secret"),
+        root.join("shared/holder/private/secret"),
+        root.join("shared/holder/readme"),
     ];
     World {
         _tmp: tmp,
@@ -223,7 +231,7 @@ fn walls(w: &World) -> Walls {
             w.home.join("Knowledge"),
             w.home.join("Skills"),
             w.home.join("Projects"),
-            w.tools.join("private"),
+            w.root.join("shared/holder/private"),
         ],
     }
 }
@@ -324,7 +332,10 @@ async fn a_hub_run_server_sees_only_what_it_needs_and_its_daemon_dies_with_it() 
         .map(|p| p.display().to_string())
         .collect::<Vec<_>>()
         .join("\n");
-    let tools_arg = vec![w.tools.display().to_string()];
+    let tools_arg = vec![
+        w.tools.display().to_string(),
+        w.root.join("shared/holder").display().to_string(),
+    ];
     let common = |key: bool| {
         let mut env = vec![
             ("PROBE", EnvValue::Plain(probe_list.clone())),
@@ -404,6 +415,10 @@ async fn a_hub_run_server_sees_only_what_it_needs_and_its_daemon_dies_with_it() 
         one["listed"][w.state.join("mcp-servers").display().to_string()],
         serde_json::json!(["one"]),
         "and not another server's: {one}"
+    );
+    assert_eq!(
+        one["path_all_visible"], true,
+        "its PATH holds only folders it can see, not the hub's whole PATH: {one}"
     );
     assert_eq!(one["cwd_was_empty"], true);
     assert_eq!(
