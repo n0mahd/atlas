@@ -393,24 +393,33 @@ pub struct HooksOutside {
     pub importable: usize,
 }
 
-/// Why a hook can't come in: [`OutsideHook::blocked`], or a secret in its command.
-fn hook_blocked(h: &OutsideHook) -> Option<String> {
-    h.blocked().or_else(|| {
-        (views::mask_secrets(&h.command) != h.command).then(|| {
-            "Holds what looks like a secret; secrets never go in git. Move it to an environment variable first".to_owned()
+/// Why a hook can't come in: [`OutsideHook::blocked`], a secret in its command, or it
+/// can run on this machine only and `machine` (this machine's paired name) is unknown.
+fn hook_blocked(h: &OutsideHook, machine: &Result<String, String>) -> Option<String> {
+    h.blocked()
+        .or_else(|| {
+            (views::mask_secrets(&h.command) != h.command).then(|| {
+                "Holds what looks like a secret; secrets never go in git. Move it to an environment variable first".to_owned()
+            })
         })
-    })
+        .or_else(|| {
+            h.carry
+                .machine_only
+                .as_ref()
+                .and(machine.as_ref().err())
+                .cloned()
+        })
 }
 
 #[must_use]
-pub(crate) fn hooks_outside(snap: &Snapshot) -> HooksOutside {
+pub(crate) fn hooks_outside(snap: &Snapshot, machine: &Result<String, String>) -> HooksOutside {
     let rows: Vec<HookRow> = snap
         .outside
         .hooks
         .iter()
         .filter(|h| !h.kept)
         .map(|h| {
-            let flag = hook_blocked(h);
+            let flag = hook_blocked(h, machine);
             HookRow {
                 key: h.key.clone(),
                 icon: icons::icon(h.kind),
@@ -1026,9 +1035,9 @@ fn hook_writes(
     snap: &Snapshot,
     hook: &OutsideHook,
     name: &str,
-    machine: &str,
+    machine: &Result<String, String>,
 ) -> Result<Vec<Write>, String> {
-    if let Some(reason) = hook_blocked(hook) {
+    if let Some(reason) = hook_blocked(hook, machine) {
         return Err(format!("{reason}; Atlas doesn't bring it in."));
     }
     let slug = Slug::new(name)
@@ -1043,7 +1052,7 @@ fn hook_writes(
             "Atlas has a hook called {slug} already; pick another name."
         ));
     }
-    let manifest = outside::hook_manifest(hook, machine)?;
+    let manifest = outside::hook_manifest(hook, machine.as_deref().unwrap_or_default())?;
     let file = |rel: &str, text: String, executable: bool| library::TreeFile {
         rel: PathBuf::from(rel),
         bytes: text.into_bytes(),
@@ -1090,7 +1099,7 @@ pub(crate) async fn bring_hook(
     } else {
         f.name.trim().to_owned()
     };
-    let writes = match hook_writes(&snap, hook, &name, &s.hub) {
+    let writes = match hook_writes(&snap, hook, &name, &s.this_machine()) {
         Ok(w) => w,
         Err(m) => return refuse(&headers, m),
     };
@@ -1120,13 +1129,14 @@ pub(crate) async fn bring_all_hooks(
     };
     let mut writes = Vec::new();
     let mut count = 0;
+    let machine = s.this_machine();
     for hook in snap
         .outside
         .hooks
         .iter()
-        .filter(|h| !h.kept && hook_blocked(h).is_none())
+        .filter(|h| !h.kept && hook_blocked(h, &machine).is_none())
     {
-        match hook_writes(&snap, hook, &hook.name, &s.hub) {
+        match hook_writes(&snap, hook, &hook.name, &machine) {
             Ok(w) => writes.extend(w),
             Err(m) => return refuse(&headers, m),
         }

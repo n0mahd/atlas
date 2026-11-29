@@ -29,7 +29,7 @@ harnesses = ["claude-code"]</pre>
         <details class="row">
           <summary>
             <span class="row-main"><span class="row-name">{{ h.name }}</span></span>
-            {% if !h.ok %}<span class="row-flag">Script missing</span>{% else if !h.calls_outside.is_empty() %}{% include "problem_icon.html" %}{% endif %}
+            {% if !h.ok %}<span class="row-flag">Script missing</span>{% else if !h.calls_outside.is_empty() || !h.machines_problem.is_empty() %}{% include "problem_icon.html" %}{% endif %}
             <span class="chev" aria-hidden="true"></span>
           </summary>
           <div class="drawer">
@@ -44,7 +44,8 @@ harnesses = ["claude-code"]</pre>
               {% if !h.also.is_empty() %}<dt>Also names</dt><dd class="mono">{{ crate::views::breakable(h.also)|safe }}</dd>{% endif %}
               <dt>File</dt><dd class="mono">{{ crate::views::breakable(h.path)|safe }}</dd>
             </dl>
-            {% if !h.calls_outside.is_empty() %}<p class="problem-line">{% include "problem_icon.html" %}<span>Calls <span class="mono">{{ crate::views::breakable(h.calls_outside)|safe }}</span>, outside Atlas. Home offers to bring it in.</span></p>{% endif %}
+            {% if !h.machines_problem.is_empty() %}<p class="problem-line">{% include "problem_icon.html" %}<span>It {{ h.machines_problem }}.</span></p>{% endif %}
+            {% if !h.calls_outside.is_empty() %}<p class="problem-line">{% include "problem_icon.html" %}<span>Calls <span class="mono">{{ crate::views::breakable(h.calls_outside)|safe }}</span>, outside Atlas; see To Review on Home.</span></p>{% endif %}
             {% if page.signed_in %}
             <div class="drawer-foot">
               <details class="confirm-remove">

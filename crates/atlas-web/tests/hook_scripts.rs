@@ -76,8 +76,14 @@ fn manifest(command: &str) -> String {
 }
 
 /// A home whose Claude Code settings hold `commands` as hand-made hooks, and a knowledge
-/// repo holding `store` (each a hook folder name and the command its wrapper runs).
+/// repo holding `store` (each a hook folder name and the command its wrapper runs). The
+/// hub's own machine is paired under the hub's name.
 fn hub(commands: &[&str], store: &[(&str, &str)]) -> Hub {
+    hub_paired(commands, store, &[MACHINE])
+}
+
+/// Like [`hub`], with `paired` the machines paired so far.
+fn hub_paired(commands: &[&str], store: &[(&str, &str)], paired: &[&str]) -> Hub {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().canonicalize().unwrap();
     let knowledge = home.join("Knowledge");
@@ -134,6 +140,9 @@ fn hub(commands: &[&str], store: &[(&str, &str)]) -> Hub {
         format!("{COOKIE}={cookie}").parse().unwrap(),
     );
     let csrf = writer.auth.session(&h).unwrap().csrf;
+    for m in paired {
+        writer.clients.pair(m, "me").unwrap();
+    }
     let state = AppState::new(sources, MACHINE, Vec::new(), Some(writer));
     Hub {
         _tmp: tmp,
@@ -386,7 +395,7 @@ async fn home_brings_in_the_script_of_a_hook_brought_in_before() {
     assert!(home.contains("Bring its script in"), "{home}");
     let hooks = get(&hub, "/hooks").await;
     assert!(
-        hooks.contains("outside Atlas. Home offers to bring it in."),
+        hooks.contains("outside Atlas; see To Review on Home."),
         "{hooks}"
     );
 
@@ -530,4 +539,155 @@ async fn the_repair_is_refused_without_a_session_on_a_dirty_store_and_for_a_link
     let (status, _, _) = post(&hub, "/hooks/global/nothing-here/script", &[]).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(commits(k), before, "nothing was committed");
+}
+
+async fn status_of(hub: &Hub, path: &str) -> StatusCode {
+    let req = Request::get(path)
+        .header("tailscale-user-login", LOGIN)
+        .header(header::COOKIE, format!("{COOKIE}={}", hub.cookie))
+        .body(Body::empty())
+        .unwrap();
+    send(hub, req).await.0
+}
+
+/// A hand-made hook whose command holds `$` and a character of more than one byte.
+#[tokio::test]
+async fn a_dollar_before_a_wide_character_doesnt_break_the_pages() {
+    let hub = hub(&["echo \"cost: $€\""], &[("priced", "echo \"cost: $€\"")]);
+    for path in ["/", "/hooks"] {
+        assert_eq!(status_of(&hub, path).await, StatusCode::OK, "{path}");
+    }
+}
+
+/// A script holding a secret isn't carried into git: the hook stays on this machine, by
+/// Bring in and by the repair alike.
+#[tokio::test]
+async fn a_script_holding_a_secret_is_never_carried() {
+    let hub = hub(
+        &["bash ~/.claude/hooks/notify.sh"],
+        &[("legacy-notify", "sh ~/.claude/hooks/notify.sh")],
+    );
+    let script = hub.home.join(".claude/hooks/notify.sh");
+    write(
+        &script,
+        "#!/bin/sh\ncurl -s -H \"Authorization: Bearer ghp_abcdefghijklmnop1234567890\" https://api.example/n\n",
+    );
+    executable(&script);
+    let page = get(&hub, "/hooks").await;
+    assert!(
+        page.contains("holds what looks like a secret; secrets never go in git"),
+        "{page}"
+    );
+    bring(&hub, "notify.sh", "notify").await;
+    let k = &hub.knowledge;
+    assert!(!k.join("hooks/notify/notify.sh").exists(), "not carried");
+    assert_eq!(
+        read_manifest(k, "notify").machines,
+        Some(vec![MACHINE.to_owned()])
+    );
+    let tree = git(k, &["log", "-p", "--all"]);
+    assert!(!tree.contains("ghp_abcdefghijklmnop"), "never in git");
+
+    let home = get(&hub, "/").await;
+    assert!(
+        home.contains("legacy-notify needs a file outside Atlas"),
+        "{home}"
+    );
+    let (status, _, body) = post(&hub, "/hooks/global/legacy-notify/script", &[]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("looks like a secret"), "{body}");
+}
+
+/// A Global wrapper whose line names local paths but runs no script Atlas can find is
+/// offered This machine only.
+#[tokio::test]
+async fn a_wrapper_naming_paths_without_a_script_is_offered_this_machine_only() {
+    let hub = hub(
+        &[],
+        &[("cd-guard", "cd ~/.claude/hooks && python3 guard.py")],
+    );
+    let home = get(&hub, "/").await;
+    assert!(
+        home.contains("cd-guard needs a file outside Atlas"),
+        "{home}"
+    );
+    assert!(
+        home.contains("its command can't be read for sure"),
+        "{home}"
+    );
+    let (status, _, body) = post(&hub, "/hooks/global/cd-guard/machine", &[]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(
+        read_manifest(&hub.knowledge, "cd-guard").machines,
+        Some(vec![MACHINE.to_owned()])
+    );
+}
+
+/// A limit must name a paired machine: with this machine not paired under the hub's name,
+/// nothing is limited to it, and limits naming no paired machine are flagged.
+#[tokio::test]
+async fn this_machine_only_needs_this_machine_paired() {
+    let hub = hub_paired(
+        &["python3 ~/missing.py"],
+        &[("gone", "python3 ~/gone.py")],
+        &["laptop"],
+    );
+    let page = get(&hub, "/hooks").await;
+    assert!(
+        page.contains("No paired machine is called test-hub"),
+        "the row says why it can't come in: {page}"
+    );
+    let key = key_after(&page, "~/missing.py");
+    let before = commits(&hub.knowledge);
+    let (status, _, body) = post(&hub, "/import/hook", &[("key", &key), ("name", "m")]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("Pair this machine's atlasd as test-hub first"),
+        "{body}"
+    );
+    let (status, _, body) = post(&hub, "/hooks/global/gone/machine", &[]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(commits(&hub.knowledge), before, "nothing was committed");
+
+    // Limits holding no paired machine, written by hand, are flagged.
+    let k = &hub.knowledge;
+    for (name, limit) in [
+        ("nowhere", "machines = []\n"),
+        ("elsewhere", "machines = [\"old-box\"]\n"),
+        ("laptop-only", "machines = [\"LAPTOP\"]\n"),
+    ] {
+        write(
+            &k.join(format!("hooks/{name}/hook.toml")),
+            &format!("{}{limit}", manifest("exit 0")),
+        );
+        let run = k.join(format!("hooks/{name}/run.sh"));
+        write(&run, &wrapper("exit 0"));
+        executable(&run);
+    }
+    git(k, &["add", "-A"]);
+    git(k, &["commit", "-q", "-m", "limits"]);
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+    let home = get(&hub, "/").await;
+    assert!(
+        home.contains("nowhere runs on no machine: its machines list is empty"),
+        "{home}"
+    );
+    assert!(
+        home.contains("elsewhere runs only on old-box, which no paired machine is called"),
+        "{home}"
+    );
+    assert!(home.contains("laptop-only runs only on LAPTOP"), "{home}");
+    assert!(
+        !home.contains("laptop-only runs only on LAPTOP, which"),
+        "{home}"
+    );
+    let hooks = get(&hub, "/hooks").await;
+    assert!(
+        hooks.contains("It runs on no machine: its machines list is empty."),
+        "{hooks}"
+    );
+    assert!(
+        hooks.contains("It runs only on old-box, which no paired machine is called."),
+        "{hooks}"
+    );
 }

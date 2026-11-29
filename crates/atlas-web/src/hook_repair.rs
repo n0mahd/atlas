@@ -175,7 +175,7 @@ pub(crate) fn plan_bring_script(
     outside: &Outside,
     catalog: &Catalog,
     name: &str,
-    machine: &str,
+    machine: &Result<String, String>,
 ) -> Result<Plan, String> {
     let w = find(outside, catalog, name)?;
     let Some(copy) = w.carry.file.clone() else {
@@ -214,7 +214,7 @@ pub(crate) fn plan_bring_script(
     set(&mut tree, &run, rewritten.into_bytes(), run_exec);
     set(&mut tree, &copy_rel, copy.bytes, copy.executable);
     if w.carry.machine_only.is_some() {
-        let limited = limited(&manifest_text, machine)?;
+        let limited = limited(&manifest_text, machine.as_ref().map_err(Clone::clone)?)?;
         set(&mut tree, "hook.toml", limited.into_bytes(), false);
     }
     Ok(Plan {
@@ -238,8 +238,9 @@ pub(crate) fn plan_this_machine(
     outside: &Outside,
     catalog: &Catalog,
     name: &str,
-    machine: &str,
+    machine: &Result<String, String>,
 ) -> Result<Plan, String> {
+    let machine = machine.as_ref().map_err(Clone::clone)?;
     let w = find(outside, catalog, name)?;
     if w.machines.is_some() {
         return Err(format!("{name} is limited to machines already."));
@@ -289,7 +290,25 @@ pub(crate) async fn this_machine(
     .await
 }
 
-type Planner = fn(&Path, &Outside, &Catalog, &str, &str) -> Result<Plan, String>;
+type Planner = fn(&Path, &Outside, &Catalog, &str, &Result<String, String>) -> Result<Plan, String>;
+
+/// The name a "this machine only" limit holds: the paired machine named like the hub
+/// (`hub_name`), compared trimmed and ignoring case, as that machine paired. Err when no
+/// paired machine is, so a limit would hold no machine at all.
+///
+/// # Errors
+/// No paired machine is called `hub`.
+pub fn paired_as(hub: &str, paired: &[String]) -> Result<String, String> {
+    paired
+        .iter()
+        .find(|m| m.trim().eq_ignore_ascii_case(hub.trim()))
+        .map(|m| m.trim().to_owned())
+        .ok_or_else(|| {
+            format!(
+                "No paired machine is called {hub}, so Atlas can't keep this hook on this machine. Pair this machine's atlasd as {hub} first"
+            )
+        })
+}
 
 async fn act(
     s: &AppState,
@@ -320,7 +339,7 @@ async fn act(
         &snap.outside,
         &snap.catalog,
         name,
-        &s.hub,
+        &s.this_machine(),
     ) {
         Ok(p) => import::commit(s, headers, &f.csrf, vec![p], &format!("/?done={done}")).await,
         Err(m) => import::refuse(headers, m),
@@ -330,6 +349,18 @@ async fn act(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn this_machine_is_the_paired_one_named_like_the_hub() {
+        let paired = ["laptop".to_owned(), " Omni-Hub ".to_owned()];
+        assert_eq!(paired_as("omni-hub", &paired).unwrap(), "Omni-Hub");
+        assert!(
+            paired_as("other", &paired)
+                .unwrap_err()
+                .contains("No paired machine is called other")
+        );
+        assert!(paired_as("x", &[]).is_err());
+    }
 
     #[test]
     fn a_limit_is_added_once_and_reads_back() {

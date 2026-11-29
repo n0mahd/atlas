@@ -375,7 +375,7 @@ pub struct Notice {
 }
 
 #[must_use]
-pub fn overview(snap: &Snapshot) -> Overview {
+pub fn overview(snap: &Snapshot, paired: &[String]) -> Overview {
     let c = &snap.catalog;
     let global = c
         .skills
@@ -410,13 +410,20 @@ pub fn overview(snap: &Snapshot) -> Overview {
             });
         }
     }
+    let mut hook_problems = Vec::new();
     for h in &c.hooks {
         if let Some(m) = &h.manifest.machines {
-            notices.push(Notice {
-                text: format!("{} runs only on {}", h.name, m.join(", ")),
-                href: "/hooks".to_owned(),
-                action: "Show",
-            });
+            match machines_problem(m, paired) {
+                Some(why) => hook_problems.push(ProblemRow {
+                    path: h.path.clone(),
+                    message: format!("{} {why}", h.name),
+                }),
+                None => notices.push(Notice {
+                    text: format!("{} runs only on {}", h.name, m.join(", ")),
+                    href: "/hooks".to_owned(),
+                    action: "Show",
+                }),
+            }
         }
     }
     let empty = fresh && c.hooks.is_empty() && found_hooks == 0;
@@ -463,6 +470,7 @@ pub fn overview(snap: &Snapshot) -> Overview {
                 path: p.path.clone(),
                 message: p.message.clone(),
             })
+            .chain(hook_problems)
             .collect(),
         notices,
     }
@@ -1553,6 +1561,8 @@ pub struct AtlasHookRow {
     pub ok: bool,
     /// "box only", when limited to machines.
     pub machines: String,
+    /// Why that limit holds no machine it can run on, when it holds none.
+    pub machines_problem: String,
     /// A script outside its folder that its `run.sh` calls, which other machines may lack.
     pub calls_outside: String,
     /// Other local paths its command names ("Also names").
@@ -1577,7 +1587,7 @@ pub struct Hooks {
 }
 
 #[must_use]
-pub fn hooks(snap: &Snapshot) -> Hooks {
+pub fn hooks(snap: &Snapshot, paired: &[String]) -> Hooks {
     let atlas = snap
         .catalog
         .hooks
@@ -1615,11 +1625,18 @@ pub fn hooks(snap: &Snapshot) -> Hooks {
                 .machines
                 .as_ref()
                 .map_or_else(String::new, |m| format!("{} only", m.join(", "))),
-            calls_outside: h
-                .command()
-                .and_then(|c| c.script)
-                .filter(|s| !matches!(s.path, atlas_core::catalog::hook_command::PathAt::Own(_)))
-                .map_or_default(|s| s.path.shown()),
+            machines_problem: h
+                .manifest
+                .machines
+                .as_ref()
+                .and_then(|m| machines_problem(m, paired))
+                .unwrap_or_default(),
+            calls_outside: h.command().map_or_default(|c| {
+                c.scripts_outside()
+                    .map(|s| s.path.shown())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }),
             also: h.command().map_or_default(|c| c.also.join(", ")),
         })
         .collect();
@@ -1639,6 +1656,25 @@ pub fn hooks(snap: &Snapshot) -> Hooks {
         })
         .collect();
     Hooks { atlas, found }
+}
+
+/// Why a hook's `machines` limit holds no machine it can run on: an empty list, or names
+/// no paired machine has. None when one of them is paired.
+fn machines_problem(machines: &[String], paired: &[String]) -> Option<String> {
+    if machines.is_empty() {
+        return Some("runs on no machine: its machines list is empty".to_owned());
+    }
+    let known = machines.iter().any(|m| {
+        paired
+            .iter()
+            .any(|p| p.trim().eq_ignore_ascii_case(m.trim()))
+    });
+    (!known).then(|| {
+        format!(
+            "runs only on {}, which no paired machine is called",
+            machines.join(", ")
+        )
+    })
 }
 
 // ---------------------------------------------------------------- machines
@@ -1966,40 +2002,9 @@ fn report_line(h: &atlas_core::distribution::HarnessReport, applied: bool) -> Ha
 
 // ---------------------------------------------------------------- secrets
 
-/// Hides values that look like credentials in a command line before it's shown:
-/// `NAME=value` where the name mentions a key, token, secret or password, the word after
-/// `Bearer`, and long opaque strings.
-#[must_use]
-pub fn mask_secrets(command: &str) -> String {
-    const HINTS: [&str; 6] = ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASS", "AUTH"];
-    let mut out = Vec::new();
-    let mut after_bearer = false;
-    for word in command.split(' ') {
-        let bare = word.trim_matches(['"', '\'']);
-        let masked = if after_bearer && !bare.is_empty() {
-            Some("••••".to_owned())
-        } else if let Some((name, value)) = bare.split_once('=')
-            && !value.is_empty()
-            && HINTS.iter().any(|h| name.to_uppercase().contains(h))
-        {
-            Some(format!("{name}=••••"))
-        } else if bare.len() >= 24
-            && bare
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_+/=.".contains(c))
-            && bare.chars().any(|c| c.is_ascii_digit())
-            && bare.chars().any(|c| c.is_ascii_alphabetic())
-            && !bare.contains('/')
-        {
-            Some("••••".to_owned())
-        } else {
-            None
-        };
-        after_bearer = bare.eq_ignore_ascii_case("bearer");
-        out.push(masked.unwrap_or_else(|| word.to_owned()));
-    }
-    out.join(" ")
-}
+/// Hides values that look like credentials in a hook's command (in `atlas-core`, so the
+/// scripts Bring in carries are held to the same check).
+pub use atlas_core::catalog::secret::mask_secrets;
 
 #[cfg(test)]
 mod tests {

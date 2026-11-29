@@ -139,6 +139,23 @@ impl AppState {
         self
     }
 
+    /// The names machines were paired under (atlasd's `--machine`).
+    pub(crate) fn paired_machines(&self) -> Vec<String> {
+        self.writer
+            .as_ref()
+            .map_or_else(Vec::new, |w| w.clients.list())
+            .into_iter()
+            .map(|c| c.machine)
+            .collect()
+    }
+
+    /// The name this hub's own machine was paired under, which a "this machine only" hook
+    /// is limited to: the paired machine called like the hub (ignoring case). Err: no
+    /// paired machine is, so such a limit would hold no machine.
+    pub(crate) fn this_machine(&self) -> Result<String, String> {
+        crate::hook_repair::paired_as(&self.hub, &self.paired_machines())
+    }
+
     pub(crate) fn known_machines(&self) -> Vec<String> {
         self.writer
             .as_ref()
@@ -715,7 +732,7 @@ async fn overview(
     Ok(Html(
         OverviewPage {
             page,
-            v: views::overview(&snap),
+            v: views::overview(&snap, &s.paired_machines()),
             waiting,
             can_send,
         }
@@ -836,8 +853,8 @@ async fn hooks(
     Query(q): Query<ListQuery>,
 ) -> PageResult {
     let snap = s.snapshot().await?;
-    let v = views::hooks(&snap);
-    let outside = import::hooks_outside(&snap);
+    let v = views::hooks(&snap, &s.paired_machines());
+    let outside = import::hooks_outside(&snap, &s.this_machine());
     let mut page = s.page(&headers, "/hooks", "Hooks", &snap, &Scope::Global, false);
     page.totals = format!(
         "{} in Atlas · {} outside",
