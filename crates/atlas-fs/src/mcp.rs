@@ -137,7 +137,7 @@ pub fn parse_mcp(text: &str) -> Result<McpList, McpFileError> {
                 // Atlas's own messages name fields, never values; a parser's may quote one.
                 let message = match e {
                     McpError::Invalid(m) => scrub(&m, value),
-                    other => other.to_string(),
+                    other @ McpError::Secret(_) => other.to_string(),
                 };
                 out.problems.push((shown_name(name), message));
             }
@@ -352,12 +352,12 @@ argz = ["y"]
                 .unwrap()
         };
         assert!(
-            msg("later").contains("`url` is for remote servers"),
+            msg("later").contains("`url` is only for servers reached by URL"),
             "{}",
             msg("later")
         );
         assert!(
-            msg("leaky").contains("env TOKEN: This looks like a key or token."),
+            msg("leaky").contains("env TOKEN: This looks like a key or token,"),
             "{}",
             msg("leaky")
         );
@@ -699,7 +699,7 @@ pub fn check_server(name: &str, input: &ServerInput) -> Result<(), EditRefused> 
         .map(|_| ())
         .map_err(|e| match e {
             McpError::Secret(_) => EditRefused(atlas_core::catalog::secret::REFUSAL.to_owned()),
-            other => EditRefused(format!("{}: {other}", shown_name(name))),
+            other @ McpError::Invalid(_) => EditRefused(format!("{}: {other}", shown_name(name))),
         })
 }
 

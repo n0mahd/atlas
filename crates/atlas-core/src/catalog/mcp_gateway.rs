@@ -179,13 +179,18 @@ fn is_env_name(k: &str) -> bool {
 }
 
 /// Names as a set, each one a plain word (tool names, machine names).
-fn names(list: Option<Vec<String>>, what: &str, lower: bool) -> Result<Option<BTreeSet<String>>, McpError> {
+fn names(
+    list: Option<Vec<String>>,
+    what: &str,
+    lower: bool,
+) -> Result<Option<BTreeSet<String>>, McpError> {
     let Some(list) = list else { return Ok(None) };
     let mut out = BTreeSet::new();
     for n in list {
         let ok = !n.is_empty()
             && n.len() <= 128
-            && n.chars().all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c));
+            && n.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c));
         if !ok {
             return Err(McpError::Invalid(format!(
                 "`{what}` holds a name that isn't letters, digits, `.`, `_`, `-` or `/`"
@@ -219,56 +224,13 @@ impl GatewayServer {
         if def.description.as_deref().is_some_and(looks_secret) {
             return Err(McpError::Secret("its description".to_owned()));
         }
-        let tools = names(def.tools, "tools", false)?;
-        let machines = names(def.machines, "machines", true)?;
+        let tools = names(def.tools.clone(), "tools", false)?;
+        let machines = names(def.machines.clone(), "machines", true)?;
         let kind = match def.kind {
             McpKind::Local => {
                 return Err(McpError::Invalid("not a hub or remote server".to_owned()));
             }
-            McpKind::Remote => {
-                for (field, set) in [
-                    ("command", def.command.is_some()),
-                    ("args", !def.args.is_empty()),
-                    ("env", !def.env.is_empty()),
-                ] {
-                    if set {
-                        return Err(McpError::Invalid(format!(
-                            "`{field}` is for hub and local servers; a remote one has `url`"
-                        )));
-                    }
-                }
-                let url = checked_url(def.url.as_deref().ok_or_else(|| {
-                    McpError::Invalid("`url` is missing".to_owned())
-                })?)?;
-                if let Some(k) = &def.key
-                    && !valid_key_name(k)
-                {
-                    return Err(McpError::Invalid(
-                        "`key` must be a keystore name: lowercase letters, digits, `.`, `-` and `_`"
-                            .to_owned(),
-                    ));
-                }
-                let header = match def.header.as_deref() {
-                    None | Some("bearer") => KeyHeader::Bearer,
-                    Some(h) if is_header_name(h) => KeyHeader::Named(h.to_owned()),
-                    Some(_) => {
-                        return Err(McpError::Invalid(
-                            "`header` must be \"bearer\" or a header name such as X-Api-Key"
-                                .to_owned(),
-                        ));
-                    }
-                };
-                if def.header.is_some() && def.key.is_none() {
-                    return Err(McpError::Invalid(
-                        "`header` says how to send `key`, which is missing".to_owned(),
-                    ));
-                }
-                GatewayKind::Remote {
-                    url,
-                    key: def.key,
-                    header,
-                }
-            }
+            McpKind::Remote => remote(&def)?,
             McpKind::Hub => {
                 for (field, set) in [
                     ("url", def.url.is_some()),
@@ -277,7 +239,7 @@ impl GatewayServer {
                 ] {
                     if set {
                         return Err(McpError::Invalid(format!(
-                            "`{field}` is for remote servers; a hub server names its keys in `env` as \"{{secret:<name>}}\""
+                            "`{field}` is only for servers reached by URL; this one names its keys in `env`"
                         )));
                     }
                 }
@@ -290,8 +252,10 @@ impl GatewayServer {
                     .env
                     .into_iter()
                     .map(|(k, v)| {
-                        let v = secret_ref(&v)
-                            .map_or_else(|| EnvValue::Plain(v.clone()), |n| EnvValue::Secret(n.to_owned()));
+                        let v = secret_ref(&v).map_or_else(
+                            || EnvValue::Plain(v.clone()),
+                            |n| EnvValue::Secret(n.to_owned()),
+                        );
                         (k, v)
                     })
                     .collect();
@@ -353,6 +317,52 @@ impl GatewayServer {
     }
 }
 
+/// A remote server's own fields.
+fn remote(def: &GatewayDef) -> Result<GatewayKind, McpError> {
+    for (field, set) in [
+        ("command", def.command.is_some()),
+        ("args", !def.args.is_empty()),
+        ("env", !def.env.is_empty()),
+    ] {
+        if set {
+            return Err(McpError::Invalid(format!(
+                "`{field}` is only for servers that run a command; this one has a `url`"
+            )));
+        }
+    }
+    let url = checked_url(
+        def.url
+            .as_deref()
+            .ok_or_else(|| McpError::Invalid("`url` is missing".to_owned()))?,
+    )?;
+    if let Some(k) = &def.key
+        && !valid_key_name(k)
+    {
+        return Err(McpError::Invalid(
+            "`key` must be a keystore name: lowercase letters, digits, `.`, `-` and `_`".to_owned(),
+        ));
+    }
+    let header = match def.header.as_deref() {
+        None | Some("bearer") => KeyHeader::Bearer,
+        Some(h) if is_header_name(h) => KeyHeader::Named(h.to_owned()),
+        Some(_) => {
+            return Err(McpError::Invalid(
+                "`header` must be \"bearer\" or a header name such as X-Api-Key".to_owned(),
+            ));
+        }
+    };
+    if def.header.is_some() && def.key.is_none() {
+        return Err(McpError::Invalid(
+            "`header` says how to send `key`, which is missing".to_owned(),
+        ));
+    }
+    Ok(GatewayKind::Remote {
+        url,
+        key: def.key.clone(),
+        header,
+    })
+}
+
 /// A hub-run command's values: the rules of a local server's, with `{secret:<name>}` as a
 /// whole env value the one allowed way to name a key.
 fn hub(command: &str, args: &[String], env: &BTreeMap<String, String>) -> Result<(), McpError> {
@@ -390,13 +400,20 @@ fn hub(command: &str, args: &[String], env: &BTreeMap<String, String>) -> Result
     }
     let plain = std::iter::once(command)
         .chain(args.iter().map(String::as_str))
-        .chain(env.values().map(String::as_str).filter(|v| secret_ref(v).is_none()));
+        .chain(
+            env.values()
+                .map(String::as_str)
+                .filter(|v| secret_ref(v).is_none()),
+        );
     if plain.clone().any(|v| v.contains('\0')) {
-        return Err(McpError::Invalid("a value holds a NUL character".to_owned()));
+        return Err(McpError::Invalid(
+            "a value holds a NUL character".to_owned(),
+        ));
     }
     if plain.clone().any(filled_in) {
         return Err(McpError::Invalid(
-            "a value uses `$NAME`, `${…}`, `{env:…}` or `{file:…}`; write it out in full".to_owned(),
+            "a value uses `$NAME`, `${…}`, `{env:…}` or `{file:…}`; write it out in full"
+                .to_owned(),
         ));
     }
     if env.values().any(|v| v.starts_with('!')) {
@@ -439,29 +456,43 @@ mod tests {
         assert_eq!(s.key_names(), ["search"]);
         assert!(s.allows_machine("laptop") && !s.allows_machine("desk"));
         assert!(s.allows_tool("search") && !s.allows_tool("delete"));
-        assert!(matches!(s.kind, GatewayKind::Remote { header: KeyHeader::Named(_), .. }));
+        assert!(matches!(
+            s.kind,
+            GatewayKind::Remote {
+                header: KeyHeader::Named(_),
+                ..
+            }
+        ));
     }
 
     #[test]
     fn a_hub_server_takes_keys_only_as_whole_references() {
         let mut d = def(McpKind::Hub);
         d.command = Some("github-mcp".into());
-        d.env.insert("GITHUB_TOKEN".into(), "{secret:github}".into());
+        d.env
+            .insert("GITHUB_TOKEN".into(), "{secret:github}".into());
         d.env.insert("MODE".into(), "read".into());
         let s = GatewayServer::new("github", d.clone()).unwrap();
         assert_eq!(s.key_names(), ["github"]);
 
         let mut partial = d.clone();
-        partial.env.insert("AUTH".into(), "Bearer {secret:github}".into());
+        partial
+            .env
+            .insert("AUTH".into(), "Bearer {secret:github}".into());
         assert!(GatewayServer::new("github", partial).is_err());
         let mut in_args = d.clone();
         in_args.args = vec!["--token={secret:github}".into()];
-        assert!(matches!(GatewayServer::new("github", in_args), Err(McpError::Secret(_))));
+        assert!(matches!(
+            GatewayServer::new("github", in_args),
+            Err(McpError::Secret(_))
+        ));
         // A literal key is refused, and the refusal names the field only.
         let fake = "ghp_000000000000000000000000000000000000";
         let mut literal = d.clone();
         literal.env.insert("GITHUB_TOKEN".into(), fake.into());
-        let e = GatewayServer::new("github", literal).unwrap_err().to_string();
+        let e = GatewayServer::new("github", literal)
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("env GITHUB_TOKEN") && !e.contains(fake), "{e}");
         let mut filled = d;
         filled.env.insert("X".into(), "{file:/tmp/x}".into());

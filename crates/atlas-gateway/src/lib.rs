@@ -11,7 +11,6 @@
 //! The use log keeps machine, server, tool, time and the verdict. Arguments and results
 //! are never logged, and nothing here logs a request or response body.
 
-pub mod config;
 pub mod log;
 pub mod rpc;
 pub mod stdio;
@@ -29,10 +28,10 @@ use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use futures_util::TryStreamExt as _;
 
-pub use crate::config::Server;
-use crate::config::{KeyHeader, Kind};
 use crate::log::{Entry, UseLog};
 use crate::tokens::GatewayTokens;
+pub use atlas_core::catalog::mcp_gateway::GatewayServer as Server;
+use atlas_core::catalog::mcp_gateway::{GatewayKind, KeyHeader};
 
 /// Request headers passed upstream; everything else (the agent's own `Authorization`,
 /// cookies, Tailscale headers) stays at the gateway.
@@ -131,13 +130,22 @@ impl Gateway {
     /// Serves exactly these servers from now on, and starts or stops hub-run children to
     /// match. Call it only with servers from a signed update. Needs a tokio runtime.
     pub fn set_servers(&self, servers: Vec<Server>) {
-        let map: BTreeMap<String, Server> =
-            servers.into_iter().map(|s| (s.name.clone(), s)).collect();
+        let map: BTreeMap<String, Server> = servers
+            .into_iter()
+            .map(|s| (s.name.to_string(), s))
+            .collect();
         let hub: BTreeMap<_, _> = map
             .iter()
             .filter_map(|(n, s)| match &s.kind {
-                Kind::Hub(h) => Some((n.clone(), h.clone())),
-                Kind::Remote(_) => None,
+                GatewayKind::Hub { command, args, env } => Some((
+                    n.clone(),
+                    stdio::HubCommand {
+                        command: command.clone(),
+                        args: args.clone(),
+                        env: env.clone(),
+                    },
+                )),
+                GatewayKind::Remote { .. } => None,
             })
             .collect();
         self.supervisor.sync(&hub);
@@ -241,15 +249,23 @@ impl Gateway {
             filter = message.method.as_deref() == Some("tools/list");
         }
         match &s.kind {
-            Kind::Remote(r) => self.forward(s, r, method, &headers, body, filter).await,
-            Kind::Hub(_) => self.bridge(s, &method, &body, &message, filter).await,
+            GatewayKind::Remote { url, key, header } => {
+                let upstream = Upstream {
+                    url,
+                    key: key.as_deref(),
+                    header,
+                };
+                self.forward(s, &upstream, method, &headers, body, filter)
+                    .await
+            }
+            GatewayKind::Hub { .. } => self.bridge(s, &method, &body, &message, filter).await,
         }
     }
 
     async fn forward(
         &self,
         s: &Server,
-        r: &config::Remote,
+        r: &Upstream<'_>,
         method: Method,
         headers: &HeaderMap,
         body: Bytes,
@@ -266,7 +282,7 @@ impl Gateway {
                 up.append(name.clone(), v.clone());
             }
         }
-        if let Some(key_name) = &r.key {
+        if let Some(key_name) = r.key {
             let key = match self.keystore.get(key_name) {
                 Ok(Some(k)) => k,
                 Ok(None) => {
@@ -283,7 +299,7 @@ impl Gateway {
                     );
                 }
             };
-            let Some((name, value)) = key_header(&r.header, &key) else {
+            let Some((name, value)) = key_header(r.header, &key) else {
                 return plain(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "The stored key can't be sent as a header.\n",
@@ -293,7 +309,7 @@ impl Gateway {
         }
         let sent = self
             .http
-            .request(method, &r.url)
+            .request(method, r.url)
             .headers(up)
             .body(body)
             .send()
@@ -371,7 +387,7 @@ impl Gateway {
         if !message.is_request() {
             return StatusCode::ACCEPTED.into_response();
         }
-        let Some(handle) = self.supervisor.handle(&s.name) else {
+        let Some(handle) = self.supervisor.handle(s.name.as_str()) else {
             return plain(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "That server isn't running on the hub.\n",
@@ -422,6 +438,29 @@ async fn read_bounded(res: reqwest::Response) -> Result<Vec<u8>, &'static str> {
         buf.extend_from_slice(&chunk);
     }
     Ok(buf)
+}
+
+/// Where a remote server's requests go and how its key is sent.
+struct Upstream<'a> {
+    url: &'a str,
+    key: Option<&'a str>,
+    header: &'a KeyHeader,
+}
+
+/// `mcp.toml`'s hub and remote servers, for tests and callers that hold the file's text
+/// (the same parser atlasd and the hub's catalog use).
+#[must_use]
+pub fn parse(text: &str) -> (Vec<Server>, Vec<String>) {
+    match atlas_fs::mcp::parse_mcp(text) {
+        Ok(list) => (
+            list.gateway,
+            list.problems
+                .into_iter()
+                .map(|(n, m)| format!("{n}: {m}"))
+                .collect(),
+        ),
+        Err(e) => (Vec::new(), vec![e.to_string()]),
+    }
 }
 
 /// The header that carries `key` upstream, marked sensitive so `http` never prints it.

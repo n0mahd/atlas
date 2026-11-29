@@ -703,7 +703,7 @@ fn reads_mcp_servers_and_reports_bad_ones() {
     let (_tmp, sources) = fixture();
     write(
         &sources.knowledge.join("mcp.toml"),
-        "version = 1\n[servers.notes]\nkind = \"local\"\ncommand = \"~/bin/notes\"\nargs = [\"mcp\"]\n\n[servers.gh]\nkind = \"remote\"\nurl = \"https://example.invalid\"\n",
+        "version = 1\n[servers.notes]\nkind = \"local\"\ncommand = \"~/bin/notes\"\nargs = [\"mcp\"]\n\n[servers.gh]\nkind = \"remote\"\nurl = \"https://example.invalid\"\nkey = \"gh\"\n\n[servers.plain]\nkind = \"remote\"\nurl = \"http://example.invalid\"\n",
     );
     let catalog = load_catalog(&sources);
     let names: Vec<&str> = catalog
@@ -712,6 +712,13 @@ fn reads_mcp_servers_and_reports_bad_ones() {
         .map(|s| s.name.as_str())
         .collect();
     assert_eq!(names, ["notes"]);
+    let gateway: Vec<&str> = catalog
+        .mcp_gateway
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(gateway, ["gh"]);
+    assert_eq!(catalog.mcp_gateway[0].key_names(), ["gh"]);
     assert_eq!(
         catalog.mcp_servers[0].command, "~/bin/notes",
         "kept as written"
@@ -720,7 +727,7 @@ fn reads_mcp_servers_and_reports_bad_ones() {
         catalog
             .problems
             .iter()
-            .any(|p| p.path.ends_with("mcp.toml") && p.message.contains("server gh skipped")),
+            .any(|p| p.path.ends_with("mcp.toml") && p.message.contains("server plain skipped")),
         "{:?}",
         catalog.problems
     );

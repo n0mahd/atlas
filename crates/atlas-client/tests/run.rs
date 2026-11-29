@@ -1261,7 +1261,7 @@ fn mcp_servers_reach_every_present_harness_and_a_second_run_changes_nothing() {
 }
 
 #[test]
-fn servers_missing_here_or_for_the_gateway_are_skipped_and_reported() {
+fn servers_missing_here_or_invalid_are_skipped_and_reported() {
     let key = Key::new(1, "Laptop");
     let mut w = mcp_world(&key, MCP);
     let h = w.home().to_path_buf();
@@ -1280,7 +1280,7 @@ fn servers_missing_here_or_for_the_gateway_are_skipped_and_reported() {
     assert!(
         has(
             &pass,
-            "MCP server later skipped: kind = \"hub\" arrives with the gateway"
+            "MCP server later skipped: `url` is only for servers reached by URL; this one names its keys in `env`"
         ),
         "{:?}",
         pass.problems

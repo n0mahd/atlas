@@ -125,7 +125,7 @@ pub(crate) fn signed_servers(
         Err(e) => return refuse(e.to_string()),
     }
     match repo.file_at(commit, "mcp.toml", MAX_MCP_TOML) {
-        Ok(Some(bytes)) => atlas_gateway::config::parse(&bytes),
+        Ok(Some(bytes)) => atlas_gateway::parse(&String::from_utf8_lossy(&bytes)),
         Ok(None) => (Vec::new(), Vec::new()),
         Err(e) => refuse(e.to_string()),
     }
@@ -557,8 +557,8 @@ mod tests {
         gw.keystore()
             .set("search", &atlas_keystore::Secret::new(KEY.to_owned()))
             .unwrap();
-        let (servers, _) = atlas_gateway::config::parse(
-            b"[servers.search]\nkind = \"remote\"\nurl = \"https://127.0.0.1:9/mcp\"\nkey = \"search\"\ntools = [\"search\"]\n",
+        let (servers, _) = atlas_gateway::parse(
+            "version = 1\n[servers.search]\nkind = \"remote\"\nurl = \"https://127.0.0.1:9/mcp\"\nkey = \"search\"\ntools = [\"search\"]\n",
         );
         gw.set_servers(servers);
         let token = gw.tokens.issue("c1", "laptop", "me").unwrap();

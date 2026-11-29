@@ -113,13 +113,10 @@ async fn round_trip(stateless: bool, lifecycle: ClientLifecycleMode) {
     gw.keystore()
         .set("up", &Secret::new(KEY.to_owned()))
         .unwrap();
-    let (servers, problems) = atlas_gateway::config::parse(
-        format!(
-            "[servers.up]\nkind = \"remote\"\nurl = \"http://127.0.0.1:{}/mcp\"\nkey = \"up\"\ntools = [\"search\"]\n",
-            up.port()
-        )
-        .as_bytes(),
-    );
+    let (servers, problems) = atlas_gateway::parse(&format!(
+        "version = 1\n[servers.up]\nkind = \"remote\"\nurl = \"http://127.0.0.1:{}/mcp\"\nkey = \"up\"\ntools = [\"search\"]\n",
+        up.port()
+    ));
     assert_eq!(problems, Vec::<String>::new());
     gw.set_servers(servers);
     let token = gw.tokens.issue("c1", "laptop", "me").unwrap();

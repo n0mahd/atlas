@@ -54,6 +54,8 @@ pub struct Catalog {
     pub placements: Placements,
     /// The valid local servers in `mcp.toml`; invalid ones are problems.
     pub mcp_servers: Vec<LocalServer>,
+    /// Hub and remote servers in `mcp.toml`, reached through the hub's gateway.
+    pub mcp_gateway: Vec<GatewayServer>,
     /// Why `placements` is the default although the file is there: it is invalid (or
     /// can't be read). Pages turn the switches off until it is fixed.
     pub placements_error: Option<String>,

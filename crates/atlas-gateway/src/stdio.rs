@@ -22,7 +22,15 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::config::{EnvValue, HubCommand};
+use atlas_core::catalog::mcp_gateway::EnvValue;
+
+/// What the hub runs for one `kind = "hub"` server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HubCommand {
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, EnvValue>,
+}
 
 const HANDSHAKE_VERSION: &str = "2025-11-25";
 const CALL_TIMEOUT: Duration = Duration::from_mins(5);

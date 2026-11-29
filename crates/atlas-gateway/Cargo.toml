@@ -7,6 +7,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+atlas-core = { path = "../atlas-core" }
+atlas-fs = { path = "../atlas-fs" }
 atlas-keystore = { path = "../atlas-keystore" }
 axum.workspace = true
 base64.workspace = true

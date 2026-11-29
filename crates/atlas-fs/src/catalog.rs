@@ -395,6 +395,7 @@ impl Reader<'_> {
                     self.problem(&shown, format!("server {name} skipped: {message}"));
                 }
                 self.catalog.mcp_servers = list.servers;
+                self.catalog.mcp_gateway = list.gateway;
             }
             Err(e) => self.problem(&shown, format!("mcp.toml isn't valid: {e}")),
         }

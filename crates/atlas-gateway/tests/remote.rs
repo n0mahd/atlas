@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use atlas_gateway::Gateway;
-use atlas_gateway::config::parse;
+use atlas_gateway::parse;
 use atlas_keystore::Secret;
 use axum::Router;
 use axum::body::Bytes;
@@ -123,7 +123,7 @@ async fn world(extra: &str) -> World {
         .set("search", &Secret::new(KEY.to_owned()))
         .unwrap();
     let toml = format!(
-        r#"
+        r#"version = 1
 [servers.search]
 kind = "remote"
 url = "http://127.0.0.1:{}/mcp"
@@ -152,7 +152,7 @@ key = "search"
         up.port(),
         redirect.port()
     );
-    let (servers, problems) = parse(toml.as_bytes());
+    let (servers, problems) = parse(&toml);
     assert_eq!(problems, Vec::<String>::new());
     gw.set_servers(servers);
     let token = gw.tokens.issue("client-1", "laptop", "me").unwrap();

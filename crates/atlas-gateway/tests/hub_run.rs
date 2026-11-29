@@ -7,8 +7,10 @@
 use std::io::{BufRead as _, Write as _};
 use std::time::Duration;
 
+use atlas_core::catalog::mcp_gateway::{EnvValue, GatewayKind};
+use atlas_core::kernel::Slug;
 use atlas_gateway::Gateway;
-use atlas_gateway::config::{EnvValue, HubCommand, Kind, Server};
+use atlas_gateway::Server;
 use atlas_keystore::Secret;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, StatusCode};
@@ -81,14 +83,15 @@ fn server(name: &str, marker: &std::path::Path) -> Server {
         EnvValue::Plain(marker.display().to_string()),
     );
     Server {
-        name: name.to_owned(),
-        kind: Kind::Hub(HubCommand {
+        name: Slug::new(name).unwrap(),
+        kind: GatewayKind::Hub {
             command: exe.display().to_string(),
             args: vec!["--exact".into(), "fake_server".into(), "--nocapture".into()],
             env,
-        }),
+        },
         tools: Some(["check_key".to_owned(), "crash".to_owned()].into()),
         machines: None,
+        harnesses: None,
         description: None,
     }
 }

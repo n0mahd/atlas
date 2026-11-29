@@ -83,15 +83,10 @@ pub struct Keystore {
 }
 
 /// A name the keystore accepts: it is also a file name, so no slashes, no leading dot.
+/// The same rule `mcp.toml`'s `{secret:<name>}` references follow.
 #[must_use]
 pub fn valid_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    !name.is_empty()
-        && name.len() <= MAX_NAME
-        && bytes
-            .next()
-            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+    atlas_core::catalog::mcp_gateway::valid_key_name(name)
 }
 
 fn valid_value(value: &str) -> bool {

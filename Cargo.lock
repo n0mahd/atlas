@@ -343,6 +343,8 @@ dependencies = [
 name = "atlas-gateway"
 version = "0.1.0"
 dependencies = [
+ "atlas-core",
+ "atlas-fs",
  "atlas-keystore",
  "axum",
  "base64 0.23.1",
@@ -406,6 +408,7 @@ name = "atlas-keystore"
 version = "0.1.0"
 dependencies = [
  "age",
+ "atlas-core",
  "tempfile",
  "thiserror 2.0.21",
  "zeroize",
