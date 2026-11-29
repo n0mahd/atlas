@@ -486,6 +486,13 @@ fn gateway_rows(
         .as_ref()
         .and_then(|gw| gw.keystore().names().ok())
         .unwrap_or_default();
+    // Hub-run servers start only walled off; on a hub that can't, none starts.
+    let refusal = s
+        .gateway
+        .as_ref()
+        .map_or(atlas_gateway::sandbox::Isolation::Missing.refusal(), |gw| {
+            gw.isolation().refusal()
+        });
     let rows = servers
         .iter()
         .map(|sv| {
@@ -549,10 +556,10 @@ fn gateway_rows(
                 machines: list(&sv.machines, "All paired"),
                 mode,
                 marks,
-                flag: if missing.is_empty() {
-                    String::new()
-                } else {
-                    format!("Key not set: {}", missing.join(", "))
+                flag: match (kind, refusal) {
+                    ("Hub", Some(why)) => why.to_owned(),
+                    _ if missing.is_empty() => String::new(),
+                    _ => format!("Key not set: {}", missing.join(", ")),
                 },
                 grid: grid(
                     sv.name.as_str(),

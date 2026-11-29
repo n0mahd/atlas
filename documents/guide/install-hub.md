@@ -18,6 +18,9 @@ machine that is usually on. You do this once.
   ([rustup](https://rustup.rs)) is only needed if you want to build from source; the repo
   pins the version in `rust-toolchain.toml`.
 - A browser that can use passkeys.
+- `bwrap` ([bubblewrap](https://github.com/containers/bubblewrap), the `bubblewrap` package)
+  if the hub will run MCP servers itself (`kind = "hub"`): each runs walled off in it, and
+  without it the hub starts none.
 
 ## The knowledge repo
 

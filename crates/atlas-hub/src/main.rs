@@ -58,9 +58,13 @@ fn fail(msg: impl std::fmt::Display) -> ! {
     std::process::exit(1);
 }
 
+fn config_path(home: &Path) -> PathBuf {
+    std::env::var_os("ATLAS_HUB_CONFIG")
+        .map_or_else(|| home.join(".config/atlas/hub.toml"), PathBuf::from)
+}
+
 fn load_config(home: &Path) -> Config {
-    let config_path = std::env::var_os("ATLAS_HUB_CONFIG")
-        .map_or_else(|| home.join(".config/atlas/hub.toml"), PathBuf::from);
+    let config_path = config_path(home);
     let text = std::fs::read_to_string(&config_path)
         .unwrap_or_else(|e| fail(format!("can't read {}: {e}", config_path.display())));
     toml::from_str(&text)
@@ -78,6 +82,28 @@ fn state_dir(home: &Path, config: &Config) -> PathBuf {
         },
         |d| expand(home, d),
     )
+}
+
+/// How the MCP servers the hub runs are walled off: bubblewrap from the hub's PATH,
+/// checked once now, and what they never see besides the hub's home and state folder
+/// (its config, the knowledge and public skills checkouts, the projects folder; the
+/// project repos are added once found).
+fn hub_walls(home: &Path, config: &Config) -> atlas_gateway::sandbox::Walls {
+    let isolation =
+        atlas_gateway::sandbox::Isolation::detect(&std::env::var_os("PATH").unwrap_or_default());
+    if isolation.refusal().is_none() {
+        tracing::info!("{}", isolation.describe());
+    } else {
+        tracing::warn!("{}", isolation.describe());
+    }
+    let file = config_path(home);
+    let mut hidden = vec![file.clone()];
+    hidden.extend(file.parent().map(Path::to_path_buf));
+    hidden.push(expand(home, &config.knowledge));
+    hidden.extend(config.public_skills.as_deref().map(|p| expand(home, p)));
+    hidden.extend(config.projects_dir.as_deref().map(|p| expand(home, p)));
+    hidden.push(state_dir(home, config));
+    atlas_gateway::sandbox::Walls { isolation, hidden }
 }
 
 /// The state folder as systemd's `StateDirectory=atlas-hub` makes it for a user service,
@@ -249,6 +275,7 @@ async fn main() {
         fail("allowed_logins is empty, so nobody could get in");
     }
 
+    let walls = hub_walls(&home, &config);
     let projects = config.projects_dir.as_deref().map_or_else(Vec::new, |dir| {
         let (projects, problems) = discover_projects(&expand(&home, dir));
         for p in problems {
@@ -284,8 +311,13 @@ async fn main() {
     // The `skills` CLI keeps its global lock under XDG_STATE_HOME when that is set.
     let xdg_state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
     let skills_lock = atlas_fs::lock::global_lock_path(&home, xdg_state.as_deref());
-    let state =
-        AppState::new(sources, &hub_name, config.machines, writer).with_skills_lock(skills_lock);
+    let mut walls = walls;
+    walls
+        .hidden
+        .extend(sources.projects.iter().map(|p| p.root.clone()));
+    let state = AppState::new(sources, &hub_name, config.machines, writer)
+        .with_skills_lock(skills_lock)
+        .with_hub_walls(walls);
     state.load_gateway().await;
     let app = atlas_web::router(state, Access::new(config.allowed_logins));
 

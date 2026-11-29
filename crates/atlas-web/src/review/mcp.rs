@@ -226,10 +226,7 @@ fn facts(t: &toml::Table) -> Vec<(String, String)> {
         out.push(("Needs".to_owned(), needs.join(", ")));
     }
     if kind == "hub" {
-        out.push((
-            "Runs on".to_owned(),
-            "The hub, with access to the hub's files".to_owned(),
-        ));
+        out.push(("Runs on".to_owned(), "The hub, walled off".to_owned()));
         gateway_facts(&kind, t, &mut out);
     }
     out.push(("Agents".to_owned(), agents(t.get("harnesses"))));
@@ -448,10 +445,7 @@ env = { GITHUB_TOKEN = "{secret:github}", MODE = "read" }"#,
             "{shown}"
         );
         assert!(shown.contains("env: \"MODE\" = \"read\""), "{shown}");
-        assert!(
-            shown.contains("runs on: The hub, with access to the hub's files"),
-            "{shown}"
-        );
+        assert!(shown.contains("runs on: The hub, walled off"), "{shown}");
         // Made up; not a real credential. A literal key in a hub server stays hidden.
         let t = table(
             "kind = \"hub\"\ncommand = \"x\"\nenv = { GITHUB_TOKEN = \"ghp_000000000000000000000000000000000000\" }",

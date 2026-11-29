@@ -24,8 +24,11 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 # then refuses /etc/ssh/ssh_config.d/*. The hub runs as its user, who can't write /usr,
 # /etc or /proc/sys anyway, and home must stay writable for commits.
 LockPersonality=yes
-MemoryDenyWriteExecute=yes
-SystemCallFilter=@system-service
+# Hub-run MCP servers run in a bubblewrap sandbox, which needs the mount calls (@mount)
+# inside its own user namespace; the hub itself can't mount anything outside one. No
+# MemoryDenyWriteExecute: its children inherit it, and node's JIT (npx servers) can't run
+# under it.
+SystemCallFilter=@system-service @mount
 SystemCallArchitectures=native
 MemoryMax=512M
 TasksMax=64

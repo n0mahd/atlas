@@ -86,10 +86,28 @@ way. It sends a key only to the server it belongs to, at the address in your sig
 update, and it starts a server that needs a key on the hub itself, again only from a
 signed update.
 
-A server of `kind = "hub"` runs on the hub itself, as the hub's account, with access to the
-hub's files, the keystore included. The check before sending says so for each one. Add
-only hub servers you would trust with the hub; one that needs files on a machine stays a
-`local` server without a key.
+A server of `kind = "hub"` runs on the hub itself, walled off in a sandbox
+([bubblewrap](https://github.com/containers/bubblewrap)). It can:
+
+- read the system's programs and libraries, and the files its own command needs (the
+  program, the folder it was installed with, and any path its arguments name);
+- write only in a folder of its own on the hub, where it starts and keeps its downloads
+  (`npx -y`, `uvx`), and in its own `/tmp`;
+- see its own key, in its environment, and nothing else of the hub's;
+- use the network, so it can reach its API.
+
+It can't see your home folder (SSH keys, browser profiles, other agents' keys), the hub's
+keystore, passkeys, sessions or tokens, the hub's config, your knowledge, skills or
+project repos, or other servers. It can't gain privileges, and anything it starts stops
+with it. The check before sending says "The hub, walled off" for each one.
+
+If the hub has no bubblewrap, it starts no hub server, and the MCP page marks each one
+"Not started". Install it (`bubblewrap` in every distribution) and restart the hub.
+
+Its network is open: a hub server can reach whatever the hub's machine can, your tailnet
+included, so it could read (not change) the hub's own pages. Add only hub servers you
+trust with that and with their key; one that needs files on a machine stays a `local`
+server without a key.
 
 Each tool call through the gateway shows in **Settings → MCP gateway use**: when, which
 machine, which server and tool, and whether it was let through, never what was sent or
@@ -117,5 +135,3 @@ new token only when you pair it again.
 - Nothing yet scans skills, memory or hooks for risky instructions. Atlas shows them
   safely in its pages, but what they tell an agent to do is up to you to check.
 - Add a second passkey, so losing one device doesn't lock you out.
-- MCP servers aren't managed yet. When they are, their keys are planned to stay on the
-  hub, never in git.

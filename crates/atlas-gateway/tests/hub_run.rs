@@ -2,7 +2,9 @@
 //! shared by every agent, restarted when it dies and stopped when its entry goes.
 //!
 //! The child is this test binary itself, started with `FAKE_MCP_SERVER` set: see
-//! `fake_server`, which speaks newline-delimited JSON-RPC on stdin and stdout.
+//! `fake_server`, which speaks newline-delimited JSON-RPC on stdin and stdout. It runs
+//! walled off (needs bubblewrap), so it notes each start in its own `HOME`, the one folder
+//! of its the hub can see too: `<state>/mcp-servers/<name>/home`.
 
 use std::io::{BufRead as _, Write as _};
 use std::time::Duration;
@@ -31,7 +33,8 @@ fn fake_server() {
         std::fs::read_dir(&cwd).unwrap().next().is_none()
             && std::fs::metadata(&cwd).unwrap().permissions().mode() & 0o777 == 0o700
     };
-    if let Some(marker) = std::env::var_os("FAKE_MARKER") {
+    {
+        let marker = std::path::Path::new(&std::env::var_os("HOME").unwrap()).join("starts");
         let mut f = std::fs::OpenOptions::new()
             .append(true)
             .create(true)
@@ -79,15 +82,32 @@ fn fake_server() {
     std::process::exit(0);
 }
 
-fn server(name: &str, marker: &std::path::Path) -> Server {
+/// Where server `name` notes its starts, in a gateway whose state is `state`.
+fn marker(state: &std::path::Path, name: &str) -> std::path::PathBuf {
+    state.join("mcp-servers").join(name).join("home/starts")
+}
+
+/// A gateway whose state and home are `dir`, walling off servers as the hub does.
+fn gateway(dir: &std::path::Path) -> Gateway {
+    let gw = Gateway::open(dir, dir).unwrap();
+    let isolation =
+        atlas_gateway::sandbox::Isolation::detect(&std::env::var_os("PATH").unwrap_or_default());
+    assert!(
+        matches!(isolation, atlas_gateway::sandbox::Isolation::Bwrap(_)),
+        "these tests need bubblewrap (bwrap) on the PATH: {isolation:?}"
+    );
+    gw.set_walls(atlas_gateway::sandbox::Walls {
+        isolation,
+        hidden: Vec::new(),
+    });
+    gw
+}
+
+fn server(name: &str) -> Server {
     let exe = std::env::current_exe().unwrap();
     let mut env = std::collections::BTreeMap::new();
     env.insert("FAKE_MCP_SERVER".to_owned(), EnvValue::Plain("1".into()));
     env.insert("FAKE_KEY".to_owned(), EnvValue::Secret("fake".into()));
-    env.insert(
-        "FAKE_MARKER".to_owned(),
-        EnvValue::Plain(marker.display().to_string()),
-    );
     Server {
         name: Slug::new(name).unwrap(),
         kind: GatewayKind::Hub {
@@ -132,13 +152,13 @@ async fn eventually(mut ok: impl FnMut() -> bool) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hub_run_server_gets_its_key_serves_agents_and_restarts() {
     let tmp = tempfile::tempdir().unwrap();
-    let marker = tmp.path().join("starts");
-    let gw = Gateway::open(tmp.path(), tmp.path()).unwrap();
+    let marker = marker(tmp.path(), "fake");
+    let gw = gateway(tmp.path());
     let token = gw.tokens.issue("c1", "laptop", "me").unwrap();
     gw.keystore()
         .set("fake", &Secret::new(KEY.to_owned()))
         .unwrap();
-    gw.set_servers(vec![server("fake", &marker)]);
+    gw.set_servers(vec![server("fake")]);
 
     let (s, body) = post(&gw, &token, r#"{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#).await;
     assert_eq!(s, StatusCode::OK);
@@ -204,7 +224,7 @@ async fn a_hub_run_server_gets_its_key_serves_agents_and_restarts() {
     }
     assert!(answered);
 
-    // The update no longer lists it: it stops, and isn't started again.
+    // The update no longer lists it: it stops, its folder goes, and it isn't started again.
     gw.set_servers(Vec::new());
     let (s, _) = post(
         &gw,
@@ -213,16 +233,53 @@ async fn a_hub_run_server_gets_its_key_serves_agents_and_restarts() {
     )
     .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+    let folder = tmp.path().join("mcp-servers/fake");
+    eventually(|| !folder.exists()).await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert_eq!(starts(&marker), 2);
+    assert!(!folder.exists());
+}
+
+/// Replacing a key starts the servers that use it again, with the new one.
+#[tokio::test(flavor = "multi_thread")]
+async fn replacing_a_key_restarts_the_servers_that_use_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = marker(tmp.path(), "fake");
+    let gw = gateway(tmp.path());
+    let token = gw.tokens.issue("c1", "laptop", "me").unwrap();
+    gw.keystore()
+        .set("fake", &Secret::new("an-old-made-up-key".to_owned()))
+        .unwrap();
+    gw.set_servers(vec![server("fake")]);
+    eventually(|| starts(&marker) == 1).await;
+    let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"check_key","arguments":{}}}"#;
+    let (_, body) = post(&gw, &token, call).await;
+    assert!(body.contains("key missing"), "{body}");
+    gw.keystore()
+        .set("fake", &Secret::new(KEY.to_owned()))
+        .unwrap();
+    gw.key_changed("other");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(starts(&marker), 1, "a key it doesn't use changes nothing");
+    gw.key_changed("fake");
+    eventually(|| starts(&marker) == 2).await;
+    let mut answered = false;
+    for _ in 0..60 {
+        let (_, body) = post(&gw, &token, call).await;
+        if body.contains("key present") {
+            answered = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(answered);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hub_run_server_waits_for_its_key() {
     let tmp = tempfile::tempdir().unwrap();
-    let marker = tmp.path().join("starts");
-    let gw = Gateway::open(tmp.path(), tmp.path()).unwrap();
-    gw.set_servers(vec![server("fake", &marker)]);
+    let marker = marker(tmp.path(), "fake");
+    let gw = gateway(tmp.path());
+    gw.set_servers(vec![server("fake")]);
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(starts(&marker), 0, "not started without its key");
     gw.keystore()
@@ -235,13 +292,13 @@ async fn a_hub_run_server_waits_for_its_key() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_the_guard_refuses_is_never_started() {
     let tmp = tempfile::tempdir().unwrap();
-    let marker = tmp.path().join("starts");
-    let gw = Gateway::open(tmp.path(), tmp.path()).unwrap();
+    let marker = marker(tmp.path(), "fake");
+    let gw = gateway(tmp.path());
     gw.keystore()
         .set("fake", &Secret::new(KEY.to_owned()))
         .unwrap();
     gw.set_guard(std::sync::Arc::new(|_| Err("not here".to_owned())));
-    gw.set_servers(vec![server("fake", &marker)]);
+    gw.set_servers(vec![server("fake")]);
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(starts(&marker), 0);
 }
@@ -250,13 +307,12 @@ async fn a_command_the_guard_refuses_is_never_started() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_child_starts_in_an_empty_private_folder() {
     let tmp = tempfile::tempdir().unwrap();
-    let marker = tmp.path().join("starts");
-    let gw = Gateway::open(tmp.path(), tmp.path()).unwrap();
+    let gw = gateway(tmp.path());
     let token = gw.tokens.issue("c1", "laptop", "me").unwrap();
     gw.keystore()
         .set("fake", &Secret::new(KEY.to_owned()))
         .unwrap();
-    gw.set_servers(vec![server("fake", &marker)]);
+    gw.set_servers(vec![server("fake")]);
     let (_, body) = post(
         &gw,
         &token,

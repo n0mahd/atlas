@@ -395,12 +395,40 @@ mod tests {
             .collect()
     }
 
-    /// A hub server that, when started, appends a line to `marker` and stays up.
-    fn hub_entry(name: &str, marker: &Path) -> String {
+    /// A hub server that, when started, notes it in its own folder (the one the hub can
+    /// see; [`marker`]) and stays up.
+    fn hub_entry(name: &str) -> String {
         format!(
-            "[servers.{name}]\nkind = \"hub\"\ncommand = \"/bin/sh\"\nargs = [\"-c\", \"echo started >> {}; exec sleep 60\"]\n",
-            marker.display()
+            "[servers.{name}]\nkind = \"hub\"\ncommand = \"/bin/sh\"\nargs = [\"-c\", \"echo started >> ../home/started; exec sleep 60\"]\n"
         )
+    }
+
+    /// Where hub server `name` notes its starts.
+    fn marker(hub: &SendHub, name: &str) -> std::path::PathBuf {
+        hub.writer()
+            .state_dir
+            .join("mcp-servers")
+            .join(name)
+            .join("home/started")
+    }
+
+    /// Walls hub-run servers off as the hub does at start.
+    fn walled(hub: &SendHub) {
+        let isolation = atlas_gateway::sandbox::Isolation::detect(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        );
+        assert!(
+            matches!(isolation, atlas_gateway::sandbox::Isolation::Bwrap(_)),
+            "this test needs bubblewrap (bwrap) on the PATH: {isolation:?}"
+        );
+        hub.state
+            .gateway
+            .as_ref()
+            .unwrap()
+            .set_walls(atlas_gateway::sandbox::Walls {
+                isolation,
+                hidden: Vec::new(),
+            });
     }
 
     fn write_mcp(hub: &SendHub, text: &str) {
@@ -431,12 +459,12 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_hub_runs_a_command_only_from_the_signed_update() {
         let hub = SendHub::new();
-        let dir = tempfile::tempdir().unwrap();
-        let unsigned = dir.path().join("unsigned");
-        let signed = dir.path().join("signed");
+        walled(&hub);
+        let unsigned = marker(&hub, "early");
+        let signed = marker(&hub, "tools");
 
         // In the working copy only, then committed but not sent: never run.
-        write_mcp(&hub, &hub_entry("early", &unsigned));
+        write_mcp(&hub, &hub_entry("early"));
         hub.state.load_gateway().await;
         commit_all(&hub, "an unsent hub server");
         hub.state.load_gateway().await;
@@ -445,7 +473,7 @@ mod tests {
         assert_eq!(served(&hub), Vec::<String>::new());
 
         // Signed and sent: it runs, once.
-        write_mcp(&hub, &hub_entry("tools", &signed));
+        write_mcp(&hub, &hub_entry("tools"));
         commit_all(&hub, "a hub server");
         hub.send_all().await;
         eventually(|| starts(&signed) == 1).await;
@@ -454,11 +482,7 @@ mod tests {
         // A later edit, committed but unsent, changes nothing that runs.
         write_mcp(
             &hub,
-            &format!(
-                "{}{}",
-                hub_entry("tools", &signed),
-                hub_entry("early", &unsigned)
-            ),
+            &format!("{}{}", hub_entry("tools"), hub_entry("early")),
         );
         commit_all(&hub, "another, unsent");
         hub.state.load_gateway().await;

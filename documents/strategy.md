@@ -50,6 +50,9 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   listed). Elsewhere convention.
 - The hub serves and runs MCP servers only from the latest signed update. Enforced by
   `the_hub_runs_a_command_only_from_the_signed_update` in `crates/atlas-web/src/gateway.rs`.
+- A hub-run MCP server runs only walled off, out of sight of the hub's keystore, state,
+  config, home and repos, and dies with its server; without a working bubblewrap none
+  runs. Enforced by `crates/atlas-gateway/tests/sandbox.rs`.
 - Project skills belong to their project repo; Atlas commits edits there (to `main`).
   Enforced by tests in `crates/atlas-web`.
 - `atlas-core` stays pure. Enforced by
@@ -140,24 +143,22 @@ Then the standing items:
 - Frontmatter is parsed with `serde_yaml_ng`, which sits on `unsafe-libyaml`, now
   unmaintained (RUSTSEC-2024-0449, ignored in `deny.toml` with its reason). A YAML parser
   in safe Rust would remove the ignore.
-- Hub-run servers run as the hub's user with access to its files. Sandboxing them (a
-  separate user, or bwrap, landlock or `systemd-run` with the state folder out of reach,
-  and no network but what the server needs) would contain one that misbehaves.
+- Hub-run servers run walled off in bubblewrap (decision "Hub-run servers run walled
+  off"), but their network is open: one can reach whatever the hub's machine can, the
+  tailnet and the hub's own pages (read-only, as the hub's login) included, and abstract
+  Unix sockets, since it shares the hub's network namespace. A network namespace with only
+  the server's own hosts let out (pasta or slirp4netns) would close it. There is no seccomp
+  filter beyond the hub unit's, and a command found as a mise or asdf shim doesn't run.
 - The gateway's message checks are spread across a few places; one strict validator (a
   string method, a reply carrying a result or an error and nothing else) would replace
   them. Until then a message without a string method passes as a reply, notifications
   pass with any params, a bodiless GET or DELETE carries the `Mcp-*` headers unchecked,
   integers wider than 64 bits are rewritten as floats, and a failing answer loses the
   server's own error text.
-- A hub-run server's command is checked where it resolves on PATH, but the hub then
-  starts it by name; starting the exact resolved path (and skipping relative PATH
-  entries) would make the check and the start agree. A child's private folder stays
-  behind when the server is stopped rather than exiting.
 - A JSON-RPC error inside a successful answer is passed on as the server wrote it; a
   server that repeats its key there would show it to the agent.
-- A hub-run server that uses a key keeps the old value until it restarts; replacing a key
-  should restart the servers that use it, and stopping one should end its whole process
-  group, not only the child.
+- A key set with `atlas-hub keystore set` while the hub runs reaches its hub-run servers
+  only at their next start; the MCP page's Set and Replace restart them at once.
 - The gateway has no per-token rate or concurrency limit and no upstream timeout beyond
   the connect timeout; the use log keeps the last 500 entries, so a flood can push older
   ones out. The stdio bridge has no limit on calls waiting for one child.

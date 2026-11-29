@@ -128,6 +128,16 @@ impl AppState {
         }
     }
 
+    /// How the hub walls off the MCP servers it runs, found once by the binary at start.
+    /// Without it no hub-run server starts.
+    #[must_use]
+    pub fn with_hub_walls(self, walls: atlas_gateway::sandbox::Walls) -> Self {
+        if let Some(gw) = &self.gateway {
+            gw.set_walls(walls);
+        }
+        self
+    }
+
     /// Where the `skills` CLI keeps its global lock on this machine. The binary works it
     /// out (the CLI honours `XDG_STATE_HOME`); without this, `~/.agents/.skill-lock.json`.
     #[must_use]
