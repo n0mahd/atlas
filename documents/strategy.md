@@ -140,12 +140,14 @@ Then the standing items:
 - Frontmatter is parsed with `serde_yaml_ng`, which sits on `unsafe-libyaml`, now
   unmaintained (RUSTSEC-2024-0449, ignored in `deny.toml` with its reason). A YAML parser
   in safe Rust would remove the ignore.
-- The MCP gateway (phase 4) is built on the hub, but nothing points agents at it yet:
-  `mcp.toml` hub and remote entries, setting keys from the MCP page, atlasd writing the
-  gateway URL and token into each agent's config, and bringing keyed servers in wait for
-  MCP slice 1 to land. Until then keys are set with `atlas-hub keystore set`. The gateway's
-  own `mcp.toml` reader (`atlas-gateway::config`) is a second reader of that file next to
-  slice 1's; they become one when slice 1 lands.
+- Codex and Antigravity get no hub or remote servers: they take a bearer token only inline
+  or from their environment, and Atlas writes tokens only by file reference. A stdio bridge
+  in atlasd (`atlasd mcp-proxy <server>`, reading the token file itself) would reach them.
+- Bring in with its key edits Pi's, Antigravity's and Codex's own files; `OpenCode`'s keep
+  comments and Claude Code's `~/.claude.json` is never edited, so those move by hand.
+- atlasd fetches its gateway token only when the files are missing, so it learns of a
+  revocation only through its agents failing; the hub refuses a new one until the machine
+  is paired again. The files stay when no gateway server is meant for the machine.
 - `atlas-web::gateway`'s tests reuse `distribute.rs`'s test hub (`SendHub`), which is now
   `pub(crate)`; a shared test hub belongs in `atlas-testkit`.
 - A 2026-07-28-only client (no `initialize` fallback) can't use a hub-run server: the bridge

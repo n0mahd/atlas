@@ -164,7 +164,9 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
 - MCP keys never leave the hub. They are age files in the hub's keystore, read only into
   `Secret<T>`, and the gateway adds each one only to requests for its own server, at the
   URL in the signed config (no redirects), or to its hub-run server's environment. Agents
-  hold only their machine's gateway token, which the owner can revoke with a passkey tap.
+  hold only a reference to their machine's gateway token file, which the owner can revoke
+  with a passkey tap. Setting, replacing or removing a key, and moving one in from an
+  agent's file, each need a fresh tap; the page never holds a key.
 
 ## Types that carry security rules
 Built: `Untrusted<Markdown>` (`crates/atlas-core/src/untrusted.rs`; raw text is reached
@@ -259,8 +261,9 @@ to run it and how to read the evidence, and its `features/` map defines coverage
 | Where each skill goes | `<knowledge>/atlas/placements.toml`: only exceptions (agents off, only-projects, items kept outside); see `documents/skills.md` |
 | Hooks | `<knowledge>/hooks/<name>/` and `<repo>/.agents/hooks/<name>/`: a manifest (event, matcher, harnesses) plus its script |
 | Subagents | `<knowledge>/agents/<name>.md`, linked into `~/.claude/agents` (Claude Code only, decision 0028) |
-| MCP servers | `<knowledge>/mcp.toml`: local (stdio) servers, written into each harness's MCP config by atlasd (decision 0055); hub and remote servers, which the hub's gateway serves only from the commit the latest signed update pins |
+| MCP servers | `<knowledge>/mcp.toml`: local (stdio) servers, written into each harness's MCP config by atlasd (decision 0055); hub and remote servers, which the hub's gateway serves only from the commit the latest signed update pins, and which atlasd writes into Claude Code's, OpenCode's and Pi's configs as the gateway's address plus a reference to the machine's token file |
 | MCP keys | `<state>/keystore/<name>.age` and `identity.txt` on the hub, never in git |
+| A machine's gateway token | `~/.local/state/atlas-client/gateway/` on each machine (0600): the token in the three forms agents read it in; agents' configs name the files |
 | Projects, machines | `atlas.toml` in the hub's data repo |
 
 `<knowledge>` is the user's knowledge repo, configured on the hub.

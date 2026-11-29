@@ -33,6 +33,7 @@ All on the hub, under its state folder (default `~/.local/state/atlas-hub`) unle
 | Skill-update check results (each source repo's file listing and fetched file contents) | Hub memory only, for the hub's run; never written to disk | Show and preview updates without asking GitHub again | Signed-in owner | Until the hub restarts | Restarting the hub |
 | MCP gateway tokens (one per paired client), with issue and last-use times | `gateway-tokens.json` (0600, SHA-256 only) | Agents reach MCP servers through the hub | Nobody (Machines shows only dates) | Until revoked, unpaired or the machine removed | Machines → Revoke gateway / remove |
 | MCP gateway use: time, machine, server, tool, allowed or refused | `gateway-log.jsonl` (0600) | The owner sees what agents did through the gateway | Signed-in owner (Settings) | The last 500 uses | Rotated automatically |
+| Copies of an agent's file a key was brought in from, with the key taken out | `brought-in/<date>/` in the hub's state folder (0600 in 0700 folders) | Nothing an agent had is lost when Bring in edits its file | Hub owner | Until deleted | Deleting the folder |
 | SSH targets (`user@host`) typed for an SSH install | Request only; logged (see Logs) | Install atlasd from the hub | Hub owner | Journal retention | journald |
 
 ## Logs
@@ -72,7 +73,7 @@ None. Atlas counts nothing and reports no errors anywhere except its own logs.
 | --- | --- | --- |
 | MCP API keys | Hub keystore, `<state>/keystore/<name>.age` (age, X25519; 0600 in a 0700 folder); `atlas-hub keystore export` backups, encrypted to the owner's passphrase or age recipient | Provider compromise or a hub leak |
 | Keystore identity | `<state>/keystore/identity.txt` on the hub (0600) | Hub compromise: restore the keys from a backup into a new hub, which makes its own |
-| MCP gateway tokens | Hashes on the hub; plaintext only in each machine's agent configs (phase 2) | Revoking on Machines, or a lost machine |
+| MCP gateway tokens | Hashes on the hub; on each machine in `~/.local/state/atlas-client/gateway/` (0600), which agents' configs name by path | Revoking on Machines, or a lost machine |
 | Client / CLI tokens | Hashes on the hub; plaintext only on each client (`~/.config/atlas`) | Unpairing or a lost machine |
 | Passkey sessions | `sessions.json` on the hub (0600, SHA-256 of each id, the passkey that opened it), 12 h | Sign-out, Sign out everywhere, removing that passkey, expiry |
 

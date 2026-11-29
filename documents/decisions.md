@@ -1095,3 +1095,41 @@ once a minute).
   its token; pairing again from the same machine and account replaces the client, so the old
   token goes too.
 
+## 00XX · 2026-11-29 · MCP part 2: keyed servers reach agents through the gateway
+Builds on MCP slice 1 (0055) and the gateway decisions above.
+- **One parser.** `kind = "hub"` and `kind = "remote"` are `atlas_core::catalog::mcp_gateway`'s
+  `GatewayServer`, read by `atlas_fs::mcp::parse_mcp` beside local servers; the gateway's
+  own reader is gone. `{secret:<name>}` is valid only as a whole env value of a hub server,
+  and a remote server names its key by `key = "<name>"`; local servers still refuse both.
+  Every literal value still goes through the secret detector, and the push check counts a
+  whole reference and a remote server's key name as names, not keys. Slice 1's refusals of
+  `!`, `$NAME`, `${…}`, `{env:}` and `{file:}` in owner-written values stay.
+- **Keys on the MCP page**: a Keys section lists every stored key and every key a server
+  names, by name only, and sets, replaces or removes one behind a fresh tap (`set_key`,
+  `drop_key:<name>`, decision 0038). The value comes in a write-only field, is taken out of
+  the form into a `Secret` before anything else, and the answer is a redirect.
+- **What agents get**: atlasd asks the hub for its gateway token when it is missing and a
+  gateway server is meant for its machine, and keeps it in three 0600 files. Claude Code's
+  plugin gets `{"type": "http", "url", "headersHelper": "cat '<headers.json>'"}`, OpenCode
+  `"Authorization": "Bearer {file:<token>}"`, Pi `"Authorization": "!cat '<auth>'"`; each was
+  checked on the real agent against a local server that logged the header. These generated
+  entries are the only place Atlas writes a file reference or `!` command, and the check
+  page names them ("Gateway address and token file"). Codex and Antigravity take a token
+  only inline or from their environment, so they get none rather than a token in plain text.
+  Without a token, gateway entries written before stay as they are.
+- **The check before sending** shows a hub or remote server's URL or command, its key by
+  name ("search from the hub's keystore, sent as Authorization: Bearer"), its tools and
+  machines, and what agents get.
+- **Bring in with its key**: a server in Pi's, Antigravity's or Codex's own file with one key
+  (an env value or one header) becomes a hub or remote server in one confirmed step behind a
+  tap (`bring_in_key`). The confirmation names each step: store the key, add the entry to
+  `mcp.toml`, remove the entry from the agent's file, keep a copy. The form carries the
+  SHA-256 of the file the page was made from; confirming refuses if the file differs, and
+  checks it again just before the rewrite. The copy, in the hub's state folder, is the old
+  file with every occurrence of the key replaced by a note, so the key is never written
+  anywhere new. Claude Code's `~/.claude.json` is never edited, and `OpenCode`'s files keep
+  comments Atlas would lose, so those are refused with the reason.
+- **Phone top bar**: at phone widths the System/Light/Dark switch moves from the top bar to
+  Settings (a segmented control), and every top-bar target is at least 32px wide down to
+  320px.
+
