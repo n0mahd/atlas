@@ -196,6 +196,21 @@ Then the standing items:
   use; the page doesn't say who else loses it. The owner's call.
 - `static/grain.svg` and the EB Garamond fonts are still served, though the 2026-11-28
   redesign no longer uses them.
+- If the machine stops while atlasd writes an update that adds a symlink, recovery compares
+  the half-written tree with the old HEAD only and can take the new link for a save it
+  can't keep, so the skill stays missing and updates are refused until the owner steps in.
+  The fix: record the new commit in `atlas-undo` and count a path as a save only if it
+  differs from both commits.
+- A stop between the index rename and the `.git` rename can leave a stray
+  `index.atlas-old` after put-back, and the next pass then points the owner at the live
+  copy. The fix: when a tree is put back, put back its index and remove `atlas-undo`.
+- `atlas-web` `remote::tests::a_hung_install_is_stopped` is flaky: it relies on 300 ms.
+- Hooks carry only the script their command runs; files that script imports, sources or
+  opens stay on the hub's machine, and the line reader refuses rather than guesses, so some
+  hooks that would work elsewhere are limited to the hub's machine. `~/.config/<x>` paths
+  in a hook's command mark it as a tool's (`hook_owner`), so such a hook isn't offered.
+- The machine limit for hooks that can't be carried is the hub's `hub_name`; when it
+  differs from the name the hub machine's atlasd paired under, those hooks run nowhere.
 
 ## Open decisions (the owner's)
 - Should machines fetch each update's files from the hub instead of from a git remote?
