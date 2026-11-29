@@ -226,7 +226,59 @@ fn sibling_used(script: &Path, text: &str) -> Option<String> {
         .filter(|n| worth_checking(n))
         .collect();
     names.sort();
-    names.into_iter().find(|name| names_sibling(text, name))
+    if let Some(file) = names.into_iter().find(|name| names_sibling(text, name)) {
+        return Some(file);
+    }
+    // Folders beside it: `lib/common.sh`, `from utils.llm import x`, `require('./lib')`.
+    let mut folders: Vec<String> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .take(1000)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| !n.starts_with('.') && !matches!(n.as_str(), "__pycache__" | "node_modules"))
+        .collect();
+    folders.sort();
+    folders
+        .into_iter()
+        .find(|f| names_folder(text, f))
+        .map(|f| format!("{f}/"))
+}
+
+/// Whether `text` uses the folder `name` beside it: as a path part followed by `/`
+/// (`"$(dirname "$0")/lib/x"`, `$DIR/lib/x`, `HERE / "utils" / …`), not inside another
+/// path (`/usr/lib/`); or as an import's target (`from utils.llm import x`,
+/// `import utils`, `require('./lib')`).
+fn names_folder(text: &str, name: &str) -> bool {
+    let ident = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '-'));
+    text.lines().any(|line| {
+        let t = line.trim_start();
+        let importing = t.starts_with("import ")
+            || t.starts_with("from ")
+            || t.contains("require(")
+            || t.contains("import(");
+        line.match_indices(name).any(|(i, _)| {
+            let before = line[..i].chars().next_back();
+            let after = &line[i + name.len()..];
+            if ident(before) || ident(after.chars().next()) {
+                return false;
+            }
+            let path_part = after
+                .trim_start_matches(['"', '\''])
+                .trim_start()
+                .starts_with('/');
+            // After a `/`, only where the path starts at the script's folder or a variable.
+            let rooted = before != Some('/') || {
+                let seg_start = line[..i - 1]
+                    .rfind(['/', ' ', '"', '\'', '('])
+                    .map_or(0, |k| k + 1);
+                let seg = &line[seg_start..i - 1];
+                seg.ends_with(')') || seg.ends_with('}') || seg == "." || seg.starts_with('$')
+            };
+            (path_part && rooted)
+                || (importing && (after.starts_with('.') || !ident(after.chars().next())))
+        })
+    })
 }
 
 /// Whether `text` uses the file called `name`: as a whole word (a name with no `.` only
@@ -535,6 +587,23 @@ mod tests {
         ),
         ("subprocess.run([HERE / 'notify.sh'])\n", &["notify.sh"]),
         ("# replaces old_guard.py\nprint(1)\n", &["old_guard.py"]),
+        (
+            "#!/bin/sh\n. \"$(dirname \"$0\")/lib/common.sh\"\necho ok\n",
+            &["lib/common.sh"],
+        ),
+        (
+            "#!/bin/sh\nDIR=$(cd \"$(dirname \"$0\")\" && pwd)\n. \"$DIR/lib/common\"\n",
+            &["lib/common"],
+        ),
+        (
+            "from utils.llm import ask\nprint(ask())\n",
+            &["utils/llm.py", "utils/__init__.py"],
+        ),
+        (
+            "subprocess.run([\"uv\", \"run\", str(HERE / \"utils\" / \"tts\" / \"say.py\")])\n",
+            &["utils/tts/say.py"],
+        ),
+        ("const lib = require('./lib');\n", &["lib/index.js"]),
     ];
     /// Scripts and files beside them that they only seem to use.
     const UNUSED: &[(&str, &[&str])] = &[
@@ -570,6 +639,8 @@ mod tests {
             "print(1)\n",
             &["guard.sh.bak-2026-11-19", "LICENSE", "README.md"],
         ),
+        ("p = '/usr/lib/python3/dist-packages'\n", &["lib/x.py"]),
+        ("print('see utils for more')\n", &["utils/x.py"]),
     ];
 
     /// Files a script uses beside it, and files it only seems to.
@@ -583,7 +654,9 @@ mod tests {
                 std::fs::create_dir_all(&dir).unwrap();
                 std::fs::write(dir.join("guard.py"), text).unwrap();
                 for b in *beside {
-                    std::fs::write(dir.join(b), "").unwrap();
+                    let at = dir.join(b);
+                    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+                    std::fs::write(at, "").unwrap();
                 }
                 let c = carry(&tmp.path().join("home"), "python3 ~/hooks/guard.py");
                 assert_eq!(
