@@ -570,7 +570,7 @@ async fn a_script_holding_a_secret_is_never_carried() {
     executable(&script);
     let page = get(&hub, "/hooks").await;
     assert!(
-        page.contains("holds what looks like a secret; secrets never go in git"),
+        page.contains("notify.sh line 2 looks like a secret; secrets never go in git"),
         "{page}"
     );
     bring(&hub, "notify.sh", "notify").await;

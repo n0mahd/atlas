@@ -127,9 +127,10 @@ pub fn read_script(home: &Path, path: &PathAt) -> Result<TreeFile, String> {
         return Err(format!("{shown} isn't text"));
     }
     // Nothing secret goes in git (the one detector for scripts).
-    if atlas_core::catalog::secret::secret_in_script(&text) {
+    // Where, never what: the line itself may be the secret.
+    if let Some(n) = atlas_core::catalog::secret::secret_line(&text) {
         return Err(format!(
-            "{shown} holds what looks like a secret; secrets never go in git"
+            "{shown} line {n} looks like a secret; secrets never go in git"
         ));
     }
     if let Some(beside) = sibling_used(&real, &text) {
@@ -389,9 +390,7 @@ mod tests {
         assert!(c.file.is_none());
         assert_eq!(
             c.machine_only.as_deref(),
-            Some(
-                "~/.claude/hooks/notify.sh holds what looks like a secret; secrets never go in git"
-            )
+            Some("~/.claude/hooks/notify.sh line 2 looks like a secret; secrets never go in git")
         );
         std::fs::create_dir_all(home.join(".ssh")).unwrap();
         std::fs::write(home.join(".ssh/id_ed25519"), "not a key\n").unwrap();

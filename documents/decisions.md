@@ -1044,7 +1044,8 @@ matching tool call on that machine was blocked. Now:
   (`atlas_fs::hook_carry`). It must be a regular file (not a link), text, at most 256 KB,
   not in a place for keys (`.ssh`, `.gnupg`, `.aws`, `.kube`, `.docker`, `.config/gh`,
   `.env*`, `.netrc`, `.git-credentials`, `.pgpass`, `id_rsa`-like files, `*.pem`,
-  `*.key`), hold no secret, and not use a code file beside it (named as a whole word, or
+  `*.key`), hold no secret (the refusal names the line, "line N looks like a secret",
+  never its text), and not use a code file beside it (named as a whole word, or
   by stem on an import line; short, generic and backup names are ignored), since that
   file wouldn't come along. A redirect's target (`>> ~/hook.log`, `< in.json`) is a path
   the line names, never a program: a file it writes needn't exist anywhere, one it reads
@@ -1056,7 +1057,9 @@ matching tool call on that machine was blocked. Now:
   in a URL, Telegram bot tokens, a literal after `Bearer`, and a quoted (or shell-style
   unquoted) literal assigned to a secret-named key, JSON included. It doesn't flag
   references (`$TOKEN`, `os.environ[…]`, `process.env.X`), empty or `None`/`null`
-  values, numbers, plain words, hex digests or UUIDs. A hook's one-line command keeps
+  values, values holding a `$` expansion or a regular expression, numbers, plain words,
+  hex digests or UUIDs, nor a bare short name such as `pat` or `key` (`github_pat`
+  counts). A hook's one-line command keeps
   `mask_secrets`, which also masks what the pages show; the two answer different
   questions (hide a value in a line, find a key in a file), and the command check is
   unchanged. Other local paths on the line are

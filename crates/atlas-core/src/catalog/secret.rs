@@ -643,10 +643,17 @@ pub fn mask_secrets(command: &str) -> String {
 /// UUIDs, so ordinary code (`key=len`, `max_tokens=1024`, `password=None`) is carried.
 #[must_use]
 pub fn secret_in_script(text: &str) -> bool {
-    if text.contains("-----BEGIN") && text.contains("PRIVATE KEY-----") {
-        return true;
-    }
-    text.lines().any(secret_in_line)
+    secret_line(text).is_some()
+}
+
+/// The first line (counting from 1) of a script that [`secret_in_script`] finds a secret
+/// on, so a refusal can say where without repeating the line.
+#[must_use]
+pub fn secret_line(text: &str) -> Option<usize> {
+    let pem = text.contains("PRIVATE KEY-----");
+    text.lines()
+        .position(|l| (pem && l.contains("-----BEGIN")) || secret_in_line(l))
+        .map(|i| i + 1)
 }
 
 fn secret_in_line(line: &str) -> bool {
@@ -733,10 +740,13 @@ fn bearer_literal(line: &str) -> bool {
 fn literal_value(value: &str, quoted: bool) -> bool {
     let v = value.trim();
     let lower = v.to_ascii_lowercase();
-    let reference = v.starts_with(['$', '{', '<', '%', '@'])
-        || v.contains("${")
+    // A `$` expansion anywhere, a template, or a regular expression (`[^`, `(?`, `)?`, an
+    // escaped quote) isn't a literal key.
+    let reference = v.contains('$')
+        || v.starts_with(['{', '<', '%', '@'])
         || v.contains("{{")
-        || (!quoted && v.contains(['.', '(', '[', '{', '$']));
+        || ["[^", "(?", ")?", "\\\""].iter().any(|r| v.contains(r))
+        || (!quoted && v.contains(['.', '(', '[', '{']));
     let plain = v.len() < 6
         || v.chars().any(char::is_whitespace)
         || v.bytes()
@@ -759,11 +769,14 @@ fn literal_value(value: &str, quoted: bool) -> bool {
 }
 
 /// Whether `name` says its value is a credential, for an assignment in a script: a strong
-/// name, but not a bare `key` (`sorted(xs, key=len)`, `d[key] = …`).
+/// name, but not one of the short words that alone usually mean something else: `key`
+/// (`sorted(xs, key=len)`), `pat` (a pattern; `github_pat` still counts), `pin`, `sig`,
+/// `headers`.
 fn secret_key_name(name: &str) -> bool {
+    const ALONE: [&str; 6] = ["KEY", "KEYS", "HEADERS", "PAT", "PIN", "SIG"];
     let words = words(name);
     hint(name) == Some(Hint::Strong)
-        && !matches!(words.as_slice(), [w] if w == "KEY" || w == "KEYS" || w == "HEADERS")
+        && !matches!(words.as_slice(), [w] if ALONE.contains(&w.as_str()))
 }
 
 /// The value after an assignment operator at `at` (`=`, `:=` or `:`), if `line` holds a
@@ -1175,6 +1188,16 @@ mod tests {
         for text in &secrets {
             assert!(secret_in_script(text), "missed: {text:?}");
         }
+        assert!(secret_in_script("github_pat = \"x9y8z7w6v5\"\n"));
+        assert_eq!(
+            secret_line("import os\n\nAPI_KEY = \"abc123def456\"\n"),
+            Some(3)
+        );
+        assert_eq!(
+            secret_line("x = 1\nKEY = \"-----BEGIN RSA PRIVATE KEY-----\nabc\n\"\n"),
+            Some(2)
+        );
+        assert_eq!(secret_line("print(1)\n"), None);
         let ordinary = [
             "import sys\nitems = sorted(sys.argv, key=len)\n",
             "resp = client.messages.create(model=m, max_tokens=1024)\n",
@@ -1195,6 +1218,10 @@ mod tests {
             "print(f'{user}:{count}')\n",
             "author = \"Jane Doe 2024\"\n",
             "d[key] = \"x1y2z3w4\"\n",
+            // From a real hook script: a pattern, not a personal access token.
+            "    scoped=0; pat=\"(@[^/\\\"]+/)?$base\"\n",
+            "PATTERN=\"(?i)^ab[0-9]{4}$\"\n",
+            "token_re = \"^[A-Za-z0-9_]{20,}$\"\n",
         ];
         for text in ordinary {
             assert!(!secret_in_script(text), "flagged: {text:?}");
