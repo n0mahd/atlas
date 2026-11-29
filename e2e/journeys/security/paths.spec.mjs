@@ -98,7 +98,7 @@ test("links to hidden files or out of the repo are not followed, and are flagged
   const kept = owner.locator("details.row", { has: owner.locator(".row-name", { hasText: /^kept$/ }) });
   await expect(kept.locator(".row-flag")).toHaveText("Machines skip it");
   await owner.goto("/skills?attention=1");
-  await expect(kept.locator(".reasons")).toContainText("Machines skip this skill:");
+  await expect(kept.locator(".reasons")).toContainText("Skipped: SKILL.md (external symlink)");
   await shot(owner, "kept is flagged: machines skip it");
   await owner.goto("/skills/private/kept");
   await expect(owner.locator("main")).toContainText("Kept in docs.");
@@ -106,7 +106,7 @@ test("links to hidden files or out of the repo are not followed, and are flagged
   const needs = owner.locator("section", { has: owner.getByRole("heading", { name: "To Review" }) });
   await expect(needs).toContainText("~/Knowledge/skills/outside");
   await expect(needs).toContainText("skipped: links to a hidden file");
-  await shot(owner, "needs a look lists the links it skipped");
+  await shot(owner, "To Review lists the links it skipped");
   for (const p of ["/", "/skills", "/memory", "/hooks", "/instructions", "/skills/private/kept"]) expectNoLeak((await request(world, { path: p })).body, p);
 });
 
@@ -119,12 +119,12 @@ test("a hook whose run climbs out of its folder is flagged", async ({ owner }) =
   await owner.goto("/hooks");
   const row = owner.locator("details.row", { hasText: "escape" });
   await expect(row.locator(".row-flag")).toHaveText("Script missing");
-  await row.locator("summary").click();
+  await row.locator(":scope > summary").click();
   await expect(row).toContainText("../../secret");
   await shot(owner, "escaping hook flagged on the hooks page");
   await owner.goto("/");
   await expect(owner.getByText("`run` must name a file in the hook's own folder")).toBeVisible();
-  await shot(owner, "escaping hook in needs a look");
+  await shot(owner, "escaping hook in To Review");
 });
 
 test("a machine never installs the escaping hook or the linked-out skills", async ({ owner, world }) => {

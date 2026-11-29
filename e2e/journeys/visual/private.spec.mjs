@@ -6,9 +6,9 @@
 
 import os from "node:os";
 import { test, expect } from "../../lib/owner.mjs";
-import { SCREENS } from "../../lib/screens.mjs";
+import { SCREENS, screensSeed } from "../../lib/screens.mjs";
 
-test.use({ worldOptions: { purpose: "visual" } });
+test.use({ worldOptions: { purpose: "visual", seedWith: screensSeed } });
 
 /** What would identify the machine or person running the suite. */
 const PRIVATE = [

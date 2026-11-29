@@ -50,8 +50,8 @@
         <input type="hidden" name="csrf" value="{{ page.csrf }}">
         <input type="hidden" name="back" value="{{ v.back }}">
         {% for r in s.all_rows() %}<input type="hidden" name="s" value="{{ r.key() }}">{% endfor %}
-        <button class="mini" type="submit" name="action" value="on" aria-label="Turn every skill in {{ s.title }} on">All on</button>
-        <button class="mini" type="submit" name="action" value="off" aria-label="Turn every skill in {{ s.title }} off">All off</button>
+        <button class="mini" type="submit" name="action" value="on" aria-label="All on: every skill in {{ s.title }}">All on</button>
+        <button class="mini" type="submit" name="action" value="off" aria-label="All off: every skill in {{ s.title }}">All off</button>
         <span class="warn-note switches-error" data-error hidden role="alert"></span>
       </form>
       {% endif %}
@@ -76,8 +76,8 @@
           <input type="hidden" name="csrf" value="{{ page.csrf }}">
           <input type="hidden" name="back" value="{{ v.back }}">
           {% for r in g.rows %}<input type="hidden" name="s" value="{{ r.key() }}">{% endfor %}
-          <button class="mini" type="submit" name="action" value="on" aria-label="Turn every skill from {{ g.source }} on">All on</button>
-          <button class="mini" type="submit" name="action" value="off" aria-label="Turn every skill from {{ g.source }} off">All off</button>
+          <button class="mini" type="submit" name="action" value="on" aria-label="All on: every skill from {{ g.source }}">All on</button>
+          <button class="mini" type="submit" name="action" value="off" aria-label="All off: every skill from {{ g.source }}">All off</button>
           <span class="warn-note switches-error" data-error hidden role="alert"></span>
         </form>
         {% endif %}

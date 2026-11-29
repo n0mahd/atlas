@@ -1,5 +1,5 @@
-Folio I · Skills3 skills
 Skills
+3 skills
 Showing
 Scope
 Globalshop
@@ -11,6 +11,7 @@ Filter skills
 Needs attention 0
 Select
 New skill
+Tidy up: 1 project skill
 IGlobal3
 All on
 All off
