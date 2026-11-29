@@ -38,7 +38,7 @@ skill links (decision 0028).
 ## MCP servers
 
 What `src/mcp/` writes for the local (stdio) servers in `<knowledge>/mcp.toml` (decision
-00XX, MCP slice 1). Paths are relative to `$HOME`. Atlas writes a harness's file only when the harness
+0055). Paths are relative to `$HOME`. Atlas writes a harness's file only when the harness
 is set up for the login.
 
 | Harness | File | Shape | Atlas's entries | Source |

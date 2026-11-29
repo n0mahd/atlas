@@ -30,7 +30,7 @@ use crate::review::{escaped, quoted};
 use crate::views::Page;
 use crate::{AppError, AppState, ListQuery, icons};
 
-/// The agents Atlas writes MCP servers for (decision 00XX, MCP slice 1).
+/// The agents Atlas writes MCP servers for (decision 0055).
 pub(crate) const MCP_AGENTS: [HarnessKind; 5] = [
     HarnessKind::ClaudeCode,
     HarnessKind::Codex,

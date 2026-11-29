@@ -1025,7 +1025,7 @@ reaching the hub. Now:
   earlier timer or agent again and says so, says plainly when that fails, and names a
   `LaunchAgents` plist that would start atlasd at the next login.
 
-## 00XX · 2026-11-28 · Keys for MCP servers live in an age keystore on the hub
+## 0057 · 2026-11-28 · Keys for MCP servers live in an age keystore on the hub
 MCP keys are kept by `atlas-keystore`, one age file per key under `<state>/keystore/`
 (folder 0700, files 0600), encrypted to the hub's own X25519 identity in
 `<state>/keystore/identity.txt` (0600, made on first use with `create_new`, so the hub and
@@ -1049,7 +1049,7 @@ which the keystore never uses). Both go when age moves on. Writing the age forma
 on the newer crates was the alternative; a second implementation of a crypto format costs
 more than a duplicate dependency tree.
 
-## 00XX · 2026-11-28 · The MCP gateway forwards; it doesn't terminate MCP
+## 0058 · 2026-11-28 · The MCP gateway forwards; it doesn't terminate MCP
 `atlas-gateway` is a transparent Streamable HTTP forwarder, written for Atlas, not an MCP
 endpoint built on the official Rust SDK. `rmcp` 3.12.0 (Apache-2.0, released 2026-11-26)
 supports both 2025-11-25 and the stateless 2026-07-28, but it is a client and a server: a
@@ -1081,7 +1081,7 @@ through the gateway to an rmcp server at both versions, which is how the SEP-224
 - **Where**: `/gateway/<server>` on the hub's router, the same Unix socket behind `tailscale
   serve`, not `/mcp/<server>`, which would share a prefix with the MCP page's own routes.
 
-## 00XX · 2026-11-28 · Commands that need a key run on the hub
+## 0059 · 2026-11-28 · Commands that need a key run on the hub
 A stdio MCP server that needs a key (`kind = "hub"`) runs on the hub under the gateway,
 option (a), not on each machine with the key fetched per session, option (b). With (a) the
 key exists in one place, the hub, and reaches only that server's environment; with (b) every
@@ -1112,7 +1112,7 @@ take no key (decision 0009).
 - **Restart and stop**: restarted after 1 s, doubling to 60 s, reset after a minute up;
   killed (`kill_on_drop`) when an update drops or changes its entry.
 
-## 00XX · 2026-11-28 · A gateway token per paired client
+## 0060 · 2026-11-28 · A gateway token per paired client
 Each paired client (atlasd on one machine and account) gets its own gateway token, `atg_`
 and 64 hex characters, separate from its atlasd token rather than derived from it: an agent
 config holds the gateway token, and a separate token means a leaked agent config can't fetch
@@ -1130,7 +1130,7 @@ once a minute).
   its token; pairing again from the same machine and account replaces the client, so the old
   token goes too.
 
-## 00XX · 2026-11-29 · MCP part 2: keyed servers reach agents through the gateway
+## 0061 · 2026-11-29 · MCP part 2: keyed servers reach agents through the gateway
 Builds on MCP slice 1 (0055) and the gateway decisions above.
 - **One parser.** `kind = "hub"` and `kind = "remote"` are `atlas_core::catalog::mcp_gateway`'s
   `GatewayServer`, read by `atlas_fs::mcp::parse_mcp` beside local servers; the gateway's
@@ -1168,7 +1168,7 @@ Builds on MCP slice 1 (0055) and the gateway decisions above.
   Settings (a segmented control), and every top-bar target is at least 32px wide down to
   320px.
 
-## 00XX · 2026-11-29 · What the gateway passes on, and what a hub-run server can reach
+## 0062 · 2026-11-29 · What the gateway passes on, and what a hub-run server can reach
 - **Methods**: POST carries messages and gets every check; the message forwarded is the
   one that was checked, written out again from what was parsed (a key given twice counts
   once, as read). GET (the server's own stream) and DELETE (the end of a session) pass

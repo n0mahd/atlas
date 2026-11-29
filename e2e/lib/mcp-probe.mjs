@@ -1,4 +1,4 @@
-// Real-agent checks of the MCP formats atlasd writes (decision 00XX, MCP slice 1), offline.
+// Real-agent checks of the MCP formats atlasd writes (decision 0055), offline.
 // Run: `node e2e/lib/mcp-probe.mjs`. Prints one JSON result per check and exits non-zero
 // when one fails.
 //

@@ -1,4 +1,4 @@
-// MCP servers (decision 00XX, MCP slice 1): the owner adds a server on the MCP page, looks
+// MCP servers (decision 0055): the owner adds a server on the MCP page, looks
 // at it on "Check before sending" and sends it; a key is refused in plain words; servers
 // the hub machine's agents have outside Atlas are listed, one brought in and one with a key
 // left where it is. Screenshots at 1280 and 390 wide in light and dark, and 320 in light,
