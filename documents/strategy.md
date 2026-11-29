@@ -259,6 +259,13 @@ Then the standing items:
   owner has looked at Check before sending. Moving it to send/finish (after the passkey
   verifies, before the update is stored; a failed push stores nothing) would make
   "nothing leaves the hub before the tap" true for every change.
+- Left by the last review of the script checks: without the hyphenated-words exemption,
+  config lines under key names are refused (`api_key_header = "x-api-key"`,
+  `credential_helper = "git-credential-manager"`); `os.environ.setdefault(…)`, upper-case
+  `R`/`B` and `rf`/`fr` string prefixes, `${KEY:- value}` and Ruby `config[:k] =` are
+  missed; `password = r"C:\…"` is flagged; `names_folder` is over-cautious on other
+  variables' paths, comments and import words; `{word}` inside a real value reads as a
+  template; and `atlas-web::review` reads a hook's script twice.
 - The script secret check and the check for files beside a carried script are best-effort
   guards, kept to the corpus in `crates/atlas-core/tests/script_secrets.rs`. Shapes known
   to get past them: keys passed positionally or through a library call
