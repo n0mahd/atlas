@@ -45,7 +45,9 @@ watches what each machine reports, and manages machines from a workstation CLI
   when `/dev/tty` can be opened it asks "Apply this now, and keep this machine up
   to date from here on? [Y/n]" once (read from `/dev/tty`), and "n" leaves atlasd paired
   with the timer or agent not started (on macOS its plist goes to
-  `~/.local/share/atlas/atlasd.plist`, not `~/Library/LaunchAgents`); without a terminal (SSH, the journeys) it applies
+  `~/.local/share/atlas/atlasd.plist`, not `~/Library/LaunchAgents`, and an earlier one there
+  is removed); stopped part way after pairing (Ctrl-C), it starts an earlier timer or agent
+  again and says so; without a terminal (SSH, the journeys) it applies
   as before. The hub's address and each build's SHA-256 are filled in;
   `/install/atlasd-linux-<arch>` (GET) serves `<state>/dist/atlasd-linux-<arch>`; no build
   yet → "This hub has no atlasd builds to hand out yet."; other names 404.

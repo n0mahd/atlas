@@ -832,7 +832,7 @@ git had nothing to record; a note, a hook or a copy Tidy up drops that holds any
 ignores is refused, since its deletion couldn't be undone; a hook delete takes only a hook
 Atlas lists; Tidy up refuses a choice that leaves a skill with no copy. Hooks already brought in are no longer offered under Outside Atlas.
 
-## 0054 · 2026-11-29 · Updating a copy survives any step failing or being interrupted
+## 0054 · 2026-11-29 · Updating a copy keeps saves and hidden edits, and recovers from more failures
 Decision 0053 checks out a fresh tree only after keeping the old one's differences. This
 closes the rest of the ways an update could lose a save, keep a false edit, or leave a copy
 missing:
@@ -865,4 +865,32 @@ missing:
 - **Install.** An earlier timer or launchd agent is stopped only once pairing succeeded, so a
   failed re-install leaves it running. A "no" on macOS writes the agent's plist outside
   `~/Library/LaunchAgents` and prints the command that moves it there.
+
+## 00XX · 2026-11-29 · A failed or interrupted checkout of a copy is undone with nothing lost, and what is left is reported
+Decision 0054 left three gaps: a failure after `git checkout` removed the new tree with
+anything saved in it, a kill before the checkout left skills unreadable until the owner
+stepped in, and an old tree left for the owner repeated its notice every minute without
+reaching the hub. Now:
+
+- **A failed checkout keeps its new tree's saves.** Before the new tree goes, every file in
+  it that differs from the commit being checked out is kept through the Keeper (and named in
+  the run's output); if that fails, the new tree is moved aside instead of removed.
+- **An interrupted checkout is undone.** While a checkout is unfinished, the old index
+  (`index.atlas-old`) and where HEAD pointed (`HEAD.atlas-old`) stay in `.git`. Finding them,
+  the next pass, reachable hub or not, keeps anything saved in the new tree, puts HEAD and
+  the index back, moves `.git` into the old tree, removes the new one and puts the old one
+  back, so neither a missing skill nor the hub's change taken for an edit remains.
+- **What is left is said once and reported.** An old tree left for the owner is printed the
+  first time (a `<tree>.reported` marker beside it records that) and carried in the
+  report's problems on every pass while it lasts, so the hub shows it, with a quoted
+  `chmod -R u+w '<dir>' && rm -rf '<dir>'`.
+- **Older copies.** A reflog entry counts as atlasd's checkout only when its subject ends in
+  `to <its own full id>`; without one, the baseline is the merge-base of HEAD and the commit
+  about to be checked out, then HEAD.
+- **A held lock reaches the hub.** Three runs in a row that find atlasd's lock held say so in
+  the report (a small counter beside `state.json`, written only by such runs and removed by
+  the next run that takes the lock).
+- **Install.** A "no" on macOS also removes an earlier install's `LaunchAgents` plist; a
+  script stopped part way after pairing (Ctrl-C at the question, a failing step) starts an
+  earlier timer or agent again and says so.
 

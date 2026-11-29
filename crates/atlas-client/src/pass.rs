@@ -215,6 +215,9 @@ fn busy(
         .and_then(|t| t.trim().parse::<u32>().ok())
         .unwrap_or(0)
         .saturating_add(1);
+    if let Some(dir) = counter.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
     let _ = crate::fsx::write_atomic(&counter, n.to_string().as_bytes(), None);
     if n >= BUSY_RUNS {
         out.problems.push(format!(
