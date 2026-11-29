@@ -282,7 +282,10 @@ async fn bring_in_carries_the_script_and_calls_it_from_its_folder() {
         fs::copy(k.join("hooks/guard").join(f), moved.join(f)).unwrap();
     }
     fs::remove_file(hub.home.join(".claude/hooks/guard.py")).unwrap();
-    let ran = Command::new(moved.join("run.sh"))
+    // Through `sh`, as a harness runs it: executing a file just written can meet ETXTBSY
+    // while other tests fork.
+    let ran = Command::new("sh")
+        .arg(moved.join("run.sh"))
         .current_dir("/")
         .output()
         .unwrap();

@@ -651,18 +651,25 @@ pub fn secret_in_script(text: &str) -> bool {
 #[must_use]
 pub fn secret_line(text: &str) -> Option<usize> {
     let pem = text.contains("PRIVATE KEY-----");
+    // In a shell script, `$name` inside double quotes is an expansion, not a literal.
+    let shell = text.lines().next().is_some_and(|l| {
+        l.starts_with("#!")
+            && ["sh", "bash", "zsh", "dash", "ksh"]
+                .iter()
+                .any(|s| l.split(['/', ' ']).any(|w| w == *s))
+    });
     text.lines()
-        .position(|l| (pem && l.contains("-----BEGIN")) || secret_in_line(l))
+        .position(|l| (pem && l.contains("-----BEGIN")) || secret_in_line(l, shell))
         .map(|i| i + 1)
 }
 
-fn secret_in_line(line: &str) -> bool {
+fn secret_in_line(line: &str, shell: bool) -> bool {
     line.contains("hooks.slack.com/services/")
         || password_in_url(line)
         || bot_token(line)
         || bearer_literal(line)
         || token_words(line).any(known_token)
-        || assigned_literal(line)
+        || assigned_literal(line, shell)
 }
 
 /// Runs of characters a token is made of.
@@ -735,18 +742,34 @@ fn bearer_literal(line: &str) -> bool {
     })
 }
 
+/// Whether a shell would expand `$name` in `v` (a `$` before a letter or `_`, not the
+/// second `$` of `$$`).
+fn expands_a_name(v: &str) -> bool {
+    let b = v.as_bytes();
+    (0..b.len()).any(|i| {
+        b[i] == b'$'
+            && b.get(i + 1)
+                .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
+            && (i == 0 || b[i - 1] != b'$')
+    })
+}
+
 /// Whether a value assigned to a secret-named key is a literal key rather than a
-/// reference, a placeholder or ordinary data.
-fn literal_value(value: &str, quoted: bool) -> bool {
+/// reference, a placeholder or ordinary data. `quote` is the quote it sat in, if any;
+/// `shell` says the script is a shell script.
+fn literal_value(value: &str, quote: Option<char>, shell: bool) -> bool {
     let v = value.trim();
     let lower = v.to_ascii_lowercase();
-    // A `$` expansion anywhere, a template, or a regular expression (`[^`, `(?`, `)?`, an
-    // escaped quote) isn't a literal key.
-    let reference = v.contains('$')
-        || v.starts_with(['{', '<', '%', '@'])
+    // An expansion (`$X`, `${X}`, `$(…)`, and in a shell script `"…$name…"`), a template,
+    // or a regular expression (`^…`, `[^`, `(?`, `)?`, an escaped quote) isn't a literal
+    // key. A `$` elsewhere is just a character (`Pa$$w0rd`, `Summer2024$`).
+    let reference = v.starts_with(['$', '{', '<', '%', '@', '^'])
+        || v.contains("${")
+        || v.contains("$(")
+        || (shell && quote != Some('\'') && expands_a_name(v))
         || v.contains("{{")
         || ["[^", "(?", ")?", "\\\""].iter().any(|r| v.contains(r))
-        || (!quoted && v.contains(['.', '(', '[', '{']));
+        || (quote.is_none() && v.contains(['.', '(', '[', '{']));
     let plain = v.len() < 6
         || v.chars().any(char::is_whitespace)
         || v.bytes()
@@ -781,7 +804,7 @@ fn secret_key_name(name: &str) -> bool {
 
 /// The value after an assignment operator at `at` (`=`, `:=` or `:`), if `line` holds a
 /// literal there: quoted, or unquoted and written shell-style (`NAME=value`).
-fn literal_after(line: &str, at: usize, op: usize, shell_style: bool) -> bool {
+fn literal_after(line: &str, at: usize, op: usize, shell_style: bool, shell: bool) -> bool {
     let b = line.as_bytes();
     let mut k = at + op;
     while matches!(b.get(k), Some(b' ' | b'\t')) {
@@ -792,13 +815,13 @@ fn literal_after(line: &str, at: usize, op: usize, shell_style: bool) -> bool {
         Some(q @ ('"' | '\'' | '`')) => {
             let inner = &rest[1..];
             let end = inner.find(q).unwrap_or(inner.len());
-            literal_value(&inner[..end], true)
+            literal_value(&inner[..end], Some(q), shell)
         }
         Some(_) if shell_style => {
             let end = rest
                 .find(|c: char| c.is_whitespace() || matches!(c, ',' | ')' | ';' | '}'))
                 .unwrap_or(rest.len());
-            literal_value(&rest[..end], false)
+            literal_value(&rest[..end], None, shell)
         }
         _ => false,
     }
@@ -806,7 +829,7 @@ fn literal_after(line: &str, at: usize, op: usize, shell_style: bool) -> bool {
 
 /// `name = "literal"`, `name: 'literal'`, `"name": "literal"` or `NAME=literal`, where the
 /// name says its value is a credential (`API_KEY`, `token`, `aws_secret_access_key`).
-fn assigned_literal(line: &str) -> bool {
+fn assigned_literal(line: &str, shell: bool) -> bool {
     let b = line.as_bytes();
     let ident = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-');
     let mut i = 0;
@@ -837,7 +860,7 @@ fn assigned_literal(line: &str) -> bool {
             continue;
         }
         let shell_style = !spaced && b.get(j) == Some(&b'=');
-        if literal_after(line, j, op, shell_style) {
+        if literal_after(line, j, op, shell_style, shell) {
             return true;
         }
     }
@@ -1189,6 +1212,12 @@ mod tests {
             assert!(secret_in_script(text), "missed: {text:?}");
         }
         assert!(secret_in_script("github_pat = \"x9y8z7w6v5\"\n"));
+        // A `$` that isn't an expansion is part of the password.
+        assert!(secret_in_script("password = \"Pa$$w0rd!23\"\n"));
+        assert!(secret_in_script("db_pass = 'Summer2024$'\n"));
+        assert!(secret_in_script("#!/bin/sh\nDB_PASSWORD='Pa$word99'\n"));
+        // In a shell script, `$name` in double quotes is an expansion.
+        assert!(!secret_in_script("#!/bin/sh\nDB_PASSWORD=\"$PREFIX-99\"\n"));
         assert_eq!(
             secret_line("import os\n\nAPI_KEY = \"abc123def456\"\n"),
             Some(3)

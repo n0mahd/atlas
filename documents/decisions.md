@@ -1057,7 +1057,9 @@ matching tool call on that machine was blocked. Now:
   in a URL, Telegram bot tokens, a literal after `Bearer`, and a quoted (or shell-style
   unquoted) literal assigned to a secret-named key, JSON included. It doesn't flag
   references (`$TOKEN`, `os.environ[…]`, `process.env.X`), empty or `None`/`null`
-  values, values holding a `$` expansion or a regular expression, numbers, plain words,
+  values, expansions (`$X`, `${X}`, `$(…)`, and `$name` in double quotes in a shell
+  script; a `$` elsewhere, as in `Pa$$w0rd`, is part of the value), regular expressions,
+  numbers, plain words,
   hex digests or UUIDs, nor a bare short name such as `pat` or `key` (`github_pat`
   counts). A hook's one-line command keeps
   `mask_secrets`, which also masks what the pages show; the two answer different
