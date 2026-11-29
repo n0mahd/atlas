@@ -9,18 +9,39 @@ import { SCREENS, screensSeed } from "../../lib/screens.mjs";
 test.use({ worldOptions: { purpose: "visual", seedWith: screensSeed } });
 
 /**
- * Computed styles every screen must have at desktop width. `when` entries apply only where
- * the control exists; add one for each new kind of control (see SKILL.md, Maintain).
+ * Computed styles every screen must have at desktop width, in the light theme, from
+ * documents/design.md (Stone & Instrument). `when` entries apply only where the control
+ * exists; add one for each new kind of control (see SKILL.md, Maintain).
  */
+const SANS = (s) => /^system-ui\b/.test(s.fontFamily) && !/Cinzel|Georgia/.test(s.fontFamily);
 const ALWAYS = [
-  { sel: ".rail", check: (s) => parseFloat(s.width) >= 150, what: "rail is a side column" },
-  { sel: "body", check: (s) => s.backgroundImage !== "none" || s.backgroundColor !== "rgba(0, 0, 0, 0)", what: "body has a ground" },
+  { sel: ".rail", check: (s) => parseFloat(s.width) >= 150 && parseFloat(s.width) <= 154, what: "rail is a 152px side column" },
+  { sel: ".rail", check: (s) => s.backgroundColor === "rgb(26, 27, 30)", what: "rail is dark (#1A1B1E)" },
+  { sel: "body", check: (s) => s.backgroundColor === "rgb(246, 245, 240)", what: "body is warm stone (#F6F5F0)" },
+  { sel: "body", check: (s) => s.backgroundImage === "none", what: "no grain or pattern on the ground" },
+  { sel: "body", check: SANS, what: "the working UI is sans-serif" },
+  { sel: ".theme-switch", check: (s) => s.display === "grid", what: "the System / Light / Dark switch is in the rail" },
+  { sel: ".nav a", check: (s) => s.display === "flex" && s.textTransform === "none", what: "nav links are sentence-case rows" },
+  { sel: ".nav .num", check: (s) => s.display === "none", what: "no Roman numerals in the nav" },
 ];
 const WHEN_PRESENT = [
-  { sel: ".button-ink", check: (s) => s.borderTopStyle !== "none", what: "ink buttons have a border" },
-  { sel: ".nav a", check: (s) => s.display !== "inline", what: "nav links are blocks" },
+  { sel: ".masthead h1", check: (s) => s.fontSize === "22px" && SANS(s) && s.textTransform === "none", what: "the title is a 22px sans h1" },
+  { sel: ".wordmark", check: (s) => /Cinzel/.test(s.fontFamily), what: "Home keeps the serif wordmark" },
+  { sel: ".emblem", check: (s) => s.display === "block", what: "Home keeps the medallion" },
+  { sel: ".section", check: (s) => s.borderTopLeftRadius === "8px" && s.borderTopStyle === "solid" && s.borderTopWidth === "1px", what: "sections are 8px rounded sheets with a 1px border" },
+  { sel: ".section-head .num", check: (s) => s.display === "none", what: "no numerals on section heads" },
+  { sel: "h2", check: (s) => SANS(s) && s.textTransform === "none" && s.fontStyle === "normal", what: "section heads are plain sans" },
+  { sel: ".button-ink:not(.danger)", check: (s) => s.backgroundColor === "rgb(42, 101, 88)" && s.color === "rgb(255, 255, 255)" && s.borderTopStyle === "solid", what: "primary buttons are solid verdigris" },
+  { sel: ".button-ink.danger", check: (s) => s.backgroundColor === "rgb(195, 57, 69)" && s.color === "rgb(255, 255, 255)", what: "destructive buttons are solid oxblood" },
+  { sel: ".button-plain", check: (s) => s.borderTopStyle === "solid" && s.textTransform === "none", what: "plain buttons are bordered, sentence case" },
+  { sel: ".tool", check: (s) => s.borderTopStyle === "solid" && /flex/.test(s.display), what: "toolbar tools are bordered buttons" },
+  { sel: ".toggle .switch-track", check: (s) => parseFloat(s.borderTopLeftRadius) >= 9, what: "switches are pills" },
   { sel: ".toggle", check: (s) => s.borderTopStyle !== "none", what: "toggles have a border" },
   { sel: ".toggles", check: (s) => s.listStyleType === "none", what: "toggle lists have no bullets" },
+  { sel: ".tabs", check: (s) => /flex/.test(s.display) && s.borderTopStyle === "solid" && s.borderTopLeftRadius === "6px", what: "grouped filters are one segmented control" },
+  { sel: ".row-flag-icon", check: (s) => s.color === "rgb(195, 57, 69)", what: "problems use the red circled !" },
+  { sel: ".marginalia", check: (s) => s.fontStyle === "normal" && s.textTransform === "none", what: "notices aren't italic or all-caps" },
+  { sel: ".rows", check: (s) => s.listStyleType === "none", what: "rows have no bullets" },
 ];
 
 test("the stylesheet has no @media nested in @media", async ({ owner }, info) => {
@@ -44,6 +65,7 @@ for (const screen of SCREENS) {
   test(`desktop styles apply: ${screen.name}`, async ({ owner }, info) => {
     test.skip(info.project.name === "phone", "this guards desktop-width styles");
     await owner.setViewportSize({ width: 1280, height: 900 });
+    await owner.emulateMedia({ colorScheme: "light" });
     await owner.goto(screen.path);
     for (const probe of [...ALWAYS, ...WHEN_PRESENT]) {
       const el = owner.locator(probe.sel).first();
@@ -53,14 +75,8 @@ for (const screen of SCREENS) {
       }
       const style = await el.evaluate((e) => {
         const s = getComputedStyle(e);
-        return {
-          width: s.width,
-          display: s.display,
-          borderTopStyle: s.borderTopStyle,
-          listStyleType: s.listStyleType,
-          backgroundImage: s.backgroundImage,
-          backgroundColor: s.backgroundColor,
-        };
+        const keys = ["width", "display", "borderTopStyle", "borderTopWidth", "borderTopLeftRadius", "listStyleType", "backgroundImage", "backgroundColor", "color", "fontFamily", "fontSize", "fontStyle", "textTransform"];
+        return Object.fromEntries(keys.map((k) => [k, s[k]]));
       });
       expect(probe.check(style), `${probe.what} on ${screen.path}: ${JSON.stringify(style)}`).toBe(true);
     }

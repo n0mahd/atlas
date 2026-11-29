@@ -11,33 +11,8 @@ test.use({ worldOptions: { purpose: "a11y", seedWith: screensSeed } });
 // Known product bugs, by axe rule and the elements it flags. When every serious or critical
 // violation on a screen is one of these, the test is marked as an expected failure with
 // the bug annotated; any other violation fails it outright. The assertion never changes.
-const KNOWN = [
-  {
-    rule: "label-content-name-mismatch",
-    target: /button\[value="(on|off)"\]/,
-    bug: "Skills list section and group buttons show \"All on\" / \"All off\" but are named \"Turn every skill in Global on\" (aria-label), so voice users can't say what they see (WCAG 2.5.3). skills.html form.switches.",
-  },
-  {
-    rule: "label-content-name-mismatch",
-    target: /\.foot-link/,
-    bug: "Rail footer link shows \"Signed in\" but is named \"Settings and passkeys\" (aria-label), so voice users can't say what they see (WCAG 2.5.3). base.html .foot-link.",
-  },
-  {
-    rule: "color-contrast",
-    target: /\.num\b/,
-    bug: "Gilt numerals fail text contrast: #9A7632 on limestone is 3.48:1 (section and tile numerals), and the active nav numeral #B08A3E on #ECEAE3 is 2.66:1 (needs 4.5:1). atlas.css .num / .nav a.active.",
-  },
-  {
-    rule: "color-contrast",
-    target: /\.active > \.label/,
-    bug: "The MCP nav item (data-later, --rail-muted #9C988C) keeps its muted colour when active, on the #ECEAE3 active background: 2.39:1. atlas.css .nav a[data-later].",
-  },
-  {
-    rule: "list",
-    target: /\.agent-states/,
-    bug: "ul.agent-states holds <li role=\"img\">, which strips the list items, so the list has no items for screen readers. skill.html / instruction.html.",
-  },
-];
+// Empty while Atlas has none. Entry shape: { rule, target: /selector/, bug: "what and where" }.
+const KNOWN = [];
 
 /** Serious and critical violations on the page as it is now; all of them go in the report. */
 async function audit(page, label) {

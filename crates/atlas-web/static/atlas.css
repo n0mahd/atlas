@@ -13,7 +13,7 @@
   --field: #FFFFFF;
   --ink: #18191C;
   --ink-soft: #4B4D54;
-  --muted: #767880;
+  --muted: #6A6C73;
   --hair: #E5E3DC;
   --hair-strong: #D2CFC5;
   --verdigris: #2A6558;
@@ -21,8 +21,11 @@
   --verdigris-soft: rgba(42, 101, 88, 0.09);
   --gilt: #A6833E;
   --gilt-orn: #A6833E;
-  --oxblood: #C93B47;
+  --oxblood: #C33945;
   --oxblood-soft: rgba(201, 59, 71, 0.09);
+  --fill: #2A6558;
+  --fill-hover: #1F4E44;
+  --danger-fill: #C33945;
   --rail: #1A1B1E;
   --rail-text: #E9E7E1;
   --rail-muted: #92949A;
@@ -50,16 +53,19 @@
     --field: #1A1C1F;
     --ink: #E8E7E3;
     --ink-soft: #B3B4BA;
-    --muted: #7E8088;
+    --muted: #898B93;
     --hair: #26282E;
     --hair-strong: #353841;
-    --verdigris: #56A392;
+    --verdigris: #64AA9B;
     --verdigris-deep: #75BCAE;
     --verdigris-soft: rgba(86, 163, 146, 0.14);
     --gilt: #C4A25E;
     --gilt-orn: #C4A25E;
-    --oxblood: #E0636D;
+    --oxblood: #E36F79;
     --oxblood-soft: rgba(224, 99, 109, 0.14);
+    --fill: #407A6E;
+    --fill-hover: #386A5F;
+    --danger-fill: #B34F57;
     --rail: #0F1012;
     --rail-text: #DDDCD8;
     --rail-muted: #7F828A;
@@ -80,16 +86,19 @@
   --field: #1A1C1F;
   --ink: #E8E7E3;
   --ink-soft: #B3B4BA;
-  --muted: #7E8088;
+  --muted: #898B93;
   --hair: #26282E;
   --hair-strong: #353841;
-  --verdigris: #56A392;
+  --verdigris: #64AA9B;
   --verdigris-deep: #75BCAE;
   --verdigris-soft: rgba(86, 163, 146, 0.14);
   --gilt: #C4A25E;
   --gilt-orn: #C4A25E;
-  --oxblood: #E0636D;
+  --oxblood: #E36F79;
   --oxblood-soft: rgba(224, 99, 109, 0.14);
+  --fill: #407A6E;
+  --fill-hover: #386A5F;
+  --danger-fill: #B34F57;
   --rail: #0F1012;
   --rail-text: #DDDCD8;
   --rail-muted: #7F828A;
@@ -566,15 +575,15 @@ details[open] > summary .chev::before { transform: rotate(45deg); }
   cursor: pointer; border-radius: var(--rad-sm); text-decoration: none;
   transition: background-color 0.12s, border-color 0.12s, color 0.12s;
 }
-.button-ink { background: var(--verdigris); color: #FFFFFF; border: 1px solid var(--verdigris); }
-.button-ink:hover:not(:disabled) { background: var(--verdigris-deep); border-color: var(--verdigris-deep); color: #FFFFFF; }
+.button-ink { background: var(--fill); color: #FFFFFF; border: 1px solid var(--fill); }
+.button-ink:hover:not(:disabled) { background: var(--fill-hover); border-color: var(--fill-hover); color: #FFFFFF; }
 .button-plain { background: var(--surface); color: var(--ink); border: 1px solid var(--hair); }
 .button-plain:hover:not(:disabled) { background: var(--ground-deep); border-color: var(--hair-strong); color: var(--ink); }
 .button-ink:disabled, .button-plain:disabled { opacity: 0.45; cursor: not-allowed; }
 .button-small, .button-sm { min-height: 28px; padding: 0 10px; font-size: 12.5px; }
 .button-plain.danger, .warn-btn { color: var(--oxblood); border-color: var(--oxblood); }
-.button-plain.danger:hover:not(:disabled), .warn-btn:hover:not(:disabled) { background: var(--oxblood); color: #FFFFFF; }
-.button-ink.danger { background: var(--oxblood); border-color: var(--oxblood); color: #FFFFFF; }
+.button-plain.danger:hover:not(:disabled), .warn-btn:hover:not(:disabled) { background: var(--danger-fill); color: #FFFFFF; }
+.button-ink.danger { background: var(--danger-fill); border-color: var(--danger-fill); color: #FFFFFF; }
 
 .flash { margin-block: 0 14px; }
 .flash .button-plain { margin-left: 10px; min-height: 26px; padding: 0 10px; vertical-align: middle; }
@@ -776,8 +785,8 @@ fieldset.choice-row > legend { float: left; padding: 0; margin-right: 12px; }
 }
 .tool:hover { color: var(--ink); background: var(--ground-deep); border-color: var(--hair-strong); }
 .tool.on { color: var(--ink); background: var(--ground-deep); border-color: var(--verdigris); }
-.tool.tool-primary { background: var(--verdigris); border-color: var(--verdigris); color: #FFFFFF; }
-.tool.tool-primary:hover { background: var(--verdigris-deep); border-color: var(--verdigris-deep); color: #FFFFFF; }
+.tool.tool-primary { background: var(--fill); border-color: var(--fill); color: #FFFFFF; }
+.tool.tool-primary:hover { background: var(--fill-hover); border-color: var(--fill-hover); color: #FFFFFF; }
 .tool-count {
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px;
@@ -955,10 +964,14 @@ form.row.static { margin: 0; }
 }
 @media (max-width: 520px) {
   .rail .label, :root[data-rail="collapsed"] .rail .label { display: none; }
-  .nav a, :root[data-rail="collapsed"] .nav a, .rail .foot-link, .rail .foot-button { min-width: 38px; height: 46px; }
+  .nav a, :root[data-rail="collapsed"] .nav a, .rail .foot-link, .rail .foot-button { min-width: 34px; height: 46px; }
   .nav { justify-content: space-around; }
+  /* The whole top bar, theme switch included, fits from 390px wide (no sideways scroll). */
+  .rail .theme-switch, :root[data-rail="collapsed"] .rail .theme-switch { grid-template-columns: repeat(3, 24px); }
 }
-@media (max-width: 359px) {
+@media (max-width: 389px) {
   .rail, :root[data-rail="collapsed"] .rail { padding: 0 4px; gap: 2px; }
-  .nav a, :root[data-rail="collapsed"] .nav a, .rail .foot-link, .rail .foot-button { min-width: 34px; padding: 0 2px; }
+  .nav a, :root[data-rail="collapsed"] .nav a, .rail .foot-link, .rail .foot-button { min-width: 26px; padding: 0 2px; }
+  /* Fits at 320px: buttons stay 24px wide, the gaps between them go. */
+  .rail .theme-switch, :root[data-rail="collapsed"] .rail .theme-switch { gap: 0; padding: 1px; margin: 0; }
 }
