@@ -200,20 +200,34 @@ stopped_part_way() {
   if [ "$finished" = yes ]; then
     return
   fi
+  plist="$HOME/Library/LaunchAgents/atlasd.plist"
   if [ "$was_running" = yes ]; then
     if [ "$os" = macos ]; then
-      launchctl bootstrap "gui/$uid" "$HOME/Library/LaunchAgents/atlasd.plist" 2>/dev/null ||
-        launchctl bootstrap "user/$uid" "$HOME/Library/LaunchAgents/atlasd.plist" 2>/dev/null || true
+      if launchctl bootstrap "gui/$uid" "$plist" 2>/dev/null || launchctl bootstrap "user/$uid" "$plist" 2>/dev/null; then
+        again=yes
+      else
+        again=no
+      fi
+    elif systemctl --user enable --now atlasd.timer >/dev/null 2>&1; then
+      again=yes
     else
-      systemctl --user enable --now atlasd.timer >/dev/null 2>&1 || true
+      again=no
     fi
-    echo "Stopped part way: the earlier atlasd runs on its own again, now with this pairing." >&2
+    if [ "$again" = yes ]; then
+      echo "Stopped part way: the earlier atlasd runs on its own again, now with this pairing." >&2
+    elif [ "$os" = macos ]; then
+      echo "Stopped part way, and the earlier atlasd agent couldn't be started again: run launchctl bootstrap gui/$uid ~/Library/LaunchAgents/atlasd.plist" >&2
+    else
+      echo "Stopped part way, and the earlier atlasd timer couldn't be started again: run systemctl --user enable --now atlasd.timer" >&2
+    fi
+  elif [ "$os" = macos ] && [ -e "$plist" ]; then
+    echo "Stopped part way: atlasd isn't running now, but ~/Library/LaunchAgents/atlasd.plist starts it at your next login (remove that file to stop it)." >&2
   else
     echo "Stopped part way: atlasd is paired but doesn't run on its own." >&2
   fi
 }
 trap stopped_part_way EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT TERM HUP
 "#
         .to_owned()
 }
@@ -575,6 +589,87 @@ mod tests {
         );
     }
 
+    /// Runs the part of the script from pairing to the question as `os`, with fakes on
+    /// PATH, then sends it `signal`. Returns what the fakes were asked and its stderr.
+    fn stopped_by(
+        os: &str,
+        signal: &str,
+        fakes: &[(&str, &str)],
+        home: &std::path::Path,
+    ) -> (String, String) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let text = script();
+        let from = at(&text, "# Paired:");
+        let end = "trap 'exit 130' INT TERM HUP\n";
+        let to = at(&text, end) + end.len();
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("calls.log");
+        for (name, body) in fakes {
+            let fake = dir.path().join(name);
+            std::fs::write(
+                &fake,
+                format!(
+                    "#!/bin/sh\necho \"{name} $*\" >> '{}'\n{body}\n",
+                    log.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let snippet = format!(
+            "os={os}\nuid=0\ntmp=$(mktemp)\n{}kill -{signal} $$\nsleep 2\necho not-stopped\n",
+            &text[from..to]
+        );
+        let path = format!(
+            "{}:{}",
+            dir.path().display(),
+            std::env::var("PATH").unwrap()
+        );
+        let out = Command::new("sh")
+            .args(["-c", &snippet])
+            .env("PATH", path)
+            .env("HOME", home)
+            .output()
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("not-stopped"));
+        (
+            std::fs::read_to_string(&log).unwrap_or_default(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    /// A hang-up stops it like Ctrl-C; when the earlier timer can't start again, it says so
+    /// rather than claiming it runs.
+    #[test]
+    fn a_hang_up_or_a_timer_that_wont_start_is_said_plainly() {
+        let home = tempfile::tempdir().unwrap();
+        let (calls, err) = stopped_by("linux", "HUP", &[("systemctl", "exit 0")], home.path());
+        assert!(
+            calls.ends_with("systemctl --user enable --now atlasd.timer\n"),
+            "{calls}"
+        );
+        assert!(
+            err.contains("the earlier atlasd runs on its own again"),
+            "{err}"
+        );
+        let refuses = "case \"$*\" in *\"enable --now\"*) exit 1;; esac; exit 0";
+        let (_, err) = stopped_by("linux", "INT", &[("systemctl", refuses)], home.path());
+        assert!(err.contains("couldn't be started again"), "{err}");
+        assert!(!err.contains("runs on its own again"), "{err}");
+    }
+
+    /// On macOS an agent's plist that isn't loaded still starts atlasd at the next login:
+    /// stopped part way, the script says so.
+    #[test]
+    fn a_plist_that_would_start_at_login_is_named() {
+        let home = tempfile::tempdir().unwrap();
+        let agents = home.path().join("Library/LaunchAgents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("atlasd.plist"), "<plist/>").unwrap();
+        let (_, err) = stopped_by("macos", "INT", &[("launchctl", "exit 1")], home.path());
+        assert!(err.contains("starts it at your next login"), "{err}");
+    }
+
     /// Stopped part way after pairing (Ctrl-C at the question), an earlier timer runs again
     /// and the script says so.
     #[test]
@@ -582,7 +677,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let text = script();
         let from = at(&text, "# Paired:");
-        let to = at(&text, "trap 'exit 130' INT TERM\n") + "trap 'exit 130' INT TERM\n".len();
+        let to =
+            at(&text, "trap 'exit 130' INT TERM HUP\n") + "trap 'exit 130' INT TERM HUP\n".len();
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("systemctl.log");
         let fake = dir.path().join("systemctl");
