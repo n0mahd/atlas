@@ -59,8 +59,9 @@ pub(crate) const GATEWAY_AGENTS: [HarnessKind; 3] = [
 const K_HUB: &str = r#"<svg class="kind-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="8" x="2" y="2" rx="1"/><rect width="20" height="8" x="2" y="14" rx="1"/><path d="M6 6h.01M6 18h.01"/></svg>"#;
 const K_REMOTE: &str = r#"<svg class="kind-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 0 20M12 2a15.3 15.3 0 0 0 0 20"/></svg>"#;
 
-/// Shown for a key-held server outside Atlas that can't be brought in.
-pub(crate) const KEY_HELD: &str = "Stays on this machine: it holds more than one key";
+/// Shown for a remote server outside Atlas that holds no key.
+pub(crate) const REMOTE_BY_HAND: &str =
+    "Stays here: add it to mcp.toml as kind = \"remote\" with its url.";
 
 /// One agent column or mark.
 #[derive(Clone, Debug)]
@@ -121,6 +122,8 @@ pub(crate) struct OutsideRow {
     pub env_names: Vec<String>,
     /// Why it can't be brought in; empty when it can.
     pub stays: String,
+    /// It holds a key that Bring in can move into the hub's keystore.
+    pub keyed: bool,
     pub also_in_atlas: bool,
 }
 
@@ -211,13 +214,13 @@ pub(crate) struct McpFormPage {
     pub send_on_save: bool,
 }
 
-fn mcp_path(s: &AppState) -> PathBuf {
+pub(crate) fn mcp_path(s: &AppState) -> PathBuf {
     s.sources.knowledge.join(MCP_FILE)
 }
 
 /// `mcp.toml` as it stands, and the hash the forms carry so a stale page can't overwrite a
 /// newer file.
-fn current(s: &AppState) -> (String, String) {
+pub(crate) fn current(s: &AppState) -> (String, String) {
     let text = std::fs::read_to_string(mcp_path(s)).unwrap_or_default();
     let hash = atlas_fs::edit::content_hash(&text);
     (text, hash)
@@ -329,10 +332,14 @@ fn outside_rows(s: &AppState, hub: &str, names: &[&str]) -> Vec<OutsideRow> {
         .map(|o: OutsideServer| OutsideRow {
             agent: agent(o.kind),
             also_in_atlas: names.contains(&o.found.name.as_str()),
+            keyed: o.found.key_held
+                && crate::mcp_bring_key::movable(s, o.kind, &o.file, &o.found.name).is_ok(),
             stays: if o.found.key_held {
-                KEY_HELD.to_owned()
+                crate::mcp_bring_key::movable(s, o.kind, &o.file, &o.found.name)
+                    .err()
+                    .map_or_else(String::new, |why| format!("Stays here: {why}"))
             } else if o.found.remote {
-                "Stays on this machine: remote servers arrive with the gateway".to_owned()
+                REMOTE_BY_HAND.to_owned()
             } else {
                 String::new()
             },
@@ -702,7 +709,7 @@ pub(crate) async fn edit_form(
     show_form(&s, &headers, f, "Edit an MCP server").await
 }
 
-fn field<'a>(form: &'a [(String, String)], key: &str) -> &'a str {
+pub(crate) fn field<'a>(form: &'a [(String, String)], key: &str) -> &'a str {
     form.iter()
         .find(|(k, _)| k == key)
         .map_or("", |(_, v)| v.as_str())
@@ -791,11 +798,11 @@ fn runs_from_repo(s: &AppState, name: &str, input: &ServerInput) -> bool {
 }
 
 /// Turns the file's text into its new text, or says why not.
-type EditText = Box<dyn FnOnce(&str) -> Result<String, String> + Send>;
+pub(crate) type EditText = Box<dyn FnOnce(&str) -> Result<String, String> + Send>;
 
 /// Rewrites `mcp.toml` with `edit` and commits it as one change, unless the file changed
 /// since the page was opened.
-async fn change_file(
+pub(crate) async fn change_file(
     s: &AppState,
     headers: &HeaderMap,
     csrf: &str,
@@ -830,7 +837,11 @@ async fn change_file(
 }
 
 /// The session and CSRF token are checked before anything in the form is read.
-fn authorised(s: &AppState, headers: &HeaderMap, form: &[(String, String)]) -> Option<Response> {
+pub(crate) fn authorised(
+    s: &AppState,
+    headers: &HeaderMap,
+    form: &[(String, String)],
+) -> Option<Response> {
     let ok = s
         .writer
         .as_ref()
@@ -912,7 +923,7 @@ pub(crate) async fn remove(
 
 /// `/home/u/x` as `~/x`, so a path brought in holds no username and works on every
 /// machine.
-fn home_relative(value: &str, home: &str) -> String {
+pub(crate) fn home_relative(value: &str, home: &str) -> String {
     let home = home.trim_end_matches('/');
     let one = |v: &str| match v.strip_prefix(home) {
         Some(rest) if rest.starts_with('/') => format!("~{rest}"),
@@ -948,12 +959,11 @@ pub(crate) async fn bring_in(
         ));
     };
     if o.found.key_held {
+        // A key moves only through its own confirmed step (`mcp_bring_key`).
         return Ok(refuse(atlas_core::catalog::secret::REFUSAL));
     }
     if o.found.remote {
-        return Ok(refuse(
-            "Remote servers arrive with the gateway, so this one stays on its machine for now.",
-        ));
+        return Ok(refuse(REMOTE_BY_HAND));
     }
     let home = s.sources.home.to_string_lossy().into_owned();
     let input = ServerInput {
@@ -1312,7 +1322,7 @@ mod tests {
             "<h2>Outside Atlas</h2>",
             ">github<",
             "GITHUB_TOKEN",
-            super::KEY_HELD,
+            "Atlas never edits ~/.claude.json",
             ">docs<",
             "action=\"/mcp/bring-in\"",
             "~/.codex/config.toml",

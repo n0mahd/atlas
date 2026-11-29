@@ -9,6 +9,8 @@ signed update's `mcp.toml`.
 - /gateway/{server}, routed for any method: POST for messages, GET and DELETE passed through for remote servers (the map test reads only get/post routes)
 - `POST /api/gateway/token`
 - `POST /machines/{id}/gateway/revoke`
+- `GET /mcp/bring-in/key`
+- `POST /mcp/bring-in/key`
 - `POST /mcp/keys`
 - `POST /mcp/keys/{name}/remove`
 
@@ -27,6 +29,7 @@ signed update's `mcp.toml`.
   server, tool, verdict).
 - **Revoke**: Machines, per client, "Revoke gateway", behind a fresh passkey tap.
 - **Keys on the MCP page**: Keys section, Add a key (name + write-only field) and per key Set/Replace and Remove, each behind a fresh passkey tap (`set_key`, `drop_key:<name>`). The answer is a redirect; the page never holds a key, not even as a value attribute.
+- **Bring in with its key**: Outside Atlas, a server whose Pi, Antigravity or Codex config holds one key gets "Bring in with its key"; the confirmation page names each step (store the key, add to mcp.toml, remove the entry from the agent's file, keep a copy without the key) and a fresh tap (`bring_in_key`) does them. The agent's file must hold the bytes the page was made from, checked before anything moves and again before it is rewritten. Claude Code's `~/.claude.json` is never edited.
 - **CLI**: `atlas-hub keystore list|set|remove|export|restore`.
 
 ## How to get to it (owner's view)

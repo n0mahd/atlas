@@ -229,8 +229,13 @@ tools = ["search"]</pre>
               {% if !o.env_names.is_empty() %}<dt>Env</dt><dd><ul class="chips">{% for n in o.env_names %}<li class="chip" title="Name only">{{ v.key|safe }}<span class="chip-name">{{ n }}</span></li>{% endfor %}</ul></dd>{% endif %}
               <dt>File</dt><dd class="mono">{{ o.file }}</dd>
             </dl>
-            {% if !o.stays.is_empty() %}
-            <p class="drawer-note">{{ o.stays }}.</p>
+            {% if o.keyed && !o.also_in_atlas %}
+            <p class="drawer-note">Its key moves to the hub's keystore, and its entry leaves {{ o.file }}.</p>
+            <div class="row-actions">
+              <a class="button-ink button-small" href="/mcp/bring-in/key?agent={{ o.agent.id }}&amp;file={{ o.file|urlencode }}&amp;name={{ o.name|urlencode }}">Bring in with its key</a>
+            </div>
+            {% else if !o.stays.is_empty() %}
+            <p class="drawer-note">{{ o.stays }}</p>
             {% else if o.also_in_atlas %}
             <p class="drawer-note">A server of this name is already in Atlas. Remove this copy in {{ o.agent.name }} to avoid duplicates.</p>
             {% else if page.signed_in %}

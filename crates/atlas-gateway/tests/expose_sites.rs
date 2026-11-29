@@ -17,6 +17,8 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ("crates/atlas-gateway/src/lib.rs", 3, "key_header"),
     // A hub-run server's environment, the one exit for hub servers.
     ("crates/atlas-gateway/src/stdio.rs", 1, "command"),
+    // Bring in: finding the key's value in the agent's old file, to keep a copy without it.
+    ("crates/atlas-fs/src/bring_key.rs", 1, "without_key"),
     // Comparing the two passphrases typed for a backup.
     ("crates/atlas-hub/src/keystore_cmd.rs", 2, "new_passphrase"),
 ];

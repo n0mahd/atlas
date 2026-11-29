@@ -790,6 +790,54 @@ pub fn set_server(
     Ok(out)
 }
 
+/// `text` with a new hub or remote server `name` added at the end as `table`, as Bring in
+/// makes it. The whole file must still read as atlasd and the hub read it, with this server
+/// valid and no value that looks like a key.
+///
+/// # Errors
+/// A server of that name exists, the result isn't valid, or it would hold a key.
+pub fn add_gateway_server(
+    text: &str,
+    name: &str,
+    table: toml_edit::Table,
+) -> Result<String, EditRefused> {
+    let mut doc = doc_of(text)?;
+    if doc.get("servers").is_none() {
+        let mut t = toml_edit::Table::new();
+        t.set_implicit(true);
+        doc.insert("servers", toml_edit::Item::Table(t));
+    }
+    let servers = doc
+        .get_mut("servers")
+        .and_then(toml_edit::Item::as_table_mut)
+        .ok_or_else(|| {
+            EditRefused("`servers` in mcp.toml isn't a table, so Atlas won't change it.".to_owned())
+        })?;
+    if servers.contains_key(name) {
+        return Err(EditRefused(format!(
+            "A server named {name} is already in mcp.toml."
+        )));
+    }
+    servers.insert(name, toml_edit::Item::Table(table));
+    let out = doc.to_string();
+    if holds_key(&out) {
+        return Err(EditRefused(atlas_core::catalog::secret::REFUSAL.to_owned()));
+    }
+    let list =
+        parse_mcp(&out).map_err(|e| EditRefused(format!("mcp.toml wouldn't be valid: {e}")))?;
+    if let Some((_, why)) = list.problems.iter().find(|(n, _)| n == name) {
+        return Err(EditRefused(format!(
+            "{name} wouldn't be valid in mcp.toml: {why}"
+        )));
+    }
+    if !list.gateway.iter().any(|s| s.name.as_str() == name) {
+        return Err(EditRefused(format!(
+            "{name} wouldn't be valid in mcp.toml."
+        )));
+    }
+    Ok(out)
+}
+
 /// `text` without server `name`.
 ///
 /// # Errors

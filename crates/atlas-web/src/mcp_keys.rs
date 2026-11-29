@@ -26,6 +26,7 @@ pub(crate) fn confirm_drop_key(name: &str) -> String {
 /// Whether `action` is one of this page's, for `/auth/confirm/start`.
 pub(crate) fn known_action(s: &AppState, action: &str) -> bool {
     action == CONFIRM_SET_KEY
+        || action == crate::mcp_bring_key::CONFIRM_BRING_IN_KEY
         || action
             .strip_prefix("drop_key:")
             .is_some_and(|name| s.gateway.as_ref().is_some_and(|gw| gw.keystore().has(name)))

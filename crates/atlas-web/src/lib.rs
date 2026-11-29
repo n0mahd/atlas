@@ -18,6 +18,7 @@ mod library;
 mod library_pages;
 mod markdown;
 mod mcp;
+mod mcp_bring_key;
 mod mcp_keys;
 mod memory_ops;
 pub mod release;
@@ -308,6 +309,10 @@ pub fn router(state: AppState, access: Access) -> Router {
         .route("/mcp/new", get(mcp::new_form))
         .route("/mcp/save", post(mcp::save))
         .route("/mcp/bring-in", post(mcp::bring_in))
+        .route(
+            "/mcp/bring-in/key",
+            get(mcp_bring_key::review).post(mcp_bring_key::confirm),
+        )
         .route("/mcp/keys", post(mcp_keys::set))
         .route("/mcp/keys/{name}/remove", post(mcp_keys::remove))
         .route("/mcp/{name}/edit", get(mcp::edit_form))
