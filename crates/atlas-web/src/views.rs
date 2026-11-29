@@ -363,6 +363,8 @@ pub struct Overview {
     pub tiles: Vec<Tile>,
     pub problems: Vec<ProblemRow>,
     pub notices: Vec<Notice>,
+    /// Hooks that still call a script outside Atlas (`hook_repair`).
+    pub repairs: Vec<crate::hook_repair::RepairRow>,
 }
 
 #[derive(Debug, Clone)]
@@ -408,8 +410,18 @@ pub fn overview(snap: &Snapshot) -> Overview {
             });
         }
     }
+    for h in &c.hooks {
+        if let Some(m) = &h.manifest.machines {
+            notices.push(Notice {
+                text: format!("{} runs only on {}", h.name, m.join(", ")),
+                href: "/hooks".to_owned(),
+                action: "Show",
+            });
+        }
+    }
     let empty = fresh && c.hooks.is_empty() && found_hooks == 0;
     Overview {
+        repairs: crate::hook_repair::rows(&snap.outside),
         tiles: if empty {
             Vec::new()
         } else {
@@ -1539,6 +1551,12 @@ pub struct AtlasHookRow {
     pub harnesses: String,
     pub path: String,
     pub ok: bool,
+    /// "box only", when limited to machines.
+    pub machines: String,
+    /// A script outside its folder that its `run.sh` calls, which other machines may lack.
+    pub calls_outside: String,
+    /// Other local paths its command names ("Also names").
+    pub also: String,
 }
 
 #[derive(Debug)]
@@ -1592,6 +1610,17 @@ pub fn hooks(snap: &Snapshot) -> Hooks {
             ),
             path: h.path.clone(),
             ok: h.script_present,
+            machines: h
+                .manifest
+                .machines
+                .as_ref()
+                .map_or_else(String::new, |m| format!("{} only", m.join(", "))),
+            calls_outside: h
+                .command()
+                .and_then(|c| c.script)
+                .filter(|s| !matches!(s.path, atlas_core::catalog::hook_command::PathAt::Own(_)))
+                .map_or_default(|s| s.path.shown()),
+            also: h.command().map_or_default(|c| c.also.join(", ")),
         })
         .collect();
     let found = snap

@@ -9,6 +9,7 @@ mod change;
 pub mod clients;
 mod distribute;
 mod edit;
+mod hook_repair;
 mod icons;
 mod import;
 pub mod install;
@@ -293,6 +294,14 @@ pub fn router(state: AppState, access: Access) -> Router {
         .route("/mcp/{name}/edit", get(mcp::edit_form))
         .route("/mcp/{name}/remove", post(mcp::remove))
         .route("/hooks/{scope}/{name}/delete", post(import::delete_hook))
+        .route(
+            "/hooks/{scope}/{name}/script",
+            post(hook_repair::bring_script),
+        )
+        .route(
+            "/hooks/{scope}/{name}/machine",
+            post(hook_repair::this_machine),
+        )
         .route("/machines", get(machines))
         .route("/machines/list", get(machines_list))
         .route("/signin", get(edit::signin_page))
