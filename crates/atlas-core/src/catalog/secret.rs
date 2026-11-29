@@ -1067,6 +1067,22 @@ fn expands_anywhere(v: &str) -> bool {
         })
 }
 
+/// Whether `v` holds a `{…}` placeholder (`f"x_{name.upper()}_y"`): a template, whatever
+/// method follows the string.
+fn placeholder_in_braces(v: &str) -> bool {
+    v.match_indices('{').any(|(i, _)| {
+        let inner = &v[i + 1..];
+        inner.find('}').is_some_and(|end| {
+            end > 0
+                && inner[..end]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_alphabetic() || c == '_')
+                && !inner[..end].contains(char::is_whitespace)
+        })
+    })
+}
+
 /// A value that is plainly a placeholder for a key (`YOUR_API_KEY`, `changeme`, `xxxx`).
 fn placeholder(v: &str) -> bool {
     let lower = v.to_ascii_lowercase();
@@ -1127,6 +1143,7 @@ fn literal_value(value: &str, quote: Option<char>, shell: bool, name: &[String])
     let template = ["%d", "%s", "%r", "%i", "%f", "%(", "{}", "{0}"]
         .iter()
         .any(|t| v.contains(t))
+        || placeholder_in_braces(v)
         || (v.starts_with('(') && v.ends_with(')'));
     let env_name = v.contains('_')
         && v.bytes()

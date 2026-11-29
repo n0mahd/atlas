@@ -279,6 +279,7 @@ const SECRETS: &[(&str, &str)] = &[
         "#!/bin/sh\n: \"${API_KEY:=a1b2c3d4e5f6g7h8i9j0}\"\n",
     ),
     ("py-real-words-key", "api_key = \"real-secret-key\"\n"),
+    ("py-encode-token", "token = \"abc123def456\".encode()\n"),
 ];
 
 const ORDINARY: &[(&str, &str)] = &[
@@ -516,6 +517,10 @@ const ORDINARY: &[(&str, &str)] = &[
     (
         "pem-header-only",
         "MARKER = \"-----BE⟨⟩GIN RSA PRIVATE KEY-----\"\n",
+    ),
+    (
+        "fstring-template-encode",
+        "    pinned_key = f\"SOME_AGENT_{provider.upper()}_HOME=\".encode()\n",
     ),
 ];
 
