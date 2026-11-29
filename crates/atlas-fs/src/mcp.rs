@@ -497,24 +497,43 @@ pub fn holds_key(text: &str) -> bool {
             _ => None,
         }
     }
+    /// A whole `{secret:<name>}` value names a key in the hub's keystore; it isn't one.
+    fn reference(s: &str) -> bool {
+        atlas_core::catalog::mcp_gateway::secret_ref(s).is_some()
+    }
     fn walk(v: &toml::Value, command: Option<&str>) -> bool {
         match v {
-            toml::Value::String(s) => looks_secret(s),
+            toml::Value::String(s) => !reference(s) && looks_secret(s),
             toml::Value::Array(a) => {
                 let args: Vec<String> = a.iter().filter_map(plain).collect();
                 secret_in_command(command, &args) || a.iter().any(|x| walk(x, None))
             }
             toml::Value::Table(t) => {
                 let command = t.get("command").and_then(toml::Value::as_str);
+                // A remote server's `key` and `header` name a keystore entry and a header.
+                let remote = t.get("kind").and_then(toml::Value::as_str) == Some("remote");
                 t.iter().any(|(k, v)| {
-                    looks_secret(k)
-                        || v.as_str().is_some_and(|s| secret_env(k, s))
-                        || (v.is_integer() || v.is_float()) && secret_name(k)
-                        || match v {
-                            // `-p` is read by the command its arguments go to.
-                            toml::Value::Array(_) if k == "args" => walk(v, command),
-                            _ => walk(v, None),
-                        }
+                    let named = remote
+                        && match k.as_str() {
+                            "key" => v.as_str().is_some_and(|n| {
+                                atlas_core::catalog::mcp_gateway::valid_key_name(n)
+                                    && !looks_secret(n)
+                            }),
+                            "header" => v.as_str().is_some_and(|h| {
+                                h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                            }),
+                            _ => false,
+                        };
+                    !named
+                        && (looks_secret(k)
+                            || v.as_str()
+                                .is_some_and(|s| !reference(s) && secret_env(k, s))
+                            || (v.is_integer() || v.is_float()) && secret_name(k)
+                            || match v {
+                                // `-p` is read by the command its arguments go to.
+                                toml::Value::Array(_) if k == "args" => walk(v, command),
+                                _ => walk(v, None),
+                            })
                 })
             }
             _ => false,
@@ -788,6 +807,31 @@ pub fn remove_server(text: &str, name: &str) -> Result<String, EditRefused> {
         )));
     }
     Ok(doc.to_string())
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::holds_key;
+
+    #[test]
+    fn a_secret_reference_and_a_key_name_are_not_keys() {
+        let ok = "version = 1\n[servers.search]\nkind = \"remote\"\nurl = \"https://mcp.example.com/mcp\"\nkey = \"search\"\nheader = \"X-Api-Key\"\n\n[servers.gh]\nkind = \"hub\"\ncommand = \"gh-mcp\"\nenv = { GITHUB_TOKEN = \"{secret:github}\" }\n";
+        assert!(!holds_key(ok));
+        // Made up; not a real credential.
+        let fake = "ghp_000000000000000000000000000000000000";
+        assert!(holds_key(&ok.replace("{secret:github}", fake)));
+        assert!(holds_key(
+            &ok.replace("key = \"search\"", &format!("key = \"{fake}\""))
+        ));
+        // Only a whole value is a reference.
+        assert!(holds_key(
+            &ok.replace("{secret:github}", "Bearer {secret:github}")
+        ));
+        // A local server's `key` field isn't a keystore name.
+        assert!(holds_key(
+            "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\nenv = { API_KEY = \"hunter2hunter2\" }\n"
+        ));
+    }
 }
 
 #[cfg(test)]

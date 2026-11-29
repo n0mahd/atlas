@@ -1344,7 +1344,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert!(
-            body.contains("This looks like a key or token.") && !body.contains(FAKE),
+            body.contains("This looks like a key or token,") && !body.contains(FAKE),
             "{body}"
         );
 

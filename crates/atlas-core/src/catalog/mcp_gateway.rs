@@ -342,6 +342,10 @@ fn remote(def: &GatewayDef) -> Result<GatewayKind, McpError> {
             "`key` must be a keystore name: lowercase letters, digits, `.`, `-` and `_`".to_owned(),
         ));
     }
+    // The name of a key, not a key: a name that looks like one is refused.
+    if def.key.as_deref().is_some_and(looks_secret) {
+        return Err(McpError::Secret("`key`".to_owned()));
+    }
     let header = match def.header.as_deref() {
         None | Some("bearer") => KeyHeader::Bearer,
         Some(h) if is_header_name(h) => KeyHeader::Named(h.to_owned()),
@@ -389,10 +393,16 @@ fn hub(command: &str, args: &[String], env: &BTreeMap<String, String>) -> Result
     }
     for (k, v) in env {
         if v.contains("{secret:") {
-            if secret_ref(v).is_none() {
-                return Err(McpError::Invalid(format!(
-                    "env {k}: a key reference must be the whole value, \"{{secret:<name>}}\""
-                )));
+            match secret_ref(v) {
+                None => {
+                    return Err(McpError::Invalid(format!(
+                        "env {k}: a key reference must be the whole value, \"{{secret:<name>}}\""
+                    )));
+                }
+                Some(name) if looks_secret(name) => {
+                    return Err(McpError::Secret(format!("env {k}")));
+                }
+                Some(_) => {}
             }
         } else if secret_env(k, v) {
             return Err(McpError::Secret(format!("env {k}")));

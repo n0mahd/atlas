@@ -347,7 +347,11 @@ mod tests {
     }
 
     fn write_mcp(hub: &SendHub, text: &str) {
-        std::fs::write(hub.knowledge.join("mcp.toml"), format!("version = 1\n{text}")).unwrap();
+        std::fs::write(
+            hub.knowledge.join("mcp.toml"),
+            format!("version = 1\n{text}"),
+        )
+        .unwrap();
     }
 
     fn commit_all(hub: &SendHub, msg: &str) {
