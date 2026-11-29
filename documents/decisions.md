@@ -858,8 +858,10 @@ the rest by hand.
   its mark back; one the owner changed (any setting Atlas doesn't write) is theirs.
 - **Machines run what the owner was shown**: one limit, 256 KiB, for `mcp.toml` on the check
   page and on machines; a file the page can't read (too large, git fails) is listed as
-  needing a look. atlasd holds `mcp.toml`, each `hook.toml` and hook script to the bytes the
-  pinned commit holds and refuses one that differs on disk; checkouts take no smudge filter.
+  needing a look. atlasd holds `mcp.toml`, each hook's files and each subagent to the bytes
+  the pinned commit holds and refuses one that differs on disk, or any of them when the copy
+  isn't a checkout at a commit; checkouts take no filter, line-ending, keyword or encoding
+  conversion (the copy's `info/attributes` turns them off).
   `mcp.toml` and `hooks` are matched ignoring case, and a name differing only in case needs
   a look and is refused. A skill folder holding a plugin manifest, MCP servers or a hooks
   file (`.claude-plugin/`, `.mcp.json`, `hooks/hooks.json`, any case) is shown in full on

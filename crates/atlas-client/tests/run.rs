@@ -921,6 +921,7 @@ fn only_plain_top_level_markdown_files_are_subagents() {
     }
     fs::create_dir_all(k.join("agents/folder.md")).unwrap();
     symlink("/etc/passwd", k.join("agents/link.md")).unwrap();
+    check_in(k);
     let d = atlas_client::desired::read(Some(k), None);
     assert_eq!(d.agents.keys().collect::<Vec<_>>(), ["good.md"]);
     for name in ["Bad_Name.md", "folder.md", "link.md"] {
@@ -1575,6 +1576,7 @@ fn a_file_changed_after_planning_is_not_written() {
     fs::create_dir_all(home.join(".codex")).unwrap();
     let config = home.join(".codex/config.toml");
     write(&config, "model = \"a\"\n");
+    check_in(&k);
     let desired = atlas_client::desired::read(Some(&k), None);
     let plan = atlas_client::plan::plan(&home, &desired, &[]);
     assert!(
@@ -1773,6 +1775,13 @@ fn a_skill_holding_files_an_agent_starts_by_itself_is_not_installed() {
     }
 }
 
+/// Makes `dir` a git checkout at a commit holding everything in it, as atlasd's copies are.
+fn check_in(dir: &Path) {
+    git(dir, &["init", "--quiet"]);
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "--quiet", "--allow-empty", "-m", "copy"]);
+}
+
 /// A knowledge copy as atlasd keeps it: a git checkout of `files`.
 fn committed_copy(dir: &Path, files: &[(&str, &str)]) {
     fs::create_dir_all(dir).unwrap();
@@ -1796,14 +1805,14 @@ fn files_that_run_must_be_exactly_what_the_update_pins() {
                 "version = 1\n[servers.a]\nkind = \"local\"\ncommand = \"a\"\n",
             ),
             ("hooks/guard/hook.toml", HOOK),
-            ("hooks/guard/run.sh", "#!/bin/sh\nexit 0\n"),
+            ("hooks/guard/run.sh", "#!/bin/sh\n. ./lib.sh\n"),
+            ("hooks/guard/lib.sh", "exit 0\n"),
+            ("hooks/other/hook.toml", HOOK),
+            ("hooks/other/run.sh", "#!/bin/sh\n. ./lib.sh\n"),
+            ("hooks/other/lib.sh", "exit 0\n"),
+            ("agents/review.md", "Review.\n"),
         ],
     );
-    fs::set_permissions(
-        k.join("hooks/guard/run.sh"),
-        fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
     let d = atlas_client::desired::read(Some(&k), None);
     assert_eq!(
         d.mcp.as_ref().map(|m| m.servers.len()),
@@ -1811,7 +1820,24 @@ fn files_that_run_must_be_exactly_what_the_update_pins() {
         "{:?}",
         d.problems
     );
+    assert_eq!(d.hooks.len(), 2, "{:?}", d.problems);
+    assert_eq!(d.agents.len(), 1, "{:?}", d.problems);
+    // A helper beside a hook's script, or a subagent, changed on disk: refused too.
+    write(&k.join("hooks/other/lib.sh"), "echo other\n");
+    write(&k.join("agents/review.md"), "Other.\n");
+    let d = atlas_client::desired::read(Some(&k), None);
     assert_eq!(d.hooks.len(), 1, "{:?}", d.problems);
+    assert!(d.agents.is_empty(), "{:?}", d.problems);
+    for words in [
+        "hooks/other/lib.sh on disk isn't exactly what the update pins",
+        "agents/review.md on disk isn't exactly what the update pins",
+    ] {
+        assert!(
+            d.problems.iter().any(|p| p.contains(words)),
+            "{words}: {:?}",
+            d.problems
+        );
+    }
     // The bytes on disk change after checkout (a filter, or a hand edit): refused.
     write(
         &k.join("mcp.toml"),
@@ -1831,6 +1857,17 @@ fn files_that_run_must_be_exactly_what_the_update_pins() {
             d.problems
         );
     }
+    // A copy that isn't a checkout at a commit can't be held to one: refused.
+    fs::remove_dir_all(k.join(".git")).unwrap();
+    let d = atlas_client::desired::read(Some(&k), None);
+    assert!(d.mcp.is_none() && d.hooks.is_empty() && d.agents.is_empty());
+    assert!(
+        d.problems
+            .iter()
+            .any(|p| p.contains("mcp.toml can't be checked against the update")),
+        "{:?}",
+        d.problems
+    );
 }
 
 #[test]

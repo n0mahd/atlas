@@ -197,12 +197,22 @@ fn hook(dir: &Path, name: &str, committed: &Committed) -> Result<HookSpec, Strin
             link.display()
         ));
     }
-    let script_bytes = fs::read(&script).map_err(|e| e.to_string())?;
-    committed.check(
-        &format!("hooks/{name}/{run}"),
-        &script_bytes,
-        atlas_fs::library::MAX_BYTES,
-    )?;
+    // The script and every file beside it (a helper it reads or sources) hold the bytes the
+    // update pins.
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let Ok(file) = entry.file_name().into_string() else {
+            return Err("its folder holds a file name that isn't UTF-8".to_owned());
+        };
+        if file == "hook.toml" || !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let bytes = fs::read(entry.path()).map_err(|e| e.to_string())?;
+        committed.check(
+            &format!("hooks/{name}/{file}"),
+            &bytes,
+            atlas_fs::library::MAX_BYTES,
+        )?;
+    }
     if !is_executable(&meta) {
         return Err(format!(
             "its script {run} isn't executable (mark it with chmod +x and commit)"
@@ -235,9 +245,12 @@ impl Committed {
     }
 
     /// Ok when `bytes` (read from `rel` on disk) are exactly what the commit holds there.
+    /// A copy that isn't a checkout at a commit can't be held to it, so it fails.
     fn check(&self, rel: &str, bytes: &[u8], max: u64) -> Result<(), String> {
         let Some((repo, commit)) = &self.0 else {
-            return Ok(());
+            return Err(format!(
+                "{rel} can't be checked against the update (its copy isn't a git checkout at a commit), so this machine refuses it"
+            ));
         };
         match repo.file_at(commit, rel, max) {
             Ok(Some(blob)) if blob == bytes => Ok(()),
@@ -376,7 +389,27 @@ pub fn read(knowledge: Option<&Path>, public_skills: Option<&Path>) -> Desired {
     if fs::symlink_metadata(&agents).is_ok_and(|m| m.is_file()) {
         d.instructions = Some(agents);
     }
+    let committed = Committed::of(knowledge);
     d.agents = agents_in(&knowledge.join("agents"), &mut d.problems);
+    // A subagent is what the agent reads as its instructions: held to the pinned bytes.
+    d.agents.retain(|name, path| {
+        let checked = fs::read(&*path)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| {
+                committed.check(
+                    &format!("agents/{name}"),
+                    &bytes,
+                    atlas_fs::library::MAX_BYTES,
+                )
+            });
+        match checked {
+            Ok(()) => true,
+            Err(e) => {
+                d.problems.push(format!("subagent {name} skipped: {e}"));
+                false
+            }
+        }
+    });
     d.mcp = mcp(knowledge, &mut d.problems);
     let hooks_dir = knowledge.join("hooks");
     if case_variant(knowledge, "hooks").is_some() {
@@ -408,7 +441,6 @@ pub fn read(knowledge: Option<&Path>, public_skills: Option<&Path>) -> Desired {
         }
     }
     entries.sort();
-    let committed = Committed::of(knowledge);
     for name in entries {
         match hook(&hooks_dir.join(&name), &name, &committed) {
             Ok(spec) => d.hooks.push(spec),

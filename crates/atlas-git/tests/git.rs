@@ -677,8 +677,14 @@ fn a_checkout_holds_the_committed_bytes_whatever_the_attributes_say() {
     sh(&src, &["init", "-q", "-b", "main"]);
     sh(&src, &["config", "user.name", "T"]);
     sh(&src, &["config", "user.email", "t@example.invalid"]);
-    fs::write(src.join(".gitattributes"), "mcp.toml filter=lfs\n").unwrap();
+    fs::write(
+        src.join(".gitattributes"),
+        "mcp.toml filter=lfs\nrun.sh text eol=crlf\nhook.toml filter=mine ident\n",
+    )
+    .unwrap();
     fs::write(src.join("mcp.toml"), "version = 1\n").unwrap();
+    fs::write(src.join("run.sh"), "#!/bin/sh\nexit 0\n").unwrap();
+    fs::write(src.join("hook.toml"), "id = \"$Id$\"\nrun = \"a\"\n").unwrap();
     sh(&src, &["add", "-A"]);
     sh(&src, &["commit", "-qm", "one"]);
     let head = sh(&src, &["rev-parse", "HEAD"]).trim().to_owned();
@@ -688,9 +694,14 @@ fn a_checkout_holds_the_committed_bytes_whatever_the_attributes_say() {
     // The copy's own config defines a smudge filter that would rewrite the file.
     sh(&copy, &["config", "filter.lfs.smudge", "sed s/1/2/"]);
     sh(&copy, &["config", "filter.lfs.process", ""]);
+    // And any other filter, line-ending conversion or keyword expansion.
+    sh(&copy, &["config", "filter.mine.smudge", "sed s/a/b/"]);
+    sh(&copy, &["config", "core.autocrlf", "true"]);
     repo.fetch_commit(&head).unwrap();
     repo.checkout_detached(&head, |_| Ok(())).unwrap();
     // Exactly the blob the commit holds (where git-lfs is installed, its pointer).
-    let blob = sh(&src, &["cat-file", "-p", "HEAD:mcp.toml"]);
-    assert_eq!(fs::read_to_string(copy.join("mcp.toml")).unwrap(), blob);
+    for file in ["mcp.toml", "run.sh", "hook.toml"] {
+        let blob = sh(&src, &["cat-file", "-p", &format!("HEAD:{file}")]);
+        assert_eq!(fs::read_to_string(copy.join(file)).unwrap(), blob, "{file}");
+    }
 }

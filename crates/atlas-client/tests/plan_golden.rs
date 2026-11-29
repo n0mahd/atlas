@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use atlas_client::desired;
 use atlas_client::plan::{self, Action, Plan};
 
+mod common;
+
 /// Writes a file; `*.sh` files are made executable, as hook scripts are committed.
 fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -123,6 +125,7 @@ fn with_nothing_off_the_home_plan_is_unchanged() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
     let (home, sources, knowledge, adopt) = fixture(&root);
+    common::check_in(&knowledge);
     let desired = desired::read(Some(&knowledge), Some(&sources.join("public-skills")));
     let got = render(
         &plan::plan(&home, &desired, &[sources, adopt]),

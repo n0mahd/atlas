@@ -472,13 +472,17 @@ impl Repo {
             keep(&status.changes).map_err(GitError::NotKept)?;
         }
         read_only(&self.root, false)?;
+        let attributes = self.no_conversions();
         let reset = self
             .git(
                 // The working tree holds the committed bytes: no smudge filter (LFS or any
-                // other) and no attributes file outside the repo get to change them.
+                // other), no line-ending conversion and no attributes file outside the repo
+                // get to change them (`info/attributes` turns off the rest).
                 &[
                     "-c",
                     "advice.detachedHead=false",
+                    "-c",
+                    "core.autocrlf=false",
                     "-c",
                     "filter.lfs.smudge=",
                     "-c",
@@ -497,8 +501,25 @@ impl Repo {
             )
             .and_then(|_| self.git(&["clean", "-ffdxq"], LOCAL_TIMEOUT));
         let sealed = read_only(&self.root, true);
+        attributes?;
         reset?;
         sealed
+    }
+
+    /// Writes the copy's own attributes (`info/attributes`, which outranks the repo's
+    /// `.gitattributes`) so no file is converted or filtered on checkout.
+    fn no_conversions(&self) -> Result<(), GitError> {
+        let out = self.git(
+            &["rev-parse", "--git-path", "info/attributes"],
+            LOCAL_TIMEOUT,
+        )?;
+        let path = self.root.join(trimmed(&out.stdout));
+        std::fs::create_dir_all(path.parent().unwrap_or(&self.root))?;
+        std::fs::write(
+            &path,
+            "* -text -eol -ident -filter -working-tree-encoding\n",
+        )?;
+        Ok(())
     }
 
     /// HEAD, whether it is detached, and every path that differs from it, from one

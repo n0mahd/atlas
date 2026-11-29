@@ -11,6 +11,8 @@ use atlas_client::desired::{self, Desired};
 use atlas_client::keep::Keeper;
 use atlas_client::{apply, plan};
 
+mod common;
+
 struct Machine {
     _tmp: tempfile::TempDir,
     home: PathBuf,
@@ -39,6 +41,7 @@ impl Machine {
     }
 
     fn desired(&self) -> Desired {
+        common::check_in(&self.knowledge);
         desired::read(Some(&self.knowledge), None)
     }
 
