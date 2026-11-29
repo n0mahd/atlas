@@ -695,6 +695,8 @@ fieldset.choice-row > legend { float: left; padding: 0; margin-right: 12px; }
 .compare-label { margin: 0 0 4px; font-family: var(--mono); font-size: 11px; color: var(--muted); overflow-wrap: break-word; }
 .compare .ink-block { max-height: 28em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 #outside .row-flag { white-space: normal; flex: 0 1 auto; min-width: 0; }
+/* A check-page flag can be a whole line (what a hub server can reach): it wraps. */
+.hook-check .row-flag { white-space: normal; flex: 0 1 auto; min-width: 0; text-align: right; }
 #outside .row-kind { width: auto; }
 
 /* ------------------------------------------------------------ placement switches */
@@ -962,6 +964,7 @@ form.row.static { margin: 0; }
   #outside .row.static { flex-wrap: wrap; row-gap: 4px; }
   #outside .row.static .row-main { flex: 1 1 100%; }
   #outside .row > summary .row-flag { flex-basis: 100%; }
+  .hook-check .row-flag { flex-basis: 100%; text-align: left; }
   .head-action { margin-left: auto; }
   .choices { margin-left: 0; flex-basis: 100%; }
   fieldset.choice-row > legend { float: none; }

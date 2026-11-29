@@ -154,7 +154,7 @@ tools = ["search"]</pre>
           <summary>
             <span class="row-main"><span class="row-name">{{ r.name }}</span>{% if !r.description.is_empty() %}<span class="row-desc">{{ r.description }}</span>{% endif %}</span>
             {% if !r.flag.is_empty() %}<span class="row-flag-icon" role="img" aria-label="{{ r.flag }}" title="{{ r.flag }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>{% endif %}
-            <span class="kind" title="{% if r.kind == "Hub" %}Runs on the hub{% else %}Reached through the hub{% endif %}">{{ r.kind_icon|safe }}<span>{{ r.kind }}</span></span>
+            <span class="kind" title="{% if r.kind == "Hub" %}{{ v.hub_reach }}{% else %}Reached through the hub{% endif %}">{{ r.kind_icon|safe }}<span>{{ r.kind }}</span></span>
             {% if r.mode == "only" %}<span class="marks">{% for m in r.marks %}<span class="mark" role="img" aria-label="{{ m.name }}" title="{{ m.name }}">{{ m.icon|safe }}</span>{% endfor %}</span>
             {% else %}<span class="marks all"><span class="mark" role="img" aria-label="{% if r.mode == "except" %}Every agent but some{% else %}Every agent{% endif %}" title="{% if r.mode == "except" %}Every agent but some{% else %}Every agent{% endif %}">{{ v.all_agents|safe }}</span></span>{% endif %}
             <span class="chev" aria-hidden="true"></span>

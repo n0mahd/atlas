@@ -2736,6 +2736,33 @@ pub(crate) mod tests {
         assert_eq!(page.matches("Starts with your agents").count(), 1, "{page}");
     }
 
+    /// A hub-run server's row says, in one line by its "!", what it can reach; inline code
+    /// in it is still pointed out, below.
+    #[tokio::test]
+    async fn a_hub_server_says_what_it_can_reach() {
+        let hub = SendHub::new();
+        write_mcp(
+            &hub.knowledge,
+            "version = 1\n[servers.tools]\nkind = \"hub\"\ncommand = \"sh\"\nargs = [\"-c\", \"exec x\"]\n",
+        );
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        let line = crate::review::mcp::HUB_REACH;
+        assert_eq!(
+            page.matches(&format!("<span class=\"row-flag\">{line}</span>"))
+                .count(),
+            1,
+            "{page}"
+        );
+        assert!(page.contains(&format!("title=\"{line}\"")), "{page}");
+        assert!(
+            page.contains(
+                "<p class=\"marginalia warn-note\">Runs shell code: check it yourself</p>"
+            ),
+            "{page}"
+        );
+    }
+
     #[tokio::test]
     async fn links_in_mcp_are_flagged() {
         use std::os::unix::fs::symlink;

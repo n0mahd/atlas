@@ -1,5 +1,5 @@
 // A hub that can't wall off its servers runs none (decision "Hub-run servers run walled
-// off"). This hub's PATH has every program but bubblewrap, so a hub server in a signed
+// off"). This hub finds no bubblewrap, so a hub server in a signed
 // update is never started, and the MCP page marks it "Not started" (an agent's call gets
 // the same words: crates/atlas-gateway/tests/sandbox.rs). Also the MCP page's Outside
 // Atlas notes, in their short form.
@@ -12,29 +12,9 @@ import { test, expect, shot, manualReview } from "../../lib/owner.mjs";
 import { REPO } from "../../lib/world.mjs";
 import { commitFiles } from "../../lib/distribute.mjs";
 
-/** A folder linking every program on this PATH except `bwrap`: the hub's whole PATH. */
-function withoutBwrap(world) {
-  const dir = path.join(world.root, "bin-without-bwrap");
-  fs.mkdirSync(dir, { recursive: true });
-  const linked = new Set();
-  for (const from of (process.env.PATH ?? "").split(":").filter((d) => d.startsWith("/"))) {
-    let names = [];
-    try {
-      names = fs.readdirSync(from);
-    } catch {
-      continue;
-    }
-    for (const name of names) {
-      const to = path.join(dir, name);
-      if (name === "bwrap" || linked.has(name)) continue;
-      linked.add(name);
-      fs.symlinkSync(path.join(from, name), to);
-    }
-  }
-  return { PATH: dir };
-}
-
-test.use({ worldOptions: { label: "hub-sandbox-refused", env: withoutBwrap } });
+// The hub looks for bubblewrap only where root alone can change it; pointed at a place with
+// none, it finds none, as on a hub without the package.
+test.use({ worldOptions: { label: "hub-sandbox-refused", env: (w) => ({ ATLAS_HUB_BWRAP: path.join(w.root, "no-bubblewrap/bwrap") }) } });
 test.describe.configure({ mode: "serial" });
 test.beforeEach(({}, info) => test.skip(info.project.name !== "desktop", "one run covers every width"));
 
@@ -66,7 +46,7 @@ async function shots(page, label) {
 }
 
 test("without bubblewrap a hub server is never started, and the MCP page says so", async ({ owner, world }) => {
-  expect(fs.readFileSync(world.hubLog, "utf8")).toMatch(/hub-run MCP servers won't start: bubblewrap \(bwrap\) isn't on the hub's PATH/);
+  expect(fs.readFileSync(world.hubLog, "utf8")).toMatch(/hub-run MCP servers won't start: bubblewrap \(bwrap\) isn't installed where the hub looks/);
   const script = path.join(REPO, "e2e/lib/walled-server.mjs");
   commitFiles(
     world,

@@ -173,6 +173,8 @@ pub(crate) struct McpView {
     pub st_warn: &'static str,
     pub st_off: &'static str,
     pub k_local: &'static str,
+    /// What a hub-run server can reach, on its "Hub" mark.
+    pub hub_reach: &'static str,
     pub key: &'static str,
     pub lock: &'static str,
     pub all_agents: &'static str,
@@ -467,6 +469,7 @@ pub(crate) fn view(
         st_warn: ST_WARN,
         st_off: ST_OFF,
         k_local: K_LOCAL,
+        hub_reach: crate::review::mcp::HUB_REACH,
         key: KEY,
         lock: LOCK,
         all_agents: icons::ALL_AGENTS,

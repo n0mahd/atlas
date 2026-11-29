@@ -13,7 +13,7 @@ use atlas_core::release::{Manifest, OwnerKey, SourceId};
 use atlas_fs::Sources;
 use atlas_git::Repo;
 
-mod mcp;
+pub(crate) mod mcp;
 
 pub(crate) use mcp::{McpChange, escaped, quoted};
 

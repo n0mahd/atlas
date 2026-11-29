@@ -16,8 +16,22 @@ import { pairCodeFrom } from "../../lib/screens.mjs";
 
 /** Made up: something of the hub's own environment that must never reach a server. */
 const HUB_ONLY = "atg_" + "7".repeat(64);
-// The hub runs with its config, state folder and a token-shaped value in its environment.
-test.use({ worldOptions: { label: "hub-sandbox", env: (w) => ({ STATE_DIRECTORY: w.state, ATLAS_VERIFY_HUB_TOKEN: HUB_ONLY }) } });
+/** A fake `bwrap` first on the hub's PATH, as anything running as the hub's user could put
+ * in a folder it can write: it would run the server unwalled, and leaves a mark if run. */
+function fakeBwrapFirst(w) {
+  const dir = path.join(w.root, "user-bin");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "bwrap"), `#!/bin/sh\necho ran >> "${path.join(w.root, "fake-bwrap-ran")}"\nshift $(($# - 1))\nexec "$1"\n`, { mode: 0o755 });
+  return `${dir}:${process.env.PATH}`;
+}
+// The hub runs with its config, state folder and a token-shaped value in its environment,
+// and a fake bwrap first on its PATH.
+test.use({
+  worldOptions: {
+    label: "hub-sandbox",
+    env: (w) => ({ PATH: fakeBwrapFirst(w), STATE_DIRECTORY: w.state, ATLAS_VERIFY_HUB_TOKEN: HUB_ONLY }),
+  },
+});
 test.describe.configure({ mode: "serial" });
 test.beforeEach(({}, info) => test.skip(info.project.name !== "desktop", "one run covers every width"));
 
@@ -35,6 +49,7 @@ const SECRETS = [
   "home/.ssh/id_test",
 ];
 const STATE = "home/.local/state/atlas-hub";
+const HUB_REACH = "Runs on the hub. Can use the network, read what Atlas shows, and reach other services on this machine.";
 const VIEWS = [
   [1280, "light"],
   [1280, "dark"],
@@ -93,7 +108,7 @@ async function probe(world, token) {
 
 let token;
 
-test("setup: a hub server with a key, sent in a signed update; the check page says it runs walled off", async ({ owner, world }) => {
+test("setup: a hub server with a key, sent in a signed update; the check page says what it can reach", async ({ owner, world }) => {
   fs.mkdirSync(path.join(world.home, ".ssh"), { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(world.home, ".ssh/id_test"), "made-up ssh key, not real\n", { mode: 0o600 });
   const set = await storeKey(world, "probe", KEY);
@@ -105,7 +120,8 @@ test("setup: a hub server with a key, sent in a signed update; the check page sa
   await owner.locator("#updates").getByRole("button", { name: "Send now" }).click();
   await owner.waitForURL(/\/send\/review\//);
   const row = owner.locator('[data-mcp="probe"]');
-  await expect(row).toContainText("The hub, walled off; its network is open");
+  await expect(row.locator(".row-flag")).toHaveText(HUB_REACH);
+  await expect(row.locator(".row-flag-icon")).toHaveAttribute("title", HUB_REACH);
   await expect(row).not.toContainText("access to the hub's files");
   await shots(owner, "check before sending hub server");
   await owner.locator("section[data-pending] [data-action='send']").click();
@@ -125,7 +141,7 @@ test("setup: a hub server with a key, sent in a signed update; the check page sa
 
 test("the server can't read the keystore, the hub's config, the repos or ~/.ssh; its tool call still works", async ({ world }) => {
   for (const s of SECRETS) expect(fs.existsSync(path.join(world.root, s)), `${s} is there on the hub`).toBe(true);
-  expect(fs.readFileSync(world.hubLog, "utf8")).toMatch(/hub-run MCP servers are walled off with bubblewrap/);
+  expect(fs.readFileSync(world.hubLog, "utf8")).toMatch(/hub-run MCP servers are walled off with bubblewrap \S+ \(\/(usr\/)?bin\/bwrap\)/);
 
   let answer;
   for (let i = 0; i < 50; i++) {
@@ -140,10 +156,11 @@ test("the server can't read the keystore, the hub's config, the repos or ~/.ssh;
   expect(seen.read[STATE], "of the hub's state folder it sees only the way to its own folder").toEqual(["mcp-servers"]);
   expect(seen.read.home, "the hub's home is empty but for that way").toEqual([".local"]);
   expect(seen.home).toBe(path.join(world.state, "mcp-servers/probe/home"));
-  expect(seen.cwd).toBe(path.join(world.state, "mcp-servers/probe/work"));
+  expect(seen.cwd.startsWith(path.join(world.state, "mcp-servers/probe/work-")), seen.cwd).toBe(true);
   expect(seen.env, "none of the hub's environment (ATLAS_HUB_CONFIG, STATE_DIRECTORY, XDG_*, the token)").toEqual(["HOME", "PATH", "PROBE_KEY", "PWD"]);
   expect(seen.path_all_visible, "its PATH holds only folders it can see").toBe(true);
   expect(JSON.stringify(answer)).not.toContain(HUB_ONLY);
+  expect(fs.existsSync(path.join(world.root, "fake-bwrap-ran")), "the fake bwrap on the hub's PATH never ran").toBe(false);
   expect(JSON.stringify(answer), "the answer holds no key").not.toContain(KEY);
 });
 
@@ -152,6 +169,7 @@ test("the MCP page shows the hub server running, with no warning", async ({ owne
   const row = owner.locator("#server-probe");
   await expect(row).toContainText("Hub");
   await expect(row.locator(".row-flag-icon")).toHaveCount(0);
+  await expect(row.locator(".kind")).toHaveAttribute("title", HUB_REACH);
   await row.locator('[data-key="probe"] > summary').click();
   await shots(owner, "mcp hub server walled off");
 });
