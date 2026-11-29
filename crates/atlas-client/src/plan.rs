@@ -450,7 +450,9 @@ pub fn plan_machine(
     // joins the skill switches when they share it (Codex's config.toml, OpenCode's .jsonc).
     let (mut mcp_steps, pending) = match &desired.mcp {
         Some(servers) => {
+            // The knowledge folder by its usual name too, wherever atlasd was told it is.
             let mut repos = managed.to_vec();
+            repos.push(home.join("Knowledge"));
             if let MemoryStore::At(knowledge) = &machine.memory {
                 repos.push(knowledge.clone());
             }

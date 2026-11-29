@@ -6,18 +6,13 @@
 //! `atlas_core::catalog::secret` flags reads as `••••`, and fields Atlas doesn't know are
 //! named, not shown. Such a server is refused by every machine anyway.
 
-use std::path::Path;
-
 use atlas_core::catalog::MCP_FILE;
-use atlas_core::catalog::mcp::{MCP_MAX_BYTES, expand_home};
+use atlas_core::catalog::mcp::{MCP_MAX_BYTES, paths_in};
 use atlas_core::catalog::secret::{HIDDEN, looks_secret, mask_args, secret_env};
 use atlas_fs::Sources;
 use atlas_git::Repo;
 
 use super::{DiffLine, is_link, line_diff};
-
-/// Where atlasd keeps its copy of the knowledge repo on a machine, under the home.
-const MACHINE_COPY: &str = ".local/share/atlas/sources/knowledge";
 
 /// A server that is new or changed in this update.
 #[derive(Clone, Debug, Default)]
@@ -194,28 +189,21 @@ fn servers(repo: &Repo, commit: &str) -> Option<toml::Table> {
     }
 }
 
-/// The path inside the repo that `value` names, read as a machine would (`~` is the home,
-/// and atlasd's copy or the hub's own checkout is the repo).
-fn in_repo(expanded: &str, sources: &Sources) -> Option<String> {
-    let path = Path::new(expanded);
-    let copies = [sources.knowledge.clone(), sources.home.join(MACHINE_COPY)];
-    copies.iter().find_map(|root| {
-        path.strip_prefix(root)
-            .ok()
-            .map(|rest| rest.to_string_lossy().into_owned())
-    })
-}
-
-/// Whether the command or an argument names a file in the knowledge repo (the hub's
-/// checkout or a machine's copy), which machines refuse.
+/// Whether the command, an argument or an env value names a file in the knowledge repo
+/// (the hub's checkout or a machine's copy), which machines refuse.
 fn from_repo(t: &toml::Table, sources: &Sources) -> bool {
     let home = sources.home.to_string_lossy();
     let mut values = vec![text(t.get("command"))];
     values.extend(strings(t.get("args")));
-    values
-        .iter()
-        .flat_map(|v| std::iter::once(v.clone()).chain(v.split('=').skip(1).map(str::to_owned)))
-        .any(|v| in_repo(&expand_home(&v, &home), sources).is_some())
+    if let Some(toml::Value::Table(env)) = t.get("env") {
+        values.extend(
+            env.values()
+                .filter_map(toml::Value::as_str)
+                .map(str::to_owned),
+        );
+    }
+    let paths = paths_in(values.iter().map(String::as_str), &home);
+    atlas_fs::mcp::runs_from(&paths, &atlas_fs::mcp::repo_roots(sources))
 }
 
 /// The servers `head` adds or changes against `base` (none: every server is new).

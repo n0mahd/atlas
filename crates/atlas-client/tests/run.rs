@@ -1512,14 +1512,22 @@ fn a_server_running_files_from_a_repo_is_refused() {
     write(&remote.join("mcp/real/server.sh"), "#!/bin/sh\n");
     let copy = w.copy("knowledge");
     let adopted = w.adopt.join("server.sh");
+    // A link elsewhere that leads into the copy counts as the copy.
+    let linked = w.home().join("bin/linked");
+    fs::create_dir_all(w.home().join("bin")).unwrap();
+    symlink(&copy, &linked).unwrap();
     let toml = format!(
-        "version = 1\n[servers.in-copy]\nkind = \"local\"\ncommand = \"{0}/mcp/real/server.sh\"\n\n[servers.as-arg]\nkind = \"local\"\ncommand = \"node\"\nargs = [\"--root={0}/mcp\"]\n\n[servers.adopted]\nkind = \"local\"\ncommand = \"{1}\"\n\n[servers.elsewhere]\nkind = \"local\"\ncommand = \"/usr/bin/true\"\n",
+        "version = 1\n[servers.in-copy]\nkind = \"local\"\ncommand = \"{0}/mcp/real/server.sh\"\n\n[servers.as-arg]\nkind = \"local\"\ncommand = \"node\"\nargs = [\"--root={0}/mcp\"]\n\n[servers.adopted]\nkind = \"local\"\ncommand = \"{1}\"\n\n[servers.in-env]\nkind = \"local\"\ncommand = \"node\"\nenv = {{ NODE_OPTIONS = \"--require {0}/mcp/real/x.js\" }}\n\n[servers.in-shell]\nkind = \"local\"\ncommand = \"sh\"\nargs = [\"-c\", \"exec ~/knowledge/bin/x\"]\n\n[servers.by-link]\nkind = \"local\"\ncommand = \"{2}/mcp/real/server.sh\"\n\n[servers.elsewhere]\nkind = \"local\"\ncommand = \"/usr/bin/true\"\n",
         copy.display(),
-        adopted.display()
+        adopted.display(),
+        linked.display()
     );
     set_mcp(&mut w, &toml);
     let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
-    for name in ["in-copy", "as-arg", "adopted"] {
+    let refused = [
+        "adopted", "as-arg", "by-link", "in-copy", "in-env", "in-shell",
+    ];
+    for name in refused {
         assert!(
             has(
                 &pass,
@@ -1529,7 +1537,7 @@ fn a_server_running_files_from_a_repo_is_refused() {
             pass.problems
         );
     }
-    assert_eq!(pass.report.mcp_skipped, ["adopted", "as-arg", "in-copy"]);
+    assert_eq!(pass.report.mcp_skipped, refused);
     let codex = fs::read_to_string(w.home().join(".codex/config.toml")).unwrap();
     assert!(
         codex.contains("atlas:elsewhere") && !codex.contains("in-copy"),

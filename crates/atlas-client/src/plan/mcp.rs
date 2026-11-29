@@ -124,11 +124,6 @@ fn resolve(s: &LocalServer, home: &str) -> McpEntry {
     }
 }
 
-/// Whether `path` lies inside one of `roots` (written in full: `..` is refused earlier).
-fn inside(path: &Path, roots: &[PathBuf]) -> bool {
-    path.is_absolute() && roots.iter().any(|root| path.starts_with(root))
-}
-
 /// What a step found when `edit_config` ran it, read back by [`finish`].
 #[derive(Default)]
 struct Found {
@@ -178,9 +173,7 @@ pub(super) fn plan(
             // What runs must be what the owner checked, and files in a repo can change
             // without that showing: slice 1 runs nothing from Atlas's copies or the
             // owner's knowledge checkout.
-            let from_repo = paths_named(s, &home_str)
-                .iter()
-                .any(|p| inside(Path::new(p), roots));
+            let from_repo = atlas_fs::mcp::runs_from(&paths_named(s, &home_str), roots);
             if from_repo {
                 plan.conflicts.push(format!(
                     "MCP server {} refused: it runs files from a repo, which machines don't run MCP servers from yet; install them on the machine and point to them there",

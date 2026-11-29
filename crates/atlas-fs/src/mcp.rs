@@ -2,6 +2,7 @@
 //! hub's catalog and atlasd, so both judge a server the same way.
 
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use atlas_core::catalog::mcp::{LocalServer, MCP_VERSION, McpError, McpServerDef};
 use atlas_core::catalog::secret::looks_secret;
@@ -126,6 +127,60 @@ fn server(name: &str, value: &toml::Value) -> Result<LocalServer, McpError> {
         .try_into()
         .map_err(|e: toml::de::Error| McpError::Invalid(e.message().to_owned()))?;
     LocalServer::new(name, def)
+}
+
+/// The folders a server may not run files from, as the hub knows them: its own checkout,
+/// the knowledge folder by its usual name, and where atlasd keeps its copies on a machine.
+#[must_use]
+pub fn repo_roots(sources: &crate::Sources) -> Vec<PathBuf> {
+    vec![
+        sources.knowledge.clone(),
+        sources.home.join("Knowledge"),
+        sources.home.join(".local/share/atlas/sources"),
+    ]
+}
+
+/// Whether any of `paths` lies in one of `roots`. Case doesn't count (a file system may not
+/// tell `Knowledge` from `knowledge`), and links are followed as far as a path exists, so
+/// a link elsewhere that leads into a root counts as inside it.
+#[must_use]
+pub fn runs_from(paths: &[String], roots: &[PathBuf]) -> bool {
+    let roots: Vec<String> = roots
+        .iter()
+        .flat_map(|r| [folded(r), folded(&resolved(r))])
+        .collect();
+    paths.iter().any(|p| {
+        let p = Path::new(p);
+        [folded(p), folded(&resolved(p))].iter().any(|p| {
+            roots
+                .iter()
+                .any(|r| p == r || p.starts_with(&format!("{r}/")))
+        })
+    })
+}
+
+/// `path` with its longest existing part resolved (links followed) and the rest kept.
+fn resolved(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut at = path;
+    loop {
+        if let Ok(real) = std::fs::canonicalize(at) {
+            return rest.iter().rev().fold(real, |p, part| p.join(part));
+        }
+        match (at.file_name(), at.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                at = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+/// A path written one way: `.` and repeated `/` dropped, no trailing `/`, lower case.
+fn folded(path: &Path) -> String {
+    let p: PathBuf = path.components().collect();
+    p.to_string_lossy().to_lowercase()
 }
 
 #[cfg(test)]
@@ -557,5 +612,28 @@ mod edit_tests {
                 .0
                 .contains(fake)
         );
+    }
+}
+
+#[cfg(test)]
+mod roots_tests {
+    use super::*;
+
+    #[test]
+    fn case_and_links_dont_hide_a_root() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("Knowledge");
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::create_dir_all(t.path().join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(&root, t.path().join("elsewhere/k")).unwrap();
+        let roots = vec![root.clone()];
+        let at = |p: &str| vec![t.path().join(p).to_string_lossy().into_owned()];
+        assert!(runs_from(&at("Knowledge/bin/x.js"), &roots));
+        assert!(runs_from(&at("knowledge/bin/x.js"), &roots));
+        assert!(runs_from(&at("KNOWLEDGE/./bin//x.js"), &roots));
+        assert!(runs_from(&at("elsewhere/k/bin/x.js"), &roots));
+        assert!(runs_from(&at("Knowledge"), &roots));
+        assert!(!runs_from(&at("Knowledge-old/x.js"), &roots));
+        assert!(!runs_from(&at("elsewhere/x.js"), &roots));
     }
 }

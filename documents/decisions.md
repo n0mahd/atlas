@@ -865,8 +865,14 @@ the rest by hand.
   file (`.claude-plugin/`, `.mcp.json`, `hooks/hooks.json`, any case) is shown in full on
   the check page and not installed (`atlas_harness::skills::starts_by_itself`, applied in
   `atlas_fs::library::installable_folder`). A server may not run files from the knowledge
-  repo (the hub's checkout, a machine's copy, an adopted folder, the owner's checkout), may
-  not use `..` in a path, and names its command as a PATH name or a full path.
+  repo (the hub's checkout, a machine's copy, an adopted folder, the owner's checkout, and
+  `~/Knowledge` by name), may not use `..` in a path, and names its command as a PATH name
+  or a full path. Every path-like piece of the command, each argument and each env value is
+  checked (split on spaces, `=`, `:`, `;`, `,` and quotes), ignoring case and following
+  links as far as the path exists. Values an agent fills in when it starts a server
+  (`${…}`, `{env:…}`, `{file:…}`) are refused, so what runs is what the owner was shown.
+  What this can't see: where a command named on the PATH resolves, and what a program
+  loads by itself once it runs.
 - **Keys stay out of git and pages**: the detector splits each value on URL and header
   punctuation, judges headers, URL parameters and `name=value` by the name, and knows JWTs,
   base64, hex and `-k`/`-p` values; env names are checked too. Before Knowledge is pushed or

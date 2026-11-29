@@ -568,7 +568,7 @@ fn runs_from_repo(s: &AppState, name: &str, input: &ServerInput) -> bool {
         kind: atlas_core::catalog::mcp::McpKind::Local,
         command: input.command.clone(),
         args: input.args.clone(),
-        env: BTreeMap::new(),
+        env: input.env.clone(),
         requires: Vec::new(),
         harnesses: None,
         description: None,
@@ -577,13 +577,10 @@ fn runs_from_repo(s: &AppState, name: &str, input: &ServerInput) -> bool {
         return false;
     };
     let home = s.sources.home.to_string_lossy();
-    let copy = s.sources.home.join(".local/share/atlas/sources");
-    atlas_core::catalog::mcp::paths_named(&server, &home)
-        .iter()
-        .any(|p| {
-            let p = std::path::Path::new(p);
-            p.starts_with(&s.sources.knowledge) || p.starts_with(&copy)
-        })
+    atlas_fs::mcp::runs_from(
+        &atlas_core::catalog::mcp::paths_named(&server, &home),
+        &atlas_fs::mcp::repo_roots(&s.sources),
+    )
 }
 
 /// Turns the file's text into its new text, or says why not.
@@ -1007,6 +1004,12 @@ mod tests {
             vec![
                 ("name", "x"),
                 ("command", "~/.local/share/atlas/sources/knowledge/x.sh"),
+                ("mode", "all"),
+            ],
+            vec![
+                ("name", "x"),
+                ("command", "node"),
+                ("env", "NODE_OPTIONS=--require ~/knowledge/x.js"),
                 ("mode", "all"),
             ],
         ] {

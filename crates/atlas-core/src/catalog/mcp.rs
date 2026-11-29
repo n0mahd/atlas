@@ -110,7 +110,21 @@ impl McpKind {
 
 /// Whether any `/`- or `=`-separated part of a value is `..`.
 fn climbs(value: &str) -> bool {
-    value.split(['/', '=', '\\']).any(|p| p == "..")
+    pieces(value).any(|piece| piece.split(['/', '\\']).any(|p| p == ".."))
+}
+
+/// What a value is cut into to find the paths in it: whitespace, `=`, `:`, `;`, `,` and
+/// quotes, so `--root=~/x`, `PYTHONPATH=~/a:~/b` and `sh -c "exec ~/x"` each give `~/x`.
+fn pieces(value: &str) -> impl Iterator<Item = &str> {
+    value
+        .split(|c: char| c.is_whitespace() || "=:;,\"'`()".contains(c))
+        .filter(|p| !p.is_empty())
+}
+
+/// Text an agent fills in when it starts a server (`${VAR}`, `{env:VAR}`, `{file:path}`):
+/// what would run then isn't what the owner was shown.
+fn filled_in(value: &str) -> bool {
+    value.contains("${") || value.contains("{env:") || value.contains("{file:")
 }
 
 fn is_env_name(k: &str) -> bool {
@@ -192,6 +206,15 @@ impl LocalServer {
                 "a value holds a NUL character".to_owned(),
             ));
         }
+        if std::iter::once(&def.command)
+            .chain(&def.args)
+            .chain(def.env.values())
+            .any(|v| filled_in(v))
+        {
+            return Err(McpError::Invalid(
+                "a value uses `${…}`, `{env:…}` or `{file:…}`, which the agent fills in when it starts the server; write the value out in full".to_owned(),
+            ));
+        }
         // A path that climbs with `..` could end anywhere; only paths written out in full.
         if all.into_iter().any(|s| climbs(s)) {
             return Err(McpError::Invalid(
@@ -229,14 +252,27 @@ impl LocalServer {
     }
 }
 
-/// What MCP servers may not run from: what each part of the command and arguments names,
-/// once expanded with `home`, for a caller to test against the repo folders it knows.
-/// `--root=~/x` gives `~/x` expanded too.
+/// What MCP servers may not run from: every path named anywhere in the command, the
+/// arguments and the env values, once expanded with `home`, for a caller to test against
+/// the repo folders it knows. `--root=~/x`, `PYTHONPATH=~/a:~/b` and `sh -c "exec ~/x"`
+/// all count. A command named on the PATH can't be followed this way.
 #[must_use]
 pub fn paths_named(server: &LocalServer, home: &str) -> Vec<String> {
-    std::iter::once(&server.command)
-        .chain(&server.args)
-        .flat_map(|v| std::iter::once(v.as_str()).chain(v.split('=').skip(1)))
+    paths_in(
+        std::iter::once(&server.command)
+            .chain(&server.args)
+            .chain(server.env.values())
+            .map(String::as_str),
+        home,
+    )
+}
+
+/// [`paths_named`] for values not yet checked as a server (the hub's review of a file).
+#[must_use]
+pub fn paths_in<'v>(values: impl IntoIterator<Item = &'v str>, home: &str) -> Vec<String> {
+    values
+        .into_iter()
+        .flat_map(pieces)
         .map(|v| expand_home(v, home))
         .filter(|v| v.starts_with('/'))
         .collect()
@@ -362,6 +398,47 @@ mod tests {
             assert!(LocalServer::new("x", d).is_err(), "{v}");
         }
         assert!(LocalServer::new("x", def("~/.local/bin/x..y")).is_ok());
+        let mut d = def("sh");
+        d.args = vec!["-c".into(), "exec ~/a/../b".into()];
+        assert!(LocalServer::new("x", d).is_err());
+    }
+
+    #[test]
+    fn values_an_agent_fills_in_are_refused() {
+        for v in [
+            "${HOME}/x.js",
+            "{env:HOME}/x.js",
+            "{file:~/k}",
+            "--root=${X}",
+        ] {
+            let mut d = def("node");
+            d.args.push(v.into());
+            assert!(LocalServer::new("x", d).is_err(), "{v}");
+            let mut d = def("node");
+            d.env.insert("NODE_OPTIONS".into(), v.into());
+            assert!(LocalServer::new("x", d).is_err(), "{v}");
+        }
+        assert!(LocalServer::new("x", def("${HOME}/bin/x")).is_err());
+    }
+
+    #[test]
+    fn every_path_in_args_and_env_is_named() {
+        let mut d = def("sh");
+        d.args = vec!["-c".into(), "exec ~/K/x --root=$HOME/a".into()];
+        d.env.insert("PYTHONPATH".into(), "~/p:/opt/q".into());
+        d.env
+            .insert("NODE_OPTIONS".into(), "--require '~/r.js'".into());
+        let s = LocalServer::new("x", d).unwrap();
+        let got = paths_named(&s, "/home/u");
+        for want in [
+            "/home/u/K/x",
+            "/home/u/a",
+            "/home/u/p",
+            "/opt/q",
+            "/home/u/r.js",
+        ] {
+            assert!(got.iter().any(|p| p == want), "{want}: {got:?}");
+        }
     }
 
     #[test]
