@@ -135,6 +135,16 @@ Then the standing items:
   They agree today by tests on each side; one pure verdict over a list of entries (path,
   kind, mode, where a link leads) in `atlas-core` would let both use it.
 
+- Deletes have two planners: `skill_ops::plan_delete` (skill pages, bulk) also drops the
+  `skills` CLI's lock record, but Tidy up's Keep in a project (Global's copy goes) and Keep
+  in Global (the project's copy goes) write their own removals and leave any lock record.
+  One delete planner shared by both would fix it.
+- A delete refuses a memory note, or a hook folder or its `hook.toml`, that git ignores,
+  since it couldn't be undone; files git ignores inside a deleted hook or skill folder
+  (caches, say) go with it, unrecorded.
+- `static/grain.svg` and the EB Garamond fonts are still served, though the 2026-11-28
+  redesign no longer uses them.
+
 ## Open decisions (the owner's)
 - Should machines fetch each update's files from the hub instead of from a git remote?
   It would spare a new owner a private repository and git credentials on every machine;

@@ -32,8 +32,8 @@ needed to scan at a glance and tucking extra text behind an intentional expand o
 - Masthead is one clean row: optional back button on sub-pages, 22px `h1`, quiet count, and
   scope picker. No duplicate running head, Greek key, subtitles, or explanatory paragraphs.
 - Sections sit inside clean rounded sheets (`8px` radius, `1px` borders, subtle header bar)
-  with pill toggle switches, bordered button surfaces, and unified segmented controls for
-  grouped filters.
+  with pill toggle switches, solid verdigris primary buttons and bordered secondary ones,
+  and unified segmented controls for grouped filters.
 - Conflicts and problems use a red circle-exclamation icon (`!`) and terse copy.
 - Words for non-technical owners: changes reach machines as "updates", never "releases";
   Save sends them with one passkey tap (decision 0022).

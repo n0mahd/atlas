@@ -87,7 +87,8 @@ A run isn't verified until you have **looked** at it:
 1. Read the per-step screenshots in `target/verify/latest/results/<test>/NN-<step>.png`
    for every feature the change touches, at both widths. Look for clipped or overlapping
    text, horizontal scroll on phone, broken dark mode, and anything off the design
-   direction in `documents/design.md` (classic, maximalist, serif).
+   direction in `documents/design.md` (a quiet working interface; the medallion and serif
+   wordmark only on Home).
 2. Check side effects, not just screens. The journeys assert commits in the world's repos,
    pushes to its bare remotes, and the files atlasd wrote under `worlds/*/machines/<name>/`.
    Open them when a result surprises you.
