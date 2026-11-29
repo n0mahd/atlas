@@ -463,12 +463,18 @@ impl Reader<'_> {
                     format!("script {:?} is missing", manifest.run),
                 );
             }
+            let script_line = if script_present {
+                wrapper_line(&folder, &manifest.run)
+            } else {
+                None
+            };
             self.catalog.hooks.push(HookDef {
                 name: slug,
                 scope: scope.clone(),
                 manifest,
                 path: self.sources.display(&manifest_path),
                 script_present,
+                script_line,
             });
         }
     }
@@ -626,4 +632,22 @@ fn rel_dir(p: &Path) -> &str {
         Some("") | None => ".",
         Some(s) => s,
     }
+}
+
+/// The one command a hook's script runs, when the script is a small regular file that only
+/// wraps a command. Quiet: a script that can't be read this way is simply not a wrapper.
+fn wrapper_line(folder: &Dir, run: &str) -> Option<String> {
+    const MAX_WRAPPER: u64 = 64 * 1024;
+    let meta = folder.symlink_metadata(run).ok()?;
+    if !meta.is_file() || meta.len() > MAX_WRAPPER {
+        return None;
+    }
+    let mut text = String::new();
+    folder
+        .open(run)
+        .ok()?
+        .take(MAX_WRAPPER)
+        .read_to_string(&mut text)
+        .ok()?;
+    atlas_core::catalog::hook_command::wrapper_line(&text).map(str::to_owned)
 }

@@ -45,6 +45,10 @@ pub struct HookManifest {
     /// came from. Where Atlas writes this hook, it removes a hand-made entry with exactly
     /// this command, event, matcher and timeout, so the hook doesn't run twice.
     pub replaces: Option<String>,
+    /// Limit it to these machines, by the name each was paired under. None: every machine.
+    /// Bring in sets it to the hub's machine when the command names something that can't
+    /// be carried to other machines.
+    pub machines: Option<Vec<String>>,
 }
 
 /// A hook folder with its manifest.
@@ -57,4 +61,15 @@ pub struct HookDef {
     pub path: String,
     /// Whether the script named in `run` exists in the folder.
     pub script_present: bool,
+    /// The one command its script runs, when the script only wraps a command (what Bring
+    /// in writes; [`super::hook_command::wrapper_line`]).
+    pub script_line: Option<String>,
+}
+
+impl HookDef {
+    /// What its script's one command runs and names, when the script only wraps one.
+    #[must_use]
+    pub fn command(&self) -> Option<super::hook_command::CommandLine> {
+        self.script_line.as_deref().map(super::hook_command::read)
+    }
 }

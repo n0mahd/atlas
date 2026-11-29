@@ -4,6 +4,7 @@
 pub mod edit;
 mod frontmatter;
 mod hook;
+pub mod hook_command;
 pub mod mcp;
 mod memory;
 pub mod placement;
