@@ -137,7 +137,7 @@ Then the standing items:
   in safe Rust would remove the ignore.
 - `atlas-web::change` checks each touched path with its own `git status`; a bulk change of
   hundreds of skills would want one batched status call. Fine for tens.
-- MCP slice 1 (decision 00XX, MCP slice 1) writes local servers for Claude Code, Codex, OpenCode, Pi and
+- MCP slice 1 (decision 0055) writes local servers for Claude Code, Codex, OpenCode, Pi and
   Antigravity only; Amp (`amp.mcpServers`), Muse (`mcpServers` in its `settings.json`) and
   Grok Build (`[mcp_servers]` in `.grok/config.toml`) come later. OpenCode's MCP format
   hasn't been run against OpenCode yet (Claude Code, Codex, Pi and Antigravity have, with

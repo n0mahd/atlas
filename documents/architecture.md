@@ -65,7 +65,7 @@ Planned (none of these exists, and nothing below may assume they do):
 | `atlas-testkit` | Fakes for every port plus a contract suite each adapter must pass. Waits on the ports. |
 
 Phase 2 editing is live (decision 0016). Phase 3 is the client (`atlasd`, decision 0023).
-Phase 4, slice 1 (decision 00XX, MCP slice 1): `atlas_core::catalog::mcp` (the `mcp.toml`
+Phase 4, slice 1 (decision 0055): `atlas_core::catalog::mcp` (the `mcp.toml`
 shapes and rules), `atlas_fs::mcp` (parses it, for the hub's catalog and atlasd alike) and
 `atlas_harness::mcp` (one MCP format per harness), the MCP page (`atlas-web::mcp`) and MCP
 servers in the check before sending (`atlas-web::review::mcp`). No key is ever stored:
@@ -247,7 +247,7 @@ to run it and how to read the evidence, and its `features/` map defines coverage
 | Where each skill goes | `<knowledge>/atlas/placements.toml`: only exceptions (agents off, only-projects, items kept outside); see `documents/skills.md` |
 | Hooks | `<knowledge>/hooks/<name>/` and `<repo>/.agents/hooks/<name>/`: a manifest (event, matcher, harnesses) plus its script |
 | Subagents | `<knowledge>/agents/<name>.md`, linked into `~/.claude/agents` (Claude Code only, decision 0028) |
-| MCP servers | `<knowledge>/mcp.toml`: local (stdio) servers, written into each harness's MCP config by atlasd (decision 00XX, MCP slice 1); hub and remote servers, and secrets in the hub keystore, come with the gateway |
+| MCP servers | `<knowledge>/mcp.toml`: local (stdio) servers, written into each harness's MCP config by atlasd (decision 0055); hub and remote servers, and secrets in the hub keystore, come with the gateway |
 | Projects, machines | `atlas.toml` in the hub's data repo |
 
 `<knowledge>` is the user's knowledge repo, configured on the hub.

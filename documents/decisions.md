@@ -778,7 +778,7 @@ the rest by hand.
   which the installers do not run automatically. A separate owner signing key verified by
   the installers remains planned debt.
 
-## 00XX · 2026-11-28 · MCP slice 1: local servers via mcp.toml; Claude via an Atlas-owned skills-directory plugin; hand-made duplicates are reported, not removed; no keys
+## 0055 · 2026-11-28 · MCP slice 1: local servers via mcp.toml; Claude via an Atlas-owned skills-directory plugin; hand-made duplicates are reported, not removed; no keys
 - **Source**: the owner lists MCP servers once in `<knowledge>/mcp.toml` (`version = 1`,
   `[servers.<slug>]`). Slice 1 accepts only `kind = "local"` (stdio); `hub` and `remote`
   are reported as arriving with the gateway. Each
