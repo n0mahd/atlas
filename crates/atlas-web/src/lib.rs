@@ -107,16 +107,20 @@ impl AppState {
         if let Some(w) = &writer {
             w.machines.seed(&others);
         }
+        let sources = Arc::new(sources);
         let gateway = writer.as_ref().and_then(|w| {
             atlas_gateway::Gateway::open(&w.state_dir, &sources.home)
                 .map_err(|e| tracing::warn!("the MCP gateway is off: {e}"))
                 .ok()
-                .map(Arc::new)
+                .map(|gw| {
+                    gw.set_guard(gateway::guard(Arc::clone(&sources)));
+                    Arc::new(gw)
+                })
         });
         Self {
             gateway,
             updates,
-            sources: Arc::new(sources),
+            sources,
             hub: Arc::from(hub),
             others: others.into(),
             writer: writer.map(Arc::new),

@@ -25,6 +25,12 @@ fn fake_server() {
     }
     let has_key = std::env::var("FAKE_KEY").is_ok_and(|k| k == KEY);
     let leaked_env = std::env::var_os("CARGO").is_some();
+    let cwd = std::env::current_dir().unwrap();
+    let private = {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::read_dir(&cwd).unwrap().next().is_none()
+            && std::fs::metadata(&cwd).unwrap().permissions().mode() & 0o777 == 0o700
+    };
     if let Some(marker) = std::env::var_os("FAKE_MARKER") {
         let mut f = std::fs::OpenOptions::new()
             .append(true)
@@ -52,7 +58,7 @@ fn fake_server() {
             Some("tools/call") => match v["params"]["name"].as_str() {
                 Some("crash") => std::process::exit(3),
                 _ => serde_json::json!({"content": [{"type": "text",
-                    "text": format!("key {} env {}", if has_key {"present"} else {"missing"}, if leaked_env {"leaked"} else {"clean"})}]}),
+                    "text": format!("key {} env {} cwd {}", if has_key {"present"} else {"missing"}, if leaked_env {"leaked"} else {"clean"}, if private {"private"} else {"shared"})}]}),
             },
             _ => continue,
         };
@@ -223,4 +229,39 @@ async fn a_hub_run_server_waits_for_its_key() {
         .set("fake", &Secret::new(KEY.to_owned()))
         .unwrap();
     eventually(|| starts(&marker) == 1).await;
+}
+
+/// The caller's rule for what the hub may run is checked again just before each start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_the_guard_refuses_is_never_started() {
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("starts");
+    let gw = Gateway::open(tmp.path(), tmp.path()).unwrap();
+    gw.keystore()
+        .set("fake", &Secret::new(KEY.to_owned()))
+        .unwrap();
+    gw.set_guard(std::sync::Arc::new(|_| Err("not here".to_owned())));
+    gw.set_servers(vec![server("fake", &marker)]);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(starts(&marker), 0);
+}
+
+/// A child starts in an empty folder of its own, not the hub's home.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_starts_in_an_empty_private_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("starts");
+    let gw = Gateway::open(tmp.path(), tmp.path()).unwrap();
+    let token = gw.tokens.issue("c1", "laptop", "me").unwrap();
+    gw.keystore()
+        .set("fake", &Secret::new(KEY.to_owned()))
+        .unwrap();
+    gw.set_servers(vec![server("fake", &marker)]);
+    let (_, body) = post(
+        &gw,
+        &token,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"check_key","arguments":{}}}"#,
+    )
+    .await;
+    assert!(body.contains("cwd private"), "{body}");
 }

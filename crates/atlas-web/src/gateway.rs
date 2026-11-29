@@ -131,6 +131,47 @@ pub(crate) fn signed_servers(
     }
 }
 
+/// Whether a hub-run command would run files from a checkout of the knowledge or public
+/// skills repo: its command (and where it resolves on the PATH), its arguments and its
+/// plain env values, by path. The hub runs no such command, as machines run no such
+/// local server.
+pub(crate) fn runs_from_repo(
+    sources: &atlas_fs::Sources,
+    command: &atlas_gateway::stdio::HubCommand,
+) -> bool {
+    use atlas_core::catalog::mcp_gateway::EnvValue;
+    let home = sources.home.to_string_lossy();
+    let values = std::iter::once(command.command.as_str())
+        .chain(command.args.iter().map(String::as_str))
+        .chain(command.env.values().filter_map(|v| match v {
+            EnvValue::Plain(p) => Some(p.as_str()),
+            EnvValue::Secret(_) => None,
+        }));
+    let mut paths = atlas_core::catalog::mcp::paths_in(values, &home);
+    if let Some(at) = atlas_gateway::stdio::resolve(&command.command, &sources.home) {
+        paths.push(at.to_string_lossy().into_owned());
+        if let Ok(real) = std::fs::canonicalize(&at) {
+            paths.push(real.to_string_lossy().into_owned());
+        }
+    }
+    atlas_fs::mcp::Unpinned::for_hub(sources).holds(&paths)
+}
+
+/// The hub's rule for what it runs, checked when servers load and again just before each
+/// child starts.
+pub(crate) fn guard(sources: Arc<atlas_fs::Sources>) -> atlas_gateway::stdio::Guard {
+    Arc::new(move |command| {
+        if runs_from_repo(&sources, command) {
+            Err(
+                "it runs files from the knowledge or public skills repo, which the hub doesn't run"
+                    .to_owned(),
+            )
+        } else {
+            Ok(())
+        }
+    })
+}
+
 /// Reloads the gateway's servers from the latest signed update: at start and after each
 /// update is stored.
 pub(crate) async fn reload(s: &AppState) {
@@ -142,6 +183,26 @@ pub(crate) async fn reload(s: &AppState) {
     let Ok((servers, problems)) = loaded else {
         return;
     };
+    let mut servers = servers;
+    let sources = Arc::clone(&s.sources);
+    servers.retain(|sv| match &sv.kind {
+        atlas_core::catalog::mcp_gateway::GatewayKind::Hub { command, args, env } => {
+            let cmd = atlas_gateway::stdio::HubCommand {
+                command: command.clone(),
+                args: args.clone(),
+                env: env.clone(),
+            };
+            let from_repo = runs_from_repo(&sources, &cmd);
+            if from_repo {
+                tracing::warn!(
+                    "hub server {} not run: it runs files from the knowledge or public skills repo",
+                    sv.name
+                );
+            }
+            !from_repo
+        }
+        atlas_core::catalog::mcp_gateway::GatewayKind::Remote { .. } => true,
+    });
     for p in &problems {
         tracing::warn!("mcp.toml: {p}");
     }
@@ -412,6 +473,56 @@ mod tests {
         std::fs::write(&path, release.to_string()).unwrap();
         hub.state.load_gateway().await;
         assert_eq!(served(&hub), Vec::<String>::new());
+    }
+
+    /// The hub runs no command that lives in, or reads from, the knowledge repo: those files
+    /// change without a signed update.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_hub_runs_nothing_from_the_knowledge_repo() {
+        let hub = SendHub::new();
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("ran");
+        let script = hub.knowledge.join("bin/server.sh");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho ran >> {}\nexec sleep 60\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        write_mcp(
+            &hub,
+            &format!(
+                "[servers.inrepo]\nkind = \"hub\"\ncommand = \"{}\"\n\n[servers.reads]\nkind = \"hub\"\ncommand = \"/bin/sh\"\nargs = [\"{}\"]\n",
+                script.display(),
+                script.display()
+            ),
+        );
+        commit_all(&hub, "hub servers from the repo");
+        hub.send_all().await;
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        assert_eq!(served(&hub), Vec::<String>::new());
+        assert_eq!(starts(&marker), 0);
+
+        // And the guard refuses it just before a start, whatever was loaded.
+        let cmd = atlas_gateway::stdio::HubCommand {
+            command: script.display().to_string(),
+            args: Vec::new(),
+            env: std::collections::BTreeMap::new(),
+        };
+        assert!((super::guard(std::sync::Arc::clone(&hub.state.sources)))(&cmd).is_err());
+        let fine = atlas_gateway::stdio::HubCommand {
+            command: "/bin/true".to_owned(),
+            args: Vec::new(),
+            env: std::collections::BTreeMap::new(),
+        };
+        assert!((super::guard(std::sync::Arc::clone(&hub.state.sources)))(&fine).is_ok());
     }
 
     fn bearer(path: &str, token: &str, body: &str) -> Request<Body> {

@@ -78,10 +78,22 @@ struct Running {
 }
 
 /// The hub-run children, by server name.
+/// Checks a command just before it starts: Err says why it may not run.
+pub type Guard = Arc<dyn Fn(&HubCommand) -> Result<(), String> + Send + Sync>;
+
 pub struct Supervisor {
     keystore: Keystore,
     home: PathBuf,
     running: std::sync::Mutex<HashMap<String, Running>>,
+    guard: std::sync::Mutex<Option<Guard>>,
+}
+
+/// What a supervised child is started with.
+#[derive(Clone)]
+struct Start {
+    keystore: Keystore,
+    home: PathBuf,
+    guard: Option<Guard>,
 }
 
 impl std::fmt::Debug for Supervisor {
@@ -97,6 +109,7 @@ impl Supervisor {
             keystore,
             home,
             running: std::sync::Mutex::new(HashMap::new()),
+            guard: std::sync::Mutex::new(None),
         }
     }
 
@@ -122,14 +135,16 @@ impl Supervisor {
             }
             let (calls, rx) = mpsc::channel(64);
             let (init_tx, init) = watch::channel(None);
-            let task = tokio::spawn(supervise(
-                name.clone(),
-                config.clone(),
-                self.keystore.clone(),
-                self.home.clone(),
-                rx,
-                init_tx,
-            ));
+            let start = Start {
+                keystore: self.keystore.clone(),
+                home: self.home.clone(),
+                guard: self
+                    .guard
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+            };
+            let task = tokio::spawn(supervise(name.clone(), config.clone(), start, rx, init_tx));
             running.insert(
                 name.clone(),
                 Running {
@@ -139,6 +154,15 @@ impl Supervisor {
                 },
             );
         }
+    }
+
+    /// The check every command passes again just before it starts (the caller's rules
+    /// for what the hub may run). Applies to children started from now on.
+    pub fn set_guard(&self, guard: Guard) {
+        *self
+            .guard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(guard);
     }
 
     #[must_use]
@@ -161,6 +185,23 @@ impl Drop for Supervisor {
     }
 }
 
+/// The PATH a hub-run command gets.
+fn child_path() -> std::ffi::OsString {
+    std::env::var_os("PATH").unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".into())
+}
+
+/// Where `command` resolves for a hub-run child: itself when it names a path, else the
+/// first file of that name on the child's PATH.
+#[must_use]
+pub fn resolve(command: &str, home: &std::path::Path) -> Option<PathBuf> {
+    if command.contains('/') {
+        return Some(expand(home, command));
+    }
+    std::env::split_paths(&child_path())
+        .map(|dir| dir.join(command))
+        .find(|p| p.is_file())
+}
+
 fn expand(home: &std::path::Path, p: &str) -> PathBuf {
     p.strip_prefix("~/")
         .map_or_else(|| PathBuf::from(p), |rest| home.join(rest))
@@ -169,21 +210,36 @@ fn expand(home: &std::path::Path, p: &str) -> PathBuf {
 /// The command with a clean environment: PATH, HOME and the server's own `env`, keys
 /// read from the keystore now. None (and a log line naming only the key) when a key is
 /// missing.
+/// An empty folder only this user can open, which the child starts in.
+fn private_dir() -> Option<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    let dir = std::env::temp_dir().join(format!(
+        "atlas-hub-server-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
+    Some(dir)
+}
+
 fn command(
     name: &str,
     config: &HubCommand,
-    keystore: &Keystore,
-    home: &std::path::Path,
+    start: &Start,
+    cwd: &std::path::Path,
 ) -> Option<tokio::process::Command> {
+    let (keystore, home) = (&start.keystore, &start.home);
+    if let Some(guard) = &start.guard
+        && let Err(why) = guard(config)
+    {
+        tracing::warn!("hub server {name} not started: {why}");
+        return None;
+    }
     let mut cmd = tokio::process::Command::new(expand(home, &config.command));
     cmd.args(&config.args)
         .env_clear()
         .env("HOME", home)
-        .env(
-            "PATH",
-            std::env::var_os("PATH").unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".into()),
-        )
-        .current_dir(home)
+        .env("PATH", child_path())
+        .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         // A server's log may echo what it was sent; the hub keeps none of it.
@@ -216,19 +272,24 @@ fn command(
 async fn supervise(
     name: String,
     config: HubCommand,
-    keystore: Keystore,
-    home: PathBuf,
+    start: Start,
     mut calls: mpsc::Receiver<Call>,
     init: watch::Sender<Option<Arc<Value>>>,
 ) {
     let mut backoff = Duration::from_secs(1);
     loop {
         let started = tokio::time::Instant::now();
-        if let Some(cmd) = command(&name, &config, &keystore, &home) {
+        let cwd = private_dir();
+        if let Some(dir) = &cwd
+            && let Some(cmd) = command(&name, &config, &start, dir)
+        {
             match run_child(&name, cmd, &mut calls, &init).await {
                 Ok(()) => tracing::warn!("hub server {name} exited"),
                 Err(e) => tracing::warn!("hub server {name}: {e}"),
             }
+        }
+        if let Some(dir) = cwd {
+            let _ = std::fs::remove_dir_all(dir);
         }
         init.send_replace(None);
         if started.elapsed() >= Duration::from_mins(1) {

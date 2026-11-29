@@ -122,6 +122,11 @@ impl Gateway {
         })
     }
 
+    /// The check every hub-run command passes again just before it starts.
+    pub fn set_guard(&self, guard: stdio::Guard) {
+        self.supervisor.set_guard(guard);
+    }
+
     #[must_use]
     pub fn keystore(&self) -> &Keystore {
         &self.keystore
