@@ -1479,7 +1479,7 @@ fn a_server_holding_a_key_is_refused_and_the_key_is_never_repeated() {
     assert!(
         has(
             &pass,
-            "MCP server leaky skipped: env GITHUB_TOKEN: This looks like a key or token. Atlas doesn't hold keys yet, so it can't go in mcp.toml."
+            "MCP server leaky skipped: env GITHUB_TOKEN: This looks like a key or token, so it can't go in mcp.toml. Set it as a key on the MCP page and name it as {secret:<name>} in a hub or remote server."
         ),
         "{:?}",
         pass.problems

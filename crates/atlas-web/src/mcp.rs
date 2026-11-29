@@ -998,7 +998,7 @@ mod tests {
             let json: serde_json::Value = serde_json::from_str(&body).unwrap();
             assert_eq!(
                 json["error"],
-                "This looks like a key or token. Atlas doesn't hold keys yet, so it can't go in mcp.toml."
+                "This looks like a key or token, so it can't go in mcp.toml. Set it as a key on the MCP page and name it as {secret:<name>} in a hub or remote server."
             );
             assert!(!body.contains(FAKE));
         }

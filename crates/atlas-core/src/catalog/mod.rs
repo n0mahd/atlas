@@ -5,6 +5,7 @@ pub mod edit;
 mod frontmatter;
 mod hook;
 pub mod mcp;
+pub mod mcp_gateway;
 mod memory;
 pub mod placement;
 pub mod secret;
@@ -13,6 +14,7 @@ mod skill;
 pub use frontmatter::{Frontmatter, FrontmatterError, split_frontmatter};
 pub use hook::{HookDef, HookEvent, HookManifest};
 pub use mcp::{LocalServer, MCP_FILE};
+pub use mcp_gateway::GatewayServer;
 pub use memory::{MemoryFrontmatter, MemoryKind, MemoryMetadata, MemoryPage};
 pub use placement::{
     ClaudeAgentsMd, InstructionSettings, Keep, KeepKind, PLACEMENTS_FILE, Placement, Placements,

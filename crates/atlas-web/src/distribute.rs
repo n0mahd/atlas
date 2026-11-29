@@ -351,7 +351,7 @@ fn rp_id(w: &Writer) -> String {
 }
 
 /// Why an update isn't pushed or sent while mcp.toml holds a key.
-pub(crate) const MCP_KEY: &str = "mcp.toml holds what looks like a key or token, so Atlas won't push or send it. Atlas doesn't hold keys yet: take it out of mcp.toml, commit, then send again.";
+pub(crate) const MCP_KEY: &str = "mcp.toml holds what looks like a key or token, so Atlas won't push or send it. Set it as a key on the MCP page instead, name it in mcp.toml as {secret:<name>}, commit, then send again.";
 
 /// An earlier commit not yet pushed holds a key in `mcp.toml`, though the latest doesn't.
 const MCP_KEY_EARLIER: &str = "An earlier commit that isn't pushed yet has what looks like a key or token in mcp.toml, and a push carries every commit, so Atlas won't push or send it. Rewrite that commit so it never held the key (for example, squash it into the one that took it out), then send again.";

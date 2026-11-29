@@ -68,7 +68,7 @@ test("the owner adds an MCP server, checks it and sends it", async ({ owner }, i
   await owner.getByLabel("Env", { exact: true }).fill(`BROWSER_PROFILE=work\nGITHUB_TOKEN=${FAKE}`);
   await owner.getByRole("button", { name: "Save" }).click();
   const refusal = owner.locator("form.mcp-form [data-error]");
-  await expect(refusal).toHaveText("This looks like a key or token. Atlas doesn't hold keys yet, so it can't go in mcp.toml.");
+  await expect(refusal).toHaveText("This looks like a key or token, so it can't go in mcp.toml. Set it as a key on the MCP page and name it as {secret:<name>} in a hub or remote server.");
   expect(await owner.locator("main").innerText()).not.toContain(FAKE.slice(4));
   await shots(owner, "mcp refusal");
 

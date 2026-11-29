@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use atlas_core::release::remote_key;
 
 use atlas_core::catalog::mcp::{LocalServer, MCP_VERSION, McpError, McpServerDef};
+use atlas_core::catalog::mcp_gateway::{GatewayDef, GatewayServer};
 use atlas_core::catalog::secret::looks_secret;
 
 /// Puts `…` in place of every value of `table` (strings, numbers and dates), every quoted
@@ -82,7 +83,10 @@ fn shown_name(name: &str) -> String {
 /// What `mcp.toml` gave.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct McpList {
+    /// Local servers: each machine starts them itself.
     pub servers: Vec<LocalServer>,
+    /// Hub and remote servers: agents reach them through the hub's gateway.
+    pub gateway: Vec<GatewayServer>,
     /// Names of the servers that were skipped (a name that isn't a slug is kept as
     /// written), so a reader can leave what it set up for them before alone.
     pub skipped: BTreeSet<String>,
@@ -126,7 +130,8 @@ pub fn parse_mcp(text: &str) -> Result<McpList, McpFileError> {
     let mut out = McpList::default();
     for (name, value) in servers {
         match server(name, value) {
-            Ok(s) => out.servers.push(s),
+            Ok(Server::Local(s)) => out.servers.push(s),
+            Ok(Server::Gateway(s)) => out.gateway.push(s),
             Err(e) => {
                 out.skipped.insert(name.clone());
                 // Atlas's own messages name fields, never values; a parser's may quote one.
@@ -141,29 +146,43 @@ pub fn parse_mcp(text: &str) -> Result<McpList, McpFileError> {
     Ok(out)
 }
 
-fn server(name: &str, value: &toml::Value) -> Result<LocalServer, McpError> {
+enum Server {
+    Local(LocalServer),
+    Gateway(GatewayServer),
+}
+
+/// The parser's type errors quote the value; say what is wrong without it.
+fn type_error(e: &toml::de::Error) -> McpError {
+    let m = e.message();
+    McpError::Invalid(
+        if m.starts_with("invalid type") || m.starts_with("invalid value") {
+            "a setting has the wrong type (text, a list or a table where another belongs)"
+                .to_owned()
+        } else {
+            m.to_owned()
+        },
+    )
+}
+
+fn server(name: &str, value: &toml::Value) -> Result<Server, McpError> {
     let Some(table) = value.as_table() else {
         return Err(McpError::Invalid("must be a table".to_owned()));
     };
-    // A gateway kind says so before its other fields (which slice 1 doesn't know) do.
-    match table.get("kind").and_then(toml::Value::as_str) {
-        Some("hub") => return Err(McpError::NotYet("hub")),
-        Some("remote") => return Err(McpError::NotYet("remote")),
-        _ => {}
+    if matches!(
+        table.get("kind").and_then(toml::Value::as_str),
+        Some("hub" | "remote")
+    ) {
+        let def: GatewayDef = value
+            .clone()
+            .try_into()
+            .map_err(|e: toml::de::Error| type_error(&e))?;
+        return GatewayServer::new(name, def).map(Server::Gateway);
     }
-    let def: McpServerDef = value.clone().try_into().map_err(|e: toml::de::Error| {
-        // The parser's type errors quote the value; say what is wrong without it.
-        let m = e.message();
-        McpError::Invalid(
-            if m.starts_with("invalid type") || m.starts_with("invalid value") {
-                "a setting has the wrong type (text, a list or a table where another belongs)"
-                    .to_owned()
-            } else {
-                m.to_owned()
-            },
-        )
-    })?;
-    LocalServer::new(name, def)
+    let def: McpServerDef = value
+        .clone()
+        .try_into()
+        .map_err(|e: toml::de::Error| type_error(&e))?;
+    LocalServer::new(name, def).map(Server::Local)
 }
 
 /// What a server may not run files from: files that live in a checkout of the knowledge
@@ -333,7 +352,7 @@ argz = ["y"]
                 .unwrap()
         };
         assert!(
-            msg("later").contains("arrives with the gateway"),
+            msg("later").contains("`url` is for remote servers"),
             "{}",
             msg("later")
         );
@@ -816,7 +835,7 @@ mod edit_tests {
         let e = set_server("version = 1\n", None, "gh", &i).unwrap_err();
         assert_eq!(
             e.0,
-            "This looks like a key or token. Atlas doesn't hold keys yet, so it can't go in mcp.toml."
+            "This looks like a key or token, so it can't go in mcp.toml. Set it as a key on the MCP page and name it as {secret:<name>} in a hub or remote server."
         );
         let mut i = input("gh");
         i.args = vec!["--token".into(), "abc123".into()];

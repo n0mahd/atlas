@@ -12,8 +12,7 @@
 //! miss puts a key in git.
 
 /// What the owner reads when a value is refused.
-pub const REFUSAL: &str =
-    "This looks like a key or token. Atlas doesn't hold keys yet, so it can't go in mcp.toml.";
+pub const REFUSAL: &str = "This looks like a key or token, so it can't go in mcp.toml. Set it as a key on the MCP page and name it as {secret:<name>} in a hub or remote server.";
 
 /// What is shown in place of a hidden value.
 pub const HIDDEN: &str = "••••";
