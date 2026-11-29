@@ -1218,25 +1218,30 @@ matching tool call on that machine was blocked. Now:
   never its text), and not use a code file beside it (named as a whole word, or
   by stem on an import line; short, generic and backup names are ignored), since that
   file wouldn't come along. A redirect's target (`>> ~/hook.log`, `< in.json`) is a path
-  the line names, never a program: a file it writes needn't exist anywhere, one it reads
-  must.
+  the line names, never a program or a script: atlasd doesn't ask a file the line writes
+  to exist (the shell creates it, though under `dash` its folder must be there), and does
+  ask for one it reads. Bring in still keeps a hook naming such a path on the hub's
+  machine, as for any other path on its line. A here-document (`<<EOF`) is unclear by
+  its own reason.
 - **One secret detector for scripts (settled).** Whole scripts are checked by
-  `atlas_core::catalog::secret::secret_in_script`, built for code in any language: known
-  token prefixes with enough after them (`sk-`, `ghp_`/`github_pat_`, `xox?-`, `AKIA…`
-  and the rest of the MCP detector's list), Slack webhooks, private key blocks, a password
-  in a URL, Telegram bot tokens, a literal after `Bearer`, and a quoted (or shell-style
-  unquoted) literal assigned to a secret-named key, JSON included. It doesn't flag
-  references (`$TOKEN`, `os.environ[…]`, `process.env.X`), empty or `None`/`null`
-  values, expansions (`$X`, `${X}`, `$(…)`, and `$name` in double quotes in a shell
-  script; a `$` elsewhere, as in `Pa$$w0rd`, is part of the value), regular expressions,
-  numbers, plain words,
-  hex digests or UUIDs, nor a bare short name such as `pat` or `key` (`github_pat`
-  counts). A hook's one-line command keeps
+  `atlas_core::catalog::secret::secret_in_script`, built for code in any language and kept
+  to a corpus test of real shapes (`crates/atlas-core/tests/script_secrets.rs`): a key's
+  own shape anywhere, comments included (known prefixes with a random-looking rest, AWS
+  key ids, JWTs, PEM and PGP private key blocks, Slack and Discord webhooks and any URL
+  with a token after `webhook`, Telegram bot tokens); outside comments also a password in
+  a URL, a credential after `Bearer`, `Basic` or `Authorization: token`, `curl -u`,
+  `mysql -p`, `sshpass -p`, a header in a string, `auth=("u", "…")`, and a literal
+  assigned to a key name in any form (quoted, typed, shell-style, YAML, JSON, split by `+`
+  or across lines, or as a fallback default). It leaves alone expansions and references,
+  placeholders, environment variable names, paths, URLs, regular expressions, digests,
+  plain words, numbers, and hex or UUIDs under hash-, id- or session-named keys (under any
+  other key name they count), and names that only describe a key (`KEY_PATH`, `TOKEN_URL`,
+  `token_re`, `cache_key`). It reuses the MCP detector's helpers (`jwt`, `uuid`,
+  `path_shaped`, the token prefixes) rather than repeating them. A refusal names the line,
+  the key's own `BEGIN` line for a key block. A hook's one-line command keeps
   `mask_secrets`, which also masks what the pages show; the two answer different
   questions (hide a value in a line, find a key in a file), and the command check is
-  unchanged. Other local paths on the line are
-  listed on the Hooks page ("Also names"); what the script reads while it runs can't be
-  known and isn't carried.
+  unchanged.
 - **Anything that can't be carried stays on this machine.** A missing file, a folder, a
   link, a path outside the home, local paths among the arguments, or a line the reader
   isn't sure of (other variables, globs, `$(...)`, joined commands, relative paths,
