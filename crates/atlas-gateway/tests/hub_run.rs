@@ -1,0 +1,267 @@
+//! Hub-run servers: a stdio child the gateway starts with its key in its environment,
+//! shared by every agent, restarted when it dies and stopped when its entry goes.
+//!
+//! The child is this test binary itself, started with `FAKE_MCP_SERVER` set: see
+//! `fake_server`, which speaks newline-delimited JSON-RPC on stdin and stdout.
+
+use std::io::{BufRead as _, Write as _};
+use std::time::Duration;
+
+use atlas_core::catalog::mcp_gateway::{EnvValue, GatewayKind};
+use atlas_core::kernel::Slug;
+use atlas_gateway::Gateway;
+use atlas_gateway::Server;
+use atlas_keystore::Secret;
+use axum::body::Bytes;
+use axum::http::{HeaderMap, Method, StatusCode};
+
+const KEY: &str = "test-key-not-real-0001";
+
+/// The fake server. A no-op in an ordinary test run.
+#[test]
+fn fake_server() {
+    if std::env::var_os("FAKE_MCP_SERVER").is_none() {
+        return;
+    }
+    let has_key = std::env::var("FAKE_KEY").is_ok_and(|k| k == KEY);
+    let leaked_env = std::env::var_os("CARGO").is_some();
+    let cwd = std::env::current_dir().unwrap();
+    let private = {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::read_dir(&cwd).unwrap().next().is_none()
+            && std::fs::metadata(&cwd).unwrap().permissions().mode() & 0o777 == 0o700
+    };
+    if let Some(marker) = std::env::var_os("FAKE_MARKER") {
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(marker)
+            .unwrap();
+        writeln!(f, "started").unwrap();
+    }
+    let mut out = std::io::stdout();
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        let id = v["id"].clone();
+        let result = match v["method"].as_str() {
+            Some("initialize") => serde_json::json!({
+                "protocolVersion": "2025-11-25",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "fake", "version": "1"}
+            }),
+            Some("tools/list") => {
+                serde_json::json!({"tools": [{"name": "check_key"}, {"name": "crash"}, {"name": "hidden"}]})
+            }
+            Some("tools/call") => match v["params"]["name"].as_str() {
+                Some("crash") => std::process::exit(3),
+                _ => serde_json::json!({"content": [{"type": "text",
+                    "text": format!("key {} env {} cwd {}", if has_key {"present"} else {"missing"}, if leaked_env {"leaked"} else {"clean"}, if private {"private"} else {"shared"})}]}),
+            },
+            _ => continue,
+        };
+        // Ask the hub for something first, as some servers do; the bridge must refuse it.
+        writeln!(
+            out,
+            r#"{{"jsonrpc":"2.0","id":"s1","method":"roots/list"}}"#
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "{}",
+            serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result})
+        )
+        .unwrap();
+        out.flush().unwrap();
+    }
+    std::process::exit(0);
+}
+
+fn server(name: &str, marker: &std::path::Path) -> Server {
+    let exe = std::env::current_exe().unwrap();
+    let mut env = std::collections::BTreeMap::new();
+    env.insert("FAKE_MCP_SERVER".to_owned(), EnvValue::Plain("1".into()));
+    env.insert("FAKE_KEY".to_owned(), EnvValue::Secret("fake".into()));
+    env.insert(
+        "FAKE_MARKER".to_owned(),
+        EnvValue::Plain(marker.display().to_string()),
+    );
+    Server {
+        name: Slug::new(name).unwrap(),
+        kind: GatewayKind::Hub {
+            command: exe.display().to_string(),
+            args: vec!["--exact".into(), "fake_server".into(), "--nocapture".into()],
+            env,
+        },
+        tools: Some(["check_key".to_owned(), "crash".to_owned()].into()),
+        machines: None,
+        harnesses: None,
+        description: None,
+    }
+}
+
+async fn post(gw: &Gateway, token: &str, body: &str) -> (StatusCode, String) {
+    let mut h = HeaderMap::new();
+    h.insert("authorization", format!("Bearer {token}").parse().unwrap());
+    let res = gw
+        .handle("fake", Method::POST, h, Bytes::from(body.to_owned()))
+        .await;
+    let s = res.status();
+    let b = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (s, String::from_utf8_lossy(&b).into_owned())
+}
+
+fn starts(marker: &std::path::Path) -> usize {
+    std::fs::read_to_string(marker).map_or(0, |t| t.lines().count())
+}
+
+async fn eventually(mut ok: impl FnMut() -> bool) {
+    for _ in 0..100 {
+        if ok() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("timed out");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hub_run_server_gets_its_key_serves_agents_and_restarts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("starts");
+    let gw = Gateway::open(tmp.path(), tmp.path()).unwrap();
+    let token = gw.tokens.issue("c1", "laptop", "me").unwrap();
+    gw.keystore()
+        .set("fake", &Secret::new(KEY.to_owned()))
+        .unwrap();
+    gw.set_servers(vec![server("fake", &marker)]);
+
+    let (s, body) = post(&gw, &token, r#"{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        body.contains(r#""id":"a""#) && body.contains("fake"),
+        "{body}"
+    );
+    let (s, _) = post(
+        &gw,
+        &token,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED);
+    let (_, body) = post(
+        &gw,
+        &token,
+        r#"{"jsonrpc":"2.0","id":"discover","method":"server/discover"}"#,
+    )
+    .await;
+    assert!(
+        body.contains("-32601"),
+        "a 2026-07-28 client is told to fall back: {body}"
+    );
+
+    let (_, body) = post(
+        &gw,
+        &token,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+    )
+    .await;
+    assert!(
+        body.contains("check_key") && !body.contains("hidden"),
+        "{body}"
+    );
+    let (_, body) = post(&gw, &token, r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"check_key","arguments":{}}}"#).await;
+    assert!(body.contains(r#""id":3"#), "{body}");
+    assert!(
+        body.contains("key present"),
+        "the child has its key: {body}"
+    );
+    assert!(
+        body.contains("env clean"),
+        "and none of the hub's own environment: {body}"
+    );
+    assert!(!body.contains(KEY));
+    let (_, body) = post(&gw, &token, r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"hidden","arguments":{}}}"#).await;
+    assert!(body.contains("doesn't allow"));
+    assert_eq!(starts(&marker), 1, "one child serves every request");
+
+    // It dies; the supervisor starts it again.
+    let (_, body) = post(&gw, &token, r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"crash","arguments":{}}}"#).await;
+    assert!(body.contains("error"), "{body}");
+    eventually(|| starts(&marker) == 2).await;
+    let mut answered = false;
+    for _ in 0..60 {
+        let (_, body) = post(&gw, &token, r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"check_key","arguments":{}}}"#).await;
+        if body.contains("key present") {
+            answered = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(answered);
+
+    // The update no longer lists it: it stops, and isn't started again.
+    gw.set_servers(Vec::new());
+    let (s, _) = post(
+        &gw,
+        &token,
+        r#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(starts(&marker), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hub_run_server_waits_for_its_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("starts");
+    let gw = Gateway::open(tmp.path(), tmp.path()).unwrap();
+    gw.set_servers(vec![server("fake", &marker)]);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(starts(&marker), 0, "not started without its key");
+    gw.keystore()
+        .set("fake", &Secret::new(KEY.to_owned()))
+        .unwrap();
+    eventually(|| starts(&marker) == 1).await;
+}
+
+/// The caller's rule for what the hub may run is checked again just before each start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_the_guard_refuses_is_never_started() {
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("starts");
+    let gw = Gateway::open(tmp.path(), tmp.path()).unwrap();
+    gw.keystore()
+        .set("fake", &Secret::new(KEY.to_owned()))
+        .unwrap();
+    gw.set_guard(std::sync::Arc::new(|_| Err("not here".to_owned())));
+    gw.set_servers(vec![server("fake", &marker)]);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(starts(&marker), 0);
+}
+
+/// A child starts in an empty folder of its own, not the hub's home.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_starts_in_an_empty_private_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("starts");
+    let gw = Gateway::open(tmp.path(), tmp.path()).unwrap();
+    let token = gw.tokens.issue("c1", "laptop", "me").unwrap();
+    gw.keystore()
+        .set("fake", &Secret::new(KEY.to_owned()))
+        .unwrap();
+    gw.set_servers(vec![server("fake", &marker)]);
+    let (_, body) = post(
+        &gw,
+        &token,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"check_key","arguments":{}}}"#,
+    )
+    .await;
+    assert!(body.contains("cwd private"), "{body}");
+}

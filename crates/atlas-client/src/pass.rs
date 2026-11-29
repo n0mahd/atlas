@@ -46,6 +46,48 @@ pub struct Pass {
     pub report: Report,
 }
 
+/// This login's gateway token, fetched from the hub when it is missing and some hub or
+/// remote server is meant for this machine. Without one, the gateway entries Atlas wrote
+/// before stay as they are, and the reason is reported.
+fn gateway_access(
+    paths: &Paths,
+    config: &Config,
+    dry_run: bool,
+    mcp: &mut desired::McpDesired,
+    out: &mut Outcome,
+) {
+    config.machine.clone_into(&mut mcp.machine);
+    if !mcp
+        .gateway
+        .iter()
+        .any(|s| s.allows_machine(&config.machine))
+    {
+        return;
+    }
+    if !crate::gateway::present(&paths.home) && !dry_run {
+        match crate::http::gateway_token(&config.hub, &config.token) {
+            Ok(token) => {
+                if let Err(e) = crate::gateway::store(&paths.home, &token) {
+                    out.problems.push(e);
+                }
+            }
+            Err(crate::http::GatewayTokenError::Revoked) => out.problems.push(
+                "this machine's gateway token was revoked on the hub, so its agents can't reach hub and remote MCP servers until it is paired again"
+                    .to_owned(),
+            ),
+            Err(crate::http::GatewayTokenError::Failed(e)) => out
+                .problems
+                .push(format!("couldn't get a gateway token from the hub ({e})")),
+        }
+    }
+    if crate::gateway::present(&paths.home) {
+        mcp.access = Some(crate::gateway::Access {
+            base: crate::gateway::base(&config.hub),
+            dir: paths.home.join(crate::gateway::DIR),
+        });
+    }
+}
+
 /// Runs one pass with `fetched` as the hub's answer.
 ///
 /// A release is applied only if [`release::check`] accepts it and the knowledge and
@@ -412,6 +454,9 @@ fn apply_release(
     out.problems.extend(desired.problems.iter().cloned());
     let skipped = desired.keep_what_runs_here(&paths.home, &config.machine);
     said_once(paths, skipped, dry_run, out);
+    if let Some(mcp) = desired.mcp.as_mut() {
+        gateway_access(paths, config, dry_run, mcp, out);
+    }
 
     let mut roots = vec![paths.sources.clone()];
     roots.extend(config.adopt_roots(&paths.home));

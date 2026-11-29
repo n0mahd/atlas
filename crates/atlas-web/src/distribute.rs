@@ -351,7 +351,7 @@ fn rp_id(w: &Writer) -> String {
 }
 
 /// Why an update isn't pushed or sent while mcp.toml holds a key.
-pub(crate) const MCP_KEY: &str = "mcp.toml holds what looks like a key or token, so Atlas won't push or send it. Atlas doesn't hold keys yet: take it out of mcp.toml, commit, then send again.";
+pub(crate) const MCP_KEY: &str = "mcp.toml holds what looks like a key or token, so Atlas won't push or send it. Set it as a key on the MCP page instead, name it in mcp.toml as {secret:<name>}, commit, then send again.";
 
 /// An earlier commit not yet pushed holds a key in `mcp.toml`, though the latest doesn't.
 const MCP_KEY_EARLIER: &str = "An earlier commit that isn't pushed yet has what looks like a key or token in mcp.toml, and a push carries every commit, so Atlas won't push or send it. Rewrite that commit so it never held the key (for example, squash it into the one that took it out), then send again.";
@@ -674,6 +674,7 @@ pub(crate) async fn send_finish(
         *last = Some((p.number, p.review.others.clone()));
     }
     tracing::warn!("update {} signed and sent", p.number);
+    crate::gateway::reload(&s).await;
     let next = if req.next.is_empty() {
         p.next
     } else {
@@ -915,6 +916,7 @@ pub(crate) async fn forget_machine_ui(
         }
         w.machines.remove(name).map_err(AppError::Bad)?;
         w.clients.remove_machine(name).map_err(AppError::Bad)?;
+        crate::gateway::forget_unpaired(&s);
     }
     Ok(Redirect::to("/machines").into_response())
 }
@@ -1016,6 +1018,7 @@ pub(crate) async fn unpair(
         return Ok(forbidden("Sign in again to remove a machine.\n"));
     }
     w.clients.remove(&id).map_err(AppError::Bad)?;
+    crate::gateway::forget_unpaired(&s);
     Ok(Redirect::to("/machines").into_response())
 }
 
@@ -1140,6 +1143,7 @@ pub(crate) async fn api_admin_remove_machine(
     }
     if w.clients.list().iter().any(|c| c.id == target) {
         w.clients.remove(target).map_err(AppError::Bad)?;
+        crate::gateway::forget_unpaired(&s);
         return Ok(Json(RemoveMachineResponse {
             removed_machine: false,
             removed_clients: 1,
@@ -1153,6 +1157,7 @@ pub(crate) async fn api_admin_remove_machine(
     }
     let removed_machine = w.machines.remove(target).map_err(AppError::Bad)?;
     let removed_clients = w.clients.remove_machine(target).map_err(AppError::Bad)?;
+    crate::gateway::forget_unpaired(&s);
     if !removed_machine && removed_clients == 0 {
         return Ok((
             StatusCode::NOT_FOUND,
@@ -1205,6 +1210,7 @@ pub(crate) async fn api_pair(
         .pair(&req.machine, &req.user)
         .map_err(AppError::Bad)?;
     tracing::warn!("paired {} ({})", req.machine, req.user);
+    crate::gateway::forget_unpaired(&s);
     Ok(Json(PairResponse {
         client_id,
         token,
@@ -1532,8 +1538,8 @@ pub(crate) mod tests {
     use atlas_core::release::{Manifest, SourceId};
     use sha2::{Digest, Sha256};
 
-    const ORIGIN: &str = "https://hub.test";
-    const LOGIN: &str = "owner@github";
+    pub(crate) const ORIGIN: &str = "https://hub.test";
+    pub(crate) const LOGIN: &str = "owner@github";
 
     pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
         let out = std::process::Command::new("git")
@@ -1693,7 +1699,7 @@ pub(crate) mod tests {
             }
         }
 
-        fn post(&self, path: &str, body: &str, signed_in: bool) -> Request<Body> {
+        pub(crate) fn post(&self, path: &str, body: &str, signed_in: bool) -> Request<Body> {
             let mut r = Request::post(path)
                 .header("tailscale-user-login", LOGIN)
                 .header(header::ORIGIN, ORIGIN)
@@ -1746,7 +1752,7 @@ pub(crate) mod tests {
         }
 
         /// Sends everything waiting, looking at the check page first when there is one.
-        async fn send_all(&self) {
+        pub(crate) async fn send_all(&self) {
             let opts = self.start("").await;
             let id = match opts["review"].as_str() {
                 Some(href) => {

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use atlas_core::release::remote_key;
 
 use atlas_core::catalog::mcp::{LocalServer, MCP_VERSION, McpError, McpServerDef};
+use atlas_core::catalog::mcp_gateway::{GatewayDef, GatewayServer};
 use atlas_core::catalog::secret::looks_secret;
 
 /// Puts `…` in place of every value of `table` (strings, numbers and dates), every quoted
@@ -82,7 +83,10 @@ fn shown_name(name: &str) -> String {
 /// What `mcp.toml` gave.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct McpList {
+    /// Local servers: each machine starts them itself.
     pub servers: Vec<LocalServer>,
+    /// Hub and remote servers: agents reach them through the hub's gateway.
+    pub gateway: Vec<GatewayServer>,
     /// Names of the servers that were skipped (a name that isn't a slug is kept as
     /// written), so a reader can leave what it set up for them before alone.
     pub skipped: BTreeSet<String>,
@@ -126,13 +130,14 @@ pub fn parse_mcp(text: &str) -> Result<McpList, McpFileError> {
     let mut out = McpList::default();
     for (name, value) in servers {
         match server(name, value) {
-            Ok(s) => out.servers.push(s),
+            Ok(Server::Local(s)) => out.servers.push(s),
+            Ok(Server::Gateway(s)) => out.gateway.push(s),
             Err(e) => {
                 out.skipped.insert(name.clone());
                 // Atlas's own messages name fields, never values; a parser's may quote one.
                 let message = match e {
                     McpError::Invalid(m) => scrub(&m, value),
-                    other => other.to_string(),
+                    other @ McpError::Secret(_) => other.to_string(),
                 };
                 out.problems.push((shown_name(name), message));
             }
@@ -141,29 +146,43 @@ pub fn parse_mcp(text: &str) -> Result<McpList, McpFileError> {
     Ok(out)
 }
 
-fn server(name: &str, value: &toml::Value) -> Result<LocalServer, McpError> {
+enum Server {
+    Local(LocalServer),
+    Gateway(GatewayServer),
+}
+
+/// The parser's type errors quote the value; say what is wrong without it.
+fn type_error(e: &toml::de::Error) -> McpError {
+    let m = e.message();
+    McpError::Invalid(
+        if m.starts_with("invalid type") || m.starts_with("invalid value") {
+            "a setting has the wrong type (text, a list or a table where another belongs)"
+                .to_owned()
+        } else {
+            m.to_owned()
+        },
+    )
+}
+
+fn server(name: &str, value: &toml::Value) -> Result<Server, McpError> {
     let Some(table) = value.as_table() else {
         return Err(McpError::Invalid("must be a table".to_owned()));
     };
-    // A gateway kind says so before its other fields (which slice 1 doesn't know) do.
-    match table.get("kind").and_then(toml::Value::as_str) {
-        Some("hub") => return Err(McpError::NotYet("hub")),
-        Some("remote") => return Err(McpError::NotYet("remote")),
-        _ => {}
+    if matches!(
+        table.get("kind").and_then(toml::Value::as_str),
+        Some("hub" | "remote")
+    ) {
+        let def: GatewayDef = value
+            .clone()
+            .try_into()
+            .map_err(|e: toml::de::Error| type_error(&e))?;
+        return GatewayServer::new(name, def).map(Server::Gateway);
     }
-    let def: McpServerDef = value.clone().try_into().map_err(|e: toml::de::Error| {
-        // The parser's type errors quote the value; say what is wrong without it.
-        let m = e.message();
-        McpError::Invalid(
-            if m.starts_with("invalid type") || m.starts_with("invalid value") {
-                "a setting has the wrong type (text, a list or a table where another belongs)"
-                    .to_owned()
-            } else {
-                m.to_owned()
-            },
-        )
-    })?;
-    LocalServer::new(name, def)
+    let def: McpServerDef = value
+        .clone()
+        .try_into()
+        .map_err(|e: toml::de::Error| type_error(&e))?;
+    LocalServer::new(name, def).map(Server::Local)
 }
 
 /// What a server may not run files from: files that live in a checkout of the knowledge
@@ -333,12 +352,12 @@ argz = ["y"]
                 .unwrap()
         };
         assert!(
-            msg("later").contains("arrives with the gateway"),
+            msg("later").contains("`url` is only for servers reached by URL"),
             "{}",
             msg("later")
         );
         assert!(
-            msg("leaky").contains("env TOKEN: This looks like a key or token."),
+            msg("leaky").contains("env TOKEN: This looks like a key or token,"),
             "{}",
             msg("leaky")
         );
@@ -478,24 +497,59 @@ pub fn holds_key(text: &str) -> bool {
             _ => None,
         }
     }
-    fn walk(v: &toml::Value, command: Option<&str>) -> bool {
+    /// A whole `{secret:<name>}` value names a key in the hub's keystore; it isn't one.
+    fn reference(s: &str) -> bool {
+        atlas_core::catalog::mcp_gateway::secret_ref(s).is_some()
+    }
+    /// Where a table sits: the file itself, `servers`, one server, or deeper.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum At {
+        File,
+        Servers,
+        Server,
+        Inside,
+    }
+    fn walk(v: &toml::Value, command: Option<&str>, at: At) -> bool {
         match v {
-            toml::Value::String(s) => looks_secret(s),
+            toml::Value::String(s) => !reference(s) && looks_secret(s),
             toml::Value::Array(a) => {
                 let args: Vec<String> = a.iter().filter_map(plain).collect();
-                secret_in_command(command, &args) || a.iter().any(|x| walk(x, None))
+                secret_in_command(command, &args) || a.iter().any(|x| walk(x, None, At::Inside))
             }
             toml::Value::Table(t) => {
                 let command = t.get("command").and_then(toml::Value::as_str);
+                // A remote server's own `key` and `header` name a keystore entry and a
+                // header; nowhere else does that hold.
+                let remote = at == At::Server
+                    && t.get("kind").and_then(toml::Value::as_str) == Some("remote");
                 t.iter().any(|(k, v)| {
-                    looks_secret(k)
-                        || v.as_str().is_some_and(|s| secret_env(k, s))
-                        || (v.is_integer() || v.is_float()) && secret_name(k)
-                        || match v {
-                            // `-p` is read by the command its arguments go to.
-                            toml::Value::Array(_) if k == "args" => walk(v, command),
-                            _ => walk(v, None),
-                        }
+                    let named = remote
+                        && match k.as_str() {
+                            "key" => v.as_str().is_some_and(|n| {
+                                atlas_core::catalog::mcp_gateway::valid_key_name(n)
+                                    && !looks_secret(n)
+                            }),
+                            "header" => v.as_str().is_some_and(|h| {
+                                h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                                    && !looks_secret(h)
+                            }),
+                            _ => false,
+                        };
+                    let next = match (at, k.as_str()) {
+                        (At::File, "servers") => At::Servers,
+                        (At::Servers, _) => At::Server,
+                        _ => At::Inside,
+                    };
+                    !named
+                        && (looks_secret(k)
+                            || v.as_str()
+                                .is_some_and(|s| !reference(s) && secret_env(k, s))
+                            || (v.is_integer() || v.is_float()) && secret_name(k)
+                            || match v {
+                                // `-p` is read by the command its arguments go to.
+                                toml::Value::Array(_) if k == "args" => walk(v, command, next),
+                                _ => walk(v, None, next),
+                            })
                 })
             }
             _ => false,
@@ -505,13 +559,13 @@ pub fn holds_key(text: &str) -> bool {
         looks_secret(c)
             || secret_in_args(&quoted_strings(c))
             || toml::from_str::<toml::Table>(c.trim())
-                .is_ok_and(|t| walk(&toml::Value::Table(t), None))
+                .is_ok_and(|t| walk(&toml::Value::Table(t), None, At::Inside))
     });
     if in_comments {
         return true;
     }
     match toml::from_str::<toml::Table>(text) {
-        Ok(t) => walk(&toml::Value::Table(t), None),
+        Ok(t) => walk(&toml::Value::Table(t), None, At::File),
         Err(_) => text.lines().any(looks_secret) || secret_in_args(&quoted_strings(text)),
     }
 }
@@ -680,7 +734,7 @@ pub fn check_server(name: &str, input: &ServerInput) -> Result<(), EditRefused> 
         .map(|_| ())
         .map_err(|e| match e {
             McpError::Secret(_) => EditRefused(atlas_core::catalog::secret::REFUSAL.to_owned()),
-            other => EditRefused(format!("{}: {other}", shown_name(name))),
+            other @ McpError::Invalid(_) => EditRefused(format!("{}: {other}", shown_name(name))),
         })
 }
 
@@ -752,6 +806,54 @@ pub fn set_server(
     Ok(out)
 }
 
+/// `text` with a new hub or remote server `name` added at the end as `table`, as Bring in
+/// makes it. The whole file must still read as atlasd and the hub read it, with this server
+/// valid and no value that looks like a key.
+///
+/// # Errors
+/// A server of that name exists, the result isn't valid, or it would hold a key.
+pub fn add_gateway_server(
+    text: &str,
+    name: &str,
+    table: toml_edit::Table,
+) -> Result<String, EditRefused> {
+    let mut doc = doc_of(text)?;
+    if doc.get("servers").is_none() {
+        let mut t = toml_edit::Table::new();
+        t.set_implicit(true);
+        doc.insert("servers", toml_edit::Item::Table(t));
+    }
+    let servers = doc
+        .get_mut("servers")
+        .and_then(toml_edit::Item::as_table_mut)
+        .ok_or_else(|| {
+            EditRefused("`servers` in mcp.toml isn't a table, so Atlas won't change it.".to_owned())
+        })?;
+    if servers.contains_key(name) {
+        return Err(EditRefused(format!(
+            "A server named {name} is already in mcp.toml."
+        )));
+    }
+    servers.insert(name, toml_edit::Item::Table(table));
+    let out = doc.to_string();
+    if holds_key(&out) {
+        return Err(EditRefused(atlas_core::catalog::secret::REFUSAL.to_owned()));
+    }
+    let list =
+        parse_mcp(&out).map_err(|e| EditRefused(format!("mcp.toml wouldn't be valid: {e}")))?;
+    if let Some((_, why)) = list.problems.iter().find(|(n, _)| n == name) {
+        return Err(EditRefused(format!(
+            "{name} wouldn't be valid in mcp.toml: {why}"
+        )));
+    }
+    if !list.gateway.iter().any(|s| s.name.as_str() == name) {
+        return Err(EditRefused(format!(
+            "{name} wouldn't be valid in mcp.toml."
+        )));
+    }
+    Ok(out)
+}
+
 /// `text` without server `name`.
 ///
 /// # Errors
@@ -769,6 +871,38 @@ pub fn remove_server(text: &str, name: &str) -> Result<String, EditRefused> {
         )));
     }
     Ok(doc.to_string())
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::holds_key;
+
+    #[test]
+    fn a_secret_reference_and_a_key_name_are_not_keys() {
+        let ok = "version = 1\n[servers.search]\nkind = \"remote\"\nurl = \"https://mcp.example.com/mcp\"\nkey = \"search\"\nheader = \"X-Api-Key\"\n\n[servers.gh]\nkind = \"hub\"\ncommand = \"gh-mcp\"\nenv = { GITHUB_TOKEN = \"{secret:github}\" }\n";
+        assert!(!holds_key(ok));
+        // Made up; not a real credential.
+        let fake = "ghp_000000000000000000000000000000000000";
+        assert!(holds_key(&ok.replace("{secret:github}", fake)));
+        assert!(holds_key(
+            &ok.replace("key = \"search\"", &format!("key = \"{fake}\""))
+        ));
+        // Only a whole value is a reference.
+        assert!(holds_key(
+            &ok.replace("{secret:github}", "Bearer {secret:github}")
+        ));
+        // Only a remote server's own `key` and `header` are names.
+        let nested = "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\nenv = { kind = \"remote\", key = \"plainword\" }\n";
+        assert!(holds_key(nested));
+        assert!(holds_key(&ok.replace(
+            "X-Api-Key",
+            "ghp_000000000000000000000000000000000000"
+        )));
+        // A local server's `key` field isn't a keystore name.
+        assert!(holds_key(
+            "version = 1\n[servers.x]\nkind = \"local\"\ncommand = \"x\"\nenv = { API_KEY = \"hunter2hunter2\" }\n"
+        ));
+    }
 }
 
 #[cfg(test)]
@@ -816,7 +950,7 @@ mod edit_tests {
         let e = set_server("version = 1\n", None, "gh", &i).unwrap_err();
         assert_eq!(
             e.0,
-            "This looks like a key or token. Atlas doesn't hold keys yet, so it can't go in mcp.toml."
+            "This looks like a key or token, so it can't go in mcp.toml. Set it as a key on the MCP page and name it as {secret:<name>} in a hub or remote server."
         );
         let mut i = input("gh");
         i.args = vec!["--token".into(), "abc123".into()];

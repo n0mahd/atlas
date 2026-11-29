@@ -29,11 +29,12 @@ when this page and the code disagree about which crates exist or which paths it 
 | Instruction files | `crates/atlas-harness/src/readers.rs`, `crates/atlas-harness/src/instructions.rs`, `crates/atlas-web/src/instructions_manage.rs` |
 | Skill updates from GitHub | `crates/atlas-fs/src/lock.rs`, `crates/atlas-web/src/updates.rs` |
 | Projects and memory on each machine | `crates/atlas-client/src/project.rs`, `crates/atlas-client/src/tree.rs` |
+| The MCP gateway and keys | `crates/atlas-gateway/src/lib.rs` (one request), `crates/atlas-web/src/gateway.rs` (signed servers, tokens, pages), `crates/atlas-keystore/src/lib.rs` |
 
 ## Components
 - **atlas-hub**: runs on whichever machine the user picks. Web UI over Tailscale, git
   working copies of the knowledge repo and of each registered project repo, the status
-  store, the release builder, and later the MCP gateway and keystore.
+  store, the release builder, the MCP gateway and the keystore.
 - **atlasd**: one per user account on every machine. Pulls signed releases from the hub,
   verifies them, computes a plan, writes each harness's files, reports status.
 - **Local Atlas**: a downloadable desktop app (Tauri) on every machine, paired to the
@@ -55,14 +56,14 @@ Built:
 | `atlas-web` | The hub's UI and API (axum + askama + htmx). It also holds the write logic (saving, sending, pairing, tokens, sessions), which the target design puts behind ports in the core. |
 | `atlas-client` | `atlasd`: fetch, verify, plan, apply, report; and the `atlasd machines` workstation commands. |
 | `atlas-hub` | The hub binary: configuration, the Unix socket, first run. |
+| `atlas-keystore` | MCP keys on the hub: one age file per key (X25519, to the hub's own identity), read only into `Secret<T>`; export and restore of an encrypted backup. No serde, no web types. |
+| `atlas-gateway` | The MCP gateway: agents speak Streamable HTTP to it with their machine's gateway token; it checks the token and the server's scope and tool allowlist, adds the key from the keystore and forwards (remote servers) or bridges to a stdio child it runs (hub servers). It reads only `method`, the tool name and `tools/list` results, and logs machine, server, tool and verdict, never arguments or results. |
 
 Planned (none of these exists, and nothing below may assume they do):
 
 | Crate | Role |
 |---|---|
-| `atlas-keystore` | MCP secrets, encrypted with age. |
 | `atlas-tailscale` | Identifies peers through Tailscale WhoIs, replacing trust in the header `tailscale serve` sets. |
-| `atlas-gateway` | The MCP gateway (phase 4). |
 | `atlas-testkit` | Fakes for every port plus a contract suite each adapter must pass. Waits on the ports. |
 
 Phase 2 editing is live (decision 0016). Phase 3 is the client (`atlasd`, decision 0023).
@@ -103,7 +104,8 @@ Elsewhere or planned:
   a passkey and creating a CLI token also need a fresh tap, which yields a single-use
   grant for that action and session (decision 0038). One-time codes are checked and used
   under one lock (decision 0039). There is no audit log yet.
-- **Gateway** (MCP servers, tool allowlists, scoped tokens) is planned for phase 4.
+- **Gateway** (`atlas-gateway`, wired in `atlas-web::gateway`): MCP servers from the latest
+  signed update, tool allowlists, a gateway token per paired client and the use log.
 
 ## How a change travels
 1. An edit in the UI becomes a git commit.
@@ -151,14 +153,25 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
 - atlasd runs as a user service, never as root, and never executes content it receives.
   A local stdio MCP server starts, and a hook is installed, only if it arrived in a
   signed release (decisions 0009, 0010).
+- The hub serves an MCP server through its gateway, and starts a hub-run one, only from
+  the `mcp.toml` pinned by the latest stored update whose signature it has checked again
+  (`atlas_web::gateway::signed_servers`). Unsent edits are never served or run.
 - The owner sees every hook an update adds or changes, and every change to the trusted
   passkeys, before signing it; the hub signs exactly the bytes that page was built from
   (decision 0040).
 - A machine trusts the hub once, at pairing: the installer and the atlasd build come
   from the hub, checked only against the hub's own checksum, and the owner keys a
   machine will accept arrive then.
-- Planned with phase 4: MCP keys never leave the hub. The gateway adds them to upstream
-  calls. The UI can replace a key but never show it.
+- MCP keys never leave the hub. They are age files in the hub's keystore, read only into
+  `Secret<T>`, and the gateway adds each one only to requests for its own server, at the
+  URL in the signed config (no redirects), or to its hub-run server's environment. Agents
+  hold only a reference to their machine's gateway token file, which the owner can revoke
+  with a passkey tap.
+- A hub-run server (`kind = "hub"`) runs on the hub as the hub's user, with access to the
+  hub's files, its state folder and keystore identity included. It starts only from a
+  signed update the owner was shown, never from a file in the knowledge or public skills
+  repo; the check page says where it runs. Run only servers you would trust with the hub. Setting, replacing or removing a key, and moving one in from an
+  agent's file, each need a fresh tap; the page never holds a key.
 
 ## Types that carry security rules
 Built: `Untrusted<Markdown>` (`crates/atlas-core/src/untrusted.rs`; raw text is reached
@@ -166,9 +179,13 @@ only by the sanitiser and by templates that escape it) and atlasd's `Plan`
 (`crates/atlas-client/src/plan.rs`; what a run will write, computed before anything is
 written and shown by `atlasd run --dry-run`).
 
+`Secret<T>` (`crates/atlas-keystore/src/secret.rs`): no Debug, Display, Serialize or
+Clone, zeroed on drop, reached only through `expose()`, whose production call sites
+`crates/atlas-gateway/tests/expose_sites.rs` lists.
+
 Planned: `VerifiedRelease` (only constructible by checking a signature; today
-`atlas_verify::verify` returns a plain result that callers must not ignore), `Secret<T>`
-(no Debug, Display or Serialize; zeroed on drop), `ScopedPath`, `Actor`.
+`atlas_verify::verify` returns a plain result that callers must not ignore), `ScopedPath`,
+`Actor`.
 
 ## Web UI (from phase 1)
 - Reachable only on the hub's Tailscale address, over HTTPS with a ts.net certificate
@@ -222,11 +239,12 @@ signatures/attestations automatically in the installers.
 ## Threats
 | Threat | Mitigation |
 |---|---|
-| Hub compromise | Not solved. An update needs a tap from the owner's passkey, which stops an attacker who only reads the hub's files or holds a session; but a hub that is taken over serves the page that asks for the tap and can misuse the next one, can withhold updates, and is trusted by any machine paired afterwards. Planned: signing in Local Atlas, signed atlasd builds, and MCP keys in a keystore that never shows them. |
+| Hub compromise | Not solved. An update needs a tap from the owner's passkey, which stops an attacker who only reads the hub's files or holds a session; but a hub that is taken over serves the page that asks for the tap and can misuse the next one, can withhold updates, and is trusted by any machine paired afterwards. MCP keys are in the hub's keystore, which no page shows and no session can read. Planned: signing in Local Atlas, signed atlasd builds. |
 | Another tailnet device | Only listed Tailscale logins can read; changes need a passkey session; each machine has its own token. Planned: Tailscale WhoIs instead of the header. |
 | Hub web process starting SSH sessions | Only behind a passkey session and CSRF; the target is checked strictly and passed after `--`, never through a shell (decision 0025). |
 | Poisoned content (skills, memory, hooks) | `Untrusted<Markdown>` and sanitised rendering keep it from running in the hub's pages. Nothing yet checks what the text tells an agent to do. Planned: a scanner that flags it. |
-| Secret leaks | Tokens are stored as hashes; secret-looking values in hook commands are masked on screen (`mask_secrets`). Planned: `Secret<T>`. Nothing yet stops a secret being typed into a file that goes to git. |
+| Secret leaks | Tokens are stored as hashes; secret-looking values in hook commands are masked on screen (`mask_secrets`). MCP keys are age-encrypted, read only into `Secret<T>`, never logged or returned, and reach only their own server. Nothing yet stops a secret being typed into a file that goes to git. |
+| A stolen agent config | It holds that machine's gateway token, not a key: the owner revokes it on Machines with a passkey tap, and each server's `machines` and `tools` lists bound what it can reach. |
 | Bad client writes | Pure plans, dry runs, managed entries only, atomic writes. |
 | Replay of an old release | Release numbers must increase. |
 | Tampering in transit or at GitHub | Signature and tree-hash checks in atlasd. |
@@ -248,7 +266,9 @@ to run it and how to read the evidence, and its `features/` map defines coverage
 | Where each skill goes | `<knowledge>/atlas/placements.toml`: only exceptions (agents off, only-projects, items kept outside); see `documents/skills.md` |
 | Hooks | `<knowledge>/hooks/<name>/` and `<repo>/.agents/hooks/<name>/`: a manifest (event, matcher, harnesses, optional machines) plus its script and any script it carries |
 | Subagents | `<knowledge>/agents/<name>.md`, linked into `~/.claude/agents` (Claude Code only, decision 0028) |
-| MCP servers | `<knowledge>/mcp.toml`: local (stdio) servers, written into each harness's MCP config by atlasd (decision 0055); hub and remote servers, and secrets in the hub keystore, come with the gateway |
+| MCP servers | `<knowledge>/mcp.toml`: local (stdio) servers, written into each harness's MCP config by atlasd (decision 0055); hub and remote servers, which the hub's gateway serves only from the commit the latest signed update pins, and which atlasd writes into Claude Code's, OpenCode's and Pi's configs as the gateway's address plus a reference to the machine's token file |
+| MCP keys | `<state>/keystore/<name>.age` and `identity.txt` on the hub, never in git |
+| A machine's gateway token | `~/.local/state/atlas-client/gateway/` on each machine (0600): the token in the three forms agents read it in; agents' configs name the files |
 | Projects, machines | `atlas.toml` in the hub's data repo |
 
 `<knowledge>` is the user's knowledge repo, configured on the hub.

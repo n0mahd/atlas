@@ -9,6 +9,7 @@
 use atlas_core::catalog::MCP_FILE;
 use atlas_core::catalog::mcp::filled_in;
 use atlas_core::catalog::mcp::{MCP_MAX_BYTES, paths_in};
+use atlas_core::catalog::mcp_gateway::{secret_ref, valid_key_name};
 use atlas_core::catalog::secret::{HIDDEN, looks_secret, mask_command, secret_env};
 use atlas_fs::Sources;
 use atlas_git::Repo;
@@ -104,11 +105,83 @@ fn shown(value: &str) -> String {
     }
 }
 
+/// A hub or remote server's own facts: where it runs or what it reaches, the keys it
+/// uses by name only, and what agents get instead of a key.
+fn gateway_facts(kind: &str, t: &toml::Table, out: &mut Vec<(String, String)>) {
+    if kind == "remote" {
+        let url = text(t.get("url"));
+        out.push((
+            "URL".to_owned(),
+            if looks_secret(&url) {
+                HIDDEN.to_owned()
+            } else {
+                quoted(&url)
+            },
+        ));
+        let key = text(t.get("key"));
+        if !key.is_empty() {
+            let name = if valid_key_name(&key) {
+                key
+            } else {
+                HIDDEN.to_owned()
+            };
+            let how = match text(t.get("header")).as_str() {
+                "" | "bearer" => "as Authorization: Bearer".to_owned(),
+                h if !looks_secret(h) => format!("as {}", escaped(h, false)),
+                _ => String::new(),
+            };
+            out.push((
+                "Key".to_owned(),
+                format!("{name} from the hub's keystore, sent {how}")
+                    .trim_end()
+                    .to_owned(),
+            ));
+        }
+    }
+    for (label, field) in [("Tools", "tools"), ("Machines", "machines")] {
+        let list = strings(t.get(field));
+        let shown: Vec<String> = list
+            .iter()
+            .map(|n| {
+                if looks_secret(n) {
+                    HIDDEN.to_owned()
+                } else {
+                    escaped(n, false)
+                }
+            })
+            .collect();
+        out.push((
+            label.to_owned(),
+            if shown.is_empty() {
+                "All".to_owned()
+            } else {
+                shown.join(", ")
+            },
+        ));
+    }
+    out.push((
+        "Agents get".to_owned(),
+        "Gateway address and token file (Claude Code, OpenCode, Pi); never a key".to_owned(),
+    ));
+}
+
 fn facts(t: &toml::Table) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let kind = text(t.get("kind"));
     if kind != "local" {
-        out.push(("Kind".to_owned(), kind));
+        out.push((
+            "Kind".to_owned(),
+            match kind.as_str() {
+                "hub" => "hub: runs on the hub, reached through its gateway".to_owned(),
+                "remote" => "remote: reached through the hub's gateway".to_owned(),
+                _ => escaped(&kind, false),
+            },
+        ));
+    }
+    if kind == "remote" {
+        gateway_facts(&kind, t, &mut out);
+        out.push(("Agents".to_owned(), agents(t.get("harnesses"))));
+        return out;
     }
     out.push(("Runs".to_owned(), shown(&text(t.get("command")))));
     let args = mask_command(Some(&text(t.get("command"))), &strings(t.get("args")));
@@ -128,7 +201,11 @@ fn facts(t: &toml::Table) -> Vec<(String, String)> {
     if let Some(env) = t.get("env").and_then(toml::Value::as_table) {
         for (k, v) in env {
             let value = text(Some(v));
-            let (name, value) = if secret_env(k, &value) {
+            let (name, value) = if kind == "hub"
+                && let Some(key) = secret_ref(&value)
+            {
+                (quoted(k), format!("key {key} from the hub's keystore"))
+            } else if secret_env(k, &value) {
                 (
                     if looks_secret(k) {
                         HIDDEN.to_owned()
@@ -148,6 +225,13 @@ fn facts(t: &toml::Table) -> Vec<(String, String)> {
         let needs: Vec<String> = needs.iter().map(|n| quoted(n)).collect();
         out.push(("Needs".to_owned(), needs.join(", ")));
     }
+    if kind == "hub" {
+        out.push((
+            "Runs on".to_owned(),
+            "The hub, with access to the hub's files".to_owned(),
+        ));
+        gateway_facts(&kind, t, &mut out);
+    }
     out.push(("Agents".to_owned(), agents(t.get("harnesses"))));
     for key in t.keys() {
         let known = [
@@ -158,6 +242,11 @@ fn facts(t: &toml::Table) -> Vec<(String, String)> {
             "requires",
             "harnesses",
             "description",
+            "url",
+            "key",
+            "header",
+            "tools",
+            "machines",
         ];
         if !known.contains(&key.as_str()) {
             out.push(("Also".to_owned(), format!("{key} (not shown)")));
@@ -294,7 +383,14 @@ pub(crate) fn changes(
                 .filter(|(n, _)| n == name)
                 .map(|(_, m)| format!("Your machines will skip it: {m}")),
         );
-        if from_repo(&t, sources) {
+        let kind = text(t.get("kind"));
+        if kind == "hub" && from_repo(&t, sources) {
+            change.notes.push(
+                "It runs files from the knowledge repo, which the hub doesn't run, so it stays off."
+                    .to_owned(),
+            );
+        }
+        if kind == "local" && from_repo(&t, sources) {
             change.notes.push(
                 "It runs files from the knowledge repo, which machines don't run MCP servers from yet, so your machines will refuse it."
                     .to_owned(),
@@ -311,6 +407,60 @@ mod tests {
 
     fn table(text: &str) -> toml::Table {
         toml::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn gateway_servers_show_key_names_and_what_agents_get() {
+        let t = table(
+            r#"kind = "remote"
+url = "https://mcp.example.com/mcp"
+key = "search"
+header = "X-Api-Key"
+tools = ["search"]"#,
+        );
+        let shown = as_lines(&facts(&t));
+        assert!(
+            shown.contains("url: \"https://mcp.example.com/mcp\""),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("key: search from the hub's keystore, sent as X-Api-Key"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("tools: search") && shown.contains("machines: All"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("agents get: Gateway address and token file"),
+            "{shown}"
+        );
+        assert!(!shown.contains("runs:"), "{shown}");
+
+        let t = table(
+            r#"kind = "hub"
+command = "github-mcp"
+env = { GITHUB_TOKEN = "{secret:github}", MODE = "read" }"#,
+        );
+        let shown = as_lines(&facts(&t));
+        assert!(
+            shown.contains("env: \"GITHUB_TOKEN\" = key github from the hub's keystore"),
+            "{shown}"
+        );
+        assert!(shown.contains("env: \"MODE\" = \"read\""), "{shown}");
+        assert!(
+            shown.contains("runs on: The hub, with access to the hub's files"),
+            "{shown}"
+        );
+        // Made up; not a real credential. A literal key in a hub server stays hidden.
+        let t = table(
+            "kind = \"hub\"\ncommand = \"x\"\nenv = { GITHUB_TOKEN = \"ghp_000000000000000000000000000000000000\" }",
+        );
+        let shown = as_lines(&facts(&t));
+        assert!(
+            !shown.contains("ghp_0000") && shown.contains(HIDDEN),
+            "{shown}"
+        );
     }
 
     #[test]

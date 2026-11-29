@@ -6,6 +6,7 @@ mod frontmatter;
 mod hook;
 pub mod hook_command;
 pub mod mcp;
+pub mod mcp_gateway;
 mod memory;
 pub mod placement;
 pub mod secret;
@@ -14,6 +15,7 @@ mod skill;
 pub use frontmatter::{Frontmatter, FrontmatterError, split_frontmatter};
 pub use hook::{HookDef, HookEvent, HookManifest};
 pub use mcp::{LocalServer, MCP_FILE};
+pub use mcp_gateway::GatewayServer;
 pub use memory::{MemoryFrontmatter, MemoryKind, MemoryMetadata, MemoryPage};
 pub use placement::{
     ClaudeAgentsMd, InstructionSettings, Keep, KeepKind, PLACEMENTS_FILE, Placement, Placements,
@@ -53,6 +55,8 @@ pub struct Catalog {
     pub placements: Placements,
     /// The valid local servers in `mcp.toml`; invalid ones are problems.
     pub mcp_servers: Vec<LocalServer>,
+    /// Hub and remote servers in `mcp.toml`, reached through the hub's gateway.
+    pub mcp_gateway: Vec<GatewayServer>,
     /// Why `placements` is the default although the file is there: it is invalid (or
     /// can't be read). Pages turn the switches off until it is fixed.
     pub placements_error: Option<String>,

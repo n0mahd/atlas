@@ -36,6 +36,7 @@ fn entry(name: &str, command: &str, args: &[&str], env: &[(&str, &str)]) -> McpE
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect::<BTreeMap<_, _>>(),
+        gateway: None,
     }
 }
 

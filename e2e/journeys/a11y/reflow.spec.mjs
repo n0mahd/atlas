@@ -1,6 +1,6 @@
 // Reflow (WCAG 1.4.10): at 1280, 390 and 320 CSS px wide and at 200% zoom, no screen
 // scrolls sideways and no control is cut off at the edge; the phone top bar shows every
-// section and the appearance switch. 200% zoom of the desktop window is the same CSS width
+// section with targets at least 32px wide, and the appearance switch is in Settings. 200% zoom of the desktop window is the same CSS width
 // as half of it; on a phone 200% would be ~206px, below the 320px WCAG floor.
 
 import { test, expect, shot } from "../../lib/owner.mjs";
@@ -67,8 +67,8 @@ for (const { zoom, project } of ZOOMS) {
   });
 }
 
-for (const width of [412, 390, 320]) {
-  test(`the top bar shows every section and the appearance switch at ${width}px`, async ({ owner }, info) => {
+for (const width of [412, 390, 360, 320]) {
+  test(`the top bar shows every section, each target at least 32px wide, at ${width}px`, async ({ owner }, info) => {
     test.skip(width === 412 && info.project.name !== "phone", "412px is the phone project's own width");
     const full = info.project.use.viewport;
     await owner.setViewportSize({ width, height: 640 });
@@ -77,12 +77,26 @@ for (const width of [412, 390, 320]) {
       await settle(owner);
       await shot(owner, `top bar at ${width}px`);
       const bar = owner.locator("nav.rail");
-      for (const name of ["Atlas home", "Skills", "Instructions", "Memory", "Hooks", "Machines", "MCP", "Settings", "Sign out", "System theme", "Light theme", "Dark theme"])
-        await expect(bar.getByRole(/theme|Sign out/.test(name) ? "button" : "link", { name }), `${name} in the top bar`).toBeVisible();
+      for (const name of ["Atlas home", "Skills", "Instructions", "Memory", "Hooks", "Machines", "MCP", "Settings", "Sign out"]) {
+        const target = bar.getByRole(name === "Sign out" ? "button" : "link", { name });
+        await expect(target, `${name} in the top bar`).toBeVisible();
+        const box = await target.boundingBox();
+        expect(box.width, `${name} is at least 32px wide`).toBeGreaterThanOrEqual(32);
+      }
       const cut = (await clipped(owner)).filter((c) => c.startsWith("nav "));
       expect(cut).toEqual([]);
       // The bar itself has no hidden overflow to scroll to.
       expect(await bar.evaluate((e) => e.scrollWidth - e.clientWidth), "the top bar scrolls sideways").toBe(0);
+      expect((await sideways(owner)).scroll).toBeLessThanOrEqual(width);
+      // The appearance switch is in Settings instead, as a segmented control.
+      await expect(bar.getByRole("button", { name: "Light theme" })).toBeHidden();
+      await owner.goto("/settings");
+      const appearance = owner.locator("#appearance");
+      for (const name of ["System", "Light", "Dark"]) await expect(appearance.getByRole("button", { name, exact: true })).toBeVisible();
+      await appearance.getByRole("button", { name: "Dark", exact: true }).click();
+      await expect(owner.locator("html")).toHaveAttribute("data-theme", "dark");
+      await shot(owner, `appearance in Settings at ${width}px`);
+      await appearance.getByRole("button", { name: "System", exact: true }).click();
     } finally {
       await owner.setViewportSize(full);
     }

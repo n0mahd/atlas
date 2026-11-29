@@ -20,6 +20,7 @@ yanked = "deny"
 # Unmaintained notices (not vulnerabilities) with no drop-in replacement yet:
 ignore = [
   { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml, under serde_yaml_ng: parses only the frontmatter of skills, memory and agents; moving to a safe-Rust YAML parser is in the debt register" },
+  { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5, reached only through age 0.12's P-256 (its post-quantum hybrid and HPKE recipients); the keystore uses only age's X25519 and scrypt, which never touch it. Goes when age moves to elliptic-curve 0.14" },
   { id = "RUSTSEC-2026-0374", reason = "basic-toml, used by askama_derive at build time to read askama.toml; goes when askama moves off it" },
 ]
 
@@ -45,6 +46,13 @@ multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = true
 # Each is a second copy that a dependency pins; none can be unified from here.
+# age 0.12.1, the latest release, is built on the previous RustCrypto generation (sha2
+# 0.10, p256 0.13, …); the keystore needs it (decision: keys in an age keystore). rmcp is a
+# dev-dependency of atlas-gateway only, for the SDK interop tests.
+skip-tree = [
+  { crate = "age@0.12.1", reason = "the age format's reference crate, still on the previous RustCrypto generation" },
+  { crate = "rmcp@3.12.0", reason = "dev-only: atlas-gateway's tests run the official MCP SDK through the gateway" },
+]
 skip = [
   { crate = "base64@0.21", reason = "webauthn-rs 0.6 pins it; Atlas uses 0.23" },
   { crate = "thiserror@1", reason = "webauthn-rs-core 0.6 still uses 1.x" },

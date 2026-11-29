@@ -83,8 +83,10 @@ async function tabJourney(owner) {
   // The page's own controls follow: the scope picker and the filter.
   const main = await tabTo(owner, (f) => f.inMain);
   expect(main.at(-1).ring).toBe(true);
-  // The appearance switch in the rail is on the way, each button with a ring.
-  for (const name of ["System theme", "Light theme", "Dark theme"]) {
+  // The appearance switch in the rail is on the way, each button with a ring (on a phone
+  // it is in Settings instead, so the top bar keeps room for its links).
+  const phone = (owner.viewportSize()?.width ?? 1280) <= 720;
+  for (const name of phone ? [] : ["System theme", "Light theme", "Dark theme"]) {
     const stop = [...stops, ...main].find((s) => s.inNav && s.text === name);
     expect(stop, `${name} is reachable by Tab`).toBeTruthy();
     expect(stop.ring, `${name} shows a focus ring`).toBe(true);

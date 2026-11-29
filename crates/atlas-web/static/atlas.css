@@ -541,6 +541,23 @@ details[open] > summary .chev::before { transform: rotate(45deg); }
 .prose th, .prose td { border: 1px solid var(--hair); padding: 6px 10px; text-align: left; }
 .prose img { max-width: 100%; border-radius: var(--rad-sm); }
 
+/* A small read-only ledger table, such as the gateway's use log. */
+.table-wrap { overflow-x: auto; margin: 6px 0 4px; }
+.ledger-table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+.ledger-table th { font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); text-align: left; padding: 4px 10px 5px 0; border-bottom: 1px solid var(--ink); white-space: nowrap; }
+.ledger-table td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--hair); vertical-align: baseline; white-space: nowrap; }
+.ledger-table td:last-child { white-space: normal; }
+.ledger-table .refused { display: inline-flex; align-items: center; gap: 5px; color: var(--oxblood); }
+.ledger-table th:first-child, .ledger-table td:first-child { padding-left: 8px; }
+/* On a phone each use is one small block: when, then machine, server and tool, then the verdict. */
+@media (max-width: 640px) {
+  .ledger-table thead { display: none; }
+  .ledger-table tr { display: block; padding: 7px 8px; border-bottom: 1px solid var(--hair); }
+  .ledger-table td { display: inline; padding: 0 8px 0 0; border: 0; white-space: normal; }
+  .ledger-table td:first-child { display: block; padding: 0 0 2px; color: var(--muted); }
+  .ledger-table td:last-child { display: block; padding-top: 2px; }
+}
+
 /* ------------------------------------------------------------ agent states */
 
 .agent-states { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 12px; }
@@ -916,8 +933,10 @@ form.row.static { margin: 0; }
   }
   .rail-head, :root[data-rail="collapsed"] .rail-head { flex-direction: row; border: 0; margin: 0; height: 46px; padding: 0 4px 0 0; }
   .rail-toggle, .brand-word, .rail-foot .hub-line { display: none; }
+  .rail .brand { min-width: 32px; height: 46px; justify-content: center; }
   .rail .rail-foot, :root[data-rail="collapsed"] .rail .rail-foot { margin: 0; padding: 0; border: 0; flex-direction: row; align-items: center; gap: 2px; }
-  .rail .theme-switch, :root[data-rail="collapsed"] .rail .theme-switch { margin: 0 2px; grid-template-columns: repeat(3, 26px); width: auto; }
+  /* On a phone the appearance switch lives in Settings, so every top-bar target stays wide. */
+  .rail .theme-switch, :root[data-rail="collapsed"] .rail .theme-switch { display: none; }
   .rail .foot-link, .rail .foot-button { height: 46px; min-width: 38px; padding: 0 4px; flex-direction: column; justify-content: center; gap: 2px; color: var(--rail-muted); }
   .nav { flex: 1; flex-direction: row; justify-content: space-between; }
   .nav a, :root[data-rail="collapsed"] .nav a { height: 46px; padding: 0 6px; flex-direction: column; justify-content: center; gap: 2px; }
@@ -966,23 +985,26 @@ form.row.static { margin: 0; }
 }
 @media (max-width: 520px) {
   .rail .label, :root[data-rail="collapsed"] .rail .label { display: none; }
-  .nav a, :root[data-rail="collapsed"] .nav a, .rail .foot-link, .rail .foot-button { min-width: 30px; height: 46px; padding: 0 3px; }
+  .nav a, :root[data-rail="collapsed"] .nav a, .rail .foot-link, .rail .foot-button { min-width: 32px; height: 46px; padding: 0 3px; }
   .nav { justify-content: space-around; }
-  /* The whole top bar, theme switch included, fits from 390px wide (no sideways scroll). */
-  .rail .theme-switch, :root[data-rail="collapsed"] .rail .theme-switch { grid-template-columns: repeat(3, 24px); margin: 0; }
 }
 @media (max-width: 389px) {
-  .rail, :root[data-rail="collapsed"] .rail { padding: 0 4px; gap: 2px; }
-  .nav a, :root[data-rail="collapsed"] .nav a, .rail .foot-link, .rail .foot-button { min-width: 22px; padding: 0 1px; }
-  /* Fits at 320px: buttons stay 24px wide, the gaps between them go. */
-  .rail .theme-switch, :root[data-rail="collapsed"] .rail .theme-switch { gap: 0; padding: 1px; margin: 0; }
+  /* Nine targets at least 32px wide fit at 320px: the gaps between them go. */
+  .rail, :root[data-rail="collapsed"] .rail { padding: 0 2px; gap: 0; }
+  .rail-head, :root[data-rail="collapsed"] .rail-head { padding: 0; }
+  .nav a, :root[data-rail="collapsed"] .nav a, .rail .foot-link, .rail .foot-button { min-width: 32px; padding: 0; }
 }
+
+/* Appearance in Settings: shown on phones, where the top bar has no room for it. */
+.phone-only { display: none; }
+@media (max-width: 720px) { .phone-only { display: block; } }
+.segmented { display: inline-grid; grid-template-columns: repeat(3, auto); gap: 2px; padding: 2px; border: 1px solid var(--hair); border-radius: var(--rad-sm); background: var(--ground-deep); }
+.segmented button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 0; border-radius: var(--rad-xs); background: transparent; color: var(--ink-soft); font: inherit; font-size: 14px; cursor: pointer; }
+.segmented button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--hair); }
 
 /* ------------------------------------------------------------ MCP servers */
 
 .mcp-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 14px; }
-.keys-off { display: inline-flex; align-items: center; gap: 8px; }
-.keys-off .button-plain:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-icon { width: 14px; height: 14px; }
 .keys-when { font-size: 12.5px; color: var(--muted); }
 .legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-family: var(--ui); font-size: 12.5px; color: var(--muted); }
@@ -1028,3 +1050,19 @@ a.button-ink, a.button-plain { text-decoration: none; }
   .mcp-grid thead th, .mcp-grid td { width: 34px; }
   .mcp-grid tbody th { padding-right: 10px; }
 }
+
+/* The gateway token line under each paired account on Machines. */
+.gateway-row { padding-top: 0; }
+.gateway-row .row-desc { white-space: normal; }
+
+/* MCP keys: section actions under the header, write-only key fields. */
+.section-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px 4px; }
+.section-actions > details[open] { flex-basis: 100%; }
+.panel-toggle > summary { list-style: none; width: fit-content; }
+.panel-toggle > summary::-webkit-details-marker { display: none; }
+.key-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; margin: 10px 0 4px; }
+.key-form .field { width: auto; }
+.key-flash { margin: 8px 14px 0; font-size: 14px; color: var(--ink); }
+.key-row { flex-wrap: wrap; }
+.key-row .row-actions { margin-left: auto; }
+.key-row:has(.confirm-remove[open]) .row-actions { flex-basis: 100%; }

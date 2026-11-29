@@ -69,6 +69,7 @@ fn fingerprint_of(name: &str, item: &Item) -> Option<String> {
         command,
         args,
         env,
+        gateway: None,
     }))
 }
 

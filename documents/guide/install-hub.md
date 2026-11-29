@@ -224,6 +224,38 @@ there.
 
 To remove the hub later, see [removing the hub](add-a-machine.md#removing-the-hub).
 
+## Keys for MCP servers
+
+Keys that MCP servers need (API keys, tokens) stay on the hub, in its keystore
+(`~/.local/state/atlas-hub/keystore/`). Each key is its own encrypted file; the hub uses a
+key only to reach the server it belongs to, and never shows it again.
+
+```sh
+atlas-hub keystore set search        # type the key; it isn't echoed
+atlas-hub keystore list              # names only
+atlas-hub keystore remove search
+```
+
+### Back up the keystore
+
+Keep a backup off the hub, so a lost or replaced machine doesn't lose your keys:
+
+```sh
+atlas-hub keystore export ~/atlas-keys.age              # asks for a passphrase, twice
+atlas-hub keystore export ~/atlas-keys.age --to age1…   # or encrypt to your own age key
+```
+
+The file is encrypted to that passphrase or age recipient, holds every key, and is
+written only if it doesn't exist yet. Move it somewhere safe, such as a password manager
+or an offline drive. On the new hub:
+
+```sh
+atlas-hub keystore restore atlas-keys.age                       # asks for the passphrase
+atlas-hub keystore restore atlas-keys.age --identity key.txt    # or opens it with your age identity
+```
+
+Restoring replaces keys of the same name and leaves the others.
+
 ## Add Atlas to your app launcher
 
 Open the hub page in Chrome, Chromium, Brave or Edge and choose **Install Atlas** (the

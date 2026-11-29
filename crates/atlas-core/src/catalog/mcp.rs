@@ -34,7 +34,8 @@ pub const MCP_MAX_BYTES: u64 = 256 * 1024;
 /// The only `version` this Atlas reads.
 pub const MCP_VERSION: i64 = 1;
 
-/// Where a server runs. Only `local` is handled until the gateway arrives.
+/// Where a server runs: on each machine (`local`), or behind the hub's gateway (`hub`,
+/// `remote`; see [`super::mcp_gateway`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum McpKind {
@@ -87,8 +88,6 @@ pub struct LocalServer {
 /// Why one server was skipped.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum McpError {
-    #[error("kind = \"{0}\" arrives with the gateway; only local servers are set up for now")]
-    NotYet(&'static str),
     #[error("{0}")]
     Invalid(String),
     /// A value looks like a key or token. Names the field (an env name, "an argument"),
@@ -197,7 +196,7 @@ impl LocalServer {
             return Err(McpError::Secret("its name".to_owned()));
         }
         if def.kind != McpKind::Local {
-            return Err(McpError::NotYet(def.kind.id()));
+            return Err(McpError::Invalid("not a local server".to_owned()));
         }
         if def.command.trim().is_empty() {
             return Err(McpError::Invalid("`command` is empty".to_owned()));
@@ -461,7 +460,7 @@ mod tests {
             LocalServer::new("x", d)
                 .unwrap_err()
                 .to_string()
-                .contains("arrives with the gateway")
+                .contains("not a local server")
         );
     }
 

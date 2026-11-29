@@ -77,6 +77,39 @@ pub fn release(hub: &str, token: &str) -> Result<Option<SignedRelease>, ReleaseE
     }
 }
 
+/// Why the hub gave no gateway token.
+#[derive(Debug)]
+pub enum GatewayTokenError {
+    /// The owner revoked this login's gateway token; it gets one again once paired again.
+    Revoked,
+    Failed(String),
+}
+
+/// A gateway token for this login (each call replaces the last one the hub issued).
+///
+/// # Errors
+/// The hub is unreachable, refused, or revoked this login's gateway token.
+pub fn gateway_token(hub: &str, token: &str) -> Result<String, GatewayTokenError> {
+    #[derive(serde::Deserialize)]
+    struct Issued {
+        token: String,
+    }
+    let resp = client()
+        .map_err(GatewayTokenError::Failed)?
+        .post(format!("{hub}/api/gateway/token"))
+        .bearer_auth(token)
+        .send()
+        .map_err(|e| GatewayTokenError::Failed(e.to_string()))?;
+    match resp.status() {
+        StatusCode::FORBIDDEN => Err(GatewayTokenError::Revoked),
+        s if s.is_success() => resp
+            .json::<Issued>()
+            .map(|i| i.token)
+            .map_err(|e| GatewayTokenError::Failed(format!("the hub's answer isn't valid: {e}"))),
+        _ => Err(GatewayTokenError::Failed(refused(resp))),
+    }
+}
+
 /// Sends a pass's report.
 ///
 /// # Errors

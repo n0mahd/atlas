@@ -2,6 +2,16 @@
 {% block content %}
 {% if !flash.is_empty() %}<div class="marginalia flash" role="status">{{ flash }}{% if let Some(o) = page.flash_more %}<details class="others"><summary>{{ o.line }}</summary><ul class="list-plain mono">{% for n in o.names %}<li>{{ n }}</li>{% endfor %}</ul></details>{% endif %}</div>{% endif %}
 <div class="sections">
+  <section class="section phone-only" id="appearance">
+    <div class="section-head"><h2>Appearance</h2></div>
+    <div class="setting-row">
+      <div class="segmented" role="group" aria-label="Appearance">
+        <button type="button" data-theme-pick="system" aria-pressed="true">System</button>
+        <button type="button" data-theme-pick="light" aria-pressed="false">Light</button>
+        <button type="button" data-theme-pick="dark" aria-pressed="false">Dark</button>
+      </div>
+    </div>
+  </section>
   <section class="section" id="updates" data-passkey data-next="/settings?flash=sent#updates" data-back="/settings#updates">
     <div class="section-head"><span class="num" aria-hidden="true">I</span><h2>Updates</h2><span class="count">{{ updates.len() }}</span></div>
     <form method="post" action="/settings" class="setting-row">
@@ -79,6 +89,24 @@
       <button class="button-plain" type="submit">Create token</button>
       <p class="marginalia warn-note" data-error hidden role="alert"></p>
     </form>
+  </section>
+  <section class="section" id="gateway-log">
+    <div class="section-head"><span class="num" aria-hidden="true">IV</span><h2>Gateway use</h2><span class="count">{{ gateway_log.len() }}</span></div>
+    {% if gateway_log.is_empty() %}
+    <p class="empty">No tool calls yet.</p>
+    {% else %}
+    <div class="table-wrap">
+      <table class="ledger-table">
+        <caption class="sr">Tool calls through the hub's MCP gateway, newest first. Never what was sent or returned.</caption>
+        <thead><tr><th scope="col">When</th><th scope="col">Machine</th><th scope="col">Server</th><th scope="col">Tool</th><th scope="col">Result</th></tr></thead>
+        <tbody>
+          {% for e in gateway_log %}
+          <tr><td class="mono">{{ e.when }}</td><td>{{ e.machine }}</td><td class="mono">{{ e.server }}</td><td class="mono">{{ e.tool }}</td><td>{% if e.allowed %}<span class="ok">Allowed</span>{% else %}<span class="refused"><span class="row-flag-icon" role="img" aria-label="Refused: {{ e.reason }}" title="{{ e.reason }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>Refused</span>{% endif %}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
   </section>
 </div>
 {% endblock %}

@@ -115,11 +115,22 @@ machine (Claude Code, Codex, OpenCode, Pi, Antigravity). Open **MCP** in the hub
 - Before an update with a new or changed server is signed, the hub shows it to you first,
   as it does hooks.
 
-**Servers that need a key stay on their machine for now.** Atlas doesn't hold keys yet (they
-arrive with the gateway and its keystore). A server whose settings hold a key or token is
-shown with "Stays on this machine" and can't be brought in, and Atlas refuses to save a
-value that looks like one: "This looks like a key or token. Atlas doesn't hold keys yet, so
-it can't go in mcp.toml." Keep such a server in the agent's own settings.
+**Servers that need a key go through the hub.** A key never goes in `mcp.toml` or on a
+machine: it lives in the hub's keystore, set under **MCP → Keys** (the field is write-only,
+and saving asks for a passkey tap; the key is never shown again). A server that needs one
+is a `hub` server (a command the hub runs, with the key in its environment) or a `remote`
+one (an address the hub forwards to, adding the key). Agents reach both through the hub's
+gateway with their machine's own gateway token, which atlasd keeps in a private file and
+points Claude Code, OpenCode and Pi at; Codex and Antigravity can't read a token from a
+file, so they don't get these servers. A value that looks like a key anywhere else is
+refused: "This looks like a key or token, so it can't go in mcp.toml. Set it as a key on the
+MCP page and name it as {secret:<name>} in a hub or remote server."
+
+**Bring in with its key**: a server an agent on the hub's machine has with one key in its
+env or headers (Pi, Antigravity or Codex) can move in one confirmed step. The page lists
+each step: store the key, add the server to `mcp.toml`, remove its entry from the agent's
+file, and keep a copy of that file with the key taken out. Claude Code's `~/.claude.json`
+is never edited, so for Claude Code you move a keyed server by hand.
 
 You can also edit the file by hand, commit it, then send an update:
 
@@ -127,13 +138,31 @@ You can also edit the file by hand, commit it, then send an update:
 version = 1
 
 [servers.cua-driver]
-kind = "local"                                   # only local servers for now
+kind = "local"                                   # runs on each machine
 command = "~/.local/bin/cua-driver"
 args = ["mcp"]
 env = { CUA_TELEMETRY_ENABLED = "0" }            # no keys
 requires = ["~/.local/bin/cua-driver"]           # optional: skip machines without it
 harnesses = { only = ["claude-code", "codex"] }  # optional; or { except = [...] }
 description = "Desktop automation"               # optional
+```
+
+A server that needs a key:
+
+```toml
+[servers.search]
+kind = "remote"
+url = "https://mcp.example.com/mcp"
+key = "search"                  # a name under MCP → Keys
+header = "bearer"               # optional: Authorization: Bearer (default) or a header name
+tools = ["search"]              # optional: only these tools
+machines = ["laptop"]           # optional: only these machines
+
+[servers.github]
+kind = "hub"
+command = "github-mcp-server"
+args = ["stdio"]
+env = { GITHUB_TOKEN = "{secret:github}" }   # the whole value names the key
 ```
 
 - Names are lowercase-with-hyphens. Agent names are the ones `hook.toml` uses

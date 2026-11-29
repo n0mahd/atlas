@@ -1,4 +1,8 @@
 Settings
+Appearance
+System
+Light
+Dark
 IUpdates0
 Send changes to my machines when I saveOne passkey tap saves and sends. Machines update within a minute.
 Also push project repos after savingPushing main may deploy the project.
@@ -16,3 +20,5 @@ IIICLI tokens0
 Create a CLI tokenLets another computer add and remove machines from its terminal.
 Name the CLI token
 Create token
+IVGateway use0
+No tool calls yet.

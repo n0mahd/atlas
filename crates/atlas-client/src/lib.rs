@@ -13,6 +13,7 @@ pub mod checkout;
 pub mod config;
 pub mod desired;
 mod fsx;
+pub mod gateway;
 pub mod http;
 pub mod keep;
 pub mod pass;

@@ -44,7 +44,12 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   the last one applied and its content matches the signed tree hash. Enforced by the
   tests in `crates/atlas-verify/tests/` and `crates/atlas-client/tests/`.
 - Secrets never enter git or the client's rendered files except where a harness needs a
-  token to reach the hub's MCP gateway. Convention: there is no secrets code yet.
+  token to reach the hub's MCP gateway. MCP keys live only in the hub's keystore as
+  `Secret<T>`; enforced by the tests in `crates/atlas-keystore/tests/` and
+  `crates/atlas-gateway/tests/` (no key in any answer, log or file, `expose()` call sites
+  listed). Elsewhere convention.
+- The hub serves and runs MCP servers only from the latest signed update. Enforced by
+  `the_hub_runs_a_command_only_from_the_signed_update` in `crates/atlas-web/src/gateway.rs`.
 - Project skills belong to their project repo; Atlas commits edits there (to `main`).
   Enforced by tests in `crates/atlas-web`.
 - `atlas-core` stays pure. Enforced by
@@ -78,7 +83,7 @@ skills work about to land):
    first run have none, and the passkey
    ceremonies are tested only through the hub's pages.
 6. Planned protections the architecture page lists as not built: a content scanner,
-   `Secret<T>`, `VerifiedRelease`, Tailscale WhoIs, signed binaries.
+   `VerifiedRelease`, Tailscale WhoIs, signed binaries.
 
 Then the standing items:
 - atlasd runs every minute (decision 0042). An idle run prints nothing, but a problem it
@@ -135,6 +140,41 @@ Then the standing items:
 - Frontmatter is parsed with `serde_yaml_ng`, which sits on `unsafe-libyaml`, now
   unmaintained (RUSTSEC-2024-0449, ignored in `deny.toml` with its reason). A YAML parser
   in safe Rust would remove the ignore.
+- Hub-run servers run as the hub's user with access to its files. Sandboxing them (a
+  separate user, or bwrap, landlock or `systemd-run` with the state folder out of reach,
+  and no network but what the server needs) would contain one that misbehaves.
+- The gateway's message checks are spread across a few places; one strict validator (a
+  string method, a reply carrying a result or an error and nothing else) would replace
+  them. Until then a message without a string method passes as a reply, notifications
+  pass with any params, a bodiless GET or DELETE carries the `Mcp-*` headers unchecked,
+  integers wider than 64 bits are rewritten as floats, and a failing answer loses the
+  server's own error text.
+- A hub-run server's command is checked where it resolves on PATH, but the hub then
+  starts it by name; starting the exact resolved path (and skipping relative PATH
+  entries) would make the check and the start agree. A child's private folder stays
+  behind when the server is stopped rather than exiting.
+- A JSON-RPC error inside a successful answer is passed on as the server wrote it; a
+  server that repeats its key there would show it to the agent.
+- A hub-run server that uses a key keeps the old value until it restarts; replacing a key
+  should restart the servers that use it, and stopping one should end its whole process
+  group, not only the child.
+- The gateway has no per-token rate or concurrency limit and no upstream timeout beyond
+  the connect timeout; the use log keeps the last 500 entries, so a flood can push older
+  ones out. The stdio bridge has no limit on calls waiting for one child.
+- `crates/atlas-gateway/tests/expose_sites.rs` matches `.expose()` as text; a call written
+  another way (a method path, a line break) would get past it.
+- Codex and Antigravity get no hub or remote servers: they take a bearer token only inline
+  or from their environment, and Atlas writes tokens only by file reference. A stdio bridge
+  in atlasd (`atlasd mcp-proxy <server>`, reading the token file itself) would reach them.
+- Bring in with its key edits Pi's, Antigravity's and Codex's own files; `OpenCode`'s keep
+  comments and Claude Code's `~/.claude.json` is never edited, so those move by hand.
+- atlasd fetches its gateway token only when the files are missing, so it learns of a
+  revocation only through its agents failing; the hub refuses a new one until the machine
+  is paired again. The files stay when no gateway server is meant for the machine.
+- `atlas-web::gateway`'s tests reuse `distribute.rs`'s test hub (`SendHub`), which is now
+  `pub(crate)`; a shared test hub belongs in `atlas-testkit`.
+- A 2026-07-28-only client (no `initialize` fallback) can't use a hub-run server: the bridge
+  speaks the `initialize` handshake to its child. Remote servers pass either version.
 - `atlas-web::change` checks each touched path with its own `git status`; a bulk change of
   hundreds of skills would want one batched status call. Fine for tens.
 - MCP slice 1 (decision 0055) writes local servers for Claude Code, Codex, OpenCode, Pi and

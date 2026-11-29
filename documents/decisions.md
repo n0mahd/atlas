@@ -1025,6 +1025,176 @@ reaching the hub. Now:
   earlier timer or agent again and says so, says plainly when that fails, and names a
   `LaunchAgents` plist that would start atlasd at the next login.
 
+## 0057 · 2026-11-28 · Keys for MCP servers live in an age keystore on the hub
+MCP keys are kept by `atlas-keystore`, one age file per key under `<state>/keystore/`
+(folder 0700, files 0600), encrypted to the hub's own X25519 identity in
+`<state>/keystore/identity.txt` (0600, made on first use with `create_new`, so the hub and
+`atlas-hub keystore` agree on one). `age` is pinned at `=0.12.1` with no optional features:
+it is the reference Rust implementation of a small, audited format, the files can be read
+with the `age` CLI in an emergency, and the same crate gives passphrase (scrypt) backups.
+A key is read only into `Secret<T>`: no `Debug`, `Display`, `Serialize`, `Clone` or
+`PartialEq`, zeroed on drop, reached only through `expose()`. Compile-fail doc tests and
+a trait probe in `tests/secret.rs` keep it that way, and `atlas-gateway/tests/expose_sites.rs`
+lists every production call of `expose()`, so a new one is a reviewed change. Keys are set,
+listed (names only) and removed with `atlas-hub keystore`; reading a key from the terminal
+never echoes it and never takes it as an argument, where the process list would show it.
+`atlas-hub keystore export <file>` writes every key into one age file encrypted to a
+passphrase or an age recipient the owner gives (never to the hub's own identity, which
+would make the backup useless off the hub), and `restore` puts them into another hub's
+keystore. That is the offline backup "Moving the hub" asks for.
+`age` 0.12.1, the newest release, is still built on the previous RustCrypto generation, so
+`deny.toml` (decision 0049) skips duplicates under it with `skip-tree` and ignores
+RUSTSEC-2026-0387 (crypto-bigint 0.5, reached only through age's P-256 recipient types,
+which the keystore never uses). Both go when age moves on. Writing the age format by hand
+on the newer crates was the alternative; a second implementation of a crypto format costs
+more than a duplicate dependency tree.
+
+## 0058 · 2026-11-28 · The MCP gateway forwards; it doesn't terminate MCP
+`atlas-gateway` is a transparent Streamable HTTP forwarder, written for Atlas, not an MCP
+endpoint built on the official Rust SDK. `rmcp` 3.12.0 (Apache-2.0, released 2026-11-26)
+supports both 2025-11-25 and the stateless 2026-07-28, but it is a client and a server: a
+proxy built on it would end each agent's session at the hub and open another upstream,
+mapping every method, capability and notification by hand and negotiating versions twice,
+and its API has changed with every weekly release. The gateway needs much less: it reads a
+message's `method`, the tool name of a `tools/call`, and a `tools/list` result, and passes
+everything else through, so it works with either protocol version without negotiating.
+`rmcp` is pinned (`=3.12.0`) as a dev-dependency only, and `tests/sdk.rs` runs an rmcp client
+through the gateway to an rmcp server at both versions, which is how the SEP-2243 headers
+(`Mcp-Method`, `Mcp-Name`, `Mcp-Param-*`) were found to need forwarding.
+- **Per request**: the `atg_…` gateway token (unknown or revoked: 401), the server in the
+  latest signed update (404), the machine in its `machines` list (403); one JSON-RPC message
+  per POST (batches are refused, so a call can't hide in one); `Mcp-Method` and, for a tool
+  call, `Mcp-Name` must say what the body says (400), since servers may route on headers;
+  `tools/call` of a tool outside `tools` gets JSON-RPC -32602 and never reaches the server;
+  `tools/list` answers are filtered (JSON or SSE, bounded at 8 MB, an unreadable list is
+  replaced by an error, never passed on).
+- **Upstream**: only `content-type`, `accept`, the session, version and last-event headers
+  and the SEP-2243 headers go up; the agent's own `Authorization`, cookies and Tailscale
+  headers stay behind. The key goes in `Authorization: Bearer` or the named header, marked
+  sensitive. Redirects are never followed (a 3xx is a 502), so the key reaches only the URL
+  in the signed config; an upstream 401/403 becomes a 502 without its body. URLs are
+  `https://`, or `http://` to the hub itself; a `{secret:…}` in a URL or in a hub command's
+  `args` is refused.
+- **Logging**: the use log (`<state>/gateway-log.jsonl`, 0600, the last 500) keeps time,
+  machine, server, tool and verdict for each tool call and each refusal; Settings shows the
+  newest 50. No body, argument, result, header or key is logged anywhere.
+- **Where**: `/gateway/<server>` on the hub's router, the same Unix socket behind `tailscale
+  serve`, not `/mcp/<server>`, which would share a prefix with the MCP page's own routes.
+
+## 0059 · 2026-11-28 · Commands that need a key run on the hub
+A stdio MCP server that needs a key (`kind = "hub"`) runs on the hub under the gateway,
+option (a), not on each machine with the key fetched per session, option (b). With (a) the
+key exists in one place, the hub, and reaches only that server's environment; with (b) every
+machine that uses the server would hold the key in a process, in memory and in reach of
+every other process of that user, and a lost laptop would mean rotating it. (a) costs a
+server that needs files on the agent's own machine; such servers stay `kind = "local"` and
+take no key (decision 0009).
+- **Only from a signed update.** `atlas_web::gateway::signed_servers` reads the newest
+  stored release, checks its passkey signature again against the hub's enrolled keys and
+  origin, takes the Knowledge commit it pins, checks that commit's tree against the signed
+  tree hash and reads `mcp.toml` from that commit with `git cat-file`. Only that list
+  reaches `Gateway::set_servers`, which is the only caller of `Supervisor::sync`, which
+  alone starts children. The working copy, HEAD and unsent commits are never read, and a
+  release that fails the check serves nothing. It runs when the hub starts and after each
+  update is stored (`send_finish`). Tested in
+  `the_hub_runs_a_command_only_from_the_signed_update`. Because the check uses the hub's
+  current passkeys, removing the passkey that signed the latest update stops the gateway's
+  servers until the next update is sent.
+- **One child per server**, shared by every agent: the hub does the `initialize` handshake
+  once (as 2025-11-25) and answers each agent's `initialize` from it, gives every request a
+  fresh id and puts the agent's own back, refuses the child's own requests (sampling,
+  roots) and drops its notifications. `server/discover` gets -32601, so a 2026-07-28 client
+  falls back to `initialize`.
+- **Environment**: cleared, then `HOME`, `PATH` and the entry's `env`, with each
+  `{secret:<name>}` (a whole value only) read from the keystore at start. A missing key keeps
+  the server waiting, retried with the backoff. Its stderr is discarded, since a server's log
+  may echo what it was sent.
+- **Restart and stop**: restarted after 1 s, doubling to 60 s, reset after a minute up;
+  killed (`kill_on_drop`) when an update drops or changes its entry.
+
+## 0060 · 2026-11-28 · A gateway token per paired client
+Each paired client (atlasd on one machine and account) gets its own gateway token, `atg_`
+and 64 hex characters, separate from its atlasd token rather than derived from it: an agent
+config holds the gateway token, and a separate token means a leaked agent config can't fetch
+updates or send reports, and a leaked atlasd token can't call tools. atlasd gets it from
+`POST /api/gateway/token` with its own token; each call replaces the last. Only a SHA-256 is
+stored (`<state>/gateway-tokens.json`, 0600), with when it was issued and last used (at most
+once a minute).
+- **Scope** is the signed config's: a server's optional `machines` list names the machines
+  that may use it, and `tools` the tools; with neither, every paired machine may use every
+  tool. Keeping scope in `mcp.toml` means changing it takes a signed update, like the rest.
+- **Revoking** is per client on the Machines page ("Revoke gateway"), behind a fresh passkey
+  tap for the action `revoke_gateway:<client>` (decision 0038). It works at once, and the
+  record stays marked revoked, so atlasd can't simply ask again: the machine gets a token
+  only once it is paired again (a new client). Unpairing a client or removing a machine drops
+  its token; pairing again from the same machine and account replaces the client, so the old
+  token goes too.
+
+## 0061 · 2026-11-29 · MCP part 2: keyed servers reach agents through the gateway
+Builds on MCP slice 1 (0055) and the gateway decisions above.
+- **One parser.** `kind = "hub"` and `kind = "remote"` are `atlas_core::catalog::mcp_gateway`'s
+  `GatewayServer`, read by `atlas_fs::mcp::parse_mcp` beside local servers; the gateway's
+  own reader is gone. `{secret:<name>}` is valid only as a whole env value of a hub server,
+  and a remote server names its key by `key = "<name>"`; local servers still refuse both.
+  Every literal value still goes through the secret detector, and the push check counts a
+  whole reference and a remote server's key name as names, not keys. Slice 1's refusals of
+  `!`, `$NAME`, `${…}`, `{env:}` and `{file:}` in owner-written values stay.
+- **Keys on the MCP page**: a Keys section lists every stored key and every key a server
+  names, by name only, and sets, replaces or removes one behind a fresh tap (`set_key`,
+  `drop_key:<name>`, decision 0038). The value comes in a write-only field, is taken out of
+  the form into a `Secret` before anything else, and the answer is a redirect.
+- **What agents get**: atlasd asks the hub for its gateway token when it is missing and a
+  gateway server is meant for its machine, and keeps it in three 0600 files. Claude Code's
+  plugin gets `{"type": "http", "url", "headersHelper": "cat '<headers.json>'"}`, OpenCode
+  `"Authorization": "Bearer {file:<token>}"`, Pi `"Authorization": "!cat '<auth>'"`; each was
+  checked on the real agent against a local server that logged the header. These generated
+  entries are the only place Atlas writes a file reference or `!` command, and the check
+  page names them ("Gateway address and token file"). Codex and Antigravity take a token
+  only inline or from their environment, so they get none rather than a token in plain text.
+  Without a token, gateway entries written before stay as they are.
+- **The check before sending** shows a hub or remote server's URL or command, its key by
+  name ("search from the hub's keystore, sent as Authorization: Bearer"), its tools and
+  machines, and what agents get.
+- **Bring in with its key**: a server in Pi's, Antigravity's or Codex's own file with one key
+  (an env value or one header) becomes a hub or remote server in one confirmed step behind a
+  tap (`bring_in_key`). The confirmation names each step: store the key, add the entry to
+  `mcp.toml`, remove the entry from the agent's file, keep a copy. The form carries the
+  SHA-256 of the file the page was made from; confirming refuses if the file differs, and
+  checks it again just before the rewrite. The copy, in the hub's state folder, is the old
+  file with every occurrence of the key replaced by a note, so the key is never written
+  anywhere new. Claude Code's `~/.claude.json` is never edited, and `OpenCode`'s files keep
+  comments Atlas would lose, so those are refused with the reason.
+- **Phone top bar**: at phone widths the System/Light/Dark switch moves from the top bar to
+  Settings (a segmented control), and every top-bar target is at least 32px wide down to
+  320px.
+
+## 0062 · 2026-11-29 · What the gateway passes on, and what a hub-run server can reach
+- **Methods**: POST carries messages and gets every check; the message forwarded is the
+  one that was checked, written out again from what was parsed (a key given twice counts
+  once, as read). GET (the server's own stream) and DELETE (the end of a session) pass
+  only without a body. Any other method, or another spelling of one, gets 405 and a line
+  in the use log.
+- **A `tools` list bounds the whole server**: with one set, only `initialize`,
+  `server/discover`, `ping`, `notifications/*`, replies to the server, `tools/list` and
+  the listed tools' `tools/call` pass. Resources, prompts, completions and any other
+  method are answered with JSON-RPC -32601. Without a `tools` list every method passes.
+- **Upstream answers**: a failing answer (not 2xx) comes back as its status only.
+- **Hub-run servers run on the hub, as the hub's user, with access to the hub's files**:
+  its state folder (keystore identity, sessions, tokens, updates) included. The check page
+  says so for every `kind = "hub"` server: "The hub, with access to the hub's files". Only
+  run servers you would trust with the hub. Each starts in an empty private folder, with a
+  cleared environment holding only `HOME`, `PATH` and its own `env`. The hub runs no
+  command that lives in or names a file in a checkout of the knowledge or public skills
+  repo (by path, and where the command resolves on the PATH), checked when servers load
+  and again just before each start; slice 1's refusals of values an agent or shell fills
+  in apply to hub servers too, and the check page flags inline shell code for them.
+- **Keys**: the keystore refuses a key name that itself looks like a key, from the page
+  and the CLI; a remote server's `header` goes through the secret detector; the push check
+  counts only a remote server's own `key` and `header` as names.
+- **Gateway tokens**: a token file that can't be read refuses every token and issues none.
+- **Reloads** of the signed servers run one at a time, and servers from an older update
+  never replace a newer one's.
+
 ## 00XX · 2026-11-29 · A hook brought into Atlas carries its script
 Bring in used to write a `run.sh` that only repeated the hand-made command, such as
 `python3 ~/.claude/hooks/no-worktrees-in-projects.py`. The script it named stayed in the

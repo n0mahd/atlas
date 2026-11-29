@@ -16,6 +16,7 @@ use askama::Template;
 use atlas_core::catalog::MCP_FILE;
 use atlas_core::catalog::edit::RepoKind;
 use atlas_core::catalog::mcp::{HarnessFilter, LocalServer};
+use atlas_core::catalog::mcp_gateway::{EnvValue, GatewayKind, GatewayServer};
 use atlas_core::catalog::secret::{HIDDEN, mask_command, secret_env};
 use atlas_core::kernel::{HarnessKind, Scope};
 use atlas_fs::mcp::{OutsideServer, ServerInput};
@@ -29,7 +30,7 @@ use crate::review::{escaped, quoted};
 use crate::views::Page;
 use crate::{AppError, AppState, ListQuery, icons};
 
-/// The agents Atlas writes MCP servers for (decision 00XX, MCP slice 1).
+/// The agents Atlas writes MCP servers for (decision 0055).
 pub(crate) const MCP_AGENTS: [HarnessKind; 5] = [
     HarnessKind::ClaudeCode,
     HarnessKind::Codex,
@@ -46,9 +47,21 @@ const K_LOCAL: &str = r#"<svg class="kind-icon" viewBox="0 0 24 24" fill="none" 
 const KEY: &str = r#"<svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>"#;
 const LOCK: &str = r#"<svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="1"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>"#;
 
-/// Shown for a key-held server outside Atlas, in place of a Bring in button.
-pub(crate) const KEY_HELD: &str =
-    "Stays on this machine: it needs a key, and Atlas does not hold keys yet";
+/// The agents atlasd can point at the hub's gateway: they read the gateway token from a
+/// file (Claude Code's `headersHelper`, `OpenCode`'s `{file:}`, Pi's `!cmd`). Codex and
+/// Antigravity take a token only inline or from their environment, so they get none.
+pub(crate) const GATEWAY_AGENTS: [HarnessKind; 3] = [
+    HarnessKind::ClaudeCode,
+    HarnessKind::OpenCode,
+    HarnessKind::Pi,
+];
+
+const K_HUB: &str = r#"<svg class="kind-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="8" x="2" y="2" rx="1"/><rect width="20" height="8" x="2" y="14" rx="1"/><path d="M6 6h.01M6 18h.01"/></svg>"#;
+const K_REMOTE: &str = r#"<svg class="kind-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 0 20M12 2a15.3 15.3 0 0 0 0 20"/></svg>"#;
+
+/// Shown for a remote server outside Atlas that holds no key.
+pub(crate) const REMOTE_BY_HAND: &str =
+    "Stays here: add it to mcp.toml as kind = \"remote\" with its url.";
 
 /// One agent column or mark.
 #[derive(Clone, Debug)]
@@ -109,11 +122,47 @@ pub(crate) struct OutsideRow {
     pub env_names: Vec<String>,
     /// Why it can't be brought in; empty when it can.
     pub stays: String,
+    /// It holds a key that Bring in can move into the hub's keystore.
+    pub keyed: bool,
     pub also_in_atlas: bool,
+}
+
+/// A hub or remote server.
+#[derive(Clone, Debug)]
+pub(crate) struct GatewayRow {
+    pub name: String,
+    pub description: String,
+    /// `Hub` or `Remote`.
+    pub kind: &'static str,
+    pub kind_icon: &'static str,
+    /// The command the hub runs, or the URL it forwards to.
+    pub runs: String,
+    /// Plain env values of a hub command (keys are listed in `keys`, by name).
+    pub env: Vec<(String, String)>,
+    /// Key names and whether each is set.
+    pub keys: Vec<(String, bool)>,
+    pub tools: String,
+    pub machines: String,
+    pub mode: &'static str,
+    pub marks: Vec<Agent>,
+    pub flag: String,
+    pub grid: Vec<GridRow>,
+}
+
+/// A key in the hub's keystore, or one `mcp.toml` names that isn't set yet.
+#[derive(Clone, Debug)]
+pub(crate) struct KeyRow {
+    pub name: String,
+    pub set: bool,
+    pub used_by: Vec<String>,
 }
 
 pub(crate) struct McpView {
     pub servers: Vec<ServerRow>,
+    pub gateway: Vec<GatewayRow>,
+    pub keys: Vec<KeyRow>,
+    /// The line after a key action.
+    pub key_flash: String,
     pub outside: Vec<OutsideRow>,
     pub problems: Vec<String>,
     pub agents: Vec<Agent>,
@@ -165,13 +214,13 @@ pub(crate) struct McpFormPage {
     pub send_on_save: bool,
 }
 
-fn mcp_path(s: &AppState) -> PathBuf {
+pub(crate) fn mcp_path(s: &AppState) -> PathBuf {
     s.sources.knowledge.join(MCP_FILE)
 }
 
 /// `mcp.toml` as it stands, and the hash the forms carry so a stale page can't overwrite a
 /// newer file.
-fn current(s: &AppState) -> (String, String) {
+pub(crate) fn current(s: &AppState) -> (String, String) {
     let text = std::fs::read_to_string(mcp_path(s)).unwrap_or_default();
     let hash = atlas_fs::edit::content_hash(&text);
     (text, hash)
@@ -218,8 +267,12 @@ fn mode_and_marks(server: &LocalServer) -> (&'static str, Vec<Agent>) {
 }
 
 /// Where `server` is set up, one row per paired login, from its last report.
-fn grid(server: &LocalServer, clients: &[crate::clients::Client], hub: &str) -> Vec<GridRow> {
-    let name = server.name.as_str();
+fn grid(
+    name: &str,
+    wants: &dyn Fn(HarnessKind) -> bool,
+    clients: &[crate::clients::Client],
+    hub: &str,
+) -> Vec<GridRow> {
     let many: BTreeMap<&str, usize> = clients.iter().fold(BTreeMap::new(), |mut m, c| {
         *m.entry(c.machine.as_str()).or_default() += 1;
         m
@@ -249,7 +302,7 @@ fn grid(server: &LocalServer, clients: &[crate::clients::Client], hub: &str) -> 
                     };
                     if !h.present {
                         cell("none", "", "not set up here")
-                    } else if !server.wants(kind) {
+                    } else if !wants(kind) {
                         cell("off", ST_OFF, "not for this agent")
                     } else if report.mcp_skipped.iter().any(|n| n == name) {
                         cell("skipped", ST_SKIPPED, "skipped: needs a missing file")
@@ -279,10 +332,14 @@ fn outside_rows(s: &AppState, hub: &str, names: &[&str]) -> Vec<OutsideRow> {
         .map(|o: OutsideServer| OutsideRow {
             agent: agent(o.kind),
             also_in_atlas: names.contains(&o.found.name.as_str()),
+            keyed: o.found.key_held
+                && crate::mcp_bring_key::movable(s, o.kind, &o.file, &o.found.name).is_ok(),
             stays: if o.found.key_held {
-                KEY_HELD.to_owned()
+                crate::mcp_bring_key::movable(s, o.kind, &o.file, &o.found.name)
+                    .err()
+                    .map_or_else(String::new, |why| format!("Stays here: {why}"))
             } else if o.found.remote {
-                "Stays on this machine: remote servers arrive with the gateway".to_owned()
+                REMOTE_BY_HAND.to_owned()
             } else {
                 String::new()
             },
@@ -301,6 +358,13 @@ fn outside_rows(s: &AppState, hub: &str, names: &[&str]) -> Vec<OutsideRow> {
         .collect()
 }
 
+fn machine_count(clients: &[crate::clients::Client]) -> usize {
+    let mut m: Vec<&str> = clients.iter().map(|c| c.machine.as_str()).collect();
+    m.sort_unstable();
+    m.dedup();
+    m.len()
+}
+
 pub(crate) fn view(
     s: &AppState,
     snap: &crate::views::Snapshot,
@@ -317,7 +381,7 @@ pub(crate) fn view(
         .iter()
         .map(|sv| {
             let (mode, marks) = mode_and_marks(sv);
-            let grid = grid(sv, &clients, hub);
+            let grid = grid(sv.name.as_str(), &|k| sv.wants(k), &clients, hub);
             let skipped_on: Vec<&str> = clients
                 .iter()
                 .filter(|c| {
@@ -368,7 +432,12 @@ pub(crate) fn view(
             }
         })
         .collect();
-    let names: Vec<&str> = servers.iter().map(|r| r.name.as_str()).collect();
+    let (gateway, keys) = gateway_rows(s, &snap.catalog.mcp_gateway, &clients, hub);
+    let names: Vec<&str> = servers
+        .iter()
+        .map(|r| r.name.as_str())
+        .chain(gateway.iter().map(|r| r.name.as_str()))
+        .collect();
     // What the hub's own agents hold is shown only with a passkey session.
     let outside = if signed_in {
         outside_rows(s, hub, &names)
@@ -382,14 +451,12 @@ pub(crate) fn view(
         .filter(|p| p.path.ends_with(MCP_FILE))
         .map(|p| p.message.clone())
         .collect();
-    let machines = {
-        let mut m: Vec<&str> = clients.iter().map(|c| c.machine.as_str()).collect();
-        m.sort_unstable();
-        m.dedup();
-        m.len()
-    };
+    let machines = machine_count(&clients);
     McpView {
         servers,
+        gateway,
+        keys,
+        key_flash: String::new(),
         outside,
         problems,
         agents: MCP_AGENTS.iter().copied().map(agent).collect(),
@@ -406,19 +473,150 @@ pub(crate) fn view(
     }
 }
 
+/// The hub and remote servers, and every key: those in the keystore and those `mcp.toml`
+/// names. Names only; no key is read.
+fn gateway_rows(
+    s: &AppState,
+    servers: &[GatewayServer],
+    clients: &[crate::clients::Client],
+    hub: &str,
+) -> (Vec<GatewayRow>, Vec<KeyRow>) {
+    let stored: Vec<String> = s
+        .gateway
+        .as_ref()
+        .and_then(|gw| gw.keystore().names().ok())
+        .unwrap_or_default();
+    let rows = servers
+        .iter()
+        .map(|sv| {
+            let (kind, kind_icon, runs, env) = match &sv.kind {
+                GatewayKind::Hub { command, args, env } => {
+                    let plain: BTreeMap<String, String> = env
+                        .iter()
+                        .filter_map(|(k, v)| match v {
+                            EnvValue::Plain(p) => Some((k.clone(), p.clone())),
+                            EnvValue::Secret(_) => None,
+                        })
+                        .collect();
+                    let line = std::iter::once(quoted(command))
+                        .chain(mask_command(Some(command), args).iter().map(|a| {
+                            if a.contains(HIDDEN) {
+                                a.clone()
+                            } else {
+                                quoted(a)
+                            }
+                        }))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    ("Hub", K_HUB, line, env_shown(&plain))
+                }
+                GatewayKind::Remote { url, .. } => ("Remote", K_REMOTE, quoted(url), Vec::new()),
+            };
+            let keys: Vec<(String, bool)> = sv
+                .key_names()
+                .into_iter()
+                .map(|k| {
+                    let set = stored.contains(&k);
+                    (k, set)
+                })
+                .collect();
+            let (mode, marks) = match &sv.harnesses {
+                None => ("all", Vec::new()),
+                Some(HarnessFilter::Only(l)) => ("only", l.iter().copied().map(agent).collect()),
+                Some(HarnessFilter::Except(l)) => {
+                    ("except", l.iter().copied().map(agent).collect())
+                }
+            };
+            let list = |set: &Option<std::collections::BTreeSet<String>>, all: &str| {
+                set.as_ref().map_or_else(
+                    || all.to_owned(),
+                    |l| l.iter().cloned().collect::<Vec<_>>().join(", "),
+                )
+            };
+            let missing: Vec<&str> = keys
+                .iter()
+                .filter(|(_, set)| !set)
+                .map(|(k, _)| k.as_str())
+                .collect();
+            GatewayRow {
+                name: sv.name.to_string(),
+                description: escaped(sv.description.as_deref().unwrap_or_default(), false),
+                kind,
+                kind_icon,
+                runs,
+                env,
+                tools: list(&sv.tools, "All"),
+                machines: list(&sv.machines, "All paired"),
+                mode,
+                marks,
+                flag: if missing.is_empty() {
+                    String::new()
+                } else {
+                    format!("Key not set: {}", missing.join(", "))
+                },
+                grid: grid(
+                    sv.name.as_str(),
+                    &|k| sv.wants(k) && GATEWAY_AGENTS.contains(&k),
+                    clients,
+                    hub,
+                ),
+                keys,
+            }
+        })
+        .collect::<Vec<_>>();
+    let keys = key_rows(&stored, &rows);
+    (rows, keys)
+}
+
+/// Every stored key, and every key a server names that isn't stored yet, with its users.
+fn key_rows(stored: &[String], rows: &[GatewayRow]) -> Vec<KeyRow> {
+    let mut keys: Vec<KeyRow> = stored
+        .iter()
+        .map(|n| KeyRow {
+            name: n.clone(),
+            set: true,
+            used_by: Vec::new(),
+        })
+        .collect();
+    for r in rows {
+        for (k, set) in &r.keys {
+            match keys.iter_mut().find(|row| &row.name == k) {
+                Some(row) => row.used_by.push(r.name.clone()),
+                None => keys.push(KeyRow {
+                    name: k.clone(),
+                    set: *set,
+                    used_by: vec![r.name.clone()],
+                }),
+            }
+        }
+    }
+    keys.sort_by(|a, b| a.name.cmp(&b.name));
+    keys
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+pub(crate) struct KeyQuery {
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    name: String,
+}
+
 pub(crate) async fn page(
     State(s): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<ListQuery>,
+    Query(k): Query<KeyQuery>,
 ) -> Result<Html<String>, AppError> {
     let snap = s.snapshot().await?;
     let mut page = s.page(&headers, "/mcp", "MCP", &snap, &Scope::Global, false);
-    let v = view(&s, &snap, &page.hub, page.signed_in);
+    let mut v = view(&s, &snap, &page.hub, page.signed_in);
+    v.key_flash = crate::mcp_keys::flash(&k.key, &k.name);
     let plural =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     page.totals = format!(
         "{} · {}",
-        plural(v.servers.len(), "server", "servers"),
+        plural(v.servers.len() + v.gateway.len(), "server", "servers"),
         plural(v.machines, "machine", "machines")
     );
     q.apply(&mut page, &s);
@@ -511,7 +709,7 @@ pub(crate) async fn edit_form(
     show_form(&s, &headers, f, "Edit an MCP server").await
 }
 
-fn field<'a>(form: &'a [(String, String)], key: &str) -> &'a str {
+pub(crate) fn field<'a>(form: &'a [(String, String)], key: &str) -> &'a str {
     form.iter()
         .find(|(k, _)| k == key)
         .map_or("", |(_, v)| v.as_str())
@@ -600,11 +798,11 @@ fn runs_from_repo(s: &AppState, name: &str, input: &ServerInput) -> bool {
 }
 
 /// Turns the file's text into its new text, or says why not.
-type EditText = Box<dyn FnOnce(&str) -> Result<String, String> + Send>;
+pub(crate) type EditText = Box<dyn FnOnce(&str) -> Result<String, String> + Send>;
 
 /// Rewrites `mcp.toml` with `edit` and commits it as one change, unless the file changed
 /// since the page was opened.
-async fn change_file(
+pub(crate) async fn change_file(
     s: &AppState,
     headers: &HeaderMap,
     csrf: &str,
@@ -639,7 +837,11 @@ async fn change_file(
 }
 
 /// The session and CSRF token are checked before anything in the form is read.
-fn authorised(s: &AppState, headers: &HeaderMap, form: &[(String, String)]) -> Option<Response> {
+pub(crate) fn authorised(
+    s: &AppState,
+    headers: &HeaderMap,
+    form: &[(String, String)],
+) -> Option<Response> {
     let ok = s
         .writer
         .as_ref()
@@ -721,7 +923,7 @@ pub(crate) async fn remove(
 
 /// `/home/u/x` as `~/x`, so a path brought in holds no username and works on every
 /// machine.
-fn home_relative(value: &str, home: &str) -> String {
+pub(crate) fn home_relative(value: &str, home: &str) -> String {
     let home = home.trim_end_matches('/');
     let one = |v: &str| match v.strip_prefix(home) {
         Some(rest) if rest.starts_with('/') => format!("~{rest}"),
@@ -757,12 +959,11 @@ pub(crate) async fn bring_in(
         ));
     };
     if o.found.key_held {
+        // A key moves only through its own confirmed step (`mcp_bring_key`).
         return Ok(refuse(atlas_core::catalog::secret::REFUSAL));
     }
     if o.found.remote {
-        return Ok(refuse(
-            "Remote servers arrive with the gateway, so this one stays on its machine for now.",
-        ));
+        return Ok(refuse(REMOTE_BY_HAND));
     }
     let home = s.sources.home.to_string_lossy().into_owned();
     let input = ServerInput {
@@ -998,7 +1199,7 @@ mod tests {
             let json: serde_json::Value = serde_json::from_str(&body).unwrap();
             assert_eq!(
                 json["error"],
-                "This looks like a key or token. Atlas doesn't hold keys yet, so it can't go in mcp.toml."
+                "This looks like a key or token, so it can't go in mcp.toml. Set it as a key on the MCP page and name it as {secret:<name>} in a hub or remote server."
             );
             assert!(!body.contains(FAKE));
         }
@@ -1121,7 +1322,7 @@ mod tests {
             "<h2>Outside Atlas</h2>",
             ">github<",
             "GITHUB_TOKEN",
-            "Stays on this machine: it needs a key, and Atlas does not hold keys yet",
+            "Atlas never edits ~/.claude.json",
             ">docs<",
             "action=\"/mcp/bring-in\"",
             "~/.codex/config.toml",
@@ -1153,7 +1354,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert!(
-            body.contains("This looks like a key or token.") && !body.contains(FAKE),
+            body.contains("This looks like a key or token,") && !body.contains(FAKE),
             "{body}"
         );
 

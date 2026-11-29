@@ -12,6 +12,8 @@ use atlas_web::{Access, AppState};
 use serde::Deserialize;
 use tokio::net::UnixListener;
 
+mod keystore_cmd;
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
@@ -216,8 +218,15 @@ async fn subcommand(home: &Path, args: &[String]) -> bool {
             };
             create_token(home, &load_config(home), name);
         }
-        Some("-h" | "--help" | "help") => println!("{USAGE}"),
-        Some(other) => fail(format!("unknown command {other:?}\n{USAGE}")),
+        Some("keystore") => {
+            keystore_cmd::run(&state_dir(home, &load_config(home)), &args[1..])
+                .unwrap_or_else(|e| fail(e));
+        }
+        Some("-h" | "--help" | "help") => println!("{USAGE}\n{}", keystore_cmd::USAGE),
+        Some(other) => fail(format!(
+            "unknown command {other:?}\n{USAGE}\n{}",
+            keystore_cmd::USAGE
+        )),
     }
     true
 }
@@ -277,6 +286,7 @@ async fn main() {
     let skills_lock = atlas_fs::lock::global_lock_path(&home, xdg_state.as_deref());
     let state =
         AppState::new(sources, &hub_name, config.machines, writer).with_skills_lock(skills_lock);
+    state.load_gateway().await;
     let app = atlas_web::router(state, Access::new(config.allowed_logins));
 
     let socket = config.socket.map_or_else(

@@ -28,6 +28,15 @@ fn note(name: &str) -> String {
 
 /// The member's text Atlas writes for `s`: one line.
 fn body(s: &McpEntry) -> String {
+    if let Some(g) = &s.gateway {
+        let o = serde_json::json!({
+            "type": "remote",
+            "url": g.url,
+            "headers": { "Authorization": format!("Bearer {{file:{}}}", g.token_file) },
+            "enabled": true,
+        });
+        return format!("{}: {o}", Json::from(s.name.as_str()));
+    }
     let mut o = Map::new();
     o.insert("type".into(), "local".into());
     let command: Vec<Json> = std::iter::once(&s.command)

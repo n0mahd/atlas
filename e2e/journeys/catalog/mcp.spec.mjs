@@ -1,4 +1,4 @@
-// MCP servers (decision 00XX, MCP slice 1): the owner adds a server on the MCP page, looks
+// MCP servers (decision 0055): the owner adds a server on the MCP page, looks
 // at it on "Check before sending" and sends it; a key is refused in plain words; servers
 // the hub machine's agents have outside Atlas are listed, one brought in and one with a key
 // left where it is. Screenshots at 1280 and 390 wide in light and dark, and 320 in light,
@@ -68,7 +68,7 @@ test("the owner adds an MCP server, checks it and sends it", async ({ owner }, i
   await owner.getByLabel("Env", { exact: true }).fill(`BROWSER_PROFILE=work\nGITHUB_TOKEN=${FAKE}`);
   await owner.getByRole("button", { name: "Save" }).click();
   const refusal = owner.locator("form.mcp-form [data-error]");
-  await expect(refusal).toHaveText("This looks like a key or token. Atlas doesn't hold keys yet, so it can't go in mcp.toml.");
+  await expect(refusal).toHaveText("This looks like a key or token, so it can't go in mcp.toml. Set it as a key on the MCP page and name it as {secret:<name>} in a hub or remote server.");
   expect(await owner.locator("main").innerText()).not.toContain(FAKE.slice(4));
   await shots(owner, "mcp refusal");
 
@@ -106,7 +106,7 @@ test("servers outside Atlas: one brought in, one with a key left on its machine"
   await owner.goto("/mcp");
   const outside = owner.locator("#outside-atlas");
   await outside.locator('[data-key="claude-code/github"] > summary').click();
-  await expect(outside).toContainText("Stays on this machine: it needs a key, and Atlas does not hold keys yet");
+  await expect(outside).toContainText("Atlas never edits ~/.claude.json");
   await expect(outside).toContainText("GITHUB_TOKEN");
   expect(await owner.content()).not.toContain(FAKE);
   await outside.locator('[data-key="codex/docs"] > summary').click();

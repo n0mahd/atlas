@@ -31,6 +31,9 @@ All on the hub, under its state folder (default `~/.local/state/atlas-hub`) unle
 | Copies of files and folders atlasd replaced (instruction files, harness settings, memory notes) and of files edited or added in its own copies before it reset them, which may hold whatever those held | Each machine: `~/.local/state/atlas-client/replaced/<date>/` (folder 0700, copies 0600 or 0700 when executable) | Nothing is lost when atlasd replaces something | That OS account | The newest 90 days on which atlasd kept anything (counted from the newest such day, not the clock), or fewer when the copies pass 512 MB (oldest days first, never the newest, and none for a newest day bigger than that) | atlasd when it next keeps a copy; deleting the folder |
 | What sits in the hub account's agent folders outside Atlas: skill folders (`~/.claude/skills`, `~/.agents/skills` and each harness's own), Claude Code's plugin list (`~/.claude/plugins/installed_plugins.json`) and plugin skills, Claude Code's per-repo memory notes, hooks in harness settings and the script files those hooks' commands run (at most 256 KB, text, inside the home), and the skills CLI's lock files (`~/.agents/.skill-lock.json` or `$XDG_STATE_HOME/skills/.skill-lock.json`, `<repo>/skills-lock.json`) | Read on the hub when a page needs them and held only in memory; nothing is stored unless the owner acts: **Bring into Atlas** (and Home's **Bring its script in**) commits a copy to the owner's Knowledge repo, a hook that can't carry its script is limited to the hub's machine name (`machines` in `hook.toml`), and **Leave outside** records the item's path (home shown as `~`) in `atlas/placements.toml` `[keep]` | "Outside Atlas" lists, Tidy up, update checks | Signed-in owner | Copies and `[keep]`: git history; the scan: the hub's run | Git; removing the `[keep]` entry |
 | Skill-update check results (each source repo's file listing and fetched file contents) | Hub memory only, for the hub's run; never written to disk | Show and preview updates without asking GitHub again | Signed-in owner | Until the hub restarts | Restarting the hub |
+| MCP gateway tokens (one per paired client), with issue and last-use times | `gateway-tokens.json` (0600, SHA-256 only) | Agents reach MCP servers through the hub | Nobody (Machines shows only dates) | Until revoked, unpaired or the machine removed | Machines → Revoke gateway / remove |
+| MCP gateway use: time, machine, server, tool, allowed or refused | `gateway-log.jsonl` (0600) | The owner sees what agents did through the gateway | Signed-in owner (Settings) | The last 500 uses | Rotated automatically |
+| Copies of an agent's file a key was brought in from, with the key taken out | `brought-in/<date>/` in the hub's state folder (0600 in 0700 folders) | Nothing an agent had is lost when Bring in edits its file | Hub owner | Until deleted | Deleting the folder |
 | SSH targets (`user@host`) typed for an SSH install | Request only; logged (see Logs) | Install atlasd from the hub | Hub owner | Journal retention | journald |
 
 ## Logs
@@ -38,6 +41,7 @@ All on the hub, under its state folder (default `~/.local/state/atlas-hub`) unle
 | Log | Contents | Personal data? | Where / readable by | Retention |
 | --- | --- | --- | --- | --- |
 | `atlas-hub` (tracing to stderr) | Start-up, passkey enrolled (key name), CLI token created (name), update signed/sent, pairing (machine name, OS user), SSH install target and failure text, push/save failures | Machine names, OS user names, SSH targets. Never tokens, keys or passkey material | systemd user journal of the hub account | journald default |
+| `atlas-hub` gateway lines | A hub server started, stopped or waiting for a named key; an upstream unreachable or refusing the hub's key (server name only) | No. Never arguments, results, headers or keys | systemd user journal of the hub account | journald default |
 | `atlas-hub setup` / `pair` (terminal) | One-time setup link / QR code, SSH output | The setup link is a short-lived secret, shown only on the owner's terminal | Owner's terminal | Not stored |
 | `atlasd` | What it linked or wrote, problems found | Local paths | systemd user journal on Linux; `~/Library/Logs/atlasd.log` (0600) on macOS | journald default; the macOS file grows until deleted |
 
@@ -58,6 +62,8 @@ All on the hub, under its state folder (default `~/.local/state/atlas-hub`) unle
 | GitHub API (`api.github.com`, public site only) | The visitor's IP and user agent, from their browser | Star count on the landing page | n/a; could be removed |
 | GitHub API (`api.github.com`, from the hub) | The hub's IP address, the user agent `atlas-hub-skill-updates`, and which `owner/repo` (and tree or file) it asks about: the GitHub sources of the owner's skills installed with `npx skills`. No credentials or tokens are sent (anonymous requests); redirects off GitHub's API origin are refused | **Check for updates**, the update preview and **Update**, only when the signed-in owner presses them; never automatic or scheduled. Off by not pressing it | n/a; the check is the only call |
 | Cloudflare (public site only) | Visitor requests to the static landing page | Hosting the site | Any static host |
+| Remote MCP servers the owner adds (`kind = "remote"` in `mcp.toml`) | What the owner's agents ask that server and send it, through the hub: the tool name and its arguments, and the server's answers come back the same way; the owner's key for that server, in the one header the owner named; the requests come from the hub's IP address. Only these request headers are passed on: `content-type`, `accept`, `mcp-session-id`, `mcp-protocol-version`, `last-event-id`, `mcp-method`, `mcp-name` and `mcp-param-*`. No machine name, login, Tailscale header, cookie or the agent's own token is sent, and no user agent is set | The owner's agents use that server's tools, with the key kept on the hub | Whatever the provider offers; the owner chooses each server. Stop it by removing the server (or its key) on the MCP page and sending |
+| Services a hub-run MCP server contacts (`kind = "hub"`) | Whatever that program sends, from the hub, with the key the owner gave it in its environment | The owner's agents use that server's tools | The owner chooses each server. Stop it by removing the server (or its key) on the MCP page and sending |
 
 ## Usage and error telemetry
 
@@ -67,8 +73,9 @@ None. Atlas counts nothing and reports no errors anywhere except its own logs.
 
 | Secret | Lives in | Rotate when |
 | --- | --- | --- |
-| MCP API keys (phase 4) | Hub keystore (age-encrypted) | Provider compromise or a hub leak |
-| Keystore key | Hub, plus the owner's offline backup | Hub compromise |
+| MCP API keys | Hub keystore, `<state>/keystore/<name>.age` (age, X25519; 0600 in a 0700 folder); `atlas-hub keystore export` backups, encrypted to the owner's passphrase or age recipient | Provider compromise or a hub leak |
+| Keystore identity | `<state>/keystore/identity.txt` on the hub (0600) | Hub compromise: restore the keys from a backup into a new hub, which makes its own |
+| MCP gateway tokens | Hashes on the hub; on each machine in `~/.local/state/atlas-client/gateway/` (0600), which agents' configs name by path | Revoking on Machines, or a lost machine |
 | Client / CLI tokens | Hashes on the hub; plaintext only on each client (`~/.config/atlas`) | Unpairing or a lost machine |
 | Passkey sessions | `sessions.json` on the hub (0600, SHA-256 of each id, the passkey that opened it), 12 h | Sign-out, Sign out everywhere, removing that passkey, expiry |
 

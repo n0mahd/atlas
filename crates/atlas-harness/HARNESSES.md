@@ -38,7 +38,7 @@ skill links (decision 0028).
 ## MCP servers
 
 What `src/mcp/` writes for the local (stdio) servers in `<knowledge>/mcp.toml` (decision
-00XX, MCP slice 1). Paths are relative to `$HOME`. Atlas writes a harness's file only when the harness
+0055). Paths are relative to `$HOME`. Atlas writes a harness's file only when the harness
 is set up for the login.
 
 | Harness | File | Shape | Atlas's entries | Source |
@@ -51,6 +51,18 @@ is set up for the login.
 | Amp | later: `amp.mcpServers` in `.config/amp/settings.json` | `{"<name>": {"command", "args", "env"}}` | not written yet | docs |
 | Muse | later: `mcpServers` in `.config/muse/settings.json` | Claude Code's `mcpServers` shape | not written yet | verified (file) |
 | Grok Build | later: `[mcp_servers.<name>]` in `.grok/config.toml` | Codex's shape | not written yet | verified (file) |
+
+Hub and remote servers (`kind = "hub"` and `"remote"`) reach an agent as the hub's
+gateway, `<hub>/gateway/<name>`, with this login's gateway token read from a file atlasd
+keeps in `~/.local/state/atlas-client/gateway/` (0600): never the token itself, never an
+upstream key. Only agents that read a token from a file get them.
+
+| Harness | Entry | Token from | Source |
+|---|---|---|---|
+| Claude Code | `{"type": "http", "url", "headersHelper": "cat '<…>/headers.json'"}` | `headers.json`, `{"Authorization": "Bearer <token>"}` | verified (`claude mcp list`, Claude Code in a throwaway HOME against a local server that logs headers): connected, `Authorization: Bearer <token>` sent |
+| OpenCode | `{"type": "remote", "url", "headers": {"Authorization": "Bearer {file:<…>/token}"}, "enabled": true}` | `token` | verified the same way: the server saw `Authorization: Bearer <token>` |
+| Pi | `{"url", "headers": {"Authorization": "!cat '<…>/auth'"}}` | `auth`, `Bearer <token>` | verified the same way (`pi mcp list`: connected, one tool) |
+| Codex, Antigravity | none | they take a bearer token only from their environment or written inline | checked with `codex mcp add --help` and `agy mcp add --help` |
 
 Notes behind the table:
 

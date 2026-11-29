@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use atlas_core::catalog::hook_command::{self, PathAt};
 use atlas_core::catalog::mcp::LocalServer;
+use atlas_core::catalog::mcp_gateway::GatewayServer;
 use atlas_core::catalog::{
     ClaudeAgentsMd, HookManifest, MCP_FILE, PLACEMENTS_FILE, Placement, Placements,
 };
@@ -21,8 +22,15 @@ const MAX_HOOK_TOML: u64 = 64 * 1024;
 #[derive(Clone, Debug, Default)]
 pub struct McpDesired {
     pub servers: Vec<LocalServer>,
+    /// Hub and remote servers, reached through the hub's gateway.
+    pub gateway: Vec<GatewayServer>,
     /// Servers whose definition is broken: what Atlas wrote for them stays as it is.
     pub skipped: BTreeSet<String>,
+    /// This login's gateway token files and the gateway's address, when atlasd has a
+    /// token. Without one, the gateway entries Atlas wrote before stay as they are.
+    pub access: Option<crate::gateway::Access>,
+    /// This machine's name, which a gateway server's `machines` list is matched against.
+    pub machine: String,
 }
 
 /// One hook and the harnesses it is limited to (None: all that have its event).
@@ -467,7 +475,10 @@ fn mcp(knowledge: &Path, problems: &mut Vec<String>) -> Option<McpDesired> {
             }
             Some(McpDesired {
                 servers: list.servers,
+                gateway: list.gateway,
                 skipped: list.skipped,
+                access: None,
+                machine: String::new(),
             })
         }
         Err(e) => {

@@ -36,6 +36,19 @@
       </details>
       {% endif %}
     </div>
+    <div class="row static gateway-row">
+      <span class="row-main"><span class="row-desc">{{ c.gateway }}</span></span>
+      {% if page.signed_in && c.gateway_live %}
+      <details class="confirm-remove" data-key="revoke/{{ c.id }}">
+        <summary class="button-plain button-sm" aria-label="Revoke the gateway token of {{ c.user }} on {{ m.name }}">Revoke</summary>
+        <form method="post" action="/machines/{{ c.id }}/gateway/revoke" class="confirm-box" data-confirm="revoke_gateway:{{ c.id }}">
+          <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="grant" value="">
+          <span class="confirm-text">Revoke? Its agents lose hub MCP servers.</span>
+          <button class="button-plain button-sm warn-btn" type="submit">Revoke</button>
+        </form>
+      </details>
+      {% endif %}
+    </div>
     {% endfor %}
     {% if !m.harnesses.is_empty() %}
     <ul class="rows">
