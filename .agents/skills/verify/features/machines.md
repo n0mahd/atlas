@@ -34,12 +34,13 @@ watches what each machine reports, and manages machines from a workstation CLI
 - **Unpair** a client (×, with confirmation): its token stops working; its files stay.
 - **Status**: running head pluralises ("1 machine" vs "N machines"); per machine "N paired",
   per client "Update N, up to date · seen just now" or "Update N, 1 behind", problems it
-  reported, one line "Kept N files edited on this machine in Atlas's copies (…)" while
-  atlasd holds such copies, and one row per harness present (skills from Atlas / outside, instructions
+  reported, one line "Kept N files edited on this machine in Atlas's copies (…)" for a
+  week after atlasd last kept one, and one row per harness present (skills from Atlas / outside, instructions
   linked or imported, hooks, subagents). Before a machine has applied its first update,
   agent rows show outside skills and separate/missing instructions in normal ink, not warn.
-- **Install script** `GET /install`: after pairing it prints the first run's plan
-  (`atlasd run --dry-run`); at a terminal it asks "Apply this now, and keep this machine up
+- **Install script** `GET /install`: it stops an earlier install's timer or launchd agent
+  before pairing; after pairing it prints the first run's plan (`atlasd run --dry-run`);
+  when `/dev/tty` can be opened it asks "Apply this now, and keep this machine up
   to date from here on? [Y/n]" once (read from `/dev/tty`), and "n" leaves atlasd paired
   with the timer or agent not started; without a terminal (SSH, the journeys) it applies
   as before. The hub's address and each build's SHA-256 are filled in;

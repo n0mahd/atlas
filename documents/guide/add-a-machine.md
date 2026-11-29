@@ -130,9 +130,10 @@ What stays behind, because your agents are still using it:
   folders (such as `~/.claude/skills/<name>` or `~/.codex/AGENTS.md`) point into
   `~/.local/share/atlas/sources`, atlasd's local copies of your repos. They keep working
   until you delete that folder. To keep a skill, replace its link with a real copy
-  (`cp -rL ~/.claude/skills/<name> /tmp/<name>`, remove the link, move the copy back),
-  or link it to your own checkout of the knowledge repo instead. Then delete
-  `~/.local/share/atlas`. `find ~ -maxdepth 4 -lname '*/.local/share/atlas/*'` lists
+  (`cp -rL ~/.claude/skills/<name> /tmp/<name> && chmod -R u+w /tmp/<name>`, remove the
+  link, move the copy back), or link it to your own checkout of the knowledge repo
+  instead. Then delete `~/.local/share/atlas`; its copies are read-only, so first
+  `chmod -R u+w ~/.local/share/atlas`. `find ~ -maxdepth 4 -lname '*/.local/share/atlas/*'` lists
   the links that are left.
 - **Claude Code's `CLAUDE.md`.** atlasd added one line to `~/.claude/CLAUDE.md`, an
   `@` import of the instructions in `~/.local/share/atlas/sources`. Atlas can't remove

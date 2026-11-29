@@ -777,3 +777,38 @@ the rest by hand.
   `gh attestation verify <file> -R n0mahd/atlas --signer-workflow n0mahd/atlas/.github/workflows/release.yml --source-ref refs/tags/<tag>`,
   which the installers do not run automatically. A separate owner signing key verified by
   the installers remains planned debt.
+
+## 00XX · 2026-11-29 · atlasd updates a copy only after keeping every difference from what it last checked out
+Decision 0051 kept what `git status` listed before resetting a copy in place. That missed
+what only git held (a commit made inside the copy moves HEAD, so nothing differs from it; a
+file staged and then deleted) and names that aren't UTF-8, and a write landing between the
+status and the reset was lost. Now:
+
+- **The last checked-out commit is the baseline.** Each checkout records its commit in the
+  copy's `refs/atlas/applied`; differences are taken against it, never HEAD (a copy made
+  before this records its HEAD once). Every path whose content differs is a change: the
+  working tree's files (untracked and ignored too), and a version staged or committed in the
+  copy that the working tree lacks. Paths travel as bytes. A path git reports as gone holds
+  nothing; any other that can't be read stops the update.
+- **No reset in place.** The old tree is renamed aside in one step, so nothing can write to
+  it through a link; its changes are kept; only then does a fresh tree get checked out from
+  its `.git`, and the old tree is removed last. On any failure it goes back. A copy an
+  interrupted run left aside is put back (or removed, when its `.git` had already moved and
+  its changes were kept) at the next pass.
+- **Read-only folders too.** Every file and folder of a copy loses its write bits, so a new
+  file, a save by rename, a delete or a cache (`__pycache__`) fails where it is made;
+  `chmod -R u+w` comes before removing a copy by hand.
+- **One pass at a time.** A pass holds a lock (`<sources>/.lock`) while it changes copies and
+  agents' files; a second pass meanwhile says so and changes nothing. A git lock older than
+  five minutes in a copy is left by a crash and removed.
+- **What is said.** A dry run lists what a real run would keep. A link or special file in a
+  copy refuses the update with the command that removes it. Kept files are named even when a
+  later copy refuses. The report's `kept` list is capped at 50, and `kept_edits` names only
+  edits kept in the last seven days, so the Machines line clears a week after the last one.
+- **The store.** Kept copies keep their execute bit and a name that isn't UTF-8 (each such
+  byte as `%XX`). Days older than 90, then the oldest days while the store holds more than
+  512 MB, are removed when the next copy is kept (never today's).
+- **Install.** The script stops an earlier install's timer or launchd agent before pairing,
+  and asks only when `/dev/tty` can be opened.
+- Config writes keep their copy first, then re-check the planned-from bytes, then write.
+

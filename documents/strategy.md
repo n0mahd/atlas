@@ -31,10 +31,12 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   is written only if it still holds the bytes it was planned from; and what the plan shows
   (`atlasd run --dry-run`) names every line, hook or layout that goes. Enforced by
   `crates/atlas-client/tests/keep.rs` and `nothing_lost.rs`.
-- Atlas's local copies are read-only between checkouts, and anything changed or added in
-  one is kept before the copy is reset; if it can't be kept, the copy isn't reset.
-  Enforced by `crates/atlas-client/tests/copies.rs`, `nothing_lost.rs` and
-  `crates/atlas-git/tests/git.rs`.
+- Atlas's local copies (files and folders) are read-only between checkouts, and a copy is
+  updated only after everything in it that differs from the commit last checked out there
+  (working tree, index or a commit made in it) is kept; if it can't be kept, the copy stays
+  as it was. One pass at a time changes them.
+  Enforced by `crates/atlas-client/tests/copies.rs`, `kept_before_update.rs`,
+  `nothing_lost.rs` and `crates/atlas-git/tests/git.rs`.
 - A pass with nothing to do writes nothing (decision 0042). Enforced by
   `crates/atlas-client/tests/run.rs` and `nothing_lost.rs`.
 - An update is applied only if the owner's passkey signed it, its number is higher than
