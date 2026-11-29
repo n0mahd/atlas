@@ -741,3 +741,39 @@ commit. atlasd now treats whatever is changed there as the owner's:
   inside Atlas's copies is refused. A `.git/info/exclude` that isn't UTF-8 is left alone.
   The owner's comment lines above a `[[skills.config]]` table Atlas removes stay, above
   whatever followed it.
+
+## 0050 · 2026-11-28 · Prebuilt release binaries and download-first hub install
+Requiring a Rust toolchain and a multi-minute compile to try Atlas adds friction for new
+hubs and leaves `dist/` with only the hub's own architecture until the owner cross-builds
+the rest by hand.
+
+- **Release workflow (`.github/workflows/release.yml`).** On `v*` tags and
+  `workflow_dispatch`, GitHub Actions builds `--locked` static musl binaries for Linux
+  x86_64 and aarch64 (`atlas-hub-linux-<arch>`, `atlasd-linux-<arch>`) on native
+  `ubuntu-24.04` and `ubuntu-24.04-arm` runners, and macOS x86_64 and aarch64 `atlasd`
+  binaries (`atlasd-macos-<arch>`) on `macos-15` (so Apple's Security framework links
+  natively). A packaging job checks that the Linux binaries are statically linked, packs
+  `atlas-deploy.tar.gz` (`deploy/install.sh`, `deploy/atlas-hub.service`,
+  `deploy/hub.example.toml`), writes `SHA256SUMS`, and uploads a workflow artifact. On `v*`
+  tags a separate job records GitHub build-provenance attestations
+  (`actions/attest-build-provenance`, tag-only) and creates a **draft** GitHub release
+  (marking `-rc`, `-beta` and `-alpha` tags as pre-releases so they never become `latest`)
+  so a person reviews and publishes it. Every action is pinned by full commit SHA.
+- **Bootstrap (`deploy/get.sh`) and installer (`deploy/install.sh`).** People without a
+  clone run `deploy/get.sh` (POSIX `sh`, body wrapped in `main` called on the last line),
+  which resolves `/releases/latest` once to a pinned `/releases/download/<tag>` URL, checks
+  `atlas-deploy.tar.gz` against `SHA256SUMS`, connects stdin to `/dev/tty` when a terminal
+  is available so the `Continue?` prompt still runs under `curl | sh`, and passes the
+  resolved URL to `deploy/install.sh --download`. From a clone (`Cargo.toml` present),
+  `deploy/install.sh` builds from source by default so a checkout ahead of the latest
+  release never downgrades the hub or writes unknown `hub.toml` keys; it downloads
+  automatically only when the checkout sits on the exact tag of the latest release, or
+  when `--download` is passed. All downloads enforce HTTPS (`--proto '=https' --tlsv1.2`)
+  and check `SHA256SUMS` before anything is installed.
+- **Verification boundary.** `SHA256SUMS` arrives over the same HTTPS connection from the
+  same release as the binaries, so it only catches a corrupted or mismatched file; the
+  trust root is the repository's release (whoever can publish one) and `deploy/get.sh` on
+  `main`. Tagged release files carry GitHub build-provenance attestations verifiable with
+  `gh attestation verify <file> -R n0mahd/atlas --signer-workflow n0mahd/atlas/.github/workflows/release.yml --source-ref refs/tags/<tag>`,
+  which the installers do not run automatically. A separate owner signing key verified by
+  the installers remains planned debt.

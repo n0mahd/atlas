@@ -8,11 +8,15 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { test, expect } from "../../lib/owner.mjs";
+import { test, expect, shot } from "../../lib/owner.mjs";
 import { machine, sandboxEnv } from "../../lib/world.mjs";
 import { atlasd, commitFiles, copy, installHarnesses, pairMachine, put, sendNow } from "../../lib/distribute.mjs";
+import { agentsOnHub, flash, press } from "../../lib/library.mjs";
 
-test.use({ worldOptions: { tag: "placements" } });
+test.use({
+  // Switches show on a skill's page only for agents set up on the hub's own machine.
+  worldOptions: { tag: "placements", seedWith: (world) => agentsOnHub(world, ".claude", ".codex", ".pi/agent") },
+});
 
 // The folders each agent reads skills from in the home folder (atlas_harness::layouts).
 const READS = {
@@ -79,6 +83,46 @@ test("switches in placements.toml reach each agent's own setting; the owner's en
   expect(sees(m, "open-code", "pdf-tools"), "OpenCode doesn't load pdf-tools").toBe(false);
   for (const agent of ["codex", "open-code"]) expect(sees(m, agent, "deploy"), `${agent} keeps deploy`).toBe(true);
   for (const agent of ["claude-code", "pi"]) expect(sees(m, agent, "deploy"), `${agent} doesn't load deploy`).toBe(false);
+});
+
+test("a switch flipped on the skill page reaches the machine's agent settings, and back", async ({ owner, world }) => {
+  const m = machine(world, "desk");
+  installHarnesses(m, ["claude", "codex", "pi"]);
+  put(m, ".codex/config.toml", codexText);
+  await pairMachine(owner, world, m);
+
+  // Only Codex's switches: the other journeys here change Claude's, Pi's and OpenCode's.
+  const sw = (agent, skill) => owner.getByRole("switch", { name: `${agent} uses ${skill}` });
+  await owner.goto("/skills/private/pdf-tools");
+  await expect(sw("Codex", "pdf-tools")).toHaveAttribute("aria-checked", "true");
+  await press(owner, sw("Codex", "pdf-tools"), /turned=off.*agent=codex/);
+  await expect(flash(owner)).toContainText("Turned off for Codex");
+  await owner.goto("/skills/private/deploy");
+  await expect(sw("Codex", "deploy")).toHaveAttribute("aria-checked", "true");
+  await press(owner, sw("Codex", "deploy"), /turned=off.*agent=codex/);
+  await expect(flash(owner)).toContainText("Turned off for Codex");
+  await shot(owner, "deploy switched off for Codex");
+  // The switches commit and send; Send now finds nothing left, or sends what is.
+  await sendNow(owner);
+
+  let run = await atlasd(m, ["run"]);
+  test.info().attach("atlasd run after switching off", { body: run.out });
+  expect(run.code, run.out).toBe(0);
+  expect(sees(m, "codex", "pdf-tools"), "Codex doesn't load pdf-tools").toBe(false);
+  expect(sees(m, "codex", "deploy"), "Codex doesn't load deploy").toBe(false);
+  expect(sees(m, "claude-code", "pdf-tools"), "Claude keeps pdf-tools").toBe(true);
+  expect(sees(m, "pi", "pdf-tools"), "Pi keeps pdf-tools").toBe(true);
+  expect(m.read(".codex/config.toml").startsWith(codexText), "Codex keeps the owner's lines").toBe(true);
+
+  await owner.goto("/skills/private/pdf-tools");
+  await press(owner, sw("Codex", "pdf-tools"), /turned=on.*agent=codex/);
+  await expect(flash(owner)).toContainText("Turned on for Codex");
+  await sendNow(owner);
+  run = await atlasd(m, ["run"]);
+  expect(run.code, run.out).toBe(0);
+  expect(sees(m, "codex", "pdf-tools"), "Codex loads pdf-tools again").toBe(true);
+  expect(m.read(".codex/config.toml"), "pdf-tools's switch entry is gone").not.toMatch(/pdf-tools\/SKILL\.md/);
+  expect(sees(m, "codex", "deploy"), "the other switch stays").toBe(false);
 });
 
 test("a checkout of shop gets its project skill linked, kept out of git", async ({ owner, world }) => {

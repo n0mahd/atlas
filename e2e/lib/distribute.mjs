@@ -71,20 +71,21 @@ export const remoteHead = (world, name) => git(world, path.join(world.remotes, `
 
 // ---------------------------------------------------------------- the owner's side
 
-/** Clicks Pair on the Machines page and returns the command shown and its code. */
-export async function pairCode(owner, { machine } = {}) {
+/**
+ * Presses "Add a machine" on the Machines page and returns the one command it shows and
+ * that command's one-time code. Each call goes back to the page, so each gives a new code.
+ */
+export async function pairCode(owner) {
   await owner.goto("/machines");
-  if (machine) {
-    const ledger = owner.locator("section.ledger", { has: owner.getByRole("heading", { name: machine, exact: true }) });
-    await ledger.getByRole("button", { name: "Pair", exact: true }).click();
-  } else {
-    await owner.locator("form.setting-row[action='/machines/pair']").getByRole("button", { name: "Pair" }).click();
-  }
-  await expect(owner.getByRole("heading", { name: "Pair a machine" })).toBeVisible();
-  const command = (await owner.locator("pre.ink-block").first().textContent()).trim();
+  await owner.locator("form.setting-row[action='/machines/pair']").getByRole("button", { name: "Add a machine" }).click();
+  const command = (await addMachineSection(owner).locator("pre.ink-block").textContent()).trim();
   const code = command.split(" ").pop();
   return { command, code };
 }
+
+/** The "Add a machine" section that holds the install command once the button is pressed. */
+export const addMachineSection = (owner) =>
+  owner.locator("section.section", { has: owner.getByRole("heading", { name: "Add a machine", level: 2 }) });
 
 /** How many updates Settings lists. */
 export async function updateCount(owner) {
