@@ -472,3 +472,50 @@ async fn bulk_confirm_lists_exactly_what_it_deletes() {
     assert!(!page.contains("evil.test"), "{page}");
     assert!(hub.knowledge.join("memory/fact-b.md").exists());
 }
+
+/// A note edited by hand since the page was opened (not committed yet) is refused, so
+/// the edit isn't lost; one already gone is refused too, and nothing else is touched.
+#[tokio::test]
+async fn a_note_changed_underneath_is_not_deleted() {
+    let hub = hub();
+    let before = commits(&hub.knowledge);
+    let edited = "---\nname: fact-a\ndescription: First fact\n---\nEdited by hand.\n";
+    git(&hub.knowledge, &["rm", "-q", "memory/fact-b.md"]);
+    git(&hub.knowledge, &["commit", "-q", "-m", "gone by hand"]);
+    fs::write(hub.knowledge.join("memory/fact-a.md"), edited).unwrap();
+    let (status, _, body) = send(
+        &hub,
+        post(
+            &hub,
+            "/memory/fact-a/delete",
+            &[("csrf", &hub.csrf), ("file", "memory/fact-a.md")],
+            true,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("uncommitted"), "{body}");
+    assert_eq!(
+        fs::read_to_string(hub.knowledge.join("memory/fact-a.md")).unwrap(),
+        edited
+    );
+    let (status, _, body) = send(
+        &hub,
+        post(
+            &hub,
+            "/memory/bulk",
+            &[
+                ("csrf", &hub.csrf),
+                ("action", "delete"),
+                ("f", "memory/hosts/laptop/disk.md"),
+                ("f", "memory/fact-b.md"),
+                ("confirmed", "1"),
+            ],
+            true,
+        ),
+    )
+    .await;
+    assert!(status.is_client_error(), "{status} {body}");
+    assert!(hub.knowledge.join("memory/hosts/laptop/disk.md").exists());
+    assert_eq!(commits(&hub.knowledge), before + 1);
+}
