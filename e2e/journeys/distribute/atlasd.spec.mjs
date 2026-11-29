@@ -70,12 +70,18 @@ test("laptop: pair, dry run, run, status: every harness gets its files and the o
 
   // A dry run before the first run fetches Atlas's own copies to plan from and shows the
   // whole plan, but changes no agent's files.
-  const before = harnessFiles(m);
+  // The agents' files: everything but Atlas's own folders and the one holding its copies.
+  const agentFiles = () => {
+    const files = harnessFiles(m);
+    delete files[".local/share"];
+    return files;
+  };
+  const before = agentFiles();
   const dry = await atlasd(m, ["run", "--dry-run"]);
   expect(dry.code, dry.out).toBe(0);
   expect(dry.out).toContain("fetched the knowledge repo to plan from");
   expect(dry.out).toContain(`would link ~/.claude/skills/deploy → ~/.local/share/atlas/sources/knowledge/skills/deploy`);
-  expect(harnessFiles(m), "a dry run changes no agent's files").toEqual(before);
+  expect(agentFiles(), "a dry run changes no agent's files").toEqual(before);
   expect(JSON.parse(m.read(".local/state/atlas-client/state.json")).last_applied).toBeNull();
 
   const run = await atlasd(m, ["run"]);
