@@ -82,8 +82,9 @@ fn classify(source: &SourceId, path: &str) -> Kind {
         (SourceId::Knowledge, [atlas_core::catalog::MCP_FILE]) => Kind::Runs(Runs::Mcp),
         // Matched ignoring case too: some disks do.
         (SourceId::Knowledge, [first, ..])
-            if first.eq_ignore_ascii_case(atlas_core::catalog::MCP_FILE)
-                || first.eq_ignore_ascii_case("hooks") =>
+            if (first.eq_ignore_ascii_case(atlas_core::catalog::MCP_FILE)
+                && *first != atlas_core::catalog::MCP_FILE)
+                || (first.eq_ignore_ascii_case("hooks") && *first != "hooks") =>
         {
             Kind::Runs(Runs::CaseVariant((*first).to_owned()))
         }
