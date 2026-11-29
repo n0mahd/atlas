@@ -205,12 +205,22 @@ Then the standing items:
   `index.atlas-old` after put-back, and the next pass then points the owner at the live
   copy. The fix: when a tree is put back, put back its index and remove `atlas-undo`.
 - `atlas-web` `remote::tests::a_hung_install_is_stopped` is flaky: it relies on 300 ms.
-- Hooks carry only the script their command runs; files that script imports, sources or
-  opens stay on the hub's machine, and the line reader refuses rather than guesses, so some
-  hooks that would work elsewhere are limited to the hub's machine. `~/.config/<x>` paths
-  in a hook's command mark it as a tool's (`hook_owner`), so such a hook isn't offered.
-- The machine limit for hooks that can't be carried is the hub's `hub_name`; when it
-  differs from the name the hub machine's atlasd paired under, those hooks run nowhere.
+- Hooks carry only the script their command runs; a script using a file beside it is kept
+  on the hub's machine, files it opens by other paths aren't seen, and the line reader
+  refuses rather than guesses, so some hooks that would work elsewhere are limited to the
+  hub's machine. `~/.config/<x>` paths in a hook's command mark it as a tool's
+  (`hook_owner`), so such a hook isn't offered.
+- Bring in follows a link to a script in the home (`canonicalize`) and copies the file it
+  leads to only when that is a regular file in the home; whether a link should be carried
+  at all, or refused, is still open.
+- Reading a script to carry opens it by path after checking it, not with a no-follow,
+  non-blocking open, so a file swapped for a link or a FIFO in between is read as found.
+- A wrapper is recognised only with a plain `#!/bin/sh`, `#!/bin/bash` or `env sh|bash`
+  shebang; one with options (`#!/bin/sh -e`) or more than one command line isn't read, so
+  atlasd doesn't check what it runs.
+- `atlas-client` tests `run.rs` `a_dry_run_changes_nothing` and
+  `a_dry_run_shows_subagent_links` are flaky under load: git refreshes the public-skills
+  copy's index while the test compares it.
 
 ## Open decisions (the owner's)
 - Should machines fetch each update's files from the hub instead of from a git remote?

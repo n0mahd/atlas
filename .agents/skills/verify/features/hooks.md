@@ -24,6 +24,9 @@
   script can't be brought in from the hub's machine, and lists "<name> runs only on <m>".
   Check before sending marks a new or changed hook whose script names paths outside its
   folder with the red "!" (`[data-outside]`).
+  A `machines` limit naming no paired machine, or an empty one, shows as a problem on Home
+  and in the hook's drawer; with the hub's machine not paired under the hub's name, Bring
+  in and **This machine only** refuse to add a limit.
 - Both sections fold from their header and stay folded for the visit.
 - No editor.
 
@@ -55,8 +58,9 @@ removing `hooks/no-rm/hook.toml` and `check.sh`, the folder gone, Knowledge's re
 that commit (sent), the flash "Removed from Atlas…" and "0 in Atlas".
 
 ## Gaps
-- **This machine only** from Home and the refused shapes (a missing file, a folder, a link,
-  outside the home, unclear commands, other paths) are driven in
+- **This machine only** from Home, the refused shapes (a missing file, a folder, a link,
+  outside the home, unclear commands, other paths, a secret in the script, key files, files
+  beside it) and limits holding no paired machine are driven in
   `crates/atlas-web/tests/hook_scripts.rs`, not in a browser journey.
 - Editing hooks, project hooks (`.agents/hooks`) and the "Script missing" flag aren't
   driven (no seeded broken hook). **Bring into Atlas** and **Bring all in** are driven in

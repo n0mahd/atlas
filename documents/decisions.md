@@ -1034,11 +1034,18 @@ matching tool call on that machine was blocked. Now:
 
 - **Bring in carries the script.** The command is read as `sh` reads it
   (`atlas_core::catalog::hook_command`: quotes, `~/`, `$HOME`, `NAME=value` and `env`
-  prefixes, `exec`, interpreters with the options known to take no value, `uv run`,
-  `deno run`, `bun run`, redirects to `/dev/null` and `2>&1`). When it runs one file in
-  the home, that file (a regular file, not a link, text, at most 256 KB) is copied into the
-  hook's folder with its execute bit, and `run.sh` calls the copy as
-  `"$(dirname "$0")/<file>"` (`atlas_fs::hook_carry`). Other local paths on the line are
+  prefixes, `exec`, `command`, `nohup`, `nice`, `timeout`, interpreters with the options
+  it knows (and their values), `uv run`, `deno run`, `bun run`, redirects to `/dev/null`
+  and `2>&1`), cut into simple commands at `|`, `&&`, `;` and the like, so every script
+  the line runs is found. Programs under `/usr`, `/bin`, `/sbin` and `/opt` come with the
+  system and aren't carried; an interpreter anywhere else (a venv) counts as a local path.
+  When the line runs one file in the home, that file is copied into the hook's folder with
+  its execute bit, and `run.sh` calls the copy as `"$(dirname "$0")/<file>"`
+  (`atlas_fs::hook_carry`). It must be a regular file (not a link), text, at most 256 KB,
+  not in a place for keys (`.ssh`, `.gnupg`, `.aws`, `.env*`, `*.pem`, `*.key`), free of
+  anything the command's own secret check would hide (`atlas_core::catalog::secret::
+  mask_secrets`, on every line), and must not use a file beside it (named in full, or by
+  stem on an import line), since that file wouldn't come along. Other local paths on the line are
   listed on the Hooks page ("Also names"); what the script reads while it runs can't be
   known and isn't carried.
 - **Anything that can't be carried stays on this machine.** A missing file, a folder, a
@@ -1046,21 +1053,28 @@ matching tool call on that machine was blocked. Now:
   isn't sure of (other variables, globs, `$(...)`, joined commands, relative paths,
   unknown options) never gets a guess: Bring in adds `machines = ["<hub's machine name>"]`
   to `hook.toml`. `machines` is a new optional field, compared ignoring case with the name
-  each machine was paired under (`atlasd pair --machine`, by default its host name); the
-  hub uses its `hub_name`, so a hub named differently from its own atlasd's machine name
-  limits such hooks to no machine. An atlasd from before this field reads the manifest as
-  invalid and skips the hook, which fails safe.
+  each machine was paired under (`atlasd pair --machine`, by default its host name). The
+  hub's machine is the paired machine named like the hub's `hub_name`; when none is, Bring
+  in and the repair refuse to add a limit (the row says to pair this machine under that
+  name first) rather than write one that holds no machine. Home and the Hooks page flag a
+  limit naming no paired machine, and an empty list, which atlasd refuses to read. An
+  atlasd from before this field reads the manifest as invalid and skips the hook, which
+  fails safe.
 - **atlasd checks what a wrapper runs.** A hook limited to other machines is left out
-  silently. When a one-line `run.sh` runs a file outside its folder, that file must be on
-  the machine (a file for an interpreter, runnable when called directly), else the hook is
-  skipped with "hook <name> skipped here: <path> is not on this machine" in the output and
-  the report's problems. MCP servers' `requires` use the same check
+  silently. Every file a one-line `run.sh` runs outside its folder must be on the machine
+  (a file for an interpreter, runnable when called directly), and a copy it calls in its
+  own folder must be there. A hook meant for every machine is also skipped when another
+  path its line names is missing, or when its line names paths Atlas can't read for sure
+  (refusing rather than guessing; a `machines` limit is the owner's way to keep such a hook
+  on chosen machines). The line "hook <name> skipped here: …" is in the report's problems
+  every pass and in the output the first time only (the lines said are kept beside
+  `state.json`). MCP servers' `requires` use the same check
   (`atlas-client::fsx::missing_here`), asking only that the path exists, as before.
 - **Check before sending names outside paths.** The hook rule there lists, with the red
   "!", every local path outside the hook's folder named by its wrapper's command (or by
   each command line of a shell script), and says when a hook runs only on some machines.
 - **A one-time repair.** Home's To Review offers **Bring its script in** for a Global hook
-  whose `run.sh` still calls a file outside its folder: one change copies the file in and
+  whose one-line `run.sh` still names something outside its folder: one change copies the file in and
   rewrites the command line (and adds the machine limit when the line names other paths).
   When the file can't be brought in from the hub's machine it offers **This machine only**
   instead. Home also lists each hook limited to machines ("<name> runs only on <m>").

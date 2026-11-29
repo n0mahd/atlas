@@ -212,12 +212,13 @@ A hand-made hook becomes `hooks/<name>/hook.toml` (decision 0011) plus `run.sh`
 carried, `harnesses` limited to its agent, and `replaces` naming the original command.
 When the command runs a script in the home (`python3 ~/.claude/hooks/x.py`), the script is
 copied into the folder with its execute bit and `run.sh` calls it as
-`"$(dirname "$0")/x.py"` (decision "A hook brought into Atlas carries its script";
+`"$(dirname "$0")/x.py"`, unless it holds what looks like a secret, sits in a place for
+keys, or uses a file beside it (decision "A hook brought into Atlas carries its script";
 `atlas_core::catalog::hook_command` reads the line, `atlas_fs::hook_carry` copies). When
 the command names anything that can't be carried (a missing file, a folder, a link, a path
 outside the home, other local paths, or a line Atlas can't read for sure), the hook gets
-`machines = ["<hub>"]` and runs on the hub's machine only; the row says so before it comes
-in. atlasd leaves out a hook limited to other machines, and skips one whose wrapped script
+`machines = ["<hub>"]` (the paired machine named like the hub; Atlas refuses when none
+is) and runs on the hub's machine only; the row says so before it comes in. atlasd leaves out a hook limited to other machines, and skips one whose wrapped script
 isn't on the machine ("hook <name> skipped here: …"). Hooks brought in before this get
 **Bring its script in** (or **This machine only**) on Home's To Review
 (`atlas-web::hook_repair`). The
