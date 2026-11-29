@@ -180,8 +180,8 @@ const CODE: [&str; 14] = [
     "py", "sh", "bash", "zsh", "js", "mjs", "cjs", "ts", "mts", "rb", "pl", "pm", "lua", "php",
 ];
 
-/// Whether a file beside a script is one it could be using: not a short or generic name
-/// (`README`, `LICENSE`, `ok`), not a backup or a byproduct.
+/// Whether a file beside a script is one it could be using: not a backup or a byproduct
+/// (`x.bak`, `x~`, `x.pyc`, `x.log`), and not a project's README, LICENSE and the like.
 fn worth_checking(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
     let generic = [
@@ -193,18 +193,26 @@ fn worth_checking(name: &str) -> bool {
         "COPYING",
     ]
     .iter()
-    .any(|g| upper.starts_with(g));
+    .any(|g| {
+        upper == *g
+            || [".MD", ".TXT", ".RST"]
+                .iter()
+                .any(|e| upper == format!("{g}{e}"))
+    });
     let byproduct = name.ends_with('~')
         || [".bak", ".pyc", ".log", ".orig", ".swp", ".tmp"]
             .iter()
-            .any(|e| name.contains(e));
-    name.len() >= 3 && name.contains('.') && !generic && !byproduct
+            .any(|e| name.ends_with(e))
+        || name.contains(".bak-")
+        || name.contains(".orig-");
+    !generic && !byproduct
 }
 
 /// The first file beside `script` that its text uses: named in full as a word
-/// (`. ./lib.sh`, `open("rules.json")`), or, for a code file, by its stem on an import line
-/// (`import guardlib`, `from .guardlib import x`, `require("./guardlib")`). Such a script
-/// breaks without it, so it isn't carried alone.
+/// (`. ./lib.sh`, `open("rules.json")`, `. "$(dirname "$0")/common"`), or, for a code file,
+/// by its stem on an import line (`import guardlib`, `from . import guardlib`,
+/// `require("./guardlib")`, `importlib.import_module("guardlib")`). Such a script breaks
+/// without it, so it isn't carried alone.
 fn sibling_used(script: &Path, text: &str) -> Option<String> {
     let dir = script.parent()?;
     let own = script.file_name()?;
@@ -221,10 +229,30 @@ fn sibling_used(script: &Path, text: &str) -> Option<String> {
     names.into_iter().find(|name| names_sibling(text, name))
 }
 
-/// Whether `text` uses the file called `name`: as a whole word, or by stem on an import
+/// Whether `text` uses the file called `name`: as a whole word (a name with no `.` only
+/// where the line works with files, and of 3 characters or more), or by stem on an import
 /// line when it is a code file.
 fn names_sibling(text: &str, name: &str) -> bool {
-    if whole_word(text, name) {
+    let in_full = text.lines().any(|line| {
+        if name.contains('.') {
+            return whole_word(line, name);
+        }
+        let files = [
+            "/",
+            "open(",
+            "join(",
+            "Path(",
+            "source ",
+            ". ",
+            "exec ",
+            "read_text",
+            "load(",
+        ]
+        .iter()
+        .any(|m| line.contains(m));
+        name.len() >= 3 && files && whole_word(line, name)
+    });
+    if in_full {
         return true;
     }
     let Some((stem, ext)) = name.rsplit_once('.') else {
@@ -239,6 +267,9 @@ fn names_sibling(text: &str, name: &str) -> bool {
             || t.starts_with("from ")
             || t.contains("require(")
             || t.contains("require_relative")
+            || t.contains("import_module(")
+            || t.contains("__import__(")
+            || t.contains("import(")
             || t.starts_with("use ")
             || t.starts_with("source ")
             || t.starts_with(". ");
@@ -453,48 +484,99 @@ mod tests {
         );
     }
 
+    /// Scripts and the files beside them that they use.
+    const USED: &[(&str, &[&str])] = &[
+        ("import guardlib\n", &["guardlib.py"]),
+        ("import json, guardlib as g\n", &["guardlib.py"]),
+        ("from .guardlib import x\n", &["guardlib.py"]),
+        ("def f():\n    import guardlib\n", &["guardlib.py"]),
+        (
+            "#!/bin/sh\n. \"$(dirname \"$0\")/common.sh\"\n",
+            &["common.sh"],
+        ),
+        ("#!/bin/bash\nsource $DIR/common\n", &["common.sh"]),
+        ("const g = require('./guardlib');\n", &["guardlib.js"]),
+        ("import { x } from './guardlib.mjs';\n", &["guardlib.mjs"]),
+        ("import { x } from './guardlib';\n", &["guardlib.ts"]),
+        (
+            "#!/bin/sh\n. \"$(dirname \"$0\")/common\"\necho ok\n",
+            &["common"],
+        ),
+        ("#!/bin/bash\nsource \"$DIR/helpers\"\n", &["helpers"]),
+        (
+            "rules = open(os.path.join(HERE, 'rules')).read()\n",
+            &["rules"],
+        ),
+        (
+            "t = open(os.path.join(HERE, 'message.tmpl')).read()\n",
+            &["message.tmpl"],
+        ),
+        (
+            "#!/bin/sh\n. \"$(dirname \"$0\")/notice.sh\"\n",
+            &["notice.sh"],
+        ),
+        (
+            "#!/bin/sh\n. \"$(dirname \"$0\")/readme_lib.sh\"\n",
+            &["readme_lib.sh"],
+        ),
+        ("from . import guardlib\n", &["guardlib.py"]),
+        (
+            "m = importlib.import_module('guardlib')\n",
+            &["guardlib.py"],
+        ),
+        ("m = __import__('guardlib')\n", &["guardlib.py"]),
+        (
+            "const g = await import('./guardlib.js');\n",
+            &["guardlib.js"],
+        ),
+        (
+            "#!/bin/sh\nexec \"$(dirname \"$0\")/run-real.sh\" \"$@\"\n",
+            &["run-real.sh"],
+        ),
+        ("subprocess.run([HERE / 'notify.sh'])\n", &["notify.sh"]),
+        ("# replaces old_guard.py\nprint(1)\n", &["old_guard.py"]),
+    ];
+    /// Scripts and files beside them that they only seem to use.
+    const UNUSED: &[(&str, &[&str])] = &[
+        ("import json\nprint(json.dumps({}))\n", &["json.log"]),
+        ("# see the README for the guard\nprint(1)\n", &["README"]),
+        ("import os\nprint('ok')\n", &["os.txt", "ok"]),
+        ("import sys\nprint(sys.argv)\n", &["sys.log"]),
+        (
+            "print(1)\n# guard.py runs first\n",
+            &["guard.py.bak", "guard.py~"],
+        ),
+        ("print('done')\n", &["done"]),
+        (
+            "import sys, json\nd = json.load(sys.stdin)\nif 'rm' in d.get('command', ''):\n    sys.exit(2)\n",
+            &[
+                "notify.sh",
+                "format.py",
+                "lint.sh",
+                "sys-notes.md",
+                "load.py",
+                "d",
+                "get.sh",
+            ],
+        ),
+        (
+            "cfg = json.load(open(HERE / 'my-rules.json'))\n",
+            &["rules.json"],
+        ),
+        ("from guardlib.sub import x\n", &["guardlib.py"]),
+        ("print('format the output')\n", &["format.py"]),
+        ("x = d.get('load')\n", &["load.py"]),
+        (
+            "print(1)\n",
+            &["guard.sh.bak-2026-11-19", "LICENSE", "README.md"],
+        ),
+    ];
+
     /// Files a script uses beside it, and files it only seems to.
     #[cfg(unix)]
     #[test]
     fn files_beside_a_script_are_matched_by_word_and_import() {
-        let used: &[(&str, &[&str])] = &[
-            ("import guardlib\n", &["guardlib.py"]),
-            ("import json, guardlib as g\n", &["guardlib.py"]),
-            ("from .guardlib import x\n", &["guardlib.py"]),
-            ("def f():\n    import guardlib\n", &["guardlib.py"]),
-            (
-                "#!/bin/sh\n. \"$(dirname \"$0\")/common.sh\"\n",
-                &["common.sh"],
-            ),
-            ("#!/bin/bash\nsource $DIR/common\n", &["common.sh"]),
-            ("const g = require('./guardlib');\n", &["guardlib.js"]),
-            ("import { x } from './guardlib.mjs';\n", &["guardlib.mjs"]),
-            ("import { x } from './guardlib';\n", &["guardlib.ts"]),
-        ];
-        let unused: &[(&str, &[&str])] = &[
-            ("import json\nprint(json.dumps({}))\n", &["json.log"]),
-            ("# see the README for the guard\nprint(1)\n", &["README"]),
-            ("import os\nprint('ok')\n", &["os.txt", "ok"]),
-            ("import sys\nprint(sys.argv)\n", &["sys.log"]),
-            (
-                "print(1)\n# guard.py runs first\n",
-                &["guard.py.bak", "guard.py~"],
-            ),
-            ("print('done')\n", &["done"]),
-            (
-                "import sys, json\nd = json.load(sys.stdin)\nif 'rm' in d.get('command', ''):\n    sys.exit(2)\n",
-                &[
-                    "notify.sh",
-                    "format.py",
-                    "lint.sh",
-                    "sys-notes.md",
-                    "load.py",
-                    "d",
-                    "get.sh",
-                ],
-            ),
-        ];
-        for (cases, carried) in [(used, false), (unused, true)] {
+        for (cases, carried) in [(USED, false), (UNUSED, true)] {
             for (text, beside) in cases {
                 let tmp = tempfile::tempdir().unwrap();
                 let dir = tmp.path().join("home/hooks");
