@@ -288,6 +288,37 @@ impl World {
     }
 }
 
+impl Drop for World {
+    /// Atlas's copies are sealed read-only; give their folders the write bit back so the
+    /// temp folder can be removed.
+    fn drop(&mut self) {
+        unseal_all(&self.root);
+    }
+}
+
+/// Gives every folder under `dir` its owner's write bit back.
+pub fn unseal_all(dir: &Path) {
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        let Ok(m) = fs::symlink_metadata(&d) else {
+            continue;
+        };
+        if m.is_dir() {
+            let _ = fs::set_permissions(
+                &d,
+                fs::Permissions::from_mode(m.permissions().mode() | 0o700),
+            );
+            dirs.extend(
+                fs::read_dir(&d)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|e| e.path()),
+            );
+        }
+    }
+}
+
 pub fn signed(manifest: &Manifest, by: &Key) -> SignedRelease {
     let bytes = serde_json::to_vec(manifest).unwrap();
     SignedRelease {

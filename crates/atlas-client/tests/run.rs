@@ -131,6 +131,30 @@ struct World {
 const HOOK: &str =
     "description = \"Guard\"\nevent = \"pre-tool-use\"\nmatcher = \"Bash\"\nrun = \"run.sh\"\n";
 
+impl Drop for World {
+    /// Atlas's copies are sealed read-only; give their folders the write bit back so the
+    /// temp folder can be removed.
+    fn drop(&mut self) {
+        let mut dirs = vec![self._tmp.path().to_path_buf()];
+        while let Some(d) = dirs.pop() {
+            let Ok(m) = fs::symlink_metadata(&d) else {
+                continue;
+            };
+            if m.is_dir() {
+                let mode = m.permissions().mode() | 0o700;
+                let _ = fs::set_permissions(&d, fs::Permissions::from_mode(mode));
+                dirs.extend(
+                    fs::read_dir(&d)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|e| e.path()),
+                );
+            }
+        }
+    }
+}
+
 impl World {
     fn new(key: &Key) -> Self {
         let tmp = tempfile::tempdir().unwrap();

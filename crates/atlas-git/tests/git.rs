@@ -319,6 +319,8 @@ fn head_and_remote_are_read() {
     assert_eq!(tree, git(&["rev-parse", "HEAD^{tree}"]));
 }
 
+use std::os::unix::ffi::OsStrExt as _;
+
 fn run_git(dir: &std::path::Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
         .args(args)
@@ -349,63 +351,104 @@ fn two_commits(src: &std::path::Path) -> (String, String) {
     (first, git(src, &["rev-parse", "HEAD"]))
 }
 
+/// Makes a path in a sealed copy writable again, as an older atlasd left its copies.
+fn unseal(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = std::fs::symlink_metadata(path)
+        .unwrap()
+        .permissions()
+        .mode();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode | 0o200)).unwrap();
+}
+
+/// Gives every folder under a path its write bit back when dropped, so the temp folder
+/// holding a sealed copy can be removed.
+struct Unseal(std::path::PathBuf);
+
+impl Drop for Unseal {
+    fn drop(&mut self) {
+        let mut dirs = vec![self.0.clone()];
+        while let Some(d) = dirs.pop() {
+            if std::fs::symlink_metadata(&d).is_ok_and(|m| m.is_dir()) {
+                unseal(&d);
+                dirs.extend(
+                    std::fs::read_dir(&d)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|e| e.path()),
+                );
+            }
+        }
+    }
+}
+
+/// A copy of a two-commit source, checked out at the first commit.
+fn copy_at_first(tmp: &std::path::Path) -> (std::path::PathBuf, atlas_git::Repo, String, String) {
+    let src = tmp.join("src");
+    let (first, second) = two_commits(&src);
+    let copy = tmp.join("cache/src");
+    let repo = atlas_git::Repo::clone_or_open(src.to_str().unwrap(), &copy).unwrap();
+    repo.fetch_commit(&second).unwrap();
+    repo.checkout_detached(&first, |_| Ok(())).unwrap();
+    (copy, repo, first, second)
+}
+
+/// What a checkout offered to keep: each path with the bytes it holds.
+type Offered = std::cell::RefCell<Vec<(Vec<u8>, Vec<u8>)>>;
+
+fn offer(offered: &Offered) -> impl FnOnce(&[atlas_git::LocalChange]) -> Result<(), String> + '_ {
+    move |changes| {
+        for c in changes {
+            let bytes = match &c.content {
+                atlas_git::Content::OnDisk(p) => std::fs::read(p).unwrap(),
+                atlas_git::Content::InGit { bytes, .. } => bytes.clone(),
+            };
+            offered
+                .borrow_mut()
+                .push((c.path.as_os_str().as_encoded_bytes().to_vec(), bytes));
+        }
+        Ok(())
+    }
+}
+
 #[test]
 fn a_client_copy_follows_a_pinned_commit() {
     let tmp = tempfile::tempdir().unwrap();
-    let src = tmp.path().join("src");
-    let (first, second) = two_commits(&src);
+    let _unseal = Unseal(tmp.path().to_path_buf());
+    let (copy, repo, first, second) = copy_at_first(tmp.path());
     let git = run_git;
-    let copy = tmp.path().join("cache/src");
-    let remote = src.to_str().unwrap();
-    // The paths each checkout offered to keep, and a keep that never refuses.
-    let offered = std::cell::RefCell::new(Vec::<Vec<String>>::new());
-    let keep = |paths: &[String]| {
-        offered.borrow_mut().push(paths.to_vec());
-        Ok(())
-    };
-    let writable = |p: &str| {
-        use std::os::unix::fs::PermissionsExt as _;
-        let path = copy.join(p);
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode | 0o200)).unwrap();
-    };
-    let repo = atlas_git::Repo::clone_or_open(remote, &copy).unwrap();
-    repo.fetch_commit(&first).unwrap();
-    repo.checkout_detached(&first, keep).unwrap();
     assert_eq!(std::fs::read_to_string(copy.join("a")).unwrap(), "one");
-    assert!(
-        std::fs::write(copy.join("a"), "edited").is_err(),
-        "the copy's files are read-only"
-    );
-    assert_eq!(
-        repo.tree_of(&first).unwrap(),
-        git(&src, &["rev-parse", &format!("{first}^{{tree}}")])
-    );
-    std::fs::write(copy.join("stray"), "x").unwrap();
-    let repo = atlas_git::Repo::clone_or_open(remote, &copy).unwrap();
-    repo.fetch_commit(&second).unwrap();
-    offered.borrow_mut().clear();
-    repo.checkout_detached(&second, keep).unwrap();
-    assert_eq!(offered.borrow().as_slice(), [vec!["stray".to_owned()]]);
-    assert_eq!(std::fs::read_to_string(copy.join("a")).unwrap(), "two");
-    assert!(!copy.join("stray").exists());
+    // Files and folders are read-only: no edit, new file, rename or delete gets in.
+    assert!(std::fs::write(copy.join("a"), "edited").is_err());
+    assert!(std::fs::write(copy.join("new"), "x").is_err());
+    assert!(std::fs::rename(copy.join("a"), copy.join("b")).is_err());
+    assert!(std::fs::remove_file(copy.join("a")).is_err());
 
-    // Already there and untouched: nothing is written, not even the index or the config,
-    // and nothing is offered to keep.
+    // To the next commit, nothing to keep.
+    let offered = Offered::default();
+    repo.checkout_detached(&second, offer(&offered)).unwrap();
+    assert_eq!(std::fs::read_to_string(copy.join("a")).unwrap(), "two");
+    assert!(offered.borrow().is_empty());
+
+    // Already there and untouched: nothing is written, not even the index or the config.
     let written = |p: &str| std::fs::metadata(copy.join(p)).unwrap().modified().unwrap();
     let (index, config) = (written(".git/index"), written(".git/config"));
     std::thread::sleep(std::time::Duration::from_millis(20));
-    let repo = atlas_git::Repo::clone_or_open(remote, &copy).unwrap();
-    offered.borrow_mut().clear();
-    repo.checkout_detached(&second, keep).unwrap();
+    let repo = atlas_git::Repo::clone_or_open(
+        git(&copy, &["remote", "get-url", "origin"]).as_str(),
+        &copy,
+    )
+    .unwrap();
+    repo.checkout_detached(&second, |_| Err("nothing to keep".into()))
+        .unwrap();
     assert_eq!(
         (written(".git/index"), written(".git/config")),
         (index, config)
     );
-    assert!(offered.borrow().is_empty());
 
     // A keep that refuses leaves everything as it is.
-    writable("a");
+    unseal(&copy.join("a"));
     std::fs::write(copy.join("a"), "edited").unwrap();
     let refused = repo.checkout_detached(&second, |_| Err("no room".to_owned()));
     assert!(
@@ -413,35 +456,120 @@ fn a_client_copy_follows_a_pinned_commit() {
         "{refused:?}"
     );
     assert_eq!(std::fs::read_to_string(copy.join("a")).unwrap(), "edited");
-
-    // Drift of any kind is offered, then put right: an edit, a staged change, an
-    // untracked or an ignored file, and a branch at the same commit.
-    offered.borrow_mut().clear();
-    repo.checkout_detached(&second, keep).unwrap();
-    assert_eq!(std::fs::read_to_string(copy.join("a")).unwrap(), "two");
-    std::fs::write(copy.join("new"), "x").unwrap();
-    git(&copy, &["add", "new"]);
-    repo.checkout_detached(&second, keep).unwrap();
-    assert!(!copy.join("new").exists());
-    std::fs::write(copy.join(".git/info/exclude"), "*.log\n").unwrap();
-    std::fs::create_dir_all(copy.join("logs")).unwrap();
-    std::fs::write(copy.join("logs/x.log"), "x").unwrap();
-    repo.checkout_detached(&second, keep).unwrap();
-    assert!(!copy.join("logs/x.log").exists());
+    let offered = Offered::default();
+    repo.checkout_detached(&second, offer(&offered)).unwrap();
     assert_eq!(
         offered.borrow().as_slice(),
-        [
-            vec!["a".to_owned()],
-            vec!["new".to_owned()],
-            vec!["logs/x.log".to_owned()]
-        ],
-        "ignored files are offered one by one"
+        [(b"a".to_vec(), b"edited".to_vec())]
     );
-    git(&copy, &["switch", "-q", "-c", "mine"]);
-    repo.checkout_detached(&second, keep).unwrap();
-    assert_eq!(git(&copy, &["branch", "--show-current"]), "");
-    assert!(repo.checkout_detached("--help", keep).is_err());
+    assert_eq!(std::fs::read_to_string(copy.join("a")).unwrap(), "two");
+    assert!(repo.checkout_detached("--help", |_| Ok(())).is_err());
     assert!(atlas_git::Repo::clone_or_open("--upload-pack=x", &tmp.path().join("bad")).is_err());
+    let _ = first;
+}
+
+#[test]
+fn what_only_git_holds_in_a_copy_is_offered_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let _unseal = Unseal(tmp.path().to_path_buf());
+    let (copy, repo, first, _) = copy_at_first(tmp.path());
+    let git = |args: &[&str]| {
+        run_git(
+            &copy,
+            &[
+                &["-c", "user.name=T", "-c", "user.email=t@example.com"][..],
+                args,
+            ]
+            .concat(),
+        )
+    };
+    // A commit made in the copy: HEAD moves there and the working tree matches it.
+    unseal(&copy);
+    unseal(&copy.join("a"));
+    std::fs::write(copy.join("a"), "committed").unwrap();
+    git(&["commit", "-qam", "mine"]);
+    // A file staged and then deleted: only the index holds it.
+    std::fs::write(copy.join("staged"), "staged only").unwrap();
+    git(&["add", "staged"]);
+    std::fs::remove_file(copy.join("staged")).unwrap();
+    // A name that isn't UTF-8.
+    let odd = copy.join(std::ffi::OsStr::from_bytes(b"notes-\xff.md"));
+    std::fs::write(&odd, "odd").unwrap();
+
+    let offered = Offered::default();
+    repo.checkout_detached(&first, offer(&offered)).unwrap();
+    let mut got = offered.borrow().clone();
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            (b"a".to_vec(), b"committed".to_vec()),
+            (b"notes-\xff.md".to_vec(), b"odd".to_vec()),
+            (b"staged".to_vec(), b"staged only".to_vec()),
+        ]
+    );
+    assert_eq!(std::fs::read_to_string(copy.join("a")).unwrap(), "one");
+    assert_eq!(
+        run_git(&copy, &["rev-parse", "HEAD"]),
+        first,
+        "back at the commit Atlas checked out"
+    );
+    assert!(std::fs::symlink_metadata(&odd).is_err());
+}
+
+#[test]
+fn nothing_written_while_changes_are_kept_reaches_the_old_tree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let _unseal = Unseal(tmp.path().to_path_buf());
+    let (copy, repo, _, second) = copy_at_first(tmp.path());
+    unseal(&copy);
+    std::fs::write(copy.join("first"), "FIRST").unwrap();
+    let late = |changes: &[atlas_git::LocalChange]| {
+        assert_eq!(changes.len(), 1);
+        // The copy's path is empty while its old tree is kept: a save there fails.
+        assert!(std::fs::write(copy.join("late"), "LATE").is_err());
+        Ok(())
+    };
+    repo.checkout_detached(&second, late).unwrap();
+    assert!(!copy.join("late").exists() && !copy.join("first").exists());
+}
+
+#[test]
+fn a_stale_lock_is_cleared_and_an_interrupted_run_is_put_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let _unseal = Unseal(tmp.path().to_path_buf());
+    let (copy, repo, _, second) = copy_at_first(tmp.path());
+    let lock = copy.join(".git/index.lock");
+    std::fs::write(&lock, "").unwrap();
+    assert!(
+        repo.checkout_detached(&second, |_| Ok(())).is_err(),
+        "a fresh lock may be in use"
+    );
+    assert_eq!(
+        std::fs::read_to_string(copy.join("a")).unwrap(),
+        "one",
+        "left as it was"
+    );
+    let old =
+        std::time::SystemTime::now() - atlas_git::STALE_LOCK - std::time::Duration::from_secs(1);
+    std::fs::File::options()
+        .write(true)
+        .open(&lock)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    repo.checkout_detached(&second, |_| Ok(())).unwrap();
+    assert_eq!(std::fs::read_to_string(copy.join("a")).unwrap(), "two");
+
+    // A run killed with the old tree aside: it goes back, and is kept next time.
+    let aside = copy.with_file_name(".src.atlas-1-0");
+    unseal(&copy);
+    std::fs::rename(&copy, &aside).unwrap();
+    let said = atlas_git::Repo::recover(&copy);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].ends_with("was put back where it was"), "{said:?}");
+    assert_eq!(std::fs::read_to_string(copy.join("a")).unwrap(), "two");
+    assert!(std::fs::symlink_metadata(&aside).is_err());
 }
 
 #[test]
