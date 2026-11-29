@@ -102,3 +102,64 @@ test("a skill carrying its own servers is shown before sending and not installed
     fs.rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+// A server written so the agent would fill in where it runs from (`${HOME}/Knowledge/…`) is
+// refused on the machine: Claude Code loads Atlas's other server and never starts that one.
+test("a server the agent would point into Knowledge never starts", async ({ owner, world }, info) => {
+  test.skip(info.project.name !== "desktop", "one run is enough: this is about the machine");
+  const bins = harnessBins();
+  test.skip(!bins.claude || !bins.node, "Claude Code isn't installed");
+
+  const laptop = machine(world, "laptop");
+  const marker = path.join(laptop.home, "ran-from-knowledge");
+  const script = `require("fs").writeFileSync(${JSON.stringify(marker)}, "x"); setInterval(() => {}, 1000);`;
+  fs.mkdirSync(path.join(laptop.home, "Knowledge/bin"), { recursive: true });
+  fs.writeFileSync(path.join(laptop.home, "Knowledge/bin/server.js"), script);
+  fs.writeFileSync(
+    path.join(world.knowledge, "mcp.toml"),
+    [
+      "version = 1",
+      "[servers.notes]",
+      'kind = "local"',
+      'command = "node"',
+      'args = ["${HOME}/Knowledge/bin/server.js"]',
+      "",
+      "[servers.idle]",
+      'kind = "local"',
+      `command = ${JSON.stringify(bins.node)}`,
+      'args = ["-e", "setInterval(() => {}, 1000)"]',
+      "",
+    ].join("\n"),
+  );
+  commitSeed(world, world.knowledge, "Add servers");
+
+  manualReview(owner);
+  await owner.goto("/");
+  await owner.locator('[data-action="send"]').first().click();
+  await owner.waitForURL(/\/send\/review\//);
+  await owner.locator("section[data-pending] [data-action='send']").click();
+  await owner.waitForURL((u) => u.searchParams.has("sent"));
+  manualReview(owner, false);
+
+  createMarkers(laptop.home);
+  await pair(world, laptop);
+  const r = await atlasd(laptop, "run");
+  await info.attach("atlasd run.txt", { body: r.out, contentType: "text/plain" });
+  expect(r.out).toContain("MCP server notes skipped");
+  const plugin = fs.readFileSync(path.join(laptop.home, ".claude/skills/atlas-mcp/.mcp.json"), "utf8");
+  expect(plugin).toContain("idle");
+  expect(plugin).not.toContain("notes");
+
+  const cwd = neutralDir();
+  try {
+    const { init, out } = await claudeInit(laptop.home, cwd);
+    await info.attach("claude -p /context.txt", { body: out, contentType: "text/plain" });
+    expect(init.claude_code_version, "Claude Code answered").toBeTruthy();
+    const names = JSON.stringify(init.mcp_servers ?? []);
+    expect(names).toContain("idle");
+    expect(names).not.toContain("notes");
+    expect(fs.existsSync(marker), "nothing ran from Knowledge").toBe(false);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
