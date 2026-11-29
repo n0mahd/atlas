@@ -62,5 +62,8 @@ Screenshots of Machines with a gateway line and the revoke tap, and of Settings'
   relative paths to probe; an absolute path into the knowledge repo in its args or env
   makes the hub refuse to run it. It can write only in `<state>/mcp-servers/<name>/`, so
   markers go there.
-- The journeys and the Rust tests need `bwrap` on the PATH, with unprivileged user
-  namespaces allowed (CI turns off Ubuntu's AppArmor restriction).
+- The journeys and the Rust tests need bubblewrap at `/usr/bin/bwrap` or `/bin/bwrap`,
+  owned by root, with unprivileged user namespaces allowed (CI turns off Ubuntu's AppArmor
+  restriction). The hub never takes `bwrap` from its PATH; a journey that needs a hub with
+  none sets `ATLAS_HUB_BWRAP` to a path where there is none.
+- A server's work folder is `work-<id>`, new each start; match it by prefix.

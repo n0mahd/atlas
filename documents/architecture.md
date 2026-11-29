@@ -171,9 +171,11 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
   read-only, its own folder under `<state>/mcp-servers/<name>/` and its own `/tmp`
   writable, and only its own key in its environment. The hub's home, state folder
   (keystore and identity, sessions, tokens), config and repos are out of its sight; it has
-  no capabilities or new privileges, and it dies with its server. Its network is the
-  hub's own, so it can reach whatever the hub's machine can: services on its loopback, the
-  LAN and the tailnet, the hub's own pages included (read-only); the check page says so. A hub without a
+  no capabilities or new privileges, and it dies with its server. Paths are judged in one
+  place, as given and with links resolved. Its network is the hub's own, so it can reach
+  whatever the hub's machine can: services on its loopback, the LAN and the tailnet, and it
+  can read the hub's pages (a request from the hub's machine carries the owner's login);
+  every place a hub server is shown says so in one line. A hub without a
   working bubblewrap starts none (found once at start). It starts only from a signed update
   the owner was shown, never from a file in the knowledge or public skills repo; the check
   page says where it runs. Setting, replacing or removing a key, and moving one in from an

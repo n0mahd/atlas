@@ -20,7 +20,8 @@ machine that is usually on. You do this once.
 - A browser that can use passkeys.
 - `bwrap` ([bubblewrap](https://github.com/containers/bubblewrap), the `bubblewrap` package)
   if the hub will run MCP servers itself (`kind = "hub"`): each runs walled off in it, and
-  without it the hub starts none.
+  without it the hub starts none. The hub uses `/usr/bin/bwrap` or `/bin/bwrap`, never one
+  on its PATH; set `ATLAS_HUB_BWRAP` for one installed elsewhere, owned by root.
 
 ## The knowledge repo
 

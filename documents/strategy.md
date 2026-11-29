@@ -145,15 +145,29 @@ Then the standing items:
   unmaintained (RUSTSEC-2024-0449, ignored in `deny.toml` with its reason). A YAML parser
   in safe Rust would remove the ignore.
 - Hub-run servers run walled off in bubblewrap (decision "Hub-run servers run walled
-  off"), but their network is the hub's own: every service on the machine's loopback (a
-  browser's remote-debugging port, `adb`), the LAN, the tailnet and the hub's own pages
-  (read-only, as the owner's login) are in reach, and abstract Unix sockets would be. The
-  fix is a private network namespace whose only way out is filtered: either an egress
-  proxy in the hub (CONNECT over a socket in the server's folder, refusing loopback,
-  private, link-local, CGNAT/tailnet and the machine's own addresses after resolving), or
-  pasta with `--no-map-gw` where installed (which still leaves the tailnet open). There is
-  no seccomp filter beyond the hub unit's, and a command found as a mise or asdf shim
-  doesn't run.
+  off"), but their network is the hub's own. Every service on the machine's loopback is in
+  reach (here: a Chromium remote-debugging port, which gives full control of that browser,
+  T3 Code's server, `sshd`, `adb`), as are the LAN and the tailnet; and a request from the
+  hub's own node through `tailscale serve` carries the owner's login, so a server can read
+  the hub's pages. A server can also listen on loopback, LAN and tailnet addresses and bind
+  abstract Unix sockets (it shares the hub's network namespace), and it shares the hub
+  user's kernel keyrings. Two fixes, each worth doing: a private network namespace whose
+  only way out is filtered, either an egress proxy in the hub (CONNECT over a socket in the
+  server's folder, refusing loopback, private, link-local, CGNAT/tailnet and the machine's
+  own addresses after resolving) or pasta with `--no-map-gw` where installed (which still
+  leaves the tailnet open); and, once `tailscale-whois` lands, the hub recognising a request
+  from its own node and asking for a passkey session before showing pages to it, which
+  closes "reads the hub's pages" for every local process, walled or not. There is no
+  seccomp filter beyond the hub unit's.
+- Hub-run servers share the hub unit's `TasksMax=64` and `MemoryMax=512M`; a few node
+  servers, or one that misbehaves, can starve the hub. A slice or per-server limits would
+  separate them.
+- A command found as a mise or asdf shim doesn't see the installs it leads to, and mise
+  then downloads the tool again into the server's own home (about 446 MB for `npx` or
+  `uvx` through a shim). The owner should name the install's own path; the MCP page could
+  say so when a command resolves to a shim.
+- A folder named in a hub server's arguments is shown whole; a socket inside it (not named
+  itself) stays reachable through the read-only mount.
 - The gateway's message checks are spread across a few places; one strict validator (a
   string method, a reply carrying a result or an error and nothing else) would replace
   them. Until then a message without a string method passes as a reply, notifications
