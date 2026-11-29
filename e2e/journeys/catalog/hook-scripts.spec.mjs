@@ -126,6 +126,8 @@ test("bringing in a hook that calls a script carries it, shows it before sending
     await expect(check).toContainText('bash "$(dirname "$0")/guard.sh"');
     await expect(check).toContainText('echo "guard ran"');
     await expect(check.locator("[data-outside]"), "nothing outside its folder").toHaveCount(0);
+    await expect(check.locator("[data-carries]")).toHaveText("Carries guard.sh. Read it for keys before sending.");
+    await expect(check.locator("[data-carries] [aria-label='Problem']")).toHaveCount(1);
     await shot(owner, "check before sending shows the carried script");
     const commit = lastCommit(world, world.knowledge);
     expect(commit.subject).toBe("Bring the hook guard into Atlas from ~/.claude/settings.json");

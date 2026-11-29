@@ -2268,6 +2268,10 @@ pub(crate) mod tests {
         let (_, page) = review_page(&hub, &opts).await;
         assert!(page.contains("data-outside"), "{page}");
         assert!(
+            !page.contains("data-carries"),
+            "it carries nothing yet: {page}"
+        );
+        assert!(
             page.contains(
                 "~/<wbr>.claude/<wbr>hooks/<wbr>guard.py, ~/<wbr>notes/<wbr>g.json</span>, outside its folder."
             ),
@@ -2291,6 +2295,13 @@ pub(crate) mod tests {
         let (_, page) = review_page(&hub, &opts).await;
         assert!(page.contains("Changed hook"), "{page}");
         assert!(!page.contains("data-outside"), "{page}");
+        assert!(
+            page.contains(
+                "Carries <span class=\"mono\">guard.py</span>. Read it for keys before sending."
+            ),
+            "{page}"
+        );
+        assert!(!page.contains("no secret"), "{page}");
         assert!(page.contains("Runs only on box."), "{page}");
     }
 

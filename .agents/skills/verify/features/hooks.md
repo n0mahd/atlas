@@ -23,7 +23,8 @@
   beside `run.sh`, which calls the copy; one commit), or **This machine only** when the
   script can't be brought in from the hub's machine. A healthy limit isn't listed there.
   Check before sending marks a new or changed hook whose script names paths outside its
-  folder with the red "!" (`[data-outside]`).
+  folder with the red "!" (`[data-outside]`), and each script a hook carries in its own
+  folder with "Carries <file>. Read it for keys before sending." (`[data-carries]`).
   A `machines` limit naming no paired machine, or an empty one, shows as a problem on Home
   and in the hook's drawer; with the hub's machine not paired under the hub's name, Bring
   in and **This machine only** refuse to add a limit.

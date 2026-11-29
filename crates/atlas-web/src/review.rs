@@ -154,6 +154,9 @@ pub(crate) struct HookChange {
     /// Local paths outside its own folder that its script's command lines name: a machine
     /// without them can't run it as shown.
     pub outside: Vec<String>,
+    /// Scripts in its own folder that its `run.sh` calls (carried by Bring in): the owner
+    /// reads them for keys before sending.
+    pub carries: Vec<String>,
     /// The machines it is limited to, joined; empty for every machine.
     pub machines: String,
 }
@@ -552,6 +555,11 @@ fn hook_change(repo: &Repo, base: Option<&str>, head: &str, name: &str) -> Optio
         } else {
             names_outside(&text_of(repo, head, &script).0)
         },
+        carries: if run.is_empty() {
+            Vec::new()
+        } else {
+            carried(&text_of(repo, head, &script).0)
+        },
         machines: manifest
             .as_ref()
             .and_then(|m| m.machines.as_ref())
@@ -628,9 +636,27 @@ impl HookChange {
             not_runnable: false,
             link: String::new(),
             outside: Vec::new(),
+            carries: Vec::new(),
             machines: String::new(),
         }
     }
+}
+
+/// The scripts in a hook's own folder that its one-line `run.sh` calls
+/// (`"$(dirname "$0")/x.py"`): what Bring in carried.
+pub(crate) fn carried(script: &str) -> Vec<String> {
+    use atlas_core::catalog::hook_command::{PathAt, read, wrapper_line};
+    let Some(line) = wrapper_line(script) else {
+        return Vec::new();
+    };
+    read(line)
+        .scripts
+        .into_iter()
+        .filter_map(|s| match s.path {
+            PathAt::Own(f) => Some(f),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The local paths outside a hook's folder that its script names: its one command when it
@@ -1139,6 +1165,20 @@ mod tests {
         assert_eq!(frontmatter_hooks("---\nname: a\n---\nhooks:\n  x\n"), None);
         assert_eq!(frontmatter_hooks("---\nhooksy: 1\n---\n"), None);
         assert_eq!(frontmatter_hooks("no frontmatter"), None);
+    }
+
+    #[test]
+    fn a_carried_script_is_the_one_its_wrapper_calls_in_its_folder() {
+        let carries = "#!/bin/sh\n# Brought in.\npython3 \"$(dirname \"$0\")/guard.py\"\n";
+        assert_eq!(carried(carries), vec!["guard.py".to_owned()]);
+        assert_eq!(
+            carried("#!/bin/sh\npython3 ~/.claude/hooks/x.py\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            carried("#!/usr/bin/env python3\nprint(1)\n"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
