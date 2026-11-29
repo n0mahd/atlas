@@ -4,9 +4,9 @@
 // re-recorded. These checks fail on that regardless of baselines.
 
 import { test, expect } from "../../lib/owner.mjs";
-import { SCREENS } from "../../lib/screens.mjs";
+import { SCREENS, screensSeed } from "../../lib/screens.mjs";
 
-test.use({ worldOptions: { purpose: "visual" } });
+test.use({ worldOptions: { purpose: "visual", seedWith: screensSeed } });
 
 /**
  * Computed styles every screen must have at desktop width. `when` entries apply only where

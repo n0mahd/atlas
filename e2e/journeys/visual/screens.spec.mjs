@@ -8,10 +8,10 @@
 
 import { test, expect } from "../../lib/owner.mjs";
 import { createWorld, destroyWorld, hubCli } from "../../lib/world.mjs";
-import { SCHEMES, SCREENS, masks, settle, setupLinkFrom, strangerPage } from "../../lib/screens.mjs";
+import { SCHEMES, SCREENS, masks, settle, setupLinkFrom, strangerPage, screensSeed } from "../../lib/screens.mjs";
 
 // Its own world, so journeys in other files can't change what these screens show.
-test.use({ worldOptions: { purpose: "visual" } });
+test.use({ worldOptions: { purpose: "visual", seedWith: screensSeed } });
 
 const snap = (page, name, mask = []) =>
   expect(page).toHaveScreenshot(name, { fullPage: true, mask });
