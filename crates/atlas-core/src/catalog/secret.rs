@@ -682,6 +682,31 @@ pub fn secret_line(text: &str) -> Option<usize> {
     }
 }
 
+/// A literal default in a shell expansion under a key name: `${PUSHOVER_TOKEN:-x}`,
+/// `${API_KEY:=x}`, `${N-x}`, `${N=x}`, where `x` is judged as that name's value.
+fn expansion_default(line: &str, shell: bool) -> bool {
+    line.match_indices("${").any(|(i, w)| {
+        let rest = &line[i + w.len()..];
+        let name_len = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(rest.len());
+        let name = &rest[..name_len];
+        let after = &rest[name_len..];
+        let Some(default) = [":-", ":=", "-", "="]
+            .iter()
+            .find_map(|op| after.strip_prefix(op))
+        else {
+            return false;
+        };
+        let Some(end) = default.find('}') else {
+            return false;
+        };
+        !name.is_empty()
+            && secret_key_name(name)
+            && literal_value(&default[..end], Some('\''), shell, &words(name))
+    })
+}
+
 /// A private key block's own first line: the header `-----BEGIN … PRIVATE KEY-----` (PEM,
 /// OpenSSH, PGP's `… PRIVATE KEY BLOCK-----`) whole, then a base64 body, on the next line
 /// or after a `\n` in the same string. A regex or a marker naming the header isn't one.
@@ -759,6 +784,7 @@ fn secret_in_line(line: &str, shell: bool) -> bool {
         return shaped;
     }
     password_in_url(line)
+        || expansion_default(line, shell)
         || scheme_literal(line)
         || command_credential(line)
         || auth_tuple(line, shell)
@@ -862,7 +888,10 @@ fn bot_token(line: &str) -> bool {
             .rev()
             .take_while(|c| c.is_ascii_digit())
             .count();
-        let before_ok = i == digits || !b[i - digits - 1].is_ascii_alphanumeric();
+        // At a word's start, or after `/bot` in an API URL (`api.telegram.org/bot<token>`).
+        let before_ok = i == digits
+            || !b[i - digits - 1].is_ascii_alphanumeric()
+            || line[..i - digits].ends_with("/bot");
         let after = b[i + 1..]
             .iter()
             .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
@@ -1093,17 +1122,12 @@ fn literal_value(value: &str, quote: Option<char>, shell: bool, name: &[String])
             lower.as_str(),
             "none" | "null" | "nil" | "true" | "false" | "undefined"
         );
-    // A format template (`"app%d" % pid`, `"{}-x".format(…)`), a value in parentheses
-    // (`"(default)"`), or a few dictionary words joined by `-` (`gnome-libsecret`).
+    // A format template (`"app%d" % pid`, `"{}-x".format(…)`) or a value in parentheses
+    // (`"(default)"`).
     let template = ["%d", "%s", "%r", "%i", "%f", "%(", "{}", "{0}"]
         .iter()
         .any(|t| v.contains(t))
         || (v.starts_with('(') && v.ends_with(')'));
-    let words = !PREFIXES.iter().any(|p| v.starts_with(p))
-        && v.contains('-')
-        && v.split('-').count() <= 3
-        && v.split('-')
-            .all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase()));
     let env_name = v.contains('_')
         && v.bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
@@ -1117,7 +1141,6 @@ fn literal_value(value: &str, quote: Option<char>, shell: bool, name: &[String])
     let id = (hex || uuid(v)) && id_named;
     !(reference
         || template
-        || words
         || plain
         || placeholder(v)
         || env_name
@@ -1155,6 +1178,10 @@ fn assigned_literal(line: &str, shell: bool) -> bool {
         let closed = matches!(b.get(j), Some(b'"' | b'\''));
         if closed {
             j += 1;
+            // A subscript: `os.environ["X_API_KEY"] = …`, `headers['X-Api-Key'] = …`.
+            if b.get(j) == Some(&b']') {
+                j += 1;
+            }
         }
         let spaced = matches!(b.get(j), Some(b' ' | b'\t'));
         while matches!(b.get(j), Some(b' ' | b'\t')) {
@@ -1215,6 +1242,11 @@ fn value_after(
         Some(inner) if inner.starts_with(['"', '\'']) => inner,
         _ => rest,
     };
+    // A string prefix: `b"…"`, `r'…'`, `u"…"`, `f"…"`, `br"…"`, `rb'…'`.
+    let rest = ["br", "rb", "b", "r", "u", "f"]
+        .iter()
+        .find_map(|p| rest.strip_prefix(p).filter(|r| r.starts_with(['"', '\''])))
+        .unwrap_or(rest);
     let first = rest.chars().next();
     if header {
         let end = rest.find(['"', '\'']).unwrap_or(rest.len());
@@ -1223,9 +1255,13 @@ fn value_after(
     if let Some(q @ ('"' | '\'' | '`')) = first {
         let inner = &rest[1..];
         let end = inner.find(q).unwrap_or(inner.len());
-        // `"Bearer " + token`, `"app%d" % pid`, `"x".join(…)`: an expression, not the value.
+        // `"Bearer " + token`, `"app%d" % pid`, `"-".join(…)`: an expression, not the
+        // value. `"…".encode()` and `"…".strip()` still hold the literal.
         let after = inner[(end + 1).min(inner.len())..].trim_start();
-        if after.starts_with(['+', '%', '.', '[', '*']) {
+        let builds = [".join(", ".format(", ".split(", ".replace("]
+            .iter()
+            .any(|m| after.starts_with(m));
+        if after.starts_with(['+', '%', '[', '*']) || builds {
             return false;
         }
         return literal_value(&inner[..end], Some(q), shell, name);

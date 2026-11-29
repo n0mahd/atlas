@@ -234,6 +234,51 @@ const SECRETS: &[(&str, &str)] = &[
         "pem-key-body",
         "-----BE⟨⟩GIN EC PRIVATE KEY-----\nMHcCAQEEIBkg\n-----END EC PRIVATE KEY-----\n",
     ),
+    // Through a URL, a subscript, a method call, a string prefix or a shell default.
+    (
+        "tg-url-bot",
+        "#!/bin/sh\ncurl -s \"https://api.telegram.org/bot7012345678:AAHk3jQx9vLmN2pRtY8wZcB4dF6gH1sKqWe/sendMessage\" -d chat_id=42 -d text=done\n",
+    ),
+    (
+        "tg-url-py",
+        "URL = \"https://api.telegram.org/bot7012345678:AAHk3jQx9vLmN2pRtY8wZcB4dF6gH1sKqWe/sendMessage\"\n",
+    ),
+    (
+        "py-environ-set",
+        "os.environ[\"OPENROUTER_API_KEY\"] = \"a1b2c3d4e5f6g7h8i9j0k1l2\"\n",
+    ),
+    (
+        "py-headers-subscript",
+        "headers[\"X-Api-Key\"] = \"a1b2c3d4e5f6g7h8\"\n",
+    ),
+    (
+        "js-env-subscript",
+        "process.env['ANTHROPIC_API_KEY'] = 'a1b2c3d4e5f6g7h8';\n",
+    ),
+    (
+        "js-axios-header",
+        "axios.defaults.headers.common['X-API-Key'] = 'a1b2c3d4e5f6g7h8';\n",
+    ),
+    ("py-encode", "SECRET = \"Xk9mQ2vL7pR4tY8w\".encode()\n"),
+    ("py-strip", "api_key = \"a1b2c3d4e5f6g7h8\".strip()\n"),
+    (
+        "py-bytes-secret",
+        "WEBHOOK_SECRET = b\"9f86d081884c7d659a2feaa0c55ad015\"\n",
+    ),
+    ("py-raw-pw", "PASSWORD = r\"Tr0ub4dor&3x\"\n"),
+    (
+        "sh-default-expansion",
+        "#!/bin/sh\nPUSHOVER_TOKEN=\"${PUSHOVER_TOKEN:-azGDORePK8gMaC0QOYAMyEEuzJnyUi}\"\n",
+    ),
+    (
+        "sh-default-pw",
+        "#!/bin/bash\nDB_PASSWORD=${DB_PASSWORD:-Tr0ub4dor99}\n",
+    ),
+    (
+        "sh-default-assign",
+        "#!/bin/sh\n: \"${API_KEY:=a1b2c3d4e5f6g7h8i9j0}\"\n",
+    ),
+    ("py-real-words-key", "api_key = \"real-secret-key\"\n"),
 ];
 
 const ORDINARY: &[(&str, &str)] = &[
