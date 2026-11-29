@@ -61,7 +61,7 @@ fn fake_server() {
             Some("tools/call") => match v["params"]["name"].as_str() {
                 Some("crash") => std::process::exit(3),
                 _ => serde_json::json!({"content": [{"type": "text",
-                    "text": format!("key {} env {} cwd {}", if has_key {"present"} else {"missing"}, if leaked_env {"leaked"} else {"clean"}, if private {"private"} else {"shared"})}]}),
+                    "text": format!("key {} env {} cwd {}", if has_key {"present"} else {"missing"}, if leaked_env {"leaked"} else {"clean"}, if private {"private"} else {"shared"}) + &format!(" at {}", cwd.display())}]}),
             },
             _ => continue,
         };
@@ -90,8 +90,7 @@ fn marker(state: &std::path::Path, name: &str) -> std::path::PathBuf {
 /// A gateway whose state and home are `dir`, walling off servers as the hub does.
 fn gateway(dir: &std::path::Path) -> Gateway {
     let gw = Gateway::open(dir, dir).unwrap();
-    let isolation =
-        atlas_gateway::sandbox::Isolation::detect(&std::env::var_os("PATH").unwrap_or_default());
+    let isolation = atlas_gateway::sandbox::Isolation::detect(None);
     assert!(
         matches!(isolation, atlas_gateway::sandbox::Isolation::Bwrap(_)),
         "these tests need bubblewrap (bwrap) on the PATH: {isolation:?}"
@@ -320,4 +319,72 @@ async fn a_child_starts_in_an_empty_private_folder() {
     )
     .await;
     assert!(body.contains("cwd private"), "{body}");
+}
+
+/// The work folder in a server's answer ("… cwd private at <path>").
+fn cwd_of(body: &str) -> std::path::PathBuf {
+    let v: serde_json::Value = serde_json::from_str(body).unwrap();
+    let text = v["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    std::path::PathBuf::from(text.rsplit(" at ").next().unwrap())
+}
+
+async fn check_key(gw: &Gateway, token: &str) -> String {
+    for _ in 0..60 {
+        let (_, body) = post(gw, token, r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"check_key","arguments":{}}}"#).await;
+        if body.contains("cwd private at") {
+            return body;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no answer");
+}
+
+/// Each start has a work folder of its own; the one before is gone, and never shared.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_start_gets_its_own_work_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let gw = gateway(tmp.path());
+    let token = gw.tokens.issue("c1", "laptop", "me").unwrap();
+    gw.keystore()
+        .set("fake", &Secret::new(KEY.to_owned()))
+        .unwrap();
+    gw.set_servers(vec![server("fake")]);
+    let first = cwd_of(&check_key(&gw, &token).await);
+    assert!(first.exists());
+    // It dies and starts again.
+    let _ = post(&gw, &token, r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"crash","arguments":{}}}"#).await;
+    eventually(|| !first.exists()).await;
+    let second = cwd_of(&check_key(&gw, &token).await);
+    assert_ne!(first, second);
+    assert!(second.exists());
+}
+
+/// A server whose command or arguments change starts with an empty home, so nothing an
+/// earlier version left there carries over; a change of key alone keeps it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_command_starts_with_an_empty_home() {
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = marker(tmp.path(), "fake");
+    let gw = gateway(tmp.path());
+    gw.keystore()
+        .set("fake", &Secret::new(KEY.to_owned()))
+        .unwrap();
+    gw.set_servers(vec![server("fake")]);
+    eventually(|| starts(&marker) == 1).await;
+    let planted = marker.with_file_name(".npmrc");
+    std::fs::write(&planted, "left by an earlier version").unwrap();
+
+    gw.key_changed("fake");
+    eventually(|| starts(&marker) == 2).await;
+    assert!(planted.exists(), "a restart for its key keeps its home");
+
+    let mut changed = server("fake");
+    if let GatewayKind::Hub { args, .. } = &mut changed.kind {
+        args.push("--quiet".to_owned());
+    }
+    gw.set_servers(vec![changed]);
+    eventually(|| !planted.exists() && starts(&marker) == 1).await;
 }

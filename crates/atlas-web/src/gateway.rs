@@ -414,12 +414,10 @@ mod tests {
 
     /// Walls hub-run servers off as the hub does at start.
     fn walled(hub: &SendHub) {
-        let isolation = atlas_gateway::sandbox::Isolation::detect(
-            &std::env::var_os("PATH").unwrap_or_default(),
-        );
+        let isolation = atlas_gateway::sandbox::Isolation::detect(None);
         assert!(
             matches!(isolation, atlas_gateway::sandbox::Isolation::Bwrap(_)),
-            "this test needs bubblewrap (bwrap) on the PATH: {isolation:?}"
+            "this test needs bubblewrap (bwrap) in /usr/bin or /bin: {isolation:?}"
         );
         hub.state
             .gateway

@@ -218,10 +218,10 @@ fn world() -> World {
 }
 
 fn walls(w: &World) -> Walls {
-    let isolation = Isolation::detect(&std::env::var_os("PATH").unwrap_or_default());
+    let isolation = Isolation::detect(None);
     assert!(
         matches!(isolation, Isolation::Bwrap(_)),
-        "these tests need bubblewrap (bwrap) on the PATH, working: {isolation:?}"
+        "these tests need bubblewrap (bwrap) in /usr/bin or /bin, working: {isolation:?}"
     );
     Walls {
         isolation,
@@ -324,8 +324,9 @@ async fn a_hub_run_server_sees_only_what_it_needs_and_its_daemon_dies_with_it() 
     {
         probes.push(real.join(".ssh"));
     }
-    let other_work = w.state.join("mcp-servers/one/work/mine");
-    probes.push(other_work.clone());
+    // One's own folder (its home and work folders), as two would look for it.
+    let other_folder = w.state.join("mcp-servers/one");
+    probes.push(other_folder.clone());
     probes.push(w.tools.join("readme"));
     let probe_list = probes
         .iter()
@@ -421,9 +422,12 @@ async fn a_hub_run_server_sees_only_what_it_needs_and_its_daemon_dies_with_it() 
         "its PATH holds only folders it can see, not the hub's whole PATH: {one}"
     );
     assert_eq!(one["cwd_was_empty"], true);
-    assert_eq!(
-        one["cwd"],
-        w.state.join("mcp-servers/one/work").display().to_string()
+    assert!(
+        one["cwd"]
+            .as_str()
+            .unwrap()
+            .starts_with(&w.state.join("mcp-servers/one/work-").display().to_string()),
+        "it starts in a work folder of this start's own: {one}"
     );
     assert_eq!(
         one["home"],
@@ -452,11 +456,16 @@ async fn a_hub_run_server_sees_only_what_it_needs_and_its_daemon_dies_with_it() 
         "nor the hub's /tmp"
     );
     assert_eq!(
-        two["seen"][other_work.display().to_string()],
+        two["seen"][other_folder.display().to_string()],
         false,
-        "two can't see one's work folder: {two}"
+        "two can't see one's folder: {two}"
     );
-    assert!(other_work.exists(), "which the hub can");
+    assert!(
+        Path::new(one["cwd"].as_str().unwrap())
+            .join("mine")
+            .exists(),
+        "which the hub can"
+    );
 
     // A daemon it starts dies when the server stops.
     hold.set_nonblocking(false).unwrap();
@@ -491,30 +500,26 @@ async fn a_hub_run_server_sees_only_what_it_needs_and_its_daemon_dies_with_it() 
 async fn without_bubblewrap_no_hub_run_server_starts() {
     let w = world();
     assert_eq!(
-        Isolation::detect(std::ffi::OsStr::new("/nonexistent:relative/bin")),
+        Isolation::detect(Some(Path::new("/nonexistent/bwrap"))),
         Isolation::Missing
     );
-    assert_eq!(
-        Isolation::check(Path::new("/nonexistent/bwrap")),
-        Isolation::Missing
-    );
+    // A fake bwrap the hub's user could have put on its PATH is never used.
     let fake = w.root.join("bin/bwrap");
-    write(
-        &fake,
-        "#!/bin/sh\necho 'No permissions to create a new namespace' >&2\nexit 1\n",
-    );
+    write(&fake, "#!/bin/sh\nshift $(($# - 1))\nexec \"$1\"\n");
     {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let broken = Isolation::detect(fake.parent().unwrap().as_os_str());
+    let untrusted = Isolation::detect(Some(&fake));
     assert!(
-        matches!(&broken, Isolation::Broken(why) if why.contains("namespace")),
-        "{broken:?}"
+        matches!(&untrusted, Isolation::Broken(why) if why.contains("root's alone")),
+        "{untrusted:?}"
     );
+    let broken = Isolation::check(Path::new("/usr/bin/false"));
+    assert!(matches!(&broken, Isolation::Broken(_)), "{broken:?}");
     assert!(broken.refusal().unwrap().contains("can't isolate servers"));
 
-    for isolation in [Isolation::Missing, broken] {
+    for isolation in [Isolation::Missing, untrusted, broken] {
         let gw = Gateway::open(&w.state, &w.home).unwrap();
         gw.set_walls(Walls {
             isolation: isolation.clone(),
@@ -533,5 +538,76 @@ async fn without_bubblewrap_no_hub_run_server_starts() {
     assert_eq!(
         Isolation::Missing.refusal(),
         Some("Not started: this hub can't isolate servers (install bubblewrap)")
+    );
+}
+
+/// The same walls when the hub's home is reached through a link and the command lives in
+/// `~/.local/bin`: the server never sees the real home's `.local`, so not the keystore.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_behind_a_link_hides_the_keystore_the_same() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Not resolved first: the link is the point.
+    let real_home = tmp.path().join("data/u");
+    let home = tmp.path().join("home-link");
+    std::fs::create_dir_all(real_home.join(".local/bin")).unwrap();
+    std::os::unix::fs::symlink(&real_home, &home).unwrap();
+    // A real file there, as `pipx` or `uv tool` leave one, so its links lead nowhere else.
+    let exe = std::env::current_exe().unwrap();
+    let placed = real_home.join(".local/bin/walled");
+    if std::fs::hard_link(&exe, &placed).is_err() {
+        std::fs::copy(&exe, &placed).unwrap();
+    }
+    // As atlas-hub derives it: through the home as named.
+    let state = home.join(".local/state/atlas-hub");
+    let gw = Gateway::open(&state, &home).unwrap();
+    gw.set_walls(Walls {
+        isolation: Isolation::detect(None),
+        hidden: vec![state.clone()],
+    });
+    assert!(matches!(gw.isolation(), Isolation::Bwrap(_)));
+    let token = gw.tokens.issue("c1", "laptop", "me").unwrap();
+    gw.keystore()
+        .set("fake", &Secret::new(KEY.to_owned()))
+        .unwrap();
+    let identity = real_home.join(".local/state/atlas-hub/keystore/identity.txt");
+    assert!(identity.exists(), "the keystore made its identity");
+    let probes = [
+        identity.clone(),
+        state.join("keystore/identity.txt"),
+        real_home.join(".local/state/atlas-hub/keystore"),
+        real_home.join(".local/bin/walled"),
+    ];
+    let mut s = server(
+        "one",
+        &[(
+            "PROBE",
+            EnvValue::Plain(
+                probes
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+        )],
+        &[],
+    );
+    if let GatewayKind::Hub { command, .. } = &mut s.kind {
+        *command = "~/.local/bin/walled".to_owned();
+    }
+    gw.set_servers(vec![s]);
+    let one: serde_json::Value =
+        serde_json::from_str(&call(&gw, &token, "one", "probe").await).unwrap();
+    for p in &probes[..3] {
+        assert_eq!(
+            one["seen"][p.display().to_string()],
+            false,
+            "{} is out of sight: {one}",
+            p.display()
+        );
+    }
+    assert_eq!(
+        one["seen"][probes[3].display().to_string()],
+        true,
+        "only ~/.local/bin is shown, for its command: {one}"
     );
 }

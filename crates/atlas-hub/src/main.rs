@@ -84,13 +84,14 @@ fn state_dir(home: &Path, config: &Config) -> PathBuf {
     )
 }
 
-/// How the MCP servers the hub runs are walled off: bubblewrap from the hub's PATH,
-/// checked once now, and what they never see besides the hub's home and state folder
-/// (its config, the knowledge and public skills checkouts, the projects folder; the
-/// project repos are added once found).
+/// How the MCP servers the hub runs are walled off: bubblewrap from `/usr/bin` or `/bin`
+/// (or `ATLAS_HUB_BWRAP`; root's alone either way), checked once now, and what they never
+/// see besides the hub's home and state folder (its config, the knowledge and public
+/// skills checkouts, the projects folder and its runtime folder; the project repos are
+/// added once found).
 fn hub_walls(home: &Path, config: &Config) -> atlas_gateway::sandbox::Walls {
-    let isolation =
-        atlas_gateway::sandbox::Isolation::detect(&std::env::var_os("PATH").unwrap_or_default());
+    let chosen = std::env::var_os("ATLAS_HUB_BWRAP").map(PathBuf::from);
+    let isolation = atlas_gateway::sandbox::Isolation::detect(chosen.as_deref());
     if isolation.refusal().is_none() {
         tracing::info!("{}", isolation.describe());
     } else {
@@ -103,6 +104,7 @@ fn hub_walls(home: &Path, config: &Config) -> atlas_gateway::sandbox::Walls {
     hidden.extend(config.public_skills.as_deref().map(|p| expand(home, p)));
     hidden.extend(config.projects_dir.as_deref().map(|p| expand(home, p)));
     hidden.push(state_dir(home, config));
+    hidden.extend(std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from));
     atlas_gateway::sandbox::Walls { isolation, hidden }
 }
 

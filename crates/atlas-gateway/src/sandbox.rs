@@ -4,16 +4,20 @@
 //! (`/usr`, `/etc`, …) read-only, the files its command needs read-only (the executable,
 //! its install tree, a script's interpreter, paths named in its arguments), and a folder of
 //! its own under the hub's state folder, writable: `home` (its `HOME`, so `npx -y` and
-//! `uvx` caches persist between starts) and `work` (where it starts, emptied each start).
+//! `uvx` caches persist between starts) and a `work-<id>` folder per start (where it starts).
 //! The hub's home is an empty tmpfs, `/tmp` is its own, and the hub's state folder, config,
-//! knowledge, public skills and project repos are out of sight even where they sit inside
-//! a folder it may read. It has its own user, PID, IPC, UTS and cgroup namespaces, no
+//! knowledge, public skills and project repos are out of sight: a folder holding one is
+//! not shown at all. It has its own user, PID, IPC, UTS and cgroup namespaces, no
 //! capabilities, no new privileges, can't make further user namespaces and gets its own
 //! session. The network stays on: servers call their APIs.
 //!
-//! The mechanism is found once when the hub starts ([`Isolation::detect`]). Without a
-//! bubblewrap that works here the hub starts no hub-run server at all; it never runs one
-//! unwalled.
+//! Every path is judged as given and with its links resolved, against the home, hidden
+//! and credential paths in both forms too ([`Rules`]), so a home or state folder reached
+//! through a link is walled off the same.
+//!
+//! The mechanism is found once when the hub starts ([`Isolation::detect`]), in system
+//! folders only and only if root alone can change it. Without a bubblewrap that works here
+//! the hub starts no hub-run server at all; it never runs one unwalled.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -47,18 +51,48 @@ pub enum Isolation {
     Broken(String),
 }
 
+/// Where the hub looks for bubblewrap: system folders, never its PATH, which may list
+/// folders the hub's own user can write.
+const BWRAP: &[&str] = &["/usr/bin/bwrap", "/bin/bwrap"];
+
+/// Whether only root can change `p`: it and every folder above it (links resolved) are
+/// root's and writable by no one else.
+fn roots_alone(p: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let Ok(real) = std::fs::canonicalize(p) else {
+        return false;
+    };
+    real.ancestors()
+        .all(|a| std::fs::metadata(a).is_ok_and(|m| m.uid() == 0 && m.mode() & 0o022 == 0))
+}
+
 impl Isolation {
-    /// Finds `bwrap` on `path` (the hub's PATH) and checks that it works here.
+    /// Finds bubblewrap at `chosen` (the hub's `ATLAS_HUB_BWRAP`, for one installed
+    /// elsewhere) or in `/usr/bin` or `/bin`, and checks that it works here.
     #[must_use]
-    pub fn detect(path: &OsStr) -> Self {
-        find("bwrap", path).map_or(Self::Missing, |b| Self::check(&b))
+    pub fn detect(chosen: Option<&Path>) -> Self {
+        match chosen {
+            Some(p) => Self::check(p),
+            None => BWRAP
+                .iter()
+                .map(Path::new)
+                .find(|p| p.exists())
+                .map_or(Self::Missing, Self::check),
+        }
     }
 
-    /// Checks that `bwrap` builds a sandbox here, with the same namespaces a server gets.
+    /// Checks that `bwrap` is root's alone and builds a sandbox here, with the same
+    /// namespaces a server gets.
     #[must_use]
     pub fn check(bwrap: &Path) -> Self {
         if !bwrap.is_file() {
             return Self::Missing;
+        }
+        if !roots_alone(bwrap) {
+            return Self::Broken(format!(
+                "{} isn't root's alone (it, or a folder above it, can be changed by another user)",
+                bwrap.display()
+            ));
         }
         let mut args: Vec<OsString> = BASE.iter().map(OsString::from).collect();
         system_args(&mut args);
@@ -105,7 +139,7 @@ impl Isolation {
                 )
             }
             Self::Missing => {
-                "hub-run MCP servers won't start: bubblewrap (bwrap) isn't on the hub's PATH"
+                "hub-run MCP servers won't start: bubblewrap (bwrap) isn't installed where the hub looks"
                     .to_owned()
             }
             Self::Broken(why) => format!(
@@ -165,20 +199,6 @@ fn in_system(p: &Path) -> bool {
     SYSTEM.iter().any(|s| p.starts_with(s))
 }
 
-/// Whether a folder is narrow enough to show a server: never the root, the hub's home or
-/// a folder holding it, and at least two levels down (inside the home, or from the root
-/// elsewhere), so `~/.local` and `~/.cargo` (which holds a registry token) never are.
-fn narrow(dir: &Path, home: &Path) -> bool {
-    if home.starts_with(dir) {
-        return false;
-    }
-    let depth = dir.strip_prefix(home).map_or_else(
-        |_| dir.components().count().saturating_sub(1),
-        |rest| rest.components().count(),
-    );
-    depth >= 2
-}
-
 /// Places in the hub's home that hold credentials: never shown, whatever names them.
 const CREDENTIALS: &[&str] = &[
     ".ssh",
@@ -198,27 +218,175 @@ const CREDENTIALS: &[&str] = &[
     ".cargo/credentials.toml",
     ".config/gh",
     ".config/gcloud",
+    ".config/op",
+    ".config/rclone",
+    ".config/github-copilot",
     ".config/chromium",
     ".config/google-chrome",
     ".config/BraveSoftware",
     ".config/atlas",
+    ".config/opencode",
+    ".cloudflared",
     ".local/share/keyrings",
+    ".local/share/opencode",
+    ".local/share/amp",
     ".local/state/atlas-client",
     ".claude",
     ".claude.json",
     ".codex",
     ".gemini",
     ".pi",
-    ".config/opencode",
+    ".t3",
+    ".grok",
+    ".muse",
 ];
 
-/// Whether `p` is, holds or sits inside a path no server sees.
-fn walled(p: &Path, home: &Path, hidden: &[PathBuf]) -> bool {
-    hidden
-        .iter()
-        .cloned()
-        .chain(CREDENTIALS.iter().map(|c| home.join(c)))
-        .any(|h| p.starts_with(&h) || h.starts_with(p))
+/// Where the system keeps sockets, devices and kernel state: never shown through an
+/// argument (a read-only mount doesn't stop connecting to a socket).
+const RUNTIME: &[&str] = &[
+    "/run",
+    "/var/run",
+    "/dev",
+    "/proc",
+    "/sys",
+    "/tmp/.X11-unix",
+];
+
+/// The one place a server's reads are judged. The home and every hidden, credential and
+/// runtime path are taken as given and with their links resolved, and every check compares
+/// against all of them.
+#[derive(Debug)]
+pub(crate) struct Rules {
+    /// The hub's home, as given and resolved.
+    homes: Vec<PathBuf>,
+    /// Never shown, nor anything inside or holding one.
+    walled: Vec<PathBuf>,
+}
+
+/// `p` as given and, if different, with its links resolved.
+fn both(p: &Path) -> Vec<PathBuf> {
+    let mut v = vec![p.to_path_buf()];
+    if let Ok(real) = std::fs::canonicalize(p)
+        && real != p
+    {
+        v.push(real);
+    }
+    v
+}
+
+impl Rules {
+    pub(crate) fn new(home: &Path, hidden: &[PathBuf]) -> Self {
+        let homes = both(home);
+        let above_home = |h: &Path| homes.iter().any(|home| home.starts_with(h));
+        let mut walled: Vec<PathBuf> = hidden
+            .iter()
+            .filter(|h| h.is_absolute())
+            .flat_map(|h| both(h))
+            // A hidden folder holding the home (a config folder above it) would hide all;
+            // the home itself is an empty tmpfs anyway.
+            .filter(|h| !above_home(h))
+            .collect();
+        for home in &homes {
+            for c in CREDENTIALS {
+                walled.extend(both(&home.join(c)));
+            }
+        }
+        for r in RUNTIME {
+            walled.extend(both(Path::new(r)));
+        }
+        walled.sort();
+        walled.dedup();
+        Self { homes, walled }
+    }
+
+    /// The home, or a folder holding it.
+    fn home_or_above(&self, p: &Path) -> bool {
+        self.homes.iter().any(|h| h.starts_with(p))
+    }
+
+    /// Is, holds or sits inside a path no server sees.
+    fn walled(&self, p: &Path) -> bool {
+        self.walled
+            .iter()
+            .any(|h| p.starts_with(h) || h.starts_with(p))
+    }
+
+    /// Directly in the home (`~/.bash_history`, `~/.netrc`).
+    fn in_home_root(&self, p: &Path) -> bool {
+        p.parent()
+            .is_some_and(|d| self.homes.iter().any(|h| h == d))
+    }
+
+    /// Whether a folder is narrow enough to show a server: never the root, the hub's home
+    /// or a folder holding it, and at least two levels down (inside the home, or from the
+    /// root elsewhere), so `~/.local` and `~/.cargo` never are.
+    fn narrow(&self, dir: &Path) -> bool {
+        if self.home_or_above(dir) {
+            return false;
+        }
+        let depth = self
+            .homes
+            .iter()
+            .find_map(|h| dir.strip_prefix(h).ok())
+            .map_or_else(
+                || dir.components().count().saturating_sub(1),
+                |rest| rest.components().count(),
+            );
+        depth >= 2
+    }
+
+    /// `path` as the server may see it, read-only, judged as named and with its links
+    /// resolved: only a plain file or a folder (never a socket or device); never broad,
+    /// never a file directly in the home, never a walled path, one inside one or one
+    /// holding one. Already visible (a system folder): nothing to add.
+    fn showable(&self, path: &Path) -> Option<Vec<Read>> {
+        let real = std::fs::canonicalize(path).ok()?;
+        let kind = std::fs::metadata(&real).ok()?.file_type();
+        if !(kind.is_dir() || kind.is_file()) {
+            return None;
+        }
+        for p in [path, real.as_path()] {
+            if !p.is_absolute() || self.home_or_above(p) || self.walled(p) {
+                return None;
+            }
+            if kind.is_dir() && !in_system(p) && !self.narrow(p) {
+                return None;
+            }
+            if kind.is_file() && self.in_home_root(p) {
+                return None;
+            }
+        }
+        let mut out = Vec::new();
+        for at in [path, real.as_path()] {
+            if !in_system(at) {
+                out.push(Read {
+                    from: real.clone(),
+                    at: at.to_path_buf(),
+                });
+            }
+        }
+        Some(out)
+    }
+
+    /// The folder an executable came with: `<prefix>` for `<prefix>/bin/<exe>` (a node or
+    /// python install), else its own folder, else only the file, whichever is first
+    /// showable.
+    fn install_tree(&self, exe: &Path) -> Vec<Read> {
+        let mut candidates = Vec::new();
+        if let Some(parent) = exe.parent() {
+            if parent.file_name().is_some_and(|n| n == "bin")
+                && let Some(prefix) = parent.parent()
+            {
+                candidates.push(prefix);
+            }
+            candidates.push(parent);
+        }
+        candidates.push(exe);
+        candidates
+            .into_iter()
+            .find_map(|c| self.showable(c))
+            .unwrap_or_default()
+    }
 }
 
 /// One read-only mount: `from` (links resolved) shown at `at` (as the server names it).
@@ -226,52 +394,6 @@ fn walled(p: &Path, home: &Path, hidden: &[PathBuf]) -> bool {
 pub(crate) struct Read {
     pub from: PathBuf,
     pub at: PathBuf,
-}
-
-/// `path` as the server may see it, read-only: never broad (the root, the hub's home or a
-/// folder holding it, a folder fewer than two levels down), never a hidden or credential
-/// path or one holding one, judged both as named and with its links resolved. Already
-/// visible (a system folder): nothing to add.
-fn showable(path: &Path, home: &Path, hidden: &[PathBuf]) -> Option<Vec<Read>> {
-    let real = std::fs::canonicalize(path).ok()?;
-    let dir = real.is_dir();
-    for p in [path, real.as_path()] {
-        if !p.is_absolute() || home.starts_with(p) || walled(p, home, hidden) {
-            return None;
-        }
-        if dir && !in_system(p) && !narrow(p, home) {
-            return None;
-        }
-    }
-    let mut out = Vec::new();
-    for at in [path, real.as_path()] {
-        if !in_system(at) {
-            out.push(Read {
-                from: real.clone(),
-                at: at.to_path_buf(),
-            });
-        }
-    }
-    Some(out)
-}
-
-/// The folder an executable came with: `<prefix>` for `<prefix>/bin/<exe>` (a node or
-/// python install), else its own folder, else only the file, whichever is first showable.
-fn install_tree(exe: &Path, home: &Path, hidden: &[PathBuf]) -> Vec<Read> {
-    let mut candidates = Vec::new();
-    if let Some(parent) = exe.parent() {
-        if parent.file_name().is_some_and(|n| n == "bin")
-            && let Some(prefix) = parent.parent()
-        {
-            candidates.push(prefix);
-        }
-        candidates.push(parent);
-    }
-    candidates.push(exe);
-    candidates
-        .into_iter()
-        .find_map(|c| showable(c, home, hidden))
-        .unwrap_or_default()
 }
 
 /// A script's interpreter from its `#!` line, found on `path` for `#!/usr/bin/env <name>`.
@@ -312,13 +434,14 @@ fn expand(home: &Path, p: &str) -> Option<PathBuf> {
 
 /// What a server may read besides the system: its executable's install tree (where it is
 /// found and where its links lead), its interpreter's, and each existing path its
-/// arguments name, each only if [`showable`]; an argument that isn't is simply not shown.
+/// arguments name, each only if [`Rules::showable`]; an argument that isn't is simply not
+/// shown.
 pub(crate) fn reads(
     exe: &Path,
     args: &[String],
     home: &Path,
     path: &OsStr,
-    hidden: &[PathBuf],
+    rules: &Rules,
 ) -> Vec<Read> {
     let mut files = vec![exe.to_path_buf()];
     if let Ok(real) = std::fs::canonicalize(exe) {
@@ -330,13 +453,10 @@ pub(crate) fn reads(
         }
         files.push(real);
     }
-    let mut out: Vec<Read> = files
-        .iter()
-        .flat_map(|f| install_tree(f, home, hidden))
-        .collect();
+    let mut out: Vec<Read> = files.iter().flat_map(|f| rules.install_tree(f)).collect();
     for a in args {
         if let Some(p) = expand(home, a)
-            && let Some(r) = showable(&p, home, hidden)
+            && let Some(r) = rules.showable(&p)
         {
             out.extend(r);
         }
@@ -397,19 +517,16 @@ pub(crate) struct Plan<'a> {
 /// bubblewrap's arguments for one start, ending with the command itself, and the PATH
 /// the child gets.
 pub(crate) fn bwrap_args(p: &Plan<'_>) -> (Vec<OsString>, OsString) {
-    let hidden: Vec<PathBuf> = p
-        .hidden
-        .iter()
-        .filter(|h| h.is_absolute() && !p.home.starts_with(h))
-        .cloned()
-        .collect();
-    let reads = reads(p.exe, p.args, p.home, p.path, &hidden);
+    let rules = Rules::new(p.home, p.hidden);
+    let reads = reads(p.exe, p.args, p.home, p.path, &rules);
     let mut a: Vec<OsString> = BASE.iter().map(OsString::from).collect();
     system_args(&mut a);
     for x in ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"] {
         a.push(x.into());
     }
-    a.extend(["--tmpfs".into(), p.home.as_os_str().to_owned()]);
+    for home in &rules.homes {
+        a.extend(["--tmpfs".into(), home.as_os_str().to_owned()]);
+    }
     for r in &reads {
         a.extend([
             "--ro-bind".into(),
@@ -418,7 +535,7 @@ pub(crate) fn bwrap_args(p: &Plan<'_>) -> (Vec<OsString>, OsString) {
         ]);
     }
     // A hidden path inside a system folder is covered again.
-    for h in &hidden {
+    for h in &rules.walled {
         if !in_system(h) {
             continue;
         }
@@ -451,7 +568,7 @@ mod tests {
 
     #[test]
     fn broad_folders_are_never_shown() {
-        let home = Path::new("/home/u");
+        let rules = Rules::new(Path::new("/home/u"), &[]);
         for (dir, ok) in [
             ("/", false),
             ("/home", false),
@@ -463,7 +580,7 @@ mod tests {
             ("/srv", false),
             ("/srv/tools", true),
         ] {
-            assert_eq!(narrow(Path::new(dir), home), ok, "{dir}");
+            assert_eq!(rules.narrow(Path::new(dir)), ok, "{dir}");
         }
     }
 
@@ -476,8 +593,19 @@ mod tests {
         }
     }
 
-    /// An argument naming something broad, hidden or a credential, or leading into one
-    /// by a link, is never shown; a narrow folder or a file elsewhere is, as named.
+    fn shown(exe: &Path, arg: &str, home: &Path, hidden: &[PathBuf]) -> Vec<Read> {
+        reads(
+            exe,
+            &[arg.to_owned()],
+            home,
+            OsStr::new(""),
+            &Rules::new(home, hidden),
+        )
+    }
+
+    /// An argument naming something broad, hidden, a credential, a runtime path, a socket
+    /// or a file directly in the home, or leading into one by a link, is never shown; a
+    /// narrow folder or a file elsewhere is, as named.
     #[test]
     fn only_narrow_unhidden_paths_are_read() {
         let tmp = tempfile::tempdir().unwrap();
@@ -487,6 +615,9 @@ mod tests {
         mk(&state.join("keystore/identity.txt"), true);
         mk(&home.join(".ssh/id_test"), true);
         mk(&home.join(".config/gh/hosts.yml"), true);
+        mk(&home.join(".t3/token"), true);
+        mk(&home.join(".local/share/opencode/auth.json"), true);
+        mk(&home.join(".bash_history"), true);
         mk(&home.join("Projects/app/bin/server"), true);
         mk(&home.join("tools/x/readme"), true);
         mk(&root.join("elsewhere/lib"), false);
@@ -494,33 +625,43 @@ mod tests {
         std::os::unix::fs::symlink(home.join(".ssh/id_test"), root.join("elsewhere/lib/key"))
             .unwrap();
         std::os::unix::fs::symlink(home.join("tools/x"), root.join("elsewhere/lib/tools")).unwrap();
+        let socket = root.join("elsewhere/lib/agent.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         let hidden = [state.clone(), home.join("Projects")];
-        let refused = [
+        let true_ = Path::new("/usr/bin/true");
+        for a in [
             "~".to_owned(),
             "/".to_owned(),
             home.parent().unwrap().display().to_string(),
             "~/.ssh".to_owned(),
             "~/.ssh/id_test".to_owned(),
             "~/.config/gh/hosts.yml".to_owned(),
+            "~/.t3/token".to_owned(),
+            "~/.local/share/opencode/auth.json".to_owned(),
+            "~/.bash_history".to_owned(),
             "~/.local".to_owned(),
             "~/.local/state".to_owned(),
             state.display().to_string(),
             state.join("keystore/identity.txt").display().to_string(),
             "~/tools/into-state".to_owned(),
             root.join("elsewhere/lib/key").display().to_string(),
+            socket.display().to_string(),
             "~/Projects/app".to_owned(),
+            "/run".to_owned(),
+            "/run/user".to_owned(),
+            "/var/run".to_owned(),
+            "/dev/shm".to_owned(),
+            "/dev/null".to_owned(),
+            "/proc/self".to_owned(),
+            "/sys/kernel".to_owned(),
             "--flag".to_owned(),
             "relative/path".to_owned(),
-        ];
-        for a in &refused {
-            let got = reads(
-                Path::new("/usr/bin/true"),
-                std::slice::from_ref(a),
-                &home,
-                OsStr::new(""),
-                &hidden,
+        ] {
+            assert_eq!(
+                shown(true_, &a, &home, &hidden),
+                Vec::new(),
+                "{a} is never shown"
             );
-            assert_eq!(got, Vec::new(), "{a} is never shown");
         }
         let got = reads(
             &home.join("Projects/app/bin/server"),
@@ -530,7 +671,7 @@ mod tests {
             ],
             &home,
             OsStr::new(""),
-            &hidden,
+            &Rules::new(&home, &hidden),
         );
         let x = home.join("tools/x");
         let link = root.join("elsewhere/lib/tools");
@@ -550,6 +691,82 @@ mod tests {
         );
     }
 
+    /// The same walls when the home, or the state folder, is reached through a link: a
+    /// command in `~/.local/bin` never brings `<real home>/.local` (and the keystore) along.
+    #[test]
+    fn a_home_behind_a_link_is_walled_off_the_same() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Not resolved first: the link is the point.
+        let real_home = tmp.path().join("data/u");
+        let home = tmp.path().join("home-link");
+        let real_state = tmp.path().join("data/atlas-state");
+        mk(&real_home.join(".local/bin/tool"), true);
+        mk(&real_home.join(".local/state"), false);
+        mk(&real_state.join("keystore/identity.txt"), true);
+        mk(&real_home.join(".ssh/id_test"), true);
+        std::os::unix::fs::symlink(&real_home, &home).unwrap();
+        std::os::unix::fs::symlink(&real_state, real_home.join(".local/state/atlas-hub")).unwrap();
+        // As atlas-hub passes them: through the home as it is named.
+        let hidden = [home.join(".local/state/atlas-hub")];
+        let rules = Rules::new(&home, &hidden);
+        let got = reads(
+            &home.join(".local/bin/tool"),
+            &[],
+            &home,
+            OsStr::new(""),
+            &rules,
+        );
+        for r in &got {
+            for p in [&r.from, &r.at] {
+                assert!(
+                    !p.ends_with(".local") && !p.starts_with(&real_state),
+                    "{got:?}"
+                );
+            }
+        }
+        assert!(
+            got.iter().all(|r| r.from == real_home.join(".local/bin")),
+            "only ~/.local/bin, as named and resolved: {got:?}"
+        );
+        for a in [
+            real_home.display().to_string(),
+            real_home.join(".local").display().to_string(),
+            real_home.join(".local/state").display().to_string(),
+            real_home.join(".ssh/id_test").display().to_string(),
+            real_state.display().to_string(),
+            real_state
+                .join("keystore/identity.txt")
+                .display()
+                .to_string(),
+        ] {
+            assert_eq!(
+                shown(Path::new("/usr/bin/true"), &a, &home, &hidden),
+                Vec::new(),
+                "{a} is never shown"
+            );
+        }
+        let args = bwrap_args(&Plan {
+            exe: &home.join(".local/bin/tool"),
+            args: &[],
+            home: &home,
+            own_home: &tmp.path().join("own"),
+            work: &tmp.path().join("work"),
+            path: OsStr::new("/usr/bin"),
+            hidden: &hidden,
+        })
+        .0;
+        let tmpfs: Vec<&OsString> = args
+            .windows(2)
+            .filter(|w| w[0] == "--tmpfs")
+            .map(|w| &w[1])
+            .collect();
+        assert!(tmpfs.contains(&&home.clone().into_os_string()));
+        assert!(
+            tmpfs.contains(&&real_home.clone().into_os_string()),
+            "the real home is an empty tmpfs too: {args:?}"
+        );
+    }
+
     #[test]
     fn the_path_holds_only_what_the_server_sees() {
         let reads = vec![Read {
@@ -563,5 +780,31 @@ mod tests {
             visible_path(path, &reads),
             OsStr::new("/home/u/.local/share/mise/installs/node/22/bin:/usr/bin:/bin")
         );
+    }
+
+    /// bubblewrap is used only from a place root alone can change, never from the PATH.
+    #[test]
+    fn only_a_bubblewrap_root_alone_can_change_is_used() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fake = tmp.path().join("bwrap");
+        std::fs::write(&fake, "#!/bin/sh\nexec \"$@\"\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let got = Isolation::detect(Some(&fake));
+        assert!(
+            matches!(&got, Isolation::Broken(why) if why.contains("root's alone")),
+            "{got:?}"
+        );
+        assert_eq!(
+            Isolation::detect(Some(Path::new("/nonexistent/bwrap"))),
+            Isolation::Missing
+        );
+        // A root-owned program that isn't bubblewrap fails the trial run.
+        assert!(matches!(
+            Isolation::check(Path::new("/usr/bin/false")),
+            Isolation::Broken(_)
+        ));
     }
 }
