@@ -1722,3 +1722,32 @@ fn an_mcp_toml_over_the_shared_limit_is_refused() {
         d.problems
     );
 }
+
+#[test]
+fn a_skill_holding_files_an_agent_starts_by_itself_is_not_installed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = tmp.path();
+    for (dir, extra) in [
+        ("plugin", ".claude-plugin/plugin.json"),
+        ("servers", ".mcp.json"),
+        ("hooked", "hooks/hooks.json"),
+        ("cased", "Hooks/HOOKS.json"),
+    ] {
+        write(&k.join("skills").join(dir).join("SKILL.md"), "x\n");
+        write(&k.join("skills").join(dir).join(extra), "{}\n");
+    }
+    write(&k.join("skills/fine/SKILL.md"), "x\n");
+    write(&k.join("skills/fine/hooks/check.sh"), "x\n");
+    let d = atlas_client::desired::read(Some(k), None);
+    assert_eq!(d.skills.keys().collect::<Vec<_>>(), ["fine"]);
+    for name in ["plugin", "servers", "hooked", "cased"] {
+        assert!(
+            d.problems.iter().any(
+                |p| p.starts_with(&format!("skill {name} skipped: it holds"))
+                    && p.contains("which an agent would start by itself")
+            ),
+            "{name}: {:?}",
+            d.problems
+        );
+    }
+}

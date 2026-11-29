@@ -42,6 +42,9 @@ enum Runs {
     Hook(String),
     /// `hooks` itself (a link there would move every hook).
     HooksFolder,
+    /// A file in a skill's folder that an agent would start by itself (a plugin manifest,
+    /// MCP servers, hooks).
+    SkillStarts(String),
 }
 
 /// The subagent whose file is at `path`: its frontmatter may declare hooks.
@@ -76,6 +79,12 @@ fn classify(source: &SourceId, path: &str) -> Kind {
         (SourceId::Knowledge, ["hooks"]) => Kind::Runs(Runs::HooksFolder),
         (SourceId::Knowledge, [atlas_core::catalog::MCP_FILE]) => Kind::Runs(Runs::Mcp),
         (SourceId::Knowledge, ["hooks", name, ..]) => Kind::Runs(Runs::Hook((*name).to_owned())),
+        (SourceId::Knowledge, ["skills", name, rest @ ..])
+        | (SourceId::PublicSkills, [name, rest @ ..])
+            if !name.starts_with('.') && atlas_harness::skills::starts_by_itself(rest) =>
+        {
+            Kind::Runs(Runs::SkillStarts((*name).to_owned()))
+        }
         (SourceId::Knowledge, ["skills", name, _, ..])
         | (SourceId::PublicSkills, [name, _, ..])
             if !name.starts_with('.') =>
@@ -342,6 +351,7 @@ pub(crate) fn review(sources: &Sources, previous: Option<&Manifest>, next: &Mani
             continue;
         };
         let mut hooks: BTreeSet<String> = BTreeSet::new();
+        let mut starting: BTreeSet<String> = BTreeSet::new();
         let mut acted: Vec<(Acted, String)> = Vec::new();
         for c in &changed {
             match classify(&src.id, &c.path) {
@@ -352,6 +362,9 @@ pub(crate) fn review(sources: &Sources, previous: Option<&Manifest>, next: &Mani
                     if is_link(&repo, head, "hooks") {
                         out.hooks.push(folder_link());
                     }
+                }
+                Kind::Runs(Runs::SkillStarts(name)) => {
+                    starting.insert(name);
                 }
                 Kind::Runs(Runs::Mcp) => {
                     out.mcp
@@ -365,6 +378,11 @@ pub(crate) fn review(sources: &Sources, previous: Option<&Manifest>, next: &Mani
             if let Some(h) = hook_change(&repo, base.as_deref(), head, name) {
                 out.hooks.push(h);
             }
+        }
+        for name in &starting {
+            let dir = skill_dir(&src.id, name);
+            out.hooks
+                .push(starting_change(&repo, base.as_deref(), head, &dir, name));
         }
         for c in &changed {
             if let Some(name) = subagent_of(&src.id, &c.path)
@@ -614,6 +632,57 @@ pub(crate) fn frontmatter_hooks(text: &str) -> Option<String> {
         block.pop();
     }
     (!block.is_empty()).then(|| block.join("\n"))
+}
+
+/// A skill whose folder holds files an agent would start by itself: each one shown in full
+/// (or, against an earlier update, the folder's diff), with why machines won't install it.
+fn starting_change(
+    repo: &Repo,
+    base: Option<&str>,
+    head: &str,
+    dir: &str,
+    name: &str,
+) -> HookChange {
+    let short = |p: &str| p.trim_start_matches(&format!("{dir}/")).to_owned();
+    let entries = repo.tree_entries(head, dir).unwrap_or_default();
+    let starts = |p: &str| {
+        let rel = short(p);
+        let parts: Vec<&str> = rel.split('/').collect();
+        atlas_harness::skills::starts_by_itself(&parts)
+    };
+    let held_before = base.is_some_and(|b| {
+        repo.tree_entries(b, dir)
+            .unwrap_or_default()
+            .iter()
+            .any(|(_, p)| starts(p))
+    });
+    let mut change = HookChange {
+        name: name.to_owned(),
+        place: format!("in the skill {name}"),
+        new: !held_before,
+        when: "Starts with your agents".to_owned(),
+        link: "It holds files an agent would start by itself, so your machines won't install this skill."
+            .to_owned(),
+        ..HookChange::blank()
+    };
+    if let (true, Some(base)) = (held_before, base) {
+        change.diff = parse_diff(&repo.diff(base, head, dir).unwrap_or_default(), dir);
+        return change;
+    }
+    for (mode, path) in entries.iter().filter(|(_, p)| starts(p)) {
+        let (text, note) = text_of(repo, head, path);
+        let (text, note) = if mode == LINK {
+            (String::new(), format!("A link to {text}"))
+        } else {
+            (text, note)
+        };
+        change.files.push(HookFile {
+            name: short(path),
+            text,
+            note,
+        });
+    }
+    change
 }
 
 /// A skill whose `SKILL.md` declares hooks (at either commit) and whose folder changed: its

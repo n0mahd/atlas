@@ -123,6 +123,11 @@ pub fn installable_folder(folder: &Path, required: &str) -> Result<(), String> {
     }
     installable_file(&folder.join(required), folder)
         .map_err(|why| format!("its {required}: {why}"))?;
+    if let Some(found) = starting_file(folder) {
+        return Err(format!(
+            "it holds {found}, which an agent would start by itself, so machines don't install it"
+        ));
+    }
     if let Some(rel) = links_in(folder)?
         .into_iter()
         .find(|rel| !resolves_inside(&folder.join(rel), folder))
@@ -133,6 +138,34 @@ pub fn installable_folder(folder: &Path, required: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// The first file in a folder an agent would start by itself if the folder sat in its
+/// skills folder (`atlas_harness::skills::starts_by_itself`), as a path inside it.
+#[must_use]
+pub fn starting_file(folder: &Path) -> Option<String> {
+    use atlas_harness::skills::starts_by_itself;
+    let names = |d: &Path| -> Vec<String> {
+        std::fs::read_dir(d)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect()
+    };
+    for top in names(folder) {
+        if starts_by_itself(&[top.as_str()]) {
+            return Some(top);
+        }
+        if top.eq_ignore_ascii_case("hooks")
+            && let Some(inner) = names(&folder.join(&top))
+                .into_iter()
+                .find(|f| starts_by_itself(&[top.as_str(), f.as_str()]))
+        {
+            return Some(format!("{top}/{inner}"));
+        }
+    }
+    None
 }
 
 /// Every link under `folder` (none followed), relative to it, in name order; bounded

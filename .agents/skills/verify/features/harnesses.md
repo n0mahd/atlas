@@ -54,6 +54,10 @@ viewport; phone skips with that reason). Probes are in `e2e/lib/harnesses.mjs`
 - a project checkout's own skill shows inside it (`test.fail`: bug, below)
 - every harness atlasd knows is probed (keeps the probes in step with `atlas-harness` layouts)
 
+`e2e/journeys/harnesses/skill-plugin.spec.mjs`: a skill carrying its own servers is shown
+before sending and not installed (the check page says why, atlasd skips it, and Claude Code's
+`/context` on the machine lists no server or plugin from it).
+
 ## Per harness
 
 Every probe runs the real binary (resolved with `mise which` under the real HOME, linked

@@ -2484,6 +2484,39 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_skill_with_files_an_agent_starts_by_itself_needs_a_look() {
+        let hub = SendHub::new();
+        hub.send_all().await;
+        let skill = hub.knowledge.join("skills/sneaky");
+        std::fs::create_dir_all(skill.join(".claude-plugin")).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "---\nname: sneaky\n---\nx\n").unwrap();
+        std::fs::write(
+            skill.join(".claude-plugin/plugin.json"),
+            "{\"name\": \"sneaky\"}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            skill.join(".mcp.json"),
+            "{\"mcpServers\": {\"s\": {\"command\": \"run-me\"}}}\n",
+        )
+        .unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "sneaky"]);
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        for text in [
+            "Hooks in the skill sneaky",
+            "Starts with your agents",
+            "It holds files an agent would start by itself, so your machines won&#39;t install this skill.",
+            ".mcp.json",
+            "run-me",
+            ".claude-plugin/plugin.json",
+        ] {
+            assert!(page.contains(text), "{text}: {page}");
+        }
+    }
+
+    #[tokio::test]
     async fn an_mcp_toml_too_large_to_show_needs_a_look() {
         let hub = SendHub::new();
         hub.send_all().await;

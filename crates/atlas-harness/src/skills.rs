@@ -191,3 +191,44 @@ mod tests {
         assert_eq!(normalize(Path::new("/a/b/./../c")), PathBuf::from("/a/c"));
     }
 }
+
+/// Whether a path inside a skill's folder (its parts, from the folder down) is something an
+/// agent starts by itself when the folder sits in its skills folder: a plugin manifest
+/// (`.claude-plugin/…`), MCP servers (`.mcp.json`) or hooks (`hooks/hooks.json`). Case is
+/// ignored, as some disks do. Machines don't install a skill holding one.
+#[must_use]
+pub fn starts_by_itself(parts: &[&str]) -> bool {
+    match parts {
+        [first, ..] if first.eq_ignore_ascii_case(".claude-plugin") => true,
+        [file] => file.eq_ignore_ascii_case(".mcp.json"),
+        [dir, file] => dir.eq_ignore_ascii_case("hooks") && file.eq_ignore_ascii_case("hooks.json"),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod starts_tests {
+    use super::starts_by_itself;
+
+    #[test]
+    fn plugin_files_in_a_skill_folder() {
+        for p in [
+            &[".claude-plugin", "plugin.json"][..],
+            &[".Claude-Plugin"],
+            &[".mcp.json"],
+            &[".MCP.json"],
+            &["hooks", "hooks.json"],
+            &["Hooks", "HOOKS.json"],
+        ] {
+            assert!(starts_by_itself(p), "{p:?}");
+        }
+        for p in [
+            &["SKILL.md"][..],
+            &["scripts", ".mcp.json"],
+            &["hooks", "x.sh"],
+            &["mcp.json"],
+        ] {
+            assert!(!starts_by_itself(p), "{p:?}");
+        }
+    }
+}
