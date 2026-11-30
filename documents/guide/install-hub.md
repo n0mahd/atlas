@@ -1,6 +1,6 @@
 # Install the hub
 
-The hub is the one machine that holds your setup and serves the Atlas web page. Pick a
+The hub is the one machine that holds your setup and serves the Mixtape web page. Pick a
 machine that is usually on. You do this once.
 
 ## You need
@@ -31,7 +31,7 @@ it; machines fetch it from its remote. Everything in it is plain files:
 | `memory/**.md` | Memory pages your agents read and write |
 | `hooks/<name>/` | Hooks: a `hook.toml` (event, matcher, which agents) and its script |
 | `agents/<name>.md` | Subagents, for Claude Code |
-| `atlas/placements.toml` | Written by Atlas: which agents get which skills, where that differs from the default |
+| `atlas/placements.toml` | Written by Mixtape: which agents get which skills, where that differs from the default |
 
 Any of these can be missing. If you have no knowledge repo yet, the install script makes
 a starter one in `~/Knowledge`, on branch `main`, with one commit. Then give it a remote
@@ -55,7 +55,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/n0mahd/a
   | sh -s -- https://hub.example.ts.net:7443
 ```
 
-Or from a clone of the Atlas repo:
+Or from a clone of the Mixtape repo:
 
 ```sh
 deploy/install.sh https://hub.example.ts.net:7443
@@ -145,7 +145,7 @@ If Tailscale says you lack permission, run it with `sudo`.
 
 Only logins in `allowed_logins` get in. Everyone else on your tailnet, including other
 people's logins and devices with a Tailscale tag (tagged devices have no login), gets a
-403 "Atlas is open only to its owner's Tailscale login". That's enough to read; every
+403 "Mixtape is open only to its owner's Tailscale login". That's enough to read; every
 change also needs your passkey.
 
 ## Create your passkey
@@ -256,13 +256,13 @@ atlas-hub keystore restore atlas-keys.age --identity key.txt    # or opens it wi
 
 Restoring replaces keys of the same name and leaves the others.
 
-## Add Atlas to your app launcher
+## Add Mixtape to your app launcher
 
-Open the hub page in Chrome, Chromium, Brave or Edge and choose **Install Atlas** (the
+Open the hub page in Chrome, Chromium, Brave or Edge and choose **Install Mixtape** (the
 install icon at the end of the address bar, or the browser menu's *Cast, save and share →
-Install page as app*). The browser adds an Atlas launcher with the Atlas icon, opens it in
+Install page as app*). The browser adds an Mixtape launcher with the Mixtape icon, opens it in
 its own window, and keeps that window grouped under the same icon in your dock or task bar.
 
 A launcher made by hand, such as Omarchy's *Install Web App*, gets the icon too, but it has
 to guess the window's name from the browser. If its window shows a generic icon in the
-dock, remove that launcher and use the browser's **Install Atlas** instead.
+dock, remove that launcher and use the browser's **Install Mixtape** instead.

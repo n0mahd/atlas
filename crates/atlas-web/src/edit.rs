@@ -281,7 +281,7 @@ pub(crate) async fn signin_page(
     let title = if mode == SignInMode::SignIn {
         "Sign in"
     } else {
-        "Welcome to Atlas"
+        "Welcome to Mixtape"
     };
     render_signin(&s, &headers, mode, title, next, String::new()).await
 }
@@ -1143,7 +1143,7 @@ fn projects(s: &AppState) -> Vec<Slug> {
 
 fn note_for(kind: &RepoKind, settings: &Settings) -> String {
     match kind {
-        RepoKind::PublicSkills => "Saving commits to the public skills repo. Atlas never pushes it: check it for private details, then push by hand.".to_owned(),
+        RepoKind::PublicSkills => "Saving commits to the public skills repo. Mixtape never pushes it: check it for private details, then push by hand.".to_owned(),
         RepoKind::Project(p) => format!("Saving commits to {p}'s main branch{}.", if kind.may_push(settings.push_after_save) { " and pushes it, which may deploy it" } else { "" }),
         RepoKind::Knowledge => format!("Saving commits to the knowledge repo{}.", if settings.send_on_save { " and sends it to your machines" } else { "" }),
     }
@@ -1271,7 +1271,7 @@ fn commit_failed(git_error: &str, restored: Result<(), String>, shown: &str) -> 
     match restored {
         Ok(()) => format!("{why} Nothing changed."),
         Err(e) => format!(
-            "{why} Atlas also couldn't put the old text back ({e}), so {shown} now holds your new text without a commit. Your text is below; commit or discard it by hand."
+            "{why} Mixtape also couldn't put the old text back ({e}), so {shown} now holds your new text without a commit. Your text is below; commit or discard it by hand."
         ),
     }
 }
@@ -1326,7 +1326,7 @@ async fn save(
             }
         }
         let rel = std::path::Path::new(&located.rel);
-        repo.ensure_clean(rel).map_err(|_| fail("This file has uncommitted changes made outside Atlas. Commit or discard them first.".to_owned()))?;
+        repo.ensure_clean(rel).map_err(|_| fail("This file has uncommitted changes made outside Mixtape. Commit or discard them first.".to_owned()))?;
         let before = match atlas_fs::edit::write_if_unchanged(&located, &base, &prepared) {
             Ok(before) => before,
             Err(EditError::Changed) => return Err(fail("The file changed since you opened it. Your text is below; copy what you need and reload.".to_owned())),

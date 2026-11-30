@@ -23,8 +23,8 @@ test.afterEach(async ({ owner }) => {
 
 test("Hooks: In Atlas and Outside Atlas fold on their own and stay folded", async ({ owner }) => {
   await owner.goto("/hooks");
-  const atlas = section(owner, "In Atlas");
-  const outside = section(owner, "Outside Atlas");
+  const atlas = section(owner, "In Mixtape");
+  const outside = section(owner, "Outside Mixtape");
   await expectOpen(atlas, true);
   await expectOpen(outside, true);
   await expect(atlas.locator("details.row", { hasText: "no-rm" })).toBeVisible();
@@ -37,37 +37,37 @@ test("Hooks: In Atlas and Outside Atlas fold on their own and stay folded", asyn
   await expect(atlas.locator(".count")).toHaveText("1");
   await shot(owner, "In Atlas folded");
 
-  await outside.getByRole("button", { name: "Collapse or expand Outside Atlas" }).click();
+  await outside.getByRole("button", { name: "Collapse or expand Outside Mixtape" }).click();
   await expectOpen(outside, false);
   await owner.reload();
-  await expectOpen(section(owner, "In Atlas"), false);
-  await expectOpen(section(owner, "Outside Atlas"), false);
+  await expectOpen(section(owner, "In Mixtape"), false);
+  await expectOpen(section(owner, "Outside Mixtape"), false);
   await shot(owner, "both folded after a reload");
 
-  await section(owner, "In Atlas").getByRole("button", { name: "Collapse or expand In Atlas" }).click();
-  await expectOpen(section(owner, "In Atlas"), true);
-  await expectOpen(section(owner, "Outside Atlas"), false);
+  await section(owner, "In Mixtape").getByRole("button", { name: "Collapse or expand In Mixtape" }).click();
+  await expectOpen(section(owner, "In Mixtape"), true);
+  await expectOpen(section(owner, "Outside Mixtape"), false);
   await owner.goto("/");
   await owner.goto("/hooks");
-  await expectOpen(section(owner, "In Atlas"), true);
-  await expectOpen(section(owner, "Outside Atlas"), false);
+  await expectOpen(section(owner, "In Mixtape"), true);
+  await expectOpen(section(owner, "Outside Mixtape"), false);
 });
 
 test("Memory: In Atlas folds, and filtering opens it again", async ({ owner }) => {
   await owner.goto("/memory");
-  const notes = section(owner, "In Atlas");
+  const notes = section(owner, "In Mixtape");
   await expectOpen(notes, true);
   await notes.locator(".section-toggle").click();
   await expectOpen(notes, false);
   await expect(notes.locator(".row-name", { hasText: "verify-outcomes" })).toBeHidden();
   await owner.reload();
-  await expectOpen(section(owner, "In Atlas"), false);
+  await expectOpen(section(owner, "In Mixtape"), false);
   await shot(owner, "memory folded");
 
   // A filter swaps the list in place; the section opens so the match shows.
   await owner.getByLabel("Filter memory").fill("verify");
   await expect(owner).toHaveURL(/[?&]q=verify/);
-  await expectOpen(section(owner, "In Atlas"), true);
-  await expect(section(owner, "In Atlas").locator(".row-name")).toHaveText(["verify-outcomes"]);
+  await expectOpen(section(owner, "In Mixtape"), true);
+  await expect(section(owner, "In Mixtape").locator(".row-name")).toHaveText(["verify-outcomes"]);
   await shot(owner, "filter opens it");
 });

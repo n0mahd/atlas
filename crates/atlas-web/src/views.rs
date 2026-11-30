@@ -83,9 +83,24 @@ pub(crate) fn join_names(kinds: &[HarnessKind]) -> String {
 
 // ---------------------------------------------------------------- page chrome
 
+/// The brand stripe a section wears, one per thing Mixtape carries, in the logo's order
+/// (`documents/design.md`). Sections that carry nothing, like Machines, have none.
+#[must_use]
+pub fn stripe(section: &str) -> &'static str {
+    match section {
+        "/skills" => "skills",
+        "/instructions" => "instructions",
+        "/memory" => "memory",
+        "/hooks" => "hooks",
+        "/mcp" => "mcp",
+        _ => "",
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct NavItem {
-    pub num: &'static str,
+    /// The brand stripe this section wears (`documents/design.md`), or "" for none.
+    pub stripe: &'static str,
     pub icon: &'static str,
     pub label: &'static str,
     pub href: String,
@@ -188,17 +203,17 @@ impl Page {
             }
         };
         let items = [
-            ("I", "Skills", "/skills", true),
-            ("II", "Instructions", "/instructions", true),
-            ("III", "Memory", "/memory", true),
-            ("IV", "Hooks", "/hooks", false),
-            ("V", "Machines", "/machines", false),
-            ("VI", "MCP", "/mcp", false),
+            ("Skills", "/skills", true),
+            ("Instructions", "/instructions", true),
+            ("Memory", "/memory", true),
+            ("Hooks", "/hooks", false),
+            ("MCP", "/mcp", false),
+            ("Machines", "/machines", false),
         ];
         let nav: Vec<NavItem> = items
             .into_iter()
-            .map(|(num, label, href, scoped_page)| NavItem {
-                num,
+            .map(|(label, href, scoped_page)| NavItem {
+                stripe: stripe(href),
                 icon: icons::section(label),
                 label,
                 href: carry(href, scoped_page),
@@ -341,11 +356,25 @@ impl AgentState {
     }
 }
 
+impl Page {
+    /// The stripe before the title: only on a section's own page, not its sub-pages.
+    #[must_use]
+    pub fn title_stripe(&self) -> &'static str {
+        if self.back_href.is_some() {
+            return "";
+        }
+        self.nav
+            .iter()
+            .find(|n| n.active && n.label == self.title)
+            .map_or("", |n| n.stripe)
+    }
+}
+
 // ---------------------------------------------------------------- overview
 
 #[derive(Debug)]
 pub struct Tile {
-    pub num: &'static str,
+    pub stripe: &'static str,
     pub label: &'static str,
     pub count: usize,
     pub detail: String,
@@ -435,32 +464,32 @@ pub fn overview(
         } else {
             vec![
                 Tile {
-                    num: "I",
                     label: "Skills",
                     count: c.skills.len(),
                     detail: format!("{global} global, {} in projects", c.skills.len() - global),
                     href: "/skills",
+                    stripe: stripe("/skills"),
                 },
                 Tile {
-                    num: "II",
                     label: "Instructions",
                     count: c.instructions.len(),
                     detail: "files".to_owned(),
                     href: "/instructions",
+                    stripe: stripe("/instructions"),
                 },
                 Tile {
-                    num: "III",
                     label: "Memory",
                     count: store_memory,
-                    detail: "notes in Atlas".to_owned(),
+                    detail: "notes in Mixtape".to_owned(),
                     href: "/memory",
+                    stripe: stripe("/memory"),
                 },
                 Tile {
-                    num: "IV",
                     label: "Hooks",
                     count: c.hooks.len() + found_hooks,
-                    detail: format!("{found_hooks} outside Atlas"),
+                    detail: format!("{found_hooks} outside Mixtape"),
                     href: "/hooks",
+                    stripe: stripe("/hooks"),
                 },
             ]
         },
@@ -1786,7 +1815,7 @@ fn hub_machine(snap: &Snapshot, hub: &str, applied: bool) -> Machine {
         lines.push(HarnessLine {
             icon: icons::icon(k),
             name: short(k),
-            skills: plural(from.len(), "skill from Atlas", "skills from Atlas"),
+            skills: plural(from.len(), "skill from Mixtape", "skills from Mixtape"),
             skills_extra,
             skills_extra_class,
             instructions,
@@ -1815,7 +1844,11 @@ fn hub_machine(snap: &Snapshot, hub: &str, applied: bool) -> Machine {
             if outside_total > 0 {
                 format!(
                     " · {}",
-                    plural(outside_total, "skill outside Atlas", "skills outside Atlas")
+                    plural(
+                        outside_total,
+                        "skill outside Mixtape",
+                        "skills outside Mixtape"
+                    )
                 )
             } else {
                 String::new()
@@ -1984,8 +2017,8 @@ fn report_line(h: &atlas_core::distribution::HarnessReport, applied: bool) -> Ha
         icon: icons::icon(h.kind),
         name: short(h.kind),
         skills: match h.skills_from_atlas {
-            1 => "1 skill from Atlas".to_owned(),
-            n => format!("{n} skills from Atlas"),
+            1 => "1 skill from Mixtape".to_owned(),
+            n => format!("{n} skills from Mixtape"),
         },
         skills_extra: parts.join(", "),
         skills_extra_class: if applied { "warn" } else { "" },

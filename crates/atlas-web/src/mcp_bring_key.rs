@@ -53,7 +53,7 @@ pub(crate) fn movable(
     file: &str,
     name: &str,
 ) -> Result<(), String> {
-    let (kind, rel) = located(kind.id(), file).ok_or("not a file Atlas reads")?;
+    let (kind, rel) = located(kind.id(), file).ok_or("not a file Mixtape reads")?;
     let bytes = read(s, rel).ok_or("can't be read")?;
     bring_key::plan(kind, rel, &bytes, name)
         .map(|_| ())
@@ -241,7 +241,7 @@ pub(crate) async fn confirm(
         field(&form, "name"),
     );
     let Some((kind, rel)) = located(agent, file) else {
-        return Ok(refuse("That isn't an agent's file Atlas reads."));
+        return Ok(refuse("That isn't an agent's file Mixtape reads."));
     };
     let Some(gw) = s.gateway.clone() else {
         return Err(AppError::NotFound);

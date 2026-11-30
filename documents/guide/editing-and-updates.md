@@ -3,7 +3,7 @@
 ## What you can edit
 
 Open **Skills**, **Instructions** or **Memory**, pick an item and press the pencil at
-the top of its page. You need to be signed in with your passkey; Atlas asks if you
+the top of its page. You need to be signed in with your passkey; Mixtape asks if you
 aren't.
 
 Hooks are shown but not edited in the hub yet. Edit them in your knowledge repo
@@ -12,12 +12,12 @@ Hooks are shown but not edited in the hub yet. Edit them in your knowledge repo
 ## Every save is a commit
 
 Save writes the file and makes one git commit of exactly that file, named like
-"Edit skill writing in Atlas". Nothing is lost: you can see or undo any change with git.
+"Edit skill writing in Mixtape". Nothing is lost: you can see or undo any change with git.
 
-Atlas refuses a save, and keeps your text on screen, if:
+Mixtape refuses a save, and keeps your text on screen, if:
 
 - the file changed since you opened it, or
-- the file has other changes you haven't committed outside Atlas, or
+- the file has other changes you haven't committed outside Mixtape, or
 - a project repo isn't on its `main` branch.
 
 The note under the editor says where the save goes.
@@ -50,7 +50,7 @@ tap:
 - each hook's name, when it runs ("Before a tool runs · Bash"), and its script in full
   when it's new, or what changed when it's changed;
 - any passkey the update adds or removes, such as "This update adds the passkey 'Phone'";
-- one line such as "3 notes and 1 skill changed outside Atlas", with the names behind it.
+- one line such as "3 notes and 1 skill changed outside Mixtape", with the names behind it.
 
 Press **Send** to sign exactly what the page shows. Anything committed after the page
 opened waits for the next update. **Not now** keeps your edit saved but not sent.
@@ -89,8 +89,8 @@ same way.
 | MCP servers (`mcp.toml`) | Your knowledge repo | The next update; atlasd writes them into each harness's MCP config |
 | Project skills, instructions | That project's repo, on `main` | Through the project repo itself |
 
-Atlas never pushes the public skills repo. Check it for private details, then push it by
-hand. Until then Atlas says "Public skills reach your machines after you push them".
+Mixtape never pushes the public skills repo. Check it for private details, then push it by
+hand. Until then Mixtape says "Public skills reach your machines after you push them".
 
 Project files are committed but not sent: they live in the project, and anyone who
 pulls the project gets them.
@@ -101,7 +101,7 @@ still sends an update, because the knowledge repo changed.
 
 ## MCP servers
 
-List your local (stdio) MCP servers once and Atlas sets them up for every agent on every
+List your local (stdio) MCP servers once and Mixtape sets them up for every agent on every
 machine (Claude Code, Codex, OpenCode, Pi, Antigravity). Open **MCP** in the hub:
 
 - **Add a server**: its name, the command and arguments, env values, which agents get it,
@@ -110,7 +110,7 @@ machine (Claude Code, Codex, OpenCode, Pi, Antigravity). Open **MCP** in the hub
 - Each server shows where it is set up: one row per machine, one column per agent, from the
   machines' last reports (on, skipped because a path is missing, also set up by hand, or
   not for that agent).
-- **Outside Atlas** lists the servers your agents on the hub's machine already have.
+- **Outside Mixtape** lists the servers your agents on the hub's machine already have.
   **Bring in** copies one into `mcp.toml`; the copy in the agent stays until you remove it.
 - Before an update with a new or changed server is signed, the hub shows it to you first,
   as it does hooks.
@@ -175,12 +175,12 @@ env = { GITHUB_TOKEN = "{secret:github}" }   # the whole value names the key
   the check before sending shows those files.
 - A server that's wrong is skipped and reported on the Machines page; the others still go
   out.
-- In Claude Code the servers come from a plugin Atlas keeps in `~/.claude/skills/atlas-mcp`,
+- In Claude Code the servers come from a plugin Mixtape keeps in `~/.claude/skills/atlas-mcp`,
   so their tools are named `mcp__plugin_atlas-mcp_<server>__<tool>`. If you also set a
-  server up by hand (`claude mcp add`), Atlas says so: remove your copy to avoid duplicates.
+  server up by hand (`claude mcp add`), Mixtape says so: remove your copy to avoid duplicates.
 - In other agents a server you set up by hand under the same name is left as it is and
-  reported; remove it there if you want Atlas's.
-- The first time Atlas changes an agent's own MCP config file it keeps a copy of it as it
+  reported; remove it there if you want Mixtape's.
+- The first time Mixtape changes an agent's own MCP config file it keeps a copy of it as it
   was, with the other copies atlasd keeps (`~/.local/state/atlas-client/replaced/`).
 
 ## "N changes aren't on your machines yet"

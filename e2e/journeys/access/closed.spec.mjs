@@ -8,7 +8,7 @@ test.use({ enrol: false, worldOptions: { firstRunMinutes: 0 } });
 
 test("a closed first run points to atlas-hub setup, and its link works", async ({ owner, world }) => {
   await owner.goto("/signin");
-  await expect(owner.locator("header.masthead h1")).toHaveText("Welcome to Atlas");
+  await expect(owner.locator("header.masthead h1")).toHaveText("Welcome to Mixtape");
   await expect(owner.locator(".signin-lede")).toHaveText("This hub has no passkey yet, and its first-run window has closed.");
   await expect(owner.locator(".signin pre.ink-block")).toHaveText("atlas-hub setup");
   await expect(owner.getByRole("button", { name: "Create passkey" })).toHaveCount(0);

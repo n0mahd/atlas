@@ -200,7 +200,7 @@ impl Others {
             [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
         };
         let when = if self.outside {
-            "outside Atlas"
+            "outside Mixtape"
         } else {
             "since the last update"
         };
@@ -1134,7 +1134,7 @@ mod tests {
         o.outside = true;
         assert_eq!(
             o.line().unwrap(),
-            "3 notes and 1 skill changed outside Atlas"
+            "3 notes and 1 skill changed outside Mixtape"
         );
         o.items.insert(Acted::Instructions("AGENTS.md".into()));
         o.outside = false;

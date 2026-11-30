@@ -10,7 +10,7 @@ first, because they are security-sensitive.
 
 ## Position
 Tools like Toolport cover MCP servers, skills and rules for many harnesses through a local
-gateway and a paid sync service. Atlas covers fewer harnesses but the whole setup, memory and
+gateway and a paid sync service. Mixtape covers fewer harnesses but the whole setup, memory and
 hooks included, with a self-hosted hub as the source of truth instead of a hosted service.
 
 ## Priorities (in order)
@@ -31,7 +31,7 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   is written only if it still holds the bytes it was planned from; and what the plan shows
   (`atlasd run --dry-run`) names every line, hook or layout that goes. Enforced by
   `crates/atlas-client/tests/keep.rs` and `nothing_lost.rs`.
-- Atlas's local copies (files and folders) are read-only between checkouts, and a copy is
+- Mixtape's local copies (files and folders) are read-only between checkouts, and a copy is
   updated only after everything in it that differs from the commit last checked out there
   (working tree, index or a commit made in it) is kept; if it can't be kept, the copy stays
   as it was. One pass at a time changes them, and each pass first puts back a copy an
@@ -50,7 +50,7 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   listed). Elsewhere convention.
 - The hub serves and runs MCP servers only from the latest signed update. Enforced by
   `the_hub_runs_a_command_only_from_the_signed_update` in `crates/atlas-web/src/gateway.rs`.
-- Project skills belong to their project repo; Atlas commits edits there (to `main`).
+- Project skills belong to their project repo; Mixtape commits edits there (to `main`).
   Enforced by tests in `crates/atlas-web`.
 - `atlas-core` stays pure. Enforced by
   `crates/atlas-core/tests/dependency_allowlist.rs`.
@@ -67,7 +67,7 @@ Structure first, ranked by what it costs the next change (measured 2026-11-27 on
 skills work about to land):
 1. Write logic lives in `atlas-web`: about 3,300 lines of saving, importing, placing,
    instruction moves, update checks and pairing sit in modules whose entry points take
-   HTTP types, and `atlas-core` defines no ports. A second front end (Local Atlas, an MCP
+   HTTP types, and `atlas-core` defines no ports. A second front end (Local Mixtape, an MCP
    server) would have to copy them. Fix in steps: split each module into operations with
    no axum types and pages; then move the operations behind traits in an application
    crate; then build `atlas-testkit`.
@@ -86,6 +86,10 @@ skills work about to land):
    `VerifiedRelease`, Tailscale WhoIs, signed binaries.
 
 Then the standing items:
+- The rename to Mixtape is half done (decision "The product is called Mixtape"): what people
+  see says Mixtape, but crates, the `atlasd` and `atlas-hub` binaries and services, config
+  and state paths, the repository and the site's domain still say atlas. The next branch
+  renames them, with a migration for paired machines.
 - atlasd runs every minute (decision 0042). An idle run prints nothing, but a problem it
   reports (an unreachable hub, a file left alone) repeats every minute: in the journal on
   Linux, and in `~/Library/Logs/atlasd.log` on a Mac, which nothing rotates.
@@ -94,8 +98,8 @@ Then the standing items:
 - Passkey ceremonies, confirmation grants and a just-created CLI token waiting to be
   shown live in memory, so a hub restart in the middle of one means starting it again.
   Sessions are kept on disk (decision 0034) and name the passkey that opened them (decision 0038).
-- Pages share one read of the store for 3 seconds (saves through Atlas clear it), so a
-  change made outside Atlas can take that long to show. A file watcher would remove the
+- Pages share one read of the store for 3 seconds (saves through Mixtape clear it), so a
+  change made outside Mixtape can take that long to show. A file watcher would remove the
   delay if it ever matters.
 - The first-run window trusts any allowed Tailscale login while no passkey exists
   (decision 0018); finishing re-checks it (decision 0038), and the local app's first-run wizard
@@ -103,11 +107,11 @@ Then the standing items:
 - Saving runs `git` in project repos the owner also works in by hand; a save refuses when
   the file has other uncommitted changes, but can't stop the owner committing meanwhile.
 - Links inside a repo are followed unless they point at a hidden file (`.env`, `.git`).
-  Stricter would be "only files git tracks"; revisit when edits commit through Atlas.
+  Stricter would be "only files git tracks"; revisit when edits commit through Mixtape.
 - One hook script and matcher can't serve every harness: Antigravity names tools
   differently (`run_command`, not `Bash`) and sends different JSON. For now `harnesses` in
   `hook.toml` limits a hook; per-harness matchers would fix it properly.
-- Atlas adds an `@` import to Claude's `CLAUDE.md` but has no way yet to remove it when a
+- Mixtape adds an `@` import to Claude's `CLAUDE.md` but has no way yet to remove it when a
   machine stops being managed.
 - Machines install atlasd with `curl <hub>/install | sh -s -- <code>`; the hub serves
   builds it keeps in `<state>/dist/`, checked by SHA-256 in the script.
@@ -129,11 +133,11 @@ Then the standing items:
   the existing `link-agents` script, not from each harness's docs (Amp, Muse and Herdr were
   checked, decision 0021; Grok Build, 0022). Check them when phase 3 writes to them.
 - Skill placements (decision 0027): bringing in items seen only on other machines needs
-  Local Atlas or a reviewed upload, since the hub reads only its own machine. A wanted
+  Local Mixtape or a reviewed upload, since the hub reads only its own machine. A wanted
   agent can still get a skill from two folders it reads when the cheapest set of folders
   overlaps (OpenCode reads both `~/.claude/skills` and `~/.agents/skills`, as before
   0027); harnesses show the copy once by name, but it is untidy. `atlas/placements.toml`
-  is rewritten by Atlas, so comments in it are lost.
+  is rewritten by Mixtape, so comments in it are lost.
 - The check before sending (decision 0040) covers hooks and trusted passkeys. Phase 4's
   local MCP servers (`mcp.toml`) run by themselves too and must join the "runs by itself"
   group in `atlas-web::review` when they land.
@@ -164,7 +168,7 @@ Then the standing items:
 - `crates/atlas-gateway/tests/expose_sites.rs` matches `.expose()` as text; a call written
   another way (a method path, a line break) would get past it.
 - Codex and Antigravity get no hub or remote servers: they take a bearer token only inline
-  or from their environment, and Atlas writes tokens only by file reference. A stdio bridge
+  or from their environment, and Mixtape writes tokens only by file reference. A stdio bridge
   in atlasd (`atlasd mcp-proxy <server>`, reading the token file itself) would reach them.
 - Bring in with its key edits Pi's, Antigravity's and Codex's own files; `OpenCode`'s keep
   comments and Claude Code's `~/.claude.json` is never edited, so those move by hand.
@@ -182,12 +186,12 @@ Then the standing items:
   Grok Build (`[mcp_servers]` in `.grok/config.toml`) come later. OpenCode's MCP format
   hasn't been run against OpenCode yet (Claude Code, Codex, Pi and Antigravity have, with
   `e2e/lib/mcp-probe.mjs`).
-- In Claude Code, Atlas's servers come from a plugin, so their tools are named
+- In Claude Code, Mixtape's servers come from a plugin, so their tools are named
   `mcp__plugin_atlas-mcp_<server>__<tool>`, not `mcp__<server>__<tool>`; permission rules
   or prompts naming the old form need updating.
 - A server the owner also set up by hand is only reported: the owner must remove their
-  copy themselves (Claude Code otherwise runs both). Atlas never writes `~/.claude.json`.
-- Servers that need a key can't be managed by Atlas until the keystore and gateway arrive;
+  copy themselves (Claude Code otherwise runs both). Mixtape never writes `~/.claude.json`.
+- Servers that need a key can't be managed by Mixtape until the keystore and gateway arrive;
   they stay in each agent's own settings. The key detector errs towards "secret", so an
   ordinary long value can be refused; the owner renames or moves it.
 - The MCP checks read text, so they have known edges, all within the decision's "What this
@@ -197,15 +201,15 @@ Then the standing items:
   when the shell or interpreter is the command itself (not behind a wrapper such as
   `timeout` or `xargs`, or in a `data:` URL); and the check page escapes control and bidi
   characters but not every invisible one. Each is a small, separate fix.
-- "Outside Atlas" on the MCP page reads only the hub's own machine; servers set up by hand
+- "Outside Mixtape" on the MCP page reads only the hub's own machine; servers set up by hand
   on other machines show only as "also set up by hand" in the grid.
-- Codex drops Atlas's `# atlas:` marks when it rewrites `[mcp_servers]` itself, so atlasd
+- Codex drops Mixtape's `# atlas:` marks when it rewrites `[mcp_servers]` itself, so atlasd
   keeps its own record (`~/.local/state/atlas-client/codex-mcp.json`). A lost record makes
-  Atlas's tables read as the owner's (reported, never overwritten) until removed by hand.
+  Mixtape's tables read as the owner's (reported, never overwritten) until removed by hand.
 - Per-agent skill switches rely on marks in each agent's file (`atlas:` keys in Claude
   Code's and Pi's JSON, comments in Codex's TOML and OpenCode's JSONC). If an agent
   rewrites its file and drops the mark (Claude Code's `/skills` menu rewriting
-  `settings.local.json`, OpenCode saving an `opencode.json`), Atlas's "off" entries read as
+  `settings.local.json`, OpenCode saving an `opencode.json`), Mixtape's "off" entries read as
   the owner's and stay off. Not yet checked against those rewrites; the fix would be
   atlasd remembering what it wrote.
 - Updating one of atlasd's copies renames the old tree aside and checks out a fresh one in
@@ -234,8 +238,6 @@ Then the standing items:
   switch changes both (Tidy up keeps a dropped twin's entry for the other).
 - Tidy up's Keep in <project> deletes Global's copy, which every agent and other projects
   use; the page doesn't say who else loses it. The owner's call.
-- `static/grain.svg` and the EB Garamond fonts are still served, though the 2026-11-28
-  redesign no longer uses them.
 - If the machine stops while atlasd writes an update that adds a symlink, recovery compares
   the half-written tree with the old HEAD only and can take the new link for a save it
   can't keep, so the skill stays missing and updates are refused until the owner steps in.

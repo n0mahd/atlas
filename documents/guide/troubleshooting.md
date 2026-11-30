@@ -146,14 +146,14 @@ one update with an older passkey first. If that's lost, pair the machine again.
 ### Skill links keep changing back
 
 Two tools are managing the same links. Usually it's an older link script or dotfiles
-tool you set up before Atlas, run by hand, a timer or a sync job. On a machine with
+tool you set up before Mixtape, run by hand, a timer or a sync job. On a machine with
 atlasd, stop the old script from running; atlasd does that job now.
 
 ### "… is your own folder or file" or "… was left alone"
 
 atlasd only changes links it made (or was told to take over). Your own folders, files and
 links elsewhere are left alone and reported on the Machines page. Move yours aside if you
-want Atlas to manage that place. To hand over links an older script made into a folder,
+want Mixtape to manage that place. To hand over links an older script made into a folder,
 add that folder to `adopt` in `~/.config/atlas/client.toml`, for example
 `adopt = ["~/Knowledge"]`, or pair with `atlasd pair <hub-url> <code> --adopt ~/Knowledge`.
 The installer doesn't adopt any folder on its own.
@@ -162,7 +162,7 @@ The installer doesn't adopt any folder on its own.
 
 - **"The file changed since you opened it."** Someone (or an agent) edited it meanwhile.
   Copy your text, reload and edit again.
-- **"This file has uncommitted changes made outside Atlas."** Commit or discard those
+- **"This file has uncommitted changes made outside Mixtape."** Commit or discard those
   changes in the repo first.
 - **"… is on <branch>, not main."** Project edits commit to `main`. Switch the repo back
   to `main`.

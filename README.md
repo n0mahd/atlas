@@ -1,4 +1,4 @@
-# Atlas
+# Mixtape
 
 One place for your complete agent setup: skills, instruction files, memory and hooks (MCP
 servers next), carried to every machine, harness and login.
@@ -13,7 +13,7 @@ The hub runs on Linux. atlasd, the client, runs on Linux (x86_64 and ARM) and ma
   agent's own config (Claude Code, Codex, OpenCode, Pi, Antigravity and others) and
   reports what it applied.
 
-Atlas is early software by one developer. It works day to day, but expect breaking
+Mixtape is early software by one developer. It works day to day, but expect breaking
 changes between versions. Not yet built: the desktop app and MCP servers.
 
 ## You need
@@ -45,7 +45,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/n0mahd/a
    default (or downloads when the checkout sits on the latest release tag); pass
    `--download` to install the latest release without compiling, or `--build` to always
    compile.
-2. On every machine whose agents Atlas should manage, the hub's own machine included:
+2. On every machine whose agents Mixtape should manage, the hub's own machine included:
    **Machines → Add a machine** in the hub, then run the command it shows.
 3. Edit a skill in the hub and press Save. Your machines have it within a minute.
 

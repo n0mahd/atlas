@@ -105,7 +105,7 @@ fn script_text(origin: &str, sums: &str) -> String {
     let first_pass = first_pass();
     format!(
         r#"#!/bin/sh
-# Installs atlasd for this account and pairs it with the Atlas hub at {origin}.
+# Installs atlasd for this account and pairs it with the Mixtape hub at {origin}.
 # Usage: curl -fsSL {origin}/install | sh -s -- <pairing code>
 set -eu
 # No apostrophes inside ${{...}}: macOS's /bin/sh (bash 3.2) reads one as an open quote.

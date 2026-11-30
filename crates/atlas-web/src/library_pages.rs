@@ -143,11 +143,14 @@ fn check(s: &AppState, b: &Bulk) -> Result<Asked, String> {
         return Err("Pick at least one skill first.".to_owned());
     }
     if b.skills.len() > MAX_BULK {
-        return Err(format!("Atlas changes at most {MAX_BULK} skills at once."));
+        return Err(format!(
+            "Mixtape changes at most {MAX_BULK} skills at once."
+        ));
     }
     let mut skills = Vec::with_capacity(b.skills.len());
     for key in &b.skills {
-        let skill = parse_skill(s, key).ok_or_else(|| format!("{key} isn't a skill in Atlas."))?;
+        let skill =
+            parse_skill(s, key).ok_or_else(|| format!("{key} isn't a skill in Mixtape."))?;
         if !skills.contains(&skill) {
             skills.push(skill);
         }
@@ -158,7 +161,7 @@ fn check(s: &AppState, b: &Bulk) -> Result<Asked, String> {
         let k: HarnessKind = b
             .agent
             .parse()
-            .map_err(|_| format!("{} isn't an agent Atlas knows.", b.agent))?;
+            .map_err(|_| format!("{} isn't an agent Mixtape knows.", b.agent))?;
         if k.is_host() {
             return Err(format!("{} has no skills of its own.", k.display_name()));
         }
@@ -692,14 +695,14 @@ pub(crate) async fn file_view(
                     text = t;
                 }
             }
-            _ => notice = "This file isn't text, so Atlas doesn't show it.",
+            _ => notice = "This file isn't text, so Mixtape doesn't show it.",
         },
         Err(atlas_fs::skill_folder::ViewError::TooBig) => {
             notice = "This file is larger than 256 KB; open it in an editor to read it.";
         }
         Err(atlas_fs::skill_folder::ViewError::Link) => {
             return Err(AppError::Bad(
-                "That file is a link; Atlas doesn't follow links in the store.".to_owned(),
+                "That file is a link; Mixtape doesn't follow links in the store.".to_owned(),
             ));
         }
         Err(atlas_fs::skill_folder::ViewError::Missing) => return Err(AppError::NotFound),

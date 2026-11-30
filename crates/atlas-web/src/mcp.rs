@@ -821,7 +821,7 @@ pub(crate) async fn change_file(
     }];
     let apply = Box::new(move || {
         if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err("mcp.toml is a link, so Atlas won't write through it.".to_owned());
+            return Err("mcp.toml is a link, so Mixtape won't write through it.".to_owned());
         }
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         if atlas_fs::edit::content_hash(&text) != base {
@@ -1319,7 +1319,7 @@ mod tests {
         .unwrap();
         let body = page(&hub).await;
         for t in [
-            "<h2>Outside Atlas</h2>",
+            "<h2>Outside Mixtape</h2>",
             ">github<",
             "GITHUB_TOKEN",
             "Atlas never edits ~/.claude.json",
@@ -1384,7 +1384,7 @@ mod tests {
         assert!(!text.contains(&home), "no home path in git: {text}");
         assert_eq!(last_commit(&hub), "Bring the MCP server docs into Atlas");
         let body = page(&hub).await;
-        assert!(body.contains("Also in Atlas"), "{body}");
+        assert!(body.contains("Also in Mixtape"), "{body}");
     }
 
     #[tokio::test]

@@ -272,7 +272,9 @@ fn key_after(page: &str, marker: &str) -> String {
 async fn a_skill_is_copied_and_committed_without_the_links_inside() {
     let hub = hub();
     let page = get(&hub, "/skills").await;
-    assert!(page.contains("Outside Atlas") && page.contains("Its own folder in ~/.claude/skills"));
+    assert!(
+        page.contains("Outside Mixtape") && page.contains("Its own folder in ~/.claude/skills")
+    );
     assert!(
         page.contains("A copy leaves out leak"),
         "left-out entries are named"
@@ -332,7 +334,7 @@ async fn home_skills_and_tidy_count_outside_atlas_the_same_way() {
     assert!(home.contains(offer), "{home}");
     let skills = get(&hub, "/skills").await;
     assert!(skills.contains(offer), "{skills}");
-    let head = r#"<h2>Outside Atlas</h2><span class="count">2</span>"#;
+    let head = r#"<h2>Outside Mixtape</h2><span class="count">2</span>"#;
     assert!(skills.contains(head), "{skills}");
     let outside =
         &skills[skills.find(r#"id="outside""#).unwrap()..skills.find(r#"id="built-in""#).unwrap()];
@@ -385,12 +387,12 @@ async fn a_different_clash_is_compared_and_theirs_can_replace_atlas_s() {
         "nothing changes before a choice"
     );
     let page = get(&hub, &location).await;
-    assert!(page.contains("Atlas's copy"));
+    assert!(page.contains("Mixtape's copy"));
     assert!(
         page.contains("Theirs") && page.contains("Differs"),
         "{page}"
     );
-    assert!(page.contains("Keep Atlas"));
+    assert!(page.contains("Keep Mixtape"));
     let (status, _, body) = post(&hub, "/import/skill/theirs", &[("key", key)]).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert_eq!(
@@ -404,7 +406,7 @@ async fn a_different_clash_is_compared_and_theirs_can_replace_atlas_s() {
 async fn claude_s_notes_come_in_byte_for_byte_and_identical_ones_are_skipped() {
     let hub = hub();
     let page = get(&hub, "/memory?scope=shop").await;
-    assert!(page.contains("new.md") && page.contains("Atlas's copy differs"));
+    assert!(page.contains("new.md") && page.contains("Mixtape's copy differs"));
     let before = commits(&hub.knowledge);
     let (status, location, body) = post(&hub, "/import/notes", &[("scope", "shop")]).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");

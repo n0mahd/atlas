@@ -87,11 +87,11 @@ test("a hook brought in before is flagged, skipped where its script is missing, 
   // Home's To Review offers the one-time repair.
   await owner.goto("/");
   const row = owner.locator("[data-repair='legacy']");
-  await expect(row).toContainText("legacy calls a script outside Atlas");
+  await expect(row).toContainText("legacy calls a script outside Mixtape");
   await expect(row).toContainText("~/.claude/hooks/legacy.sh");
   await shot(owner, "to review offers bring its script in");
   await press(owner, row.getByRole("button", { name: "Bring its script in" }), /\/\?.*sent=1/);
-  await expect(owner.locator(".flash")).toContainText("Its script is in Atlas now");
+  await expect(owner.locator(".flash")).toContainText("Its script is in Mixtape now");
   await expect(owner.locator("[data-repair]")).toHaveCount(0);
   await shot(owner, "repaired");
 
@@ -120,7 +120,7 @@ test("bringing in a hook that calls a script carries it, shows it before sending
   await shot(owner, "hook outside atlas with its script");
   manualReview(owner);
   try {
-    await press(owner, row.getByRole("button", { name: "Bring into Atlas" }), /\/send\/review\//);
+    await press(owner, row.getByRole("button", { name: "Bring into Mixtape" }), /\/send\/review\//);
     const check = owner.locator("li.hook-check", { hasText: "guard" });
     await expect(check.locator(".file-name")).toHaveText(["run.sh", "guard.sh", ]);
     await expect(check).toContainText('bash "$(dirname "$0")/guard.sh"');

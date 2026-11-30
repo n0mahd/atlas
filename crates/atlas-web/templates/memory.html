@@ -43,7 +43,7 @@
         {% if let Some(k) = v.kept_by %}
         <span class="mark" aria-hidden="true">{{ k.icon|safe }}</span><h2>{{ k.label }}</h2>
         {% else %}
-        <h2>In Atlas</h2>
+        <h2>In Mixtape</h2>
         {% endif %}
         <span class="count">{{ v.rows.len() }}</span>
       </button>

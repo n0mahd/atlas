@@ -10,36 +10,40 @@ test.use({ worldOptions: { purpose: "visual", seedWith: screensSeed } });
 
 /**
  * Computed styles every screen must have at desktop width, in the light theme, from
- * documents/design.md (Stone & Instrument). `when` entries apply only where the control
+ * documents/design.md (Mixtape). `when` entries apply only where the control
  * exists; add one for each new kind of control (see SKILL.md, Maintain).
  */
-const SANS = (s) => /^system-ui\b/.test(s.fontFamily) && !/Cinzel|Georgia/.test(s.fontFamily);
+const SANS = (s) => /^"?Inter\b/.test(s.fontFamily) && !/Alfa Slab/.test(s.fontFamily);
 const ALWAYS = [
-  { sel: ".rail", check: (s) => parseFloat(s.width) >= 150 && parseFloat(s.width) <= 154, what: "rail is a 152px side column" },
-  { sel: ".rail", check: (s) => s.backgroundColor === "rgb(26, 27, 30)", what: "rail is dark (#1A1B1E)" },
-  { sel: "body", check: (s) => s.backgroundColor === "rgb(246, 245, 240)", what: "body is warm stone (#F6F5F0)" },
+  { sel: ".rail", check: (s) => parseFloat(s.width) >= 166 && parseFloat(s.width) <= 170, what: "rail is a 168px side column" },
+  { sel: ".rail", check: (s) => s.backgroundColor === "rgb(18, 17, 20)", what: "rail is dark (#121114)" },
+  { sel: "body", check: (s) => s.backgroundColor === "rgb(246, 244, 239)", what: "body is the warm ground (#F6F4EF)" },
   { sel: "body", check: (s) => s.backgroundImage === "none", what: "no grain or pattern on the ground" },
   { sel: "body", check: SANS, what: "the working UI is sans-serif" },
   { sel: ".theme-switch", check: (s) => s.display === "grid", what: "the System / Light / Dark switch is in the rail" },
   { sel: ".nav a", check: (s) => s.display === "flex" && s.textTransform === "none", what: "nav links are sentence-case rows" },
-  { sel: ".nav .num", check: (s) => s.display === "none", what: "no Roman numerals in the nav" },
+  { sel: ".nav .stripe", check: (s) => s.width === "12px" && s.display === "block", what: "each nav row keeps a 12px stripe slot" },
+  { sel: ".brand-word", check: (s) => /Alfa Slab One/.test(s.fontFamily) && s.color === "rgb(255, 244, 220)", what: "the rail wordmark is the cream slab" },
 ];
 const WHEN_PRESENT = [
   { sel: ".masthead h1", check: (s) => s.fontSize === "22px" && SANS(s) && s.textTransform === "none", what: "the title is a 22px sans h1" },
-  { sel: ".wordmark", check: (s) => /Cinzel/.test(s.fontFamily), what: "Home keeps the serif wordmark" },
-  { sel: ".emblem", check: (s) => s.display === "block", what: "Home keeps the medallion" },
+  { sel: ".wordmark", check: (s) => /Alfa Slab One/.test(s.fontFamily) && s.color === "rgb(255, 244, 220)", what: "Home's wordmark is the cream slab" },
+  { sel: ".banner", check: (s) => s.backgroundColor === "rgb(10, 10, 12)", what: "Home's banner is tape black" },
+  { sel: ".banner-emblem", check: (s) => s.display === "block", what: "Home keeps the emblem" },
+  { sel: ".tile .stripe-bar", check: (s) => s.width === "28px" && s.height === "4px", what: "count tiles wear their stripe bar" },
+  { sel: ".title-stripe", check: (s) => s.width === "16px" && s.height === "5px", what: "section titles carry their stripe dash" },
   { sel: ".section", check: (s) => s.borderTopLeftRadius === "8px" && s.borderTopStyle === "solid" && s.borderTopWidth === "1px", what: "sections are 8px rounded sheets with a 1px border" },
   { sel: ".section-head .num", check: (s) => s.display === "none", what: "no numerals on section heads" },
   { sel: "h2", check: (s) => SANS(s) && s.textTransform === "none" && s.fontStyle === "normal", what: "section heads are plain sans" },
-  { sel: ".button-ink:not(.danger)", check: (s) => s.backgroundColor === "rgb(42, 101, 88)" && s.color === "rgb(255, 255, 255)" && s.borderTopStyle === "solid", what: "primary buttons are solid verdigris" },
-  { sel: ".button-ink.danger", check: (s) => s.backgroundColor === "rgb(195, 57, 69)" && s.color === "rgb(255, 255, 255)", what: "destructive buttons are solid oxblood" },
+  { sel: ".button-ink:not(.danger)", check: (s) => s.backgroundColor === "rgb(23, 23, 26)" && s.color === "rgb(255, 244, 220)" && s.borderTopStyle === "solid", what: "primary buttons are solid ink on cream" },
+  { sel: ".button-ink.danger", check: (s) => s.backgroundColor === "rgb(198, 47, 36)" && s.color === "rgb(255, 255, 255)", what: "destructive buttons are solid problem red" },
   { sel: ".button-plain", check: (s) => s.borderTopStyle === "solid" && s.textTransform === "none", what: "plain buttons are bordered, sentence case" },
   { sel: ".tool", check: (s) => s.borderTopStyle === "solid" && /flex/.test(s.display), what: "toolbar tools are bordered buttons" },
   { sel: ".toggle .switch-track", check: (s) => parseFloat(s.borderTopLeftRadius) >= 9, what: "switches are pills" },
   { sel: ".toggle", check: (s) => s.borderTopStyle !== "none", what: "toggles have a border" },
   { sel: ".toggles", check: (s) => s.listStyleType === "none", what: "toggle lists have no bullets" },
   { sel: ".tabs", check: (s) => /flex/.test(s.display) && s.borderTopStyle === "solid" && s.borderTopLeftRadius === "6px", what: "grouped filters are one segmented control" },
-  { sel: ".row-flag-icon", check: (s) => s.color === "rgb(195, 57, 69)", what: "problems use the red circled !" },
+  { sel: ".row-flag-icon", check: (s) => s.color === "rgb(198, 47, 36)", what: "problems use the red circled !" },
   { sel: ".marginalia", check: (s) => s.fontStyle === "normal" && s.textTransform === "none", what: "notices aren't italic or all-caps" },
   { sel: ".rows", check: (s) => s.listStyleType === "none", what: "rows have no bullets" },
 ];
@@ -75,7 +79,7 @@ for (const screen of SCREENS) {
       }
       const style = await el.evaluate((e) => {
         const s = getComputedStyle(e);
-        const keys = ["width", "display", "borderTopStyle", "borderTopWidth", "borderTopLeftRadius", "listStyleType", "backgroundImage", "backgroundColor", "color", "fontFamily", "fontSize", "fontStyle", "textTransform"];
+        const keys = ["width", "height", "display", "borderTopStyle", "borderTopWidth", "borderTopLeftRadius", "listStyleType", "backgroundImage", "backgroundColor", "color", "fontFamily", "fontSize", "fontStyle", "textTransform"];
         return Object.fromEntries(keys.map((k) => [k, s[k]]));
       });
       expect(probe.check(style), `${probe.what} on ${screen.path}: ${JSON.stringify(style)}`).toBe(true);

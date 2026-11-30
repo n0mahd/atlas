@@ -11,9 +11,9 @@ Name
 Key
 Save
 No keys yet.
-IIn Atlas0
+IIn Mixtape0
 Add a server
-No MCP servers in Atlas yetHow to add one
+No MCP servers in Mixtape yetHow to add one
 Add one here, bring one in from below, or write it in mcp.toml in your knowledge repo:
 mcp.toml
 version = 1
@@ -30,5 +30,5 @@ kind = "remote" # reached through the hub
 url = "https://mcp.example.com/mcp"
 key = "search" # set it under Keys
 tools = ["search"]
-IIOutside Atlas0
+IIOutside Mixtape0
 No agent on verify-hub has servers of its own.

@@ -392,13 +392,13 @@ async fn home_brings_in_the_script_of_a_hook_brought_in_before() {
     let hub = hub(&[], &[("no-worktrees-in-projects", old)]);
     let home = get(&hub, "/").await;
     assert!(
-        home.contains("no-worktrees-in-projects calls a script outside Atlas"),
+        home.contains("no-worktrees-in-projects calls a script outside Mixtape"),
         "{home}"
     );
     assert!(home.contains("Bring its script in"), "{home}");
     let hooks = get(&hub, "/hooks").await;
     assert!(
-        hooks.contains("outside Atlas; see To Review on Home."),
+        hooks.contains("outside Mixtape; see To Review on Home."),
         "{hooks}"
     );
 
@@ -588,7 +588,7 @@ async fn a_script_holding_a_secret_is_never_carried() {
 
     let home = get(&hub, "/").await;
     assert!(
-        home.contains("legacy-notify needs a file outside Atlas"),
+        home.contains("legacy-notify needs a file outside Mixtape"),
         "{home}"
     );
     let (status, _, body) = post(&hub, "/hooks/global/legacy-notify/script", &[]).await;
@@ -606,7 +606,7 @@ async fn a_wrapper_naming_paths_without_a_script_is_offered_this_machine_only() 
     );
     let home = get(&hub, "/").await;
     assert!(
-        home.contains("cd-guard needs a file outside Atlas"),
+        home.contains("cd-guard needs a file outside Mixtape"),
         "{home}"
     );
     assert!(

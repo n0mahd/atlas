@@ -91,7 +91,7 @@ test("Outside Atlas lists what agents have that Atlas doesn't; Bring into Atlas 
   await row.locator("summary").click();
   await expect(row.locator(".drawer-desc")).toContainText("~/.claude/skills");
   await shot(owner, "pr-review row open");
-  await press(owner, row.getByRole("button", { name: "Bring into Atlas" }), /\/skills/);
+  await press(owner, row.getByRole("button", { name: "Bring into Mixtape" }), /\/skills/);
   await shot(owner, "pr-review brought in");
 
   const commit = lastCommit(world, world.knowledge);
@@ -117,7 +117,7 @@ test("Compare shows both copies; Keep Atlas's changes nothing, Take this machine
   await expect(owner.locator(".compare")).toContainText("Use pdf-tools when asked.");
   await shot(owner, "compare pdf-tools");
 
-  await owner.getByRole("link", { name: "Keep Atlas's" }).click();
+  await owner.getByRole("link", { name: "Keep Mixtape's" }).click();
   expect(lastCommit(world, world.knowledge).sha, "keeping Atlas's commits nothing").toBe(before);
 
   await owner.goto("/skills");
@@ -167,7 +167,7 @@ test("a note, then all notes, come into memory/projects byte for byte", async ({
   const outside = owner.locator("section#outside");
   await expect(outside).toContainText("coupon-bug.md");
   await shot(owner, "memory outside Atlas");
-  await press(owner, outside.getByRole("button", { name: "Bring coupon-bug.md into Atlas" }), /\/memory/);
+  await press(owner, outside.getByRole("button", { name: "Bring coupon-bug.md into Mixtape" }), /\/memory/);
   await shot(owner, "coupon-bug brought in");
   let commit = lastCommit(world, world.knowledge);
   expect(commit.files.sort()).toEqual(["memory/projects/shop/coupon-bug.md", "memory/projects/shop/index.md"]);
@@ -180,7 +180,7 @@ test("a note, then all notes, come into memory/projects byte for byte", async ({
   expect(read(path.join(store, "test-cards.md"))).toBe(CARDS);
   expect(read(path.join(store, "MEMORY.md"))).toBe(read(path.join(world.claudeMemory, "MEMORY.md")));
   expect(remoteHead(world, "Knowledge")).toBe(commit.sha);
-  await expect(owner.locator("section#outside").getByRole("button", { name: /^Bring .* into Atlas$/ })).toHaveCount(0);
+  await expect(owner.locator("section#outside").getByRole("button", { name: /^Bring .* into Mixtape$/ })).toHaveCount(0);
 });
 
 test("Bring all in on Hooks brings every hand-made hook, through Check before sending", async ({ owner, world }) => {
@@ -228,7 +228,7 @@ test("bringing one hook in commits it as hook.toml and run.sh and stops at Check
   await shot(owner, "hook outside Atlas");
   manualReview(owner);
   try {
-    await press(owner, row.getByRole("button", { name: "Bring into Atlas" }), /\/send\/review\//);
+    await press(owner, row.getByRole("button", { name: "Bring into Mixtape" }), /\/send\/review\//);
     await expect(owner.locator("li.hook-check")).toHaveCount(1);
     await expect(owner.locator("li.hook-check")).toContainText("fmt");
     await expect(owner.locator("li.hook-check")).toContainText(HOOK_CMD);
@@ -262,7 +262,7 @@ test("a hook already brought into Atlas isn't offered again", async ({ owner, wo
   const outside = owner.locator("section#outside");
   await shot(owner, "hooks after bringing every one in");
   // Every hand-made hook is now in Atlas, so none is offered to bring in.
-  await expect(outside.getByRole("button", { name: "Bring into Atlas" })).toHaveCount(0, { timeout: 2000 });
+  await expect(outside.getByRole("button", { name: "Bring into Mixtape" })).toHaveCount(0, { timeout: 2000 });
   await expect(outside.getByRole("button", { name: "Bring all in" })).toHaveCount(0, { timeout: 2000 });
 });
 

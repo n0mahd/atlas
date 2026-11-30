@@ -9,7 +9,7 @@ import { SCREENS, settle, strangerPage, screensSeed } from "../../lib/screens.mj
 
 test.use({ worldOptions: { purpose: "a11y", seedWith: screensSeed } });
 
-const SECTIONS = ["Skills", "Instructions", "Memory", "Hooks", "Machines", "MCP"];
+const SECTIONS = ["Skills", "Instructions", "Memory", "Hooks", "MCP", "Machines"];
 
 /** What has focus now: its name, where it is, and whether a focus ring shows. */
 const focused = (page) =>
@@ -72,7 +72,7 @@ async function tabJourney(owner) {
   await shot(owner, "skip link focused");
 
   // Every section's link takes focus in order, each with a ring.
-  const stops = await tabTo(owner, (f) => f.inNav && f.href === "/mcp");
+  const stops = await tabTo(owner, (f) => f.inNav && f.href === "/machines");
   for (const name of SECTIONS) {
     const stop = stops.find((s) => s.inNav && s.text.toLowerCase().includes(name.toLowerCase()));
     expect(stop, `${name} is reachable by Tab`).toBeTruthy();

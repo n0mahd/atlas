@@ -154,7 +154,7 @@ test("saving a public skill commits to the Skills repo and never pushes it", asy
   const remoteBefore = git(world, path.join(world.remotes, "Skills.git"), "rev-parse", "main");
   await owner.goto("/skills/public/review");
   await openEditor(owner, "review");
-  await expect(owner.locator(".editor-note")).toContainText("Atlas never pushes it");
+  await expect(owner.locator(".editor-note")).toContainText("Mixtape never pushes it");
   await saveText(owner, skillMd("review", "Review code for correctness", "Read every changed line twice."));
   await expect(owner).toHaveURL(/\/skills\/public\/review\?saved=[0-9a-f]+&public=1/);
   await expect(owner.locator(".flash")).toHaveText("Saved. Public skills reach your machines after you push them");
@@ -212,7 +212,7 @@ test("a save refuses a file with uncommitted hand edits", async ({ owner, world 
   await openEditor(owner, "pdf-tools");
   await saveRefused(owner, skillMd("pdf-tools", "Read and merge PDF files", "Edited in Atlas."));
   await expect(owner.getByRole("alert")).toHaveText(
-    "This file has uncommitted changes made outside Atlas. Commit or discard them first.",
+    "This file has uncommitted changes made outside Mixtape. Commit or discard them first.",
   );
   // The owner's text is still in the editor, so nothing typed is lost.
   await expect(owner.getByLabel("File text")).toHaveValue(/Edited in Atlas\./);

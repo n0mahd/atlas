@@ -24,7 +24,7 @@ use crate::AppState;
 use crate::import::{self, ItemForm, Plan, Write};
 
 const GONE: &str =
-    "That hook changed or isn't in Atlas any more. Reload the page; nothing changed.";
+    "That hook changed or isn't in Mixtape any more. Reload the page; nothing changed.";
 
 /// One repair row on Home's To Review.
 #[derive(Clone, Debug)]
@@ -109,7 +109,7 @@ fn read_folder(knowledge: &Path, name: &str) -> Result<library::Tree, String> {
     let tree = library::read_tree(&dir).map_err(|e| format!("hooks/{name} can't be read: {e}."))?;
     if let Some(first) = tree.skipped.first() {
         return Err(format!(
-            "hooks/{name} holds {}, which Atlas doesn't copy; fix it by hand.",
+            "hooks/{name} holds {}, which Mixtape doesn't copy; fix it by hand.",
             first.display()
         ));
     }
@@ -318,7 +318,7 @@ pub fn paired_as(hub: &str, paired: &[String]) -> Result<String, String> {
         .map(|m| m.trim().to_owned())
         .ok_or_else(|| {
             format!(
-                "No paired machine is called {hub}, so Atlas can't keep this hook on this machine. Pair this machine's atlasd as {hub} first"
+                "No paired machine is called {hub}, so Mixtape can't keep this hook on this machine. Pair this machine's atlasd as {hub} first"
             )
         })
 }

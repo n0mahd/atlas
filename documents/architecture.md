@@ -24,7 +24,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | Creating, moving, deleting skills | `crates/atlas-web/src/skill_ops.rs`, `crates/atlas-web/src/library_pages.rs` |
 | Deleting memory notes and hooks | `crates/atlas-web/src/memory_ops.rs`, `crates/atlas-web/src/import.rs` (`delete_hook`) |
 | The look: design system, theme switch, folding | `documents/design.md`, `crates/atlas-web/static/atlas.css`, `crates/atlas-web/static/atlas.js`, `crates/atlas-web/templates/base.html` |
-| Bringing things into Atlas, Tidy up | `crates/atlas-fs/src/outside.rs`, `crates/atlas-web/src/import.rs`, `crates/atlas-web/src/tidy.rs` |
+| Bringing things into Mixtape, Tidy up | `crates/atlas-fs/src/outside.rs`, `crates/atlas-web/src/import.rs`, `crates/atlas-web/src/tidy.rs` |
 | A hook's command and the script it carries | `crates/atlas-core/src/catalog/hook_command.rs` (reading the line), `crates/atlas-fs/src/hook_carry.rs` (copying the script), `crates/atlas-web/src/hook_repair.rs` (Home's one-time repair), `crates/atlas-client/src/desired.rs` (`keep_what_runs_here`) |
 | Instruction files | `crates/atlas-harness/src/readers.rs`, `crates/atlas-harness/src/instructions.rs`, `crates/atlas-web/src/instructions_manage.rs` |
 | Skill updates from GitHub | `crates/atlas-fs/src/lock.rs`, `crates/atlas-web/src/updates.rs` |
@@ -37,8 +37,8 @@ when this page and the code disagree about which crates exist or which paths it 
   store, the release builder, the MCP gateway and the keystore.
 - **atlasd**: one per user account on every machine. Pulls signed releases from the hub,
   verifies them, computes a plan, writes each harness's files, reports status.
-- **Local Atlas**: a downloadable desktop app (Tauri) on every machine, paired to the
-  hub. See "Local Atlas" below.
+- **Local Mixtape**: a downloadable desktop app (Tauri) on every machine, paired to the
+  hub. See "Local Mixtape" below.
 
 Clients store the hub's address at pairing time. No hostname appears in the code.
 
@@ -131,7 +131,7 @@ Elsewhere or planned:
 7. atlasd writes only the entries it manages, atomically, re-checking each destructive
    step (an exact copy is moved aside and checked again before it goes; a file is written
    only if it still holds what the plan read), and reports status, with the skills it saw
-   outside Atlas and the edits it kept.
+   outside Mixtape and the edits it kept.
 
 Memory skips steps 3–5 by default: agents write it straight to git (decision 0008).
 
@@ -143,7 +143,7 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
   machine or account that has itself been taken over can misuse the owner's next tap.
   The passkey protects against everyone who cannot get the owner to tap; it does not
   make a compromised hub harmless. Signing on a device that shows what is being signed
-  (Local Atlas) is the planned answer.
+  (Local Mixtape) is the planned answer.
 - Who can act is guarded by a tap too: once a passkey exists, adding another, removing
   one and creating a CLI token each need a fresh tap from an enrolled passkey, and an
   enrolment finishes only under the authority it started with (decision 0038).
@@ -206,7 +206,7 @@ Planned: `VerifiedRelease` (only constructible by checking a signature; today
   person is at a terminal, runs the first pass in the foreground with `atlasd run
   --summary`, then starts the timer or launchd agent.
 
-## Local Atlas
+## Local Mixtape
 - Edits local files. Global edits go to the hub as proposals the user signs.
 - Machine-only overrides stay on that machine and show on the hub's Machines screen.
 - Project skills are edited in the local checkout and committed to `main`.
@@ -239,7 +239,7 @@ signatures/attestations automatically in the installers.
 ## Threats
 | Threat | Mitigation |
 |---|---|
-| Hub compromise | Not solved. An update needs a tap from the owner's passkey, which stops an attacker who only reads the hub's files or holds a session; but a hub that is taken over serves the page that asks for the tap and can misuse the next one, can withhold updates, and is trusted by any machine paired afterwards. MCP keys are in the hub's keystore, which no page shows and no session can read. Planned: signing in Local Atlas, signed atlasd builds. |
+| Hub compromise | Not solved. An update needs a tap from the owner's passkey, which stops an attacker who only reads the hub's files or holds a session; but a hub that is taken over serves the page that asks for the tap and can misuse the next one, can withhold updates, and is trusted by any machine paired afterwards. MCP keys are in the hub's keystore, which no page shows and no session can read. Planned: signing in Local Mixtape, signed atlasd builds. |
 | Another tailnet device | Only listed Tailscale logins can read; changes need a passkey session; each machine has its own token. Planned: Tailscale WhoIs instead of the header. |
 | Hub web process starting SSH sessions | Only behind a passkey session and CSRF; the target is checked strictly and passed after `--`, never through a shell (decision 0025). |
 | Poisoned content (skills, memory, hooks) | `Untrusted<Markdown>` and sanitised rendering keep it from running in the hub's pages. Nothing yet checks what the text tells an agent to do. Planned: a scanner that flags it. |

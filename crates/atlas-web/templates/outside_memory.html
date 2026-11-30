@@ -1,9 +1,9 @@
-{# Outside Atlas part of the Memory page: Claude Code's own per-repo notes (import::memory_outside). #}
+{# Outside Mixtape part of the Memory page: Claude Code's own per-repo notes (import::memory_outside). #}
 {% if !outside.groups.is_empty() || !outside.stray.is_empty() %}
 <section class="section" id="outside" data-fold="memory-outside">
   <div class="section-head is-collapsible">
     <button class="section-toggle" type="button" data-fold-toggle aria-expanded="true">
-      <span class="num" aria-hidden="true">§</span><h2>Outside Atlas</h2><span class="count">{{ outside.new }}</span>
+      <span class="num" aria-hidden="true">§</span><h2>Outside Mixtape</h2><span class="count">{{ outside.new }}</span>
     </button>
     {% if page.signed_in && outside.new > 0 %}
     <form class="head-action" method="post" action="/import/notes" data-send-on-save>
@@ -12,8 +12,8 @@
       <button class="button-plain button-small" type="submit">Bring all in</button>
     </form>
     {% endif %}
-    <details class="info"><summary aria-label="About these notes">i</summary><p>Claude Code keeps these notes beside each project. Once Atlas has every one, Claude Code's new notes go straight into Atlas.</p></details>
-    <button class="section-chev-btn" type="button" data-fold-toggle aria-expanded="true" aria-label="Collapse or expand Outside Atlas"><span class="chev" aria-hidden="true"></span></button>
+    <details class="info"><summary aria-label="About these notes">i</summary><p>Claude Code keeps these notes beside each project. Once Mixtape has every one, Claude Code's new notes go straight into Mixtape.</p></details>
+    <button class="section-chev-btn" type="button" data-fold-toggle aria-expanded="true" aria-label="Collapse or expand Outside Mixtape"><span class="chev" aria-hidden="true"></span></button>
   </div>
   <div class="section-body">
   {% for g in outside.groups %}
@@ -32,7 +32,7 @@
         {% if n.state == "differs" %}<input type="hidden" name="replace" value="1">
         <button class="button-plain button-small" type="submit" aria-label="Use this machine's {{ n.file }}">Use this copy</button>
         {% else %}
-        <button class="button-ink button-small" type="submit" aria-label="Bring {{ n.file }} into Atlas">Bring in</button>
+        <button class="button-ink button-small" type="submit" aria-label="Bring {{ n.file }} into Mixtape">Bring in</button>
         {% endif %}
       </form>
       <form class="inline-form" method="post" action="/import/keep" data-send-on-save>
@@ -47,7 +47,7 @@
   </ul>
   {% endfor %}
   {% if !outside.stray.is_empty() %}
-  <h3 class="sub-head">Projects Atlas doesn't know <details class="info"><summary aria-label="How to bring these in">i</summary><p>Add the project to Atlas to bring these in.</p></details></h3>
+  <h3 class="sub-head">Projects Mixtape doesn't know <details class="info"><summary aria-label="How to bring these in">i</summary><p>Add the project to Mixtape to bring these in.</p></details></h3>
   <ul class="rows">
     {% for (name, key, n) in outside.stray %}
     <li><div class="row static" title="{{ key }}"><span class="row-main"><span class="row-name mono-name">{{ name }}</span></span><span class="row-meta">{{ n }} {% if *n == 1 %}note{% else %}notes{% endif %}</span></div></li>

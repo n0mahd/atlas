@@ -1,129 +1,75 @@
-# Atlas landing page copy
+# Mixtape landing page copy
 
-Target: `atlas.abdlh.com`  
-Total visible copy: **130 words** (128 words when the before/after grid sits inline with the hero without a standalone section heading; **140 words** including unique grid axis labels).
+Target: the public landing page (domain to be decided; `wrangler.jsonc` still points at the
+old one). Brand spec: `documents/design.md`.
 
 ## Voice
 
-Write as if the words will be cut in stone: steady, load-bearing, and certain. Lead with what holds, not what fails—use plain architectural verbs (*configure, hold, stand, carry, remain*) and full, balanced periods over chatty fragments or SaaS shorthand. No hype, no playfulness, no exclamation marks, and no buzzwords (*seamless, supercharge, unlock, effortless, magic*). Let the name carry its own weight; at most one restrained nod to bearing a load, never overt mythology.
+Plain, short and confident. Say what Mixtape does in ordinary words a non-technical owner
+would use: changes reach machines as "updates", never "releases". No hype words (*seamless,
+supercharge, unlock, effortless, magic*), no exclamation marks. A light music nod is welcome
+("on the tape", "one mix", "record once, play everywhere") but at most one per section, and
+never in place of saying what something does.
+
+The retro style lives in the hero (emblem, `MIXTAPE` wordmark in Alfa Slab One, the red
+tagline, faint scanlines) and in the five stripes. Everything else is calm Inter on a dark
+ground. All caps only for the wordmark and the tagline.
 
 ---
 
 ## Metadata
 
-- **Title tag** (8 words):  
-  `Atlas — Configure AI agents once for every machine`
-- **Meta description** (20 words):  
-  `Configure your AI agents once. Atlas holds skills, instructions, memory, hooks and MCP servers in git and carries them everywhere.`
+- **Title tag:** `Mixtape: configure your AI agents once for every machine`
+- **Meta description:** `Mixtape keeps your agents' skills, instructions, memory, hooks and MCP servers in one git repo on your own hub, and carries them to every agent on every machine.`
 
----
+## 1. Hero
 
-## Masthead (1 word)
+- **Wordmark:** `MIXTAPE`
+- **Tagline:** `RECORD ONCE · PLAY EVERYWHERE`
+- **Lede:** `Mixtape keeps your AI agents' skills, instructions, memory, hooks and MCP servers in one git repo on your own hub, and carries them to every agent on every machine.`
+- **Buttons:** `View on GitHub` (with the live star count), `How it works` (jumps to the section)
 
-- **Wordmark** (1 word): `Atlas` *(optional Roman year ornament `MMXXVI` remains as visual chrome).*
+## 2. On the tape (the five stripes)
 
----
+- **Heading:** `Five things every agent needs`
+- **Intro:** `Each has its own stripe on the cassette. Mixtape keeps one copy of each and writes it into every agent's own files.`
+- Rows, in stripe order (colours from `documents/design.md`):
+  1. **Skills** (red): `The playbooks an agent loads for a task, such as reviewing a pull request.`
+  2. **Instructions** (orange): `The standing rules each agent reads first, such as AGENTS.md and CLAUDE.md.`
+  3. **Memory** (amber): `What your agents have learned about you and your projects, kept between sessions.`
+  4. **Hooks** (green): `Commands that run at set moments, such as a session starting, with the scripts they call.`
+  5. **MCP servers** (cyan): `The tools your agents connect to. Their keys stay in the hub's keystore, never in git.`
 
-## 1. Hero (29 words)
+## 3. The difference
 
-### Headline options (pick marked)
+- **Heading:** `Copies drift. One source doesn't.`
+- **Before:** `Without Mixtape` · `skill: review-pr` · caption `Seven copies, five versions, eight gaps.`
+- **After:** `With Mixtape` · `skill: review-pr` · caption `One source, current everywhere.`
+- Grid: columns Laptop, Desktop, Server; rows Claude Code, Codex, OpenCode, Pi, Antigravity.
+  Before has mixed versions (`v4`, `v3`, `v2`, `v1`, `edited`) and 8 gaps; after is `v4` in all 15 cells.
 
-1. **`Configure once. Every AI agent, every machine.`** *(7 words — **PICK**)*  
-   Two-beat engraved cadence suited to Cinzel capitals: leads with the promise, states both dimensions in full, and stays free of insider jargon.
-2. `Configure your AI agents once, for every machine.` *(8 words)*  
-   Speaks directly to the reader in plain prose, though a single trailing clause carries less architectural weight than a crisp break.
-3. `One configuration. Every AI agent, every machine.` *(7 words)*  
-   Frames Atlas as a single pillar rather than an action, though "configuration" is long to set cleanly in large display capitals.
-4. `Configure once. Every harness, every machine.` *(6 words)*  
-   Tightest rhythm and uses the owner's preferred term ("harness"), but drops "AI" and assumes cold readers know "harness" means coding agent.
+## 4. How it works
 
-### Decision on the supporting line
+- **Heading:** `Record once, play everywhere`
+- **01 Edit:** `Change anything in one web app on your own hub. Every save is a git commit.`
+- **02 Sign:** `One passkey tap approves each update before it leaves the hub.`
+- **03 Play:** `Each machine pulls the update and writes it into its agents' own files.`
 
-**Yes—the supporting line should now name drift.** With the headline leading on strength and promise, the supporting line needs to introduce the tension immediately: it names all five managed items, explains why a foundation is needed, anchors the `Without Atlas` drift grid right beside the hero, and lets the medallion and answer line land as a clear resolution rather than a restatement of the headline.
+## 5. Guarantees
 
-### Final hero copy
+- **Heading:** `Safe to leave running`
+- **Works offline:** `Agents read local copies. If the hub is down, nothing stops.`
+- **Only its own entries:** `Mixtape changes the entries it manages. Your hand edits stay.`
+- **No secrets in git:** `MCP keys live in the hub's keystore.`
+- **Plain files:** `Markdown and TOML in git. Every change can be undone.`
 
-- **Headline** (7 words):  
-  `Configure once. Every AI agent, every machine.`
-- **Supporting line** (12 words):  
-  `Without a foundation, skills, instructions, memory, hooks and MCP servers drift apart.`
-- **Answer line** (10 words):  
-  `Atlas holds one source in git and carries it everywhere.`
+## 6. Works with
 
----
+- **Heading:** `One mix, every agent`
+- Claude Code, Codex, OpenCode, Pi, Antigravity, T3 Code, Conductor, Grok Build, Amp, Muse,
+  Herdr, and more.
 
-## 2. Before / After grid (18 words)
+## 7. Status and footer
 
-- **Section label** (2 words): `The difference` *(omit if the grids remain inline with the hero rows; counted below for a conservative ceiling).*
-- **Shared grid tag** (2 words): `skill: review-pr`
-- **Body sentence**: *Omitted (0 words).* The hero names drift and the answer; the ledgers prove both without extra prose.
-
-### Before table
-- **Label** (2 words): `Without Atlas`
-- **Caption** (6 words): `Seven copies, five versions, eight gaps.`
-
-### After table
-- **Label** (2 words): `With Atlas`
-- **Caption** (4 words): `One source, current everywhere.`
-
-### Grid structure (visual data)
-- **Columns**: `Agent`, `Laptop`, `Desktop`, `Server`
-- **Rows**: `Claude Code`, `Codex`, `OpenCode`, `Pi`, `Antigravity`
-- **Before cells**: mixed versions (`v4`, `v3`, `v2`, `v1`, `edited`) and 8 gaps (`none`), yielding 7 copies, 5 versions, 8 gaps.
-- **After cells**: all 15 cells at `v4`.
-
----
-
-## 3. How it works (27 words)
-
-- **Section label** (3 words): `How it works`
-- **Step I** — **Title** (1 word): `Edit`  
-  **Body** (8 words): `One web UI. Every save commits to git.`
-- **Step II** — **Title** (1 word): `Sign`  
-  **Body** (6 words): `A passkey tap approves each release.`
-- **Step III** — **Title** (1 word): `Sync`  
-  **Body** (7 words): `Clients pull releases into native agent files.`
-
----
-
-## 4. Guarantees (40 words)
-
-- **Section label** (1 word): `Guarantees`
-- **1** — **Title** (2 words): `Stands offline`  
-  **Body** (8 words): `Agents read local copies. Hub downtime stops nothing.`
-- **2** — **Title** (3 words): `Managed entries only`  
-  **Body** (5 words): `Your hand edits remain untouched.`
-- **3** — **Title** (4 words): `No secrets in git`  
-  **Body** (6 words): `MCP keys never leave the keystore.`
-- **4** — **Title** (2 words): `Plain files`  
-  **Body** (9 words): `Markdown and TOML in git. Every change is reversible.`
-
----
-
-## 5. Status (14 words)
-
-- **Section label** (1 word): `Status`
-- **Line** (13 words): `In development. View and edit in the hub today; machine sync is next.`
-
----
-
-## Footer (1 word)
-
-- **Footer** (1 word): `Atlas`
-
----
-
-## Word count summary
-
-| Section | Words |
-|---|---|
-| Masthead | 1 |
-| Hero | 29 |
-| Before / After grid (section label, tag, labels, captions) | 18 |
-| How it works | 27 |
-| Guarantees | 40 |
-| Status | 14 |
-| Footer | 1 |
-| **Total visible copy** | **130** |
-| Inline hero layout (if grid section label is omitted) | 128 |
-| Unique grid axis labels (columns + 5 agents) | +10 (140 total) |
+- **Status:** `In development. You can view and edit everything in the hub today; machine sync is next.`
+- **Footer:** cassette mark, `MIXTAPE`, `Open source under the MIT licence. Source on GitHub`

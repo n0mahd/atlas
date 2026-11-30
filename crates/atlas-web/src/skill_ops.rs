@@ -54,7 +54,7 @@ pub(crate) async fn create_skill(
     let snap = s
         .snapshot()
         .await
-        .map_err(|_| refused("Atlas couldn't read the store."))?;
+        .map_err(|_| refused("Mixtape couldn't read the store."))?;
     if let Some(at) = name_taken(&snap, name.as_str()) {
         return Err(ChangeError::Refused(format!(
             "A skill named {name} already exists ({at}). Pick another name; agents tell skills apart by name."
@@ -325,7 +325,7 @@ fn home_words(home: &SkillHome) -> String {
     }
 }
 
-const PUBLIC_NOTE: &str = "The public skills repo is committed but never pushed by Atlas: check it for private details, then push it by hand.";
+const PUBLIC_NOTE: &str = "The public skills repo is committed but never pushed by Mixtape: check it for private details, then push it by hand.";
 
 enum Write {
     NewTree {
@@ -559,7 +559,7 @@ async fn blocking<T: Send + 'static>(
 ) -> Result<T, ChangeError> {
     tokio::task::spawn_blocking(f)
         .await
-        .map_err(|_| refused("Atlas stopped unexpectedly; nothing changed."))?
+        .map_err(|_| refused("Mixtape stopped unexpectedly; nothing changed."))?
 }
 
 /// Where a home's `skills` CLI lock is, and whether Atlas commits it.
@@ -741,12 +741,12 @@ fn plan_delete(s: &AppState, skills: &[(SkillHome, Slug)]) -> Result<Plan, Chang
                     ));
                 } else {
                     plan.notes.push(format!(
-                        "The skills CLI still lists {name}{from} in {}, which {}; Atlas leaves it as it is.",
+                        "The skills CLI still lists {name}{from} in {}, which {}; Mixtape leaves it as it is.",
                         lat.shown,
                         if lat.repo.is_some() {
-                            "has a version Atlas doesn't write"
+                            "has a version Mixtape doesn't write"
                         } else {
-                            "isn't in a repo Atlas commits"
+                            "isn't in a repo Mixtape commits"
                         }
                     ));
                 }
@@ -810,7 +810,7 @@ fn plan_move(
         }
         if dest.occupied(name.as_str()) {
             return Err(ChangeError::Refused(format!(
-                "{}/{name} already exists. Atlas never merges or overwrites a skill; rename or delete one first.",
+                "{}/{name} already exists. Mixtape never merges or overwrites a skill; rename or delete one first.",
                 dest.shown
             )));
         }
@@ -879,7 +879,7 @@ fn carry_record(
     };
     let leave = |plan: &mut Plan, why: String| {
         plan.notes.push(format!(
-            "The skills CLI's record of {name}{from_words} stays in {}{why}, so Atlas changes neither lock.",
+            "The skills CLI's record of {name}{from_words} stays in {}{why}, so Mixtape changes neither lock.",
             fl.shown
         ));
     };
@@ -889,9 +889,9 @@ fn carry_record(
     let outside = [fl, tl].into_iter().find(|l| l.repo.is_none());
     if let Some(o) = outside {
         let why = if o.abs == fl.abs {
-            ", which isn't in a repo Atlas commits".to_owned()
+            ", which isn't in a repo Mixtape commits".to_owned()
         } else {
-            format!(": {} isn't in a repo Atlas commits", o.shown)
+            format!(": {} isn't in a repo Mixtape commits", o.shown)
         };
         leave(plan, why);
         return;
@@ -906,7 +906,7 @@ fn carry_record(
         let bad = if from_ok { tl } else { fl };
         leave(
             plan,
-            format!(": {} isn't a lock Atlas can rewrite safely", bad.shown),
+            format!(": {} isn't a lock Mixtape can rewrite safely", bad.shown),
         );
         return;
     }

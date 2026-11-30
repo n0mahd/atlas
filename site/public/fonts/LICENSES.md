@@ -5,15 +5,11 @@ Files come from Fontsource 5.2.6 (latin subset).
 
 | File | Family | Copyright |
 |---|---|---|
-| `cinzel.woff2` | Cinzel (variable) | The Cinzel Project Authors |
-| `eb-garamond.woff2`, `eb-garamond-italic.woff2` | EB Garamond (variable) | The EB Garamond Project Authors |
-| `ibm-plex-mono-*.woff2` | IBM Plex Mono | IBM Corp. |
-
-`../htmx.min.js` is htmx 2.0.4 (Zero-Clause BSD).
+| `inter.woff2` | Inter (variable) | The Inter Project Authors |
+| `alfa-slab-one.woff2` | Alfa Slab One | JM Solé |
+| `ibm-plex-mono-400.woff2` | IBM Plex Mono | IBM Corp. |
 
 ## Agent marks
 
-`../antigravity.png` and the Claude, OpenAI (Codex) and OpenCode paths in
-`src/icons.rs` come from T3 Code (MIT, © T3 Tools Inc., `apps/web/src/components/Icons.tsx`
-and `apps/marketing/public/harnesses/`). The sparkles mark is lucide's (ISC). The marks
-themselves belong to their owners and identify each agent; they imply no endorsement.
+The agent marks in the "Works with" list of `../index.html` are credited in the comment above
+that list. The marks belong to their owners and identify each agent; they imply no endorsement.

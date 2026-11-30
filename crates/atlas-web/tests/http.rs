@@ -174,16 +174,23 @@ async fn wiki_links_and_search_work() {
 }
 
 #[tokio::test]
-async fn logo_and_favicon_are_served_as_png() {
+async fn logo_and_favicon_are_served_with_their_types() {
     let (_tmp, app) = app();
     for path in ["/static/logo.png", "/static/favicon.png"] {
         let (status, headers, _) = get(&app, path, Some(OWNER)).await;
         assert_eq!(status, StatusCode::OK, "{path}");
         assert_eq!(headers["content-type"], "image/png", "{path}");
     }
+    // The rail's mark and Home's emblem are SVG; a wrong type would show a broken image.
+    for path in ["/static/mark.svg", "/static/emblem.svg"] {
+        let (status, headers, body) = get(&app, path, Some(OWNER)).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(headers["content-type"], "image/svg+xml", "{path}");
+        assert!(body.contains("<svg"), "{path}");
+    }
 }
 
-/// Installing the hub as an app (a browser's "Install Atlas", or an app launcher entry)
+/// Installing the hub as an app (a browser's "Install Mixtape", or an app launcher entry)
 /// takes its name and icon from the web app manifest, so the page must link one, the CSP
 /// must let the browser load it, and every icon it lists must be a PNG of the stated size.
 #[tokio::test]
@@ -198,7 +205,7 @@ async fn hub_is_installable_with_its_own_icon() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers["content-type"], "application/manifest+json");
     let manifest: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(manifest["name"], "Atlas");
+    assert_eq!(manifest["name"], "Mixtape");
     assert_eq!(manifest["start_url"], "/");
     let icons = manifest["icons"].as_array().unwrap();
     let sizes: Vec<&str> = icons.iter().map(|i| i["sizes"].as_str().unwrap()).collect();

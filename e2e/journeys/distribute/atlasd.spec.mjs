@@ -166,7 +166,7 @@ test("laptop: pair, dry run, run, status: every harness gets its files and the o
   await expect(ledger.locator(".client-row")).toContainText(`Update ${n}, up to date · seen just now`);
   await expect(ledger.locator(".client-row")).toContainText("your own folder or file");
   const claude = ledger.locator("details.row", { hasText: "Claude" });
-  await expect(claude).toContainText("3 skills from Atlas");
+  await expect(claude).toContainText("3 skills from Mixtape");
   await expect(claude).toContainText("Global AGENTS.md imported");
   await expect(claude).toContainText("1 hook · 1 subagent");
   await expect(ledger.locator("details.row")).toHaveCount(8);
@@ -195,7 +195,7 @@ test("harnesses that read both Claude's and Codex's folders see each skill once"
   const ledger = owner.locator("section.ledger", { has: owner.getByRole("heading", { name: "twice", exact: true }) });
   await shot(owner, "machines: skill counts per harness");
   const skills = countSkills(world);
-  await expect(ledger.locator("details.row", { hasText: "OpenCode" })).toContainText(`${skills} skills from Atlas`, { timeout: 2000 });
+  await expect(ledger.locator("details.row", { hasText: "OpenCode" })).toContainText(`${skills} skills from Mixtape`, { timeout: 2000 });
 });
 
 /** Skills in the latest update: Knowledge's plus public skills not shadowed by one. */

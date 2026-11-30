@@ -117,7 +117,7 @@ fn read_text(path: &Path) -> Result<Option<String>, String> {
         Ok(m) => m,
     };
     if meta.file_type().is_symlink() {
-        return Err("it is a link; Atlas changes files only where they really are".to_owned());
+        return Err("it is a link; Mixtape changes files only where they really are".to_owned());
     }
     if !meta.is_file() {
         return Err("it isn't a regular file".to_owned());
@@ -867,7 +867,7 @@ fn plan_create(
     let text = atlas_core::catalog::edit::prepare(text, true).map_err(|e| e.to_string())?;
     let local = file == "CLAUDE.local.md";
     if local && !root.join(".git").is_dir() {
-        return Err("This checkout's .git isn't a folder (a worktree?), so Atlas can't keep CLAUDE.local.md out of git here.".to_owned());
+        return Err("This checkout's .git isn't a folder (a worktree?), so Mixtape can't keep CLAUDE.local.md out of git here.".to_owned());
     }
     let mut writes = Vec::new();
     if local {

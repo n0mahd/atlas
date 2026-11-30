@@ -108,7 +108,7 @@ test("the file viewer shows a skill's files read only; paths outside the folder 
   await expect(owner.locator(".aside .warn-note")).toContainText("It has scripts (scripts/run.sh)");
   await owner.locator('.file-tree a[title="scripts/run.sh"]').click();
   await expect(owner).toHaveURL(/\/skills\/private\/deploy\/files\/scripts\/run\.sh$/);
-  await expect(owner.locator("article")).toContainText("A script. An agent using this skill may run it; Atlas never does.");
+  await expect(owner.locator("article")).toContainText("A script. An agent using this skill may run it; Mixtape never does.");
   await expect(owner.locator("pre.file-text")).toHaveText("#!/bin/sh\necho deploy\n");
   await expect(owner.locator("dl.facts")).toContainText("scripts/run.sh");
   await shot(owner, "viewing scripts/run.sh");

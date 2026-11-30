@@ -141,7 +141,7 @@ test("the preview shows each change and writes nothing; Update takes the new ver
   await expect(files.filter({ hasText: "SKILL.md" }).first()).toContainText("Uses the new version");
   await expect(files.filter({ hasText: "examples.md" })).toContainText("New file");
   await expect(owner.getByLabel("Changes to SKILL.md")).toContainText("+Write plainly and briefly.");
-  await expect(owner.locator("#update-why")).toHaveText(/isn't in a repo Atlas commits, so Atlas leaves it alone/);
+  await expect(owner.locator("#update-why")).toHaveText(/isn't in a repo Mixtape commits, so Mixtape leaves it alone/);
   await shot(owner, "tone preview");
   expect(fs.readFileSync(path.join(world.knowledge, "skills/tone/SKILL.md"), "utf8"), "the preview writes nothing").toContain("Write plainly.\n");
 

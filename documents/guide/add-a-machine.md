@@ -1,7 +1,7 @@
 # Add a machine
 
 Each machine needs atlasd, paired with your hub. Do this once per machine, and once per
-account on it whose agents Atlas should manage. That includes the hub machine itself if
+account on it whose agents Mixtape should manage. That includes the hub machine itself if
 you run agents there.
 
 ## Before you start
@@ -15,7 +15,7 @@ you run agents there.
 
 ## Get the command
 
-On the hub's page, sign in, open **Machines** and press **Add a machine**. Atlas shows a
+On the hub's page, sign in, open **Machines** and press **Add a machine**. Mixtape shows a
 command like this:
 
 ```sh
@@ -29,7 +29,7 @@ Then pick one of the three ways below.
 
 ## 1. On the machine
 
-Open a terminal on the machine, as the account whose agents Atlas should manage (not
+Open a terminal on the machine, as the account whose agents Mixtape should manage (not
 root), paste the command and press Enter.
 
 ## 2. From another computer, over SSH
@@ -97,7 +97,7 @@ On the hub, **Machines** lists the machine and account, with "seen … ago" once
 reported in. If it says "Update 3, 1 behind", the machine hasn't picked up the latest yet;
 wait for the next run, within a minute.
 
-## Removing Atlas
+## Removing Mixtape
 
 ### Remove a machine
 
@@ -136,7 +136,7 @@ What stays behind, because your agents are still using it:
   `chmod -R u+w ~/.local/share/atlas`. `find ~ -maxdepth 4 -lname '*/.local/share/atlas/*'` lists
   the links that are left.
 - **Claude Code's `CLAUDE.md`.** atlasd added one line to `~/.claude/CLAUDE.md`, an
-  `@` import of the instructions in `~/.local/share/atlas/sources`. Atlas can't remove
+  `@` import of the instructions in `~/.local/share/atlas/sources`. Mixtape can't remove
   it yet; delete that line by hand.
 - **Hooks.** Hook entries atlasd wrote into an agent's own settings end in
   `# atlas:<name>` (Claude Code, Codex and others) or are keys named `atlas:<name>`

@@ -1,6 +1,6 @@
 # Privacy and data inventory
 
-What Atlas holds about people, where it goes and how long it stays. The `privacy-check` skill
+What Mixtape holds about people, where it goes and how long it stays. The `privacy-check` skill
 keeps this file true: every merge to `main` that changes personal data, logging, storage or third
 parties updates it in the same commit.
 
@@ -8,8 +8,8 @@ Last full check: 2026-11-27 (`privacy-check` baseline).
 
 ## Principles
 
-- Atlas is single-owner and self-hosted: the hub runs on one of the owner's machines, reachable
-  only over their Tailscale network. Nothing is sent to a service Atlas runs.
+- Mixtape is single-owner and self-hosted: the hub runs on one of the owner's machines, reachable
+  only over their Tailscale network. Nothing is sent to a service Mixtape runs.
 - Collect the minimum the feature needs; every new personal field is an explicit decision recorded here.
 - No tracking of individuals. No usage or error telemetry.
 - Secrets never go in git or logs (`Secret<T>`; MCP keys in the hub keystore).
@@ -22,14 +22,14 @@ All on the hub, under its state folder (default `~/.local/state/atlas-hub`) unle
 | --- | --- | --- | --- | --- | --- |
 | Allowed Tailscale logins | hub config (`hub.toml`) | Only these logins may open the hub | Hub owner | Until edited | Editing the config |
 | Passkey public keys, names, who added them | `passkeys.json` | Passkey sign-in and signing updates | Signed-in owner (Settings) | Until removed | Settings → remove key |
-| Paired machines: machine name, OS user name, paired / last-seen times (last-seen written at most once a minute when nothing else changed), last status report (harnesses found, counts, problems, where copies of replaced files were kept, and the paths of files edited on that machine in Atlas's copies that atlasd kept in the last seven days, at most 50; home shown as `~`) | `clients.json`, `machines.json` | Machines page, sending updates | Signed-in owner | Until unpaired | Machines → remove |
+| Paired machines: machine name, OS user name, paired / last-seen times (last-seen written at most once a minute when nothing else changed), last status report (harnesses found, counts, problems, where copies of replaced files were kept, and the paths of files edited on that machine in Mixtape's copies that atlasd kept in the last seven days, at most 50; home shown as `~`) | `clients.json`, `machines.json` | Machines page, sending updates | Signed-in owner | Until unpaired | Machines → remove |
 | Client and CLI tokens | `clients.json`, `cli-tokens.json` | Authenticate atlasd and the CLI | Nobody: stored only as SHA-256 hashes (0600); each CLI token's last use, at most once a minute | Until removed | Unpair / remove token |
 | One-time codes and recent wrong pairing attempts | `setup-links.json`, `pairing-codes.json` (0600, SHA-256 only; times of wrong codes in the last minute, a count since the last issue) | Setup links, pairing, the wrong-code limit (decision 0039) | Nobody | Until used, expired or voided | Use, expiry, issuing a new code |
 | Skills, instructions, memory, projects | The owner's git repos | The product itself | Owner; the repos' own visibility applies | Git history | Git |
-| MCP servers (name, command, arguments, env names and non-secret values, agents) | `mcp.toml` in the knowledge repo; per machine, each agent's own MCP config, a copy of that file from before Atlas's first edit with atlasd's other copies (it may hold keys the owner put in that file, and never leaves that machine) and `~/.local/state/atlas-client/codex-mcp.json`; machine reports name servers only | Set up the same servers everywhere | Owner; the repo's visibility applies | Git history; the backup until deleted | Remove on the MCP page / git; delete the backup by hand |
-| Servers in the agents' own configs on the hub machine | Read per request, never stored; a server holding a key keeps only its env names in memory, never its values | The MCP page's Outside Atlas list | Owner with a passkey session only | Not stored | n/a |
+| MCP servers (name, command, arguments, env names and non-secret values, agents) | `mcp.toml` in the knowledge repo; per machine, each agent's own MCP config, a copy of that file from before Mixtape's first edit with atlasd's other copies (it may hold keys the owner put in that file, and never leaves that machine) and `~/.local/state/atlas-client/codex-mcp.json`; machine reports name servers only | Set up the same servers everywhere | Owner; the repo's visibility applies | Git history; the backup until deleted | Remove on the MCP page / git; delete the backup by hand |
+| Servers in the agents' own configs on the hub machine | Read per request, never stored; a server holding a key keeps only its env names in memory, never its values | The MCP page's Outside Mixtape list | Owner with a passkey session only | Not stored | n/a |
 | Copies of files and folders atlasd replaced (instruction files, harness settings, memory notes) and of files edited or added in its own copies before it reset them, which may hold whatever those held | Each machine: `~/.local/state/atlas-client/replaced/<date>/` (folder 0700, copies 0600 or 0700 when executable) | Nothing is lost when atlasd replaces something | That OS account | The newest 90 days on which atlasd kept anything (counted from the newest such day, not the clock), or fewer when the copies pass 512 MB (oldest days first, never the newest, and none for a newest day bigger than that) | atlasd when it next keeps a copy; deleting the folder |
-| What sits in the hub account's agent folders outside Atlas: skill folders (`~/.claude/skills`, `~/.agents/skills` and each harness's own), Claude Code's plugin list (`~/.claude/plugins/installed_plugins.json`) and plugin skills, Claude Code's per-repo memory notes, hooks in harness settings and the script files those hooks' commands run (at most 256 KB, text, inside the home), and the skills CLI's lock files (`~/.agents/.skill-lock.json` or `$XDG_STATE_HOME/skills/.skill-lock.json`, `<repo>/skills-lock.json`) | Read on the hub when a page needs them and held only in memory; nothing is stored unless the owner acts: **Bring into Atlas** (and Home's **Bring its script in**) commits a copy to the owner's Knowledge repo, a hook that can't carry its script is limited to the hub's machine name (`machines` in `hook.toml`), and **Leave outside** records the item's path (home shown as `~`) in `atlas/placements.toml` `[keep]` | "Outside Atlas" lists, Tidy up, update checks | Signed-in owner | Copies and `[keep]`: git history; the scan: the hub's run | Git; removing the `[keep]` entry |
+| What sits in the hub account's agent folders outside Mixtape: skill folders (`~/.claude/skills`, `~/.agents/skills` and each harness's own), Claude Code's plugin list (`~/.claude/plugins/installed_plugins.json`) and plugin skills, Claude Code's per-repo memory notes, hooks in harness settings and the script files those hooks' commands run (at most 256 KB, text, inside the home), and the skills CLI's lock files (`~/.agents/.skill-lock.json` or `$XDG_STATE_HOME/skills/.skill-lock.json`, `<repo>/skills-lock.json`) | Read on the hub when a page needs them and held only in memory; nothing is stored unless the owner acts: **Bring into Mixtape** (and Home's **Bring its script in**) commits a copy to the owner's Knowledge repo, a hook that can't carry its script is limited to the hub's machine name (`machines` in `hook.toml`), and **Leave outside** records the item's path (home shown as `~`) in `atlas/placements.toml` `[keep]` | "Outside Mixtape" lists, Tidy up, update checks | Signed-in owner | Copies and `[keep]`: git history; the scan: the hub's run | Git; removing the `[keep]` entry |
 | Skill-update check results (each source repo's file listing and fetched file contents) | Hub memory only, for the hub's run; never written to disk | Show and preview updates without asking GitHub again | Signed-in owner | Until the hub restarts | Restarting the hub |
 | MCP gateway tokens (one per paired client), with issue and last-use times | `gateway-tokens.json` (0600, SHA-256 only) | Agents reach MCP servers through the hub | Nobody (Machines shows only dates) | Until revoked, unpaired or the machine removed | Machines → Revoke gateway / remove |
 | MCP gateway use: time, machine, server, tool, allowed or refused | `gateway-log.jsonl` (0600) | The owner sees what agents did through the gateway | Signed-in owner (Settings) | The last 500 uses | Rotated automatically |
@@ -67,7 +67,7 @@ All on the hub, under its state folder (default `~/.local/state/atlas-hub`) unle
 
 ## Usage and error telemetry
 
-None. Atlas counts nothing and reports no errors anywhere except its own logs.
+None. Mixtape counts nothing and reports no errors anywhere except its own logs.
 
 ## Secrets
 

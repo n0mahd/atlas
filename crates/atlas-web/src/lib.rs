@@ -425,7 +425,7 @@ async fn require_login(State(access): State<Arc<Access>>, req: Request, next: Ne
     } else {
         (
             StatusCode::FORBIDDEN,
-            "Atlas is open only to its owner's Tailscale login.\n",
+            "Mixtape is open only to its owner's Tailscale login.\n",
         )
             .into_response()
     }
@@ -891,7 +891,7 @@ async fn hooks(
     let outside = import::hooks_outside(&snap, &s.this_machine());
     let mut page = s.page(&headers, "/hooks", "Hooks", &snap, &Scope::Global, false);
     page.totals = format!(
-        "{} in Atlas · {} outside",
+        "{} in Mixtape · {} outside",
         v.atlas.len(),
         outside.rows.len()
     );
@@ -1015,11 +1015,6 @@ const STATIC: &[(&str, &str, &[u8])] = &[
         include_bytes!("../static/htmx.min.js"),
     ),
     (
-        "grain.svg",
-        "image/svg+xml",
-        include_bytes!("../static/grain.svg"),
-    ),
-    (
         "atlas.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../static/atlas.js"),
@@ -1028,6 +1023,16 @@ const STATIC: &[(&str, &str, &[u8])] = &[
         "passkey.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../static/passkey.js"),
+    ),
+    (
+        "mark.svg",
+        "image/svg+xml",
+        include_bytes!("../static/mark.svg"),
+    ),
+    (
+        "emblem.svg",
+        "image/svg+xml",
+        include_bytes!("../static/emblem.svg"),
     ),
     (
         "logo.png",
@@ -1055,19 +1060,14 @@ const STATIC: &[(&str, &str, &[u8])] = &[
         include_bytes!("../static/manifest.webmanifest"),
     ),
     (
-        "fonts/cinzel.woff2",
+        "fonts/inter.woff2",
         "font/woff2",
-        include_bytes!("../static/fonts/cinzel.woff2"),
+        include_bytes!("../static/fonts/inter.woff2"),
     ),
     (
-        "fonts/eb-garamond.woff2",
+        "fonts/alfa-slab-one.woff2",
         "font/woff2",
-        include_bytes!("../static/fonts/eb-garamond.woff2"),
-    ),
-    (
-        "fonts/eb-garamond-italic.woff2",
-        "font/woff2",
-        include_bytes!("../static/fonts/eb-garamond-italic.woff2"),
+        include_bytes!("../static/fonts/alfa-slab-one.woff2"),
     ),
     (
         "fonts/ibm-plex-mono-400.woff2",

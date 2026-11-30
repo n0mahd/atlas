@@ -2,7 +2,7 @@
 {% block content %}
 <div class="split">
   <article class="{% if html.is_empty() %}file-body{% else %}prose{% endif %}">
-    {% if script %}<p class="marginalia warn-note">A script. An agent using this skill may run it; Atlas never does.</p>{% endif %}
+    {% if script %}<p class="marginalia warn-note">A script. An agent using this skill may run it; Mixtape never does.</p>{% endif %}
     {% if !notice.is_empty() %}<p class="marginalia">{{ notice }}</p>{% endif %}
     {% if !html.is_empty() %}{{ html|safe }}{% endif %}
     {% if !text.is_empty() %}<pre class="ink-block file-text">{{ text }}</pre>{% endif %}

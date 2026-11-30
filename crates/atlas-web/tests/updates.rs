@@ -664,7 +664,7 @@ async fn project_locks_are_written_and_outside_locks_left_alone() {
 
     let (_, preview) = hub.get("/skills/private/pdf/update").await;
     assert!(
-        preview.contains("isn&#39;t in a repo Atlas commits"),
+        preview.contains("isn&#39;t in a repo Mixtape commits"),
         "{preview}"
     );
     let (status, _, body) = hub.update("private", "pdf", &[]).await;

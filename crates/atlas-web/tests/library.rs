@@ -568,7 +568,7 @@ async fn a_lock_outside_git_is_left_alone_and_the_confirmation_says_so() {
     .await;
     assert!(
         page.body
-            .contains("isn&#39;t in a repo Atlas commits, so Atlas changes neither lock"),
+            .contains("isn&#39;t in a repo Mixtape commits, so Mixtape changes neither lock"),
         "{}",
         page.body
     );

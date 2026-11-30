@@ -1,20 +1,20 @@
-{# Outside Atlas and Built in parts of the Skills page (import::skills_outside). Outside Atlas
+{# Outside Mixtape and Built in parts of the Skills page (import::skills_outside). Outside Mixtape
    lists only what can be brought in or compared (import::actionable); the rest is folded below. #}
 {% if outside.show %}
 {% if !outside.rows.is_empty() %}
 <section class="section" id="outside" data-fold="skills-outside">
   <div class="section-head is-collapsible">
     <button class="section-toggle" type="button" data-fold-toggle aria-expanded="true">
-      <span class="num" aria-hidden="true">§</span><h2>Outside Atlas</h2><span class="count"{% if outside.kept > 0 %} title="{{ outside.kept }} more you chose to leave outside"{% endif %}>{{ outside.rows.len() }}</span>
+      <span class="num" aria-hidden="true">§</span><h2>Outside Mixtape</h2><span class="count"{% if outside.kept > 0 %} title="{{ outside.kept }} more you chose to leave outside"{% endif %}>{{ outside.rows.len() }}</span>
     </button>
-    <details class="info"><summary aria-label="What bringing in does">i</summary><p id="bring-why">Brought in, a skill is copied into Atlas. Each machine then puts Atlas's copy in place of the old folder (the files are identical) and the old folder is removed.</p></details>
+    <details class="info"><summary aria-label="What bringing in does">i</summary><p id="bring-why">Brought in, a skill is copied into Mixtape. Each machine then puts Mixtape's copy in place of the old folder (the files are identical) and the old folder is removed.</p></details>
     {% if page.signed_in && outside.importable > 1 %}
     <form class="head-action" method="post" action="/import/skills" data-send-on-save>
       <input type="hidden" name="csrf" value="{{ page.csrf }}">
       <button class="button-plain button-small" type="submit" aria-describedby="bring-why">Bring all in</button>
     </form>
     {% endif %}
-    <button class="section-chev-btn" type="button" data-fold-toggle aria-expanded="true" aria-label="Collapse or expand Outside Atlas"><span class="chev" aria-hidden="true"></span></button>
+    <button class="section-chev-btn" type="button" data-fold-toggle aria-expanded="true" aria-label="Collapse or expand Outside Mixtape"><span class="chev" aria-hidden="true"></span></button>
   </div>
   <div class="section-body">
   <ul class="rows">
@@ -29,7 +29,7 @@
         </summary>
         <div class="drawer">
           <p class="drawer-desc"{% if !r.source_title.is_empty() %} title="{{ r.source_title }}"{% endif %}>{{ r.source }}</p>
-          {% if !r.left_out.is_empty() %}<p class="drawer-note warn">A copy leaves out {{ r.left_out }}, so this folder stays; delete it by hand once Atlas's copy works.</p>{% endif %}
+          {% if !r.left_out.is_empty() %}<p class="drawer-note warn">A copy leaves out {{ r.left_out }}, so this folder stays; delete it by hand once Mixtape's copy works.</p>{% endif %}
           {% if page.signed_in %}
           <div class="row-actions">
             {% if r.state == "import" %}
@@ -43,7 +43,7 @@
                 <option value="{{ p }}">{{ p }}'s .agents/skills</option>
               </select>
               {% endif %}
-              <button class="button-ink button-small" type="submit" aria-describedby="bring-why">Bring into Atlas</button>
+              <button class="button-ink button-small" type="submit" aria-describedby="bring-why">Bring into Mixtape</button>
             </form>
             {% endif %}
             {% if let Some(href) = r.compare %}<a class="link-cap" href="{{ href }}">Compare</a>{% endif %}
@@ -81,7 +81,7 @@
           </summary>
           <div class="drawer">
             <p class="drawer-desc"{% if !b.source_title.is_empty() %} title="{{ b.source_title }}"{% endif %}>{{ b.source }}</p>
-            {% if b.state == "same" %}<p class="drawer-note">Atlas has the same skill; each machine puts Atlas's copy in its place with the next update.</p>{% endif %}
+            {% if b.state == "same" %}<p class="drawer-note">Mixtape has the same skill; each machine puts Mixtape's copy in its place with the next update.</p>{% endif %}
             {% if b.state.is_empty() %}<span class="mono muted">{{ crate::views::breakable(b.path)|safe }}</span>{% endif %}
             {% if page.signed_in && b.state == "blocked" %}
             <form class="inline-form" method="post" action="/import/keep" data-send-on-save>

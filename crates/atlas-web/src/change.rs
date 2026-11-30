@@ -117,7 +117,7 @@ pub(crate) fn form_error(headers: &HeaderMap, e: AppError) -> Response {
         AppError::Bad(m) => (StatusCode::BAD_REQUEST, m.as_str()),
         AppError::NotFound => (
             StatusCode::NOT_FOUND,
-            "That isn't in Atlas any more. Nothing changed.",
+            "That isn't in Mixtape any more. Nothing changed.",
         ),
         AppError::Internal => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -221,7 +221,7 @@ fn open_checked(repos: &[RepoChange]) -> Result<Vec<atlas_git::Repo>, ChangeErro
             let clean = repo.is_clean(rel).map_err(|e| refuse(e.to_string()))?;
             if !clean {
                 return Err(refuse(format!(
-                    "{} has uncommitted changes made outside Atlas. Commit or discard them first; nothing changed.",
+                    "{} has uncommitted changes made outside Mixtape. Commit or discard them first; nothing changed.",
                     Path::new(&shown(&change.root)).join(rel).display()
                 )));
             }
@@ -246,7 +246,7 @@ fn vanished<'a>(root: &Path, saved: &'a [(String, atlas_fs::library::Saved)]) ->
 /// part.
 fn not_in_git(root: &Path, rel: &str, committed_in: &[String]) -> String {
     let mut msg = format!(
-        "{} isn't in git, so Atlas couldn't undo deleting it; delete it by hand.",
+        "{} isn't in git, so Mixtape couldn't undo deleting it; delete it by hand.",
         Path::new(&shown(root)).join(rel).display()
     );
     if committed_in.is_empty() {

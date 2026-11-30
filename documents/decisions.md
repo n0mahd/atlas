@@ -1292,3 +1292,18 @@ matching tool call on that machine was blocked. Now:
 What this can't see: paths a script opens while it runs, files a carried script imports or
 sources beside itself, and a script that differs between machines (the hub's copy wins).
 
+
+## 00XX · 2026-11-30 · The product is called Mixtape, with an 80s cassette brand
+The owner renamed Atlas to Mixtape and replaced the Stone & Instrument look (decisions 0006
+and 0052) with an 80s cassette brand: a flat emblem in parallel outline strokes, an Alfa
+Slab One wordmark, and five stripes, one for each thing Mixtape carries (skills,
+instructions, memory, hooks, MCP servers), always in that order and colour. The retro look
+stays in the logo, the Home banner and the landing page; the working app is quiet (Inter,
+plain sheets, a dark rail). The spec is `documents/design.md`.
+
+The rename lands in two branches so the ~40 open branches and installed machines don't
+break at once. This one changes everything people see: the app's text, page titles,
+icons, the landing page and the docs. The next renames what machines and scripts rely on:
+crates, the `atlasd` and `atlas-hub` binaries and services, config and state paths, the
+repository and the site's domain, with a migration for machines already paired. Until
+then, user-facing text says Mixtape while commands and paths still say atlas.

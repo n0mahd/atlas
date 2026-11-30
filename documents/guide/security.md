@@ -1,6 +1,6 @@
 # Security
 
-Atlas puts instructions, skills and hooks in front of your agents, and hooks run
+Mixtape puts instructions, skills and hooks in front of your agents, and hooks run
 commands. So the question that matters is: who can change what your machines get? The
 short answer is only you, with your passkey, as long as the hub's own machine is safe.
 
@@ -50,7 +50,7 @@ Each machine learns your passkeys when it pairs. On every run, atlasd:
 
 ## GitHub is treated as untrusted
 
-Machines fetch your repos from their git remotes, such as GitHub. Atlas doesn't trust
+Machines fetch your repos from their git remotes, such as GitHub. Mixtape doesn't trust
 that copy: if anything there differs from what your signed update names, atlasd refuses
 it. Keep the knowledge repo private anyway; it holds your memory and instructions.
 
@@ -66,14 +66,14 @@ machine only inside an update you signed, and you see each new or changed hook, 
 change to the passkeys your machines trust, before you sign.
 
 An update carries your knowledge repo as it is when you send, not only what you edited
-in Atlas. Anything you or an agent committed to it some other way goes out with the next
+in Mixtape. Anything you or an agent committed to it some other way goes out with the next
 update, hooks included.
 
 Opening Check before sending pushes the knowledge repo to its git remote; your machines
 get nothing until you tap your passkey. If you run your own sync job on the hub's
-knowledge repo, it can push Atlas's commits before you've checked them.
+knowledge repo, it can push Mixtape's commits before you've checked them.
 
-When Bring in carries a hook's script into Atlas, it checks the script for secrets; that
+When Bring in carries a hook's script into Mixtape, it checks the script for secrets; that
 check is a best-effort guard for common key shapes, and Check before sending, which marks
 each carried script, is where you confirm it holds no key.
 
@@ -122,7 +122,7 @@ new token only when you pair it again.
   signing key yet.
 - The `atlasd` builds the hub hands out are checked by SHA-256 against the hub's own
   checksum, not signed with a separate key yet.
-- Nothing yet scans skills, memory or hooks for risky instructions. Atlas shows them
+- Nothing yet scans skills, memory or hooks for risky instructions. Mixtape shows them
   safely in its pages, but what they tell an agent to do is up to you to check.
 - Add a second passkey, so losing one device doesn't lock you out.
 - MCP servers aren't managed yet. When they are, their keys are planned to stay on the

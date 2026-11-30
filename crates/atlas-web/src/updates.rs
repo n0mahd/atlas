@@ -332,7 +332,9 @@ impl Local {
 fn read_local(folder: &Path) -> Result<Local, String> {
     let tree = atlas_fs::library::read_tree(folder).map_err(|e| format!("{e}."))?;
     if !tree.skipped.is_empty() {
-        return Err("It has links or a .git folder inside, which Atlas doesn't update.".to_owned());
+        return Err(
+            "It has links or a .git folder inside, which Mixtape doesn't update.".to_owned(),
+        );
     }
     let mut files = BTreeMap::new();
     for f in tree.files {
@@ -340,7 +342,7 @@ fn read_local(folder: &Path) -> Result<Local, String> {
             .rel
             .to_str()
             .filter(|r| lock::is_safe_rel(r))
-            .ok_or_else(|| "It has a file name Atlas can't read.".to_owned())?
+            .ok_or_else(|| "It has a file name Mixtape can't read.".to_owned())?
             .to_owned();
         let executable = f.executable;
         files.insert(
@@ -587,7 +589,7 @@ impl Updates {
             Ok(Found::Gone) => Standing::Removed,
             Ok(Found::Unlisted(_)) => Standing::NotChecked,
             Ok(Found::Here(up)) if up.unsupported => Standing::Unknown(
-                "Its source has links, submodules or file names Atlas doesn't update.".to_owned(),
+                "Its source has links, submodules or file names Mixtape doesn't update.".to_owned(),
             ),
             Ok(Found::Here(up)) => match self.compare(l, &local, &up, asks).await {
                 Ok((state, _)) => state,
@@ -716,7 +718,7 @@ impl Updates {
         };
         if up.unsupported {
             return Err(
-                "Its source has links, submodules or file names Atlas doesn't update.".to_owned(),
+                "Its source has links, submodules or file names Mixtape doesn't update.".to_owned(),
             );
         }
         if up.files.len() > MAX_FILES {
@@ -1055,7 +1057,7 @@ async fn find(s: &AppState, home: &str, name: &str) -> Result<Locked, AppError> 
 fn lock_note(l: &Locked) -> String {
     match &l.place {
         LockPlace::Repo { .. } if !l.lock.writable() => format!(
-            "The skills CLI's lock has version {}, which Atlas doesn't write, so it stays as it is.",
+            "The skills CLI's lock has version {}, which Mixtape doesn't write, so it stays as it is.",
             l.lock.version
         ),
         LockPlace::Repo { rel, .. } => {
@@ -1064,7 +1066,7 @@ fn lock_note(l: &Locked) -> String {
             )
         }
         LockPlace::Outside { shown } => format!(
-            "The skills CLI's lock ({shown}) isn't in a repo Atlas commits, so Atlas leaves it alone; npx skills update may still offer this update."
+            "The skills CLI's lock ({shown}) isn't in a repo Mixtape commits, so Mixtape leaves it alone; npx skills update may still offer this update."
         ),
     }
 }
@@ -1369,7 +1371,7 @@ async fn plan_change(
         }
     }
     if repos.is_empty() {
-        return Err("Keeping your version changes no file, and the lock isn't in a repo Atlas commits; nothing changed.".to_owned());
+        return Err("Keeping your version changes no file, and the lock isn't in a repo Mixtape commits; nothing changed.".to_owned());
     }
     let new_tree = Tree {
         files: files

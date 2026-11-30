@@ -19,7 +19,7 @@ const pages = [
   "/skills/private/deploy/edit", "/memory/user-tz/edit", "/instructions/global/AGENTS.md/edit",
 ];
 // Everything else a GET can reach, including redirects and errors.
-const others = ["/releases", "/install", "/install/atlasd", "/setup/0000", "/no-such-page", "/static/atlas.css", "/static/atlas.js", "/static/fonts/cinzel.woff2"];
+const others = ["/releases", "/install", "/install/atlasd", "/setup/0000", "/no-such-page", "/static/atlas.css", "/static/atlas.js", "/static/fonts/inter.woff2"];
 
 function expectHeaders(res, p) {
   const h = res.headers;

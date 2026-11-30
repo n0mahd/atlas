@@ -31,7 +31,7 @@ let phoneCredentials = [];
 test("first run: the owner creates the first passkey", async ({ owner, world }) => {
   await owner.goto("/");
   await owner.goto("/signin");
-  await expect(owner.locator("header.masthead h1")).toHaveText("Welcome to Atlas");
+  await expect(owner.locator("header.masthead h1")).toHaveText("Welcome to Mixtape");
   await expect(owner.locator(".signin-lede")).toHaveText(
     `Signed in to Tailscale as ${world.login}. Create the passkey that guards changes to this hub.`,
   );

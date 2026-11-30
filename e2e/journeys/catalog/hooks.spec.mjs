@@ -13,8 +13,8 @@ test("hooks in Atlas show their manifest; none outside", async ({ owner }) => {
   await owner.goto("/");
   await owner.getByRole("link", { name: "Hooks" }).first().click();
   await expect(owner.locator("header.masthead h1")).toHaveText("Hooks");
-  await expect(owner.locator(".title-totals")).toContainText("1 in Atlas · 0 outside");
-  const atlas = section(owner, "In Atlas");
+  await expect(owner.locator(".title-totals")).toContainText("1 in Mixtape · 0 outside");
+  const atlas = section(owner, "In Mixtape");
   const row = atlas.locator("details.row", { hasText: "no-rm" });
   // Rows show the name and one flag; the rest is in the drawer (782c185).
   await expect(row.locator(".row-flag")).toHaveCount(0);
@@ -27,7 +27,7 @@ test("hooks in Atlas show their manifest; none outside", async ({ owner }) => {
   await expect(facts).toContainText("check.sh · 10s");
   await expect(facts).toContainText("every agent with this event");
   await expect(facts).toContainText("~/Knowledge/hooks/no-rm/hook.toml");
-  await expect(section(owner, "Outside Atlas").locator(".empty")).toHaveText(
+  await expect(section(owner, "Outside Mixtape").locator(".empty")).toHaveText(
     "No agent on this machine has hooks of its own.",
   );
   // Hooks have no editor.
@@ -49,8 +49,8 @@ test("a hand-made agent hook shows outside Atlas", async ({ owner, world }) => {
   try {
     await owner.waitForTimeout(SNAPSHOT_TTL_MS);
     await owner.goto("/hooks");
-    await expect(owner.locator(".title-totals")).toContainText("1 in Atlas · 1 outside");
-    const row = section(owner, "Outside Atlas").locator("details.row");
+    await expect(owner.locator(".title-totals")).toContainText("1 in Mixtape · 1 outside");
+    const row = section(owner, "Outside Mixtape").locator("details.row");
     await expect(row).toHaveCount(1);
     await expect(row.locator(".row-name")).toHaveText("~/bin/guard.sh");
     await expect(row.locator(".row-meta")).toContainText("Bash");
@@ -83,7 +83,7 @@ test("signed out, an Atlas hook has no Delete hook", async ({ browser, world }, 
 test("Delete hook in its drawer removes it from Atlas in one commit", async ({ owner, world }) => {
   const before = lastCommit(world, world.knowledge).sha;
   await owner.goto("/hooks");
-  const row = section(owner, "In Atlas").locator("details.row", { hasText: "no-rm" });
+  const row = section(owner, "In Mixtape").locator("details.row", { hasText: "no-rm" });
   await row.locator(":scope > summary").click();
   const ask = row.locator("details.confirm-remove");
   await ask.locator("summary", { hasText: "Delete hook" }).click();
@@ -91,9 +91,9 @@ test("Delete hook in its drawer removes it from Atlas in one commit", async ({ o
   await shot(owner, "delete hook asked");
   // A change to hooks goes through Check before sending (autoReview confirms it).
   await press(owner, ask.getByRole("button", { name: "Delete", exact: true }), /\/hooks\?.*sent=1/);
-  await expect(owner.locator(".flash")).toContainText("Removed from Atlas");
-  await expect(section(owner, "In Atlas").locator("details.row", { hasText: "no-rm" })).toHaveCount(0);
-  await expect(owner.locator(".title-totals")).toContainText("0 in Atlas");
+  await expect(owner.locator(".flash")).toContainText("Removed from Mixtape");
+  await expect(section(owner, "In Mixtape").locator("details.row", { hasText: "no-rm" })).toHaveCount(0);
+  await expect(owner.locator(".title-totals")).toContainText("0 in Mixtape");
   await shot(owner, "hook deleted");
 
   const commit = lastCommit(world, world.knowledge);

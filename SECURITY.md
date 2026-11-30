@@ -20,7 +20,7 @@ the hub's machine or account (see the [security guide](documents/guide/security.
 
 ## Maturity
 
-Atlas is early software by one developer and hasn't had an outside security review. The
+Mixtape is early software by one developer and hasn't had an outside security review. The
 trust model is written down in `documents/architecture.md` and the guide, and some of its
 protections are still planned rather than built:
 

@@ -15,7 +15,7 @@ Globally
 Only these projects
 shop
 Apply
-It has scripts (scripts/run.sh). An agent using it may run them, so read them first; Atlas never runs them.
+It has scripts (scripts/run.sh). An agent using it may run them, so read them first; Mixtape never runs them.
 Files
 SKILL.mdscripts/run.sh script
 Copy path

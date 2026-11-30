@@ -2,15 +2,15 @@
 // (documents/design.md): pressing one marks it
 // pressed and sets data-theme on <html> (System removes it and follows the device), the
 // choice survives a reload and other pages (localStorage atlas.theme), and the page really
-// changes colour: the ground is warm stone in light, graphite in dark.
+// changes colour: the ground is warm in light, near-black in dark.
 
 import { test, expect, shot } from "../../lib/owner.mjs";
 import { settle, screensSeed } from "../../lib/screens.mjs";
 
 test.use({ worldOptions: { purpose: "visual", seedWith: screensSeed } });
 
-const STONE = "rgb(246, 245, 240)"; // --ground light, #F6F5F0
-const GRAPHITE = "rgb(19, 20, 22)"; // --ground dark, #131416
+const STONE = "rgb(246, 244, 239)"; // --ground light, #F6F4EF
+const GRAPHITE = "rgb(15, 14, 17)"; // --ground dark, #0F0E11
 
 /** The switch's button that can be pressed here: the rail's, or Settings' on a phone. */
 const pick = (page, mode) => page.locator(`[data-theme-pick="${mode.toLowerCase()}"]:visible`);
@@ -129,7 +129,7 @@ test("Dark picked and a dark device give the same colours", async ({ owner }, in
   const picked = await tokens(owner);
   expect(Object.keys(device).length).toBeGreaterThan(20);
   expect(picked).toEqual(device);
-  expect(device["--ground"]).toBe("#131416");
+  expect(device["--ground"]).toBe("#0F0E11");
   // And Light picked on a dark device is the light theme.
   await owner.emulateMedia({ colorScheme: "light" });
   await pick(owner, "System").click();
@@ -137,6 +137,6 @@ test("Dark picked and a dark device give the same colours", async ({ owner }, in
   await owner.emulateMedia({ colorScheme: "dark" });
   await pick(owner, "Light").click();
   expect(await tokens(owner)).toEqual(light);
-  expect(light["--ground"]).toBe("#F6F5F0");
+  expect(light["--ground"]).toBe("#F6F4EF");
   await pick(owner, "System").click();
 });

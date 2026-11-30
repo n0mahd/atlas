@@ -763,7 +763,7 @@ async fn agents(
             id.parse::<HarnessKind>()
                 .ok()
                 .filter(|k| !k.is_host())
-                .ok_or_else(|| bad("That isn't an agent Atlas knows. Nothing changed."))?,
+                .ok_or_else(|| bad("That isn't an agent Mixtape knows. Nothing changed."))?,
         ),
     };
     let on = match f.on.as_str() {
@@ -905,7 +905,7 @@ async fn use_in(
             .iter()
             .find(|p| p.as_str() == value)
             .cloned()
-            .ok_or_else(|| bad("That isn't a project Atlas knows. Nothing changed."))
+            .ok_or_else(|| bad("That isn't a project Mixtape knows. Nothing changed."))
     };
     let choice = match field("use") {
         "project" => UseChoice::Project(project(field("project"))?),

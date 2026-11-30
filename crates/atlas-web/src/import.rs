@@ -30,7 +30,7 @@ use crate::views::{self, AgentMark, Page, Snapshot};
 use crate::{AppError, AppState, icons};
 
 const GONE: &str =
-    "That isn't outside Atlas any more, or it changed. Reload the page; nothing changed.";
+    "That isn't outside Mixtape any more, or it changed. Reload the page; nothing changed.";
 
 /// The sentence a `done=` code adds to a page's notice after an import.
 #[must_use]
@@ -44,19 +44,19 @@ pub(crate) fn done_text(code: &str) -> Option<String> {
             format!("{n} entries inside the folder (links, .git or special files) weren't")
         };
         return Some(format!(
-            "{what} copied, so atlasd leaves the original where it is; delete it by hand once Atlas's copy works."
+            "{what} copied, so atlasd leaves the original where it is; delete it by hand once Mixtape's copy works."
         ));
     }
     Some(
         match code {
-            "already" => "Atlas has the same skill already. atlasd puts Atlas's link in its place with the next update.",
-            "kept" => "It stays outside Atlas and isn't offered again.",
+            "already" => "Mixtape has the same skill already. atlasd puts Mixtape's link in its place with the next update.",
+            "kept" => "It stays outside Mixtape and isn't offered again.",
             "hook" => "After the next update, atlasd's own entry takes the hand-made one's place.",
-            "hook-deleted" => "Removed from Atlas; atlasd takes it off your machines with the next update.",
-            "script" => "Its script is in Atlas now, so the next update carries it to your machines.",
+            "hook-deleted" => "Removed from Mixtape; atlasd takes it off your machines with the next update.",
+            "script" => "Its script is in Mixtape now, so the next update carries it to your machines.",
             "machine" => "From the next update it runs on this machine only.",
-            "notes" => "Once every note there is in Atlas, atlasd links Claude Code's folder to Atlas's.",
-            "theirs" => "Atlas now holds this machine's copy.",
+            "notes" => "Once every note there is in Mixtape, atlasd links Claude Code's folder to Mixtape's.",
+            "theirs" => "Mixtape now holds this machine's copy.",
             _ => return None,
         }
         .to_owned(),
@@ -166,8 +166,8 @@ fn skill_row(snap: &Snapshot, item: &OutsideSkill) -> SkillRow {
     let (marks, all) = views::agent_marks(snap, &item.kinds);
     let (state, flag) = match (&item.clash, item.blocked()) {
         (_, Some(reason)) => ("blocked", reason),
-        (Some(c), None) if c.same => ("same", "Already in Atlas".to_owned()),
-        (Some(_), None) => ("differs", "Atlas has another copy".to_owned()),
+        (Some(c), None) if c.same => ("same", "Already in Mixtape".to_owned()),
+        (Some(_), None) => ("differs", "Mixtape has another copy".to_owned()),
         (None, None) => ("import", String::new()),
     };
     let (source, source_title) = skill_source(item);
@@ -328,9 +328,9 @@ pub(crate) fn memory_outside(
                 .filter(|n| !n.kept)
                 .map(|n| {
                     let (state, label) = match n.state {
-                        NoteState::New => ("new", "Not in Atlas"),
-                        NoteState::Same => ("same", "In Atlas"),
-                        NoteState::Differs => ("differs", "Atlas's copy differs"),
+                        NoteState::New => ("new", "Not in Mixtape"),
+                        NoteState::Same => ("same", "In Mixtape"),
+                        NoteState::Differs => ("differs", "Mixtape's copy differs"),
                     };
                     NoteRow {
                         key: n.key.clone(),
@@ -514,7 +514,7 @@ impl Write {
                     .map_err(|e| format!("{e}."))?
                 {
                     return Err(format!(
-                        "{rel} holds files git doesn't keep, so Atlas couldn't undo deleting it; delete it by hand."
+                        "{rel} holds files git doesn't keep, so Mixtape couldn't undo deleting it; delete it by hand."
                     ));
                 }
                 library::remove_tree(root, rel).map_err(fail)
@@ -580,7 +580,7 @@ pub(crate) fn read_source(s: &AppState, item: &OutsideSkill) -> Result<Tree, Str
     let real = item.real.as_ref().ok_or_else(|| GONE.to_owned())?;
     let home = std::fs::canonicalize(&s.sources.home).unwrap_or_else(|_| s.sources.home.clone());
     if !real.starts_with(&home) {
-        return Err("Atlas copies skills only from your home folder.".to_owned());
+        return Err("Mixtape copies skills only from your home folder.".to_owned());
     }
     library::read_tree(real).map_err(|e| format!("{} can't be copied: {e}.", item.shown_real))
 }
@@ -691,7 +691,7 @@ pub(crate) async fn bring_skill(
         return refuse(&headers, GONE);
     };
     if let Some(reason) = item.blocked() {
-        return refuse(&headers, format!("{reason}; Atlas doesn't bring it in."));
+        return refuse(&headers, format!("{reason}; Mixtape doesn't bring it in."));
     }
     match &item.clash {
         Some(c) if c.same => {
@@ -758,7 +758,7 @@ pub(crate) async fn take_theirs(
         return refuse(&headers, GONE);
     };
     if let Some(reason) = item.blocked() {
-        return refuse(&headers, format!("{reason}; Atlas doesn't bring it in."));
+        return refuse(&headers, format!("{reason}; Mixtape doesn't bring it in."));
     }
     let (kind, root, rel) = match &clash.home {
         SkillHome::Private => (
@@ -949,7 +949,7 @@ pub(crate) async fn bring_note(
             return refuse(
                 &headers,
                 format!(
-                    "Atlas has another {} for {}. Use this machine's copy, or keep Atlas's and remove this one by hand.",
+                    "Mixtape has another {} for {}. Use this machine's copy, or keep Mixtape's and remove this one by hand.",
                     note.file, group.project
                 ),
             );
@@ -1038,7 +1038,7 @@ fn hook_writes(
     machine: &Result<String, String>,
 ) -> Result<Vec<Write>, String> {
     if let Some(reason) = hook_blocked(hook, machine) {
-        return Err(format!("{reason}; Atlas doesn't bring it in."));
+        return Err(format!("{reason}; Mixtape doesn't bring it in."));
     }
     let slug = Slug::new(name)
         .map_err(|_| "A hook's name is lowercase a-z, 0-9 and hyphens.".to_owned())?;
@@ -1049,7 +1049,7 @@ fn hook_writes(
         .any(|h| h.scope == Scope::Global && h.name == slug);
     if taken {
         return Err(format!(
-            "Atlas has a hook called {slug} already; pick another name."
+            "Mixtape has a hook called {slug} already; pick another name."
         ));
     }
     let manifest = outside::hook_manifest(hook, machine.as_deref().unwrap_or_default())?;
@@ -1168,11 +1168,11 @@ pub(crate) fn plan_delete_hook(
     scope: &str,
     name: &str,
 ) -> Result<Plan, String> {
-    let slug = Slug::new(name).map_err(|_| "That isn't a hook Atlas knows.".to_owned())?;
+    let slug = Slug::new(name).map_err(|_| "That isn't a hook Mixtape knows.".to_owned())?;
     // A project named `global` would share the Global hooks' address.
     if scope == "global" && sources.projects.iter().any(|p| p.name.as_str() == scope) {
         return Err(
-            "A project is named global, so Atlas can't tell which hook this is; delete it by hand."
+            "A project is named global, so Mixtape can't tell which hook this is; delete it by hand."
                 .to_owned(),
         );
     }
@@ -1188,7 +1188,7 @@ pub(crate) fn plan_delete_hook(
             .projects
             .iter()
             .find(|p| p.name.as_str() == scope)
-            .ok_or_else(|| "That isn't a project Atlas knows.".to_owned())?;
+            .ok_or_else(|| "That isn't a project Mixtape knows.".to_owned())?;
         (
             RepoKind::Project(project.name.clone()),
             project.root.clone(),
@@ -1206,7 +1206,7 @@ pub(crate) fn plan_delete_hook(
     let dir = root.join(&rel);
     let ok = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
     if !listed || !ok {
-        return Err("That hook isn't in Atlas any more.".to_owned());
+        return Err("That hook isn't in Mixtape any more.".to_owned());
     }
     // Under the change's lock, `Delete` refuses a folder holding files git ignores.
     Ok(Plan {
@@ -1394,7 +1394,7 @@ pub(crate) fn compare_trees(left: &Tree, right: &Tree) -> (Vec<FileLine>, Vec<Te
                 }
                 ("differs", "Differs")
             }
-            (Some(_), None) => ("left", "Only Atlas's"),
+            (Some(_), None) => ("left", "Only Mixtape's"),
             _ => ("right", "Only this machine's"),
         };
         files.push(FileLine {
@@ -1452,7 +1452,7 @@ pub(crate) async fn compare(
         SkillHome::Project(p) => p.to_string(),
     };
     let v = Compare {
-        left: format!("Atlas's copy ({home})"),
+        left: format!("Mixtape's copy ({home})"),
         right: format!("This machine's, {}", item.shown_real),
         files,
         texts,

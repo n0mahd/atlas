@@ -63,19 +63,19 @@ pub(crate) fn resolve_targets(
         return Err("Pick at least one note first.".to_owned());
     }
     if files.len() > MAX_BULK {
-        return Err(format!("Atlas deletes at most {MAX_BULK} notes at once."));
+        return Err(format!("Mixtape deletes at most {MAX_BULK} notes at once."));
     }
     let mut out = Vec::with_capacity(files.len());
     for file in files {
         if !validate_memory_rel(file) {
-            return Err(format!("{file} isn't a memory note in Atlas."));
+            return Err(format!("{file} isn't a memory note in Mixtape."));
         }
         let Some(page) = catalog
             .memory
             .iter()
             .find(|m| m.scope == Scope::Global && m.file == *file)
         else {
-            return Err(format!("{file} isn't a memory note in Atlas."));
+            return Err(format!("{file} isn't a memory note in Mixtape."));
         };
         if !out.iter().any(|t: &DeleteTarget| t.file == page.file) {
             out.push(DeleteTarget {
@@ -107,7 +107,7 @@ pub(crate) fn resolve_single(
             .iter()
             .find(|m| m.scope == Scope::Global && m.name == name && m.file == file)
     }
-    .ok_or_else(|| "That note isn't in Atlas any more.".to_owned())?;
+    .ok_or_else(|| "That note isn't in Mixtape any more.".to_owned())?;
     if !validate_memory_rel(&page.file) {
         return Err("That note can't be deleted here.".to_owned());
     }
@@ -134,7 +134,7 @@ pub(crate) fn plan_delete(
     let mut rels = Vec::with_capacity(targets.len());
     for t in targets {
         if !validate_memory_rel(&t.file) {
-            return Err(format!("{} isn't a memory note in Atlas.", t.file));
+            return Err(format!("{} isn't a memory note in Mixtape.", t.file));
         }
         let full = root.join(&t.file);
         match std::fs::symlink_metadata(&full) {
@@ -142,7 +142,7 @@ pub(crate) fn plan_delete(
                 return Err(format!("{} is a link; delete it where it lives.", t.file));
             }
             Ok(m) if m.is_file() => {}
-            _ => return Err(format!("{} isn't in Atlas any more.", t.file)),
+            _ => return Err(format!("{} isn't in Mixtape any more.", t.file)),
         }
         paths.push(PathBuf::from(&t.file));
         rels.push(t.file.clone());
@@ -168,7 +168,7 @@ pub(crate) fn plan_delete(
                 .map_err(|e| format!("{e}."))?
             {
                 return Err(format!(
-                    "{rel} isn't in git, so Atlas couldn't undo deleting it; delete it by hand."
+                    "{rel} isn't in git, so Mixtape couldn't undo deleting it; delete it by hand."
                 ));
             }
         }

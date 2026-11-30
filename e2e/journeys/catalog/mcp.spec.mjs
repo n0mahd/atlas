@@ -49,7 +49,7 @@ test("the owner adds an MCP server, checks it and sends it", async ({ owner }, i
   await nav.click();
   await expect(owner).toHaveURL(/\/mcp$/);
   await expect(owner.locator("header.masthead h1")).toHaveText("MCP");
-  await expect(owner.getByText("No MCP servers in Atlas yet")).toBeVisible();
+  await expect(owner.getByText("No MCP servers in Mixtape yet")).toBeVisible();
   await shots(owner, "mcp empty");
 
   await owner.getByRole("link", { name: "Add a server" }).click();
@@ -121,7 +121,7 @@ test("servers outside Atlas: one brought in, one with a key left on its machine"
   await owner.waitForURL((u) => u.pathname === "/mcp" && u.searchParams.has("sent"));
   manualReview(owner, false);
   await expect(owner.locator("#in-atlas")).toContainText("docs");
-  await expect(owner.locator('#outside-atlas [data-key="codex/docs"]')).toContainText("Also in Atlas");
+  await expect(owner.locator('#outside-atlas [data-key="codex/docs"]')).toContainText("Also in Mixtape");
 
   // A laptop with Claude Code and Codex applies the update; its report fills the grid.
   const laptop = machine(world, "laptop");

@@ -1,4 +1,4 @@
-// Atlas page behaviour. Loaded from /static so the CSP needs no inline script.
+// Mixtape page behaviour. Loaded from /static so the CSP needs no inline script.
 (function () {
   var root = document.documentElement;
   var KEY = "atlas.rail";

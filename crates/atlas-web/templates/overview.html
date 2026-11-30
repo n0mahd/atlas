@@ -1,17 +1,17 @@
 {% extends "base.html" %}
 {% block content %}
-<section class="frontispiece">
-  <img class="emblem" src="/static/logo.png" alt="Atlas engraved medallion" width="96" height="96">
-  <div>
-    <h1 class="wordmark">ATLAS</h1>
+<section class="banner">
+  <img class="banner-emblem" src="/static/emblem.svg" alt="Mixtape cassette emblem" width="112" height="73">
+  <div class="banner-text">
+    <h1 class="wordmark">MIXTAPE</h1>
     <p class="lede">Skills, instructions, memory and hooks, kept once and carried to every agent.</p>
   </div>
 </section>
 
 {% if !v.tiles.is_empty() %}
-<section class="tiles" aria-label="What Atlas holds">
+<section class="tiles" aria-label="What Mixtape holds">
   {% for t in v.tiles %}
-  <a class="tile" href="{{ t.href }}"><span class="num" aria-hidden="true">{{ t.num }}</span><span class="count">{{ t.count }}</span><span class="label">{{ t.label }}</span><span class="detail">{{ t.detail }}</span></a>
+  <a class="tile" href="{{ t.href }}"><span class="stripe-bar stripe-{{ t.stripe }}" aria-hidden="true"></span><span class="count">{{ t.count }}</span><span class="label">{{ t.label }}</span><span class="detail">{{ t.detail }}</span></a>
   {% endfor %}
 </section>
 {% endif %}
@@ -24,7 +24,7 @@
     <li>{% if page.signed_in && can_send %}<form class="row static" method="post" action="/send/review"><input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="next" value="/?sent=1"><input type="hidden" name="back" value="/"><span class="row-main"><span class="row-name plain">{{ w }}</span></span><button class="button-ink" type="submit" data-action="send">Send</button></form>{% else %}<div class="row static"><span class="row-main"><span class="row-name plain">{{ w }}</span></span>{% if !page.signed_in && can_send %}<a class="link-cap" href="/signin?next=/">Sign in</a>{% endif %}</div>{% endif %}</li>
     {% endif %}
     {% for r in v.repairs %}
-    <li>{% if page.signed_in && r.action != "pair" %}<form class="row static" method="post" action="/hooks/global/{{ r.name }}/{{ r.action }}" data-send-on-save data-repair="{{ r.name }}"><input type="hidden" name="csrf" value="{{ page.csrf }}">{% else %}<div class="row static" data-repair="{{ r.name }}">{% endif %}{% include "problem_icon.html" %}<span class="row-main"><span class="row-name plain">{% if r.action == "script" %}{{ r.name }} calls a script outside Atlas{% else %}{{ r.name }} needs a file outside Atlas{% endif %}</span><span class="row-desc{% if r.action != "pair" %} mono{% endif %}">{% if r.why.is_empty() %}{{ crate::views::breakable(r.script)|safe }}{% else %}{{ crate::views::breakable(r.why)|safe }}{% endif %}</span></span>{% if page.signed_in && r.action != "pair" %}{% if r.action == "script" %}<button class="button-ink button-small" type="submit">Bring its script in</button>{% else %}<button class="button-plain button-small" type="submit">This machine only</button>{% endif %}<p class="marginalia warn-note" data-error hidden role="alert"></p></form>{% else %}</div>{% endif %}</li>
+    <li>{% if page.signed_in && r.action != "pair" %}<form class="row static" method="post" action="/hooks/global/{{ r.name }}/{{ r.action }}" data-send-on-save data-repair="{{ r.name }}"><input type="hidden" name="csrf" value="{{ page.csrf }}">{% else %}<div class="row static" data-repair="{{ r.name }}">{% endif %}{% include "problem_icon.html" %}<span class="row-main"><span class="row-name plain">{% if r.action == "script" %}{{ r.name }} calls a script outside Mixtape{% else %}{{ r.name }} needs a file outside Mixtape{% endif %}</span><span class="row-desc{% if r.action != "pair" %} mono{% endif %}">{% if r.why.is_empty() %}{{ crate::views::breakable(r.script)|safe }}{% else %}{{ crate::views::breakable(r.why)|safe }}{% endif %}</span></span>{% if page.signed_in && r.action != "pair" %}{% if r.action == "script" %}<button class="button-ink button-small" type="submit">Bring its script in</button>{% else %}<button class="button-plain button-small" type="submit">This machine only</button>{% endif %}<p class="marginalia warn-note" data-error hidden role="alert"></p></form>{% else %}</div>{% endif %}</li>
     {% endfor %}
     {% for n in v.notices %}
     <li><a class="row" href="{{ n.href }}"><span class="row-main"><span class="row-name plain">{{ n.text }}</span></span><span class="link-cap">{{ n.action }}</span></a></li>

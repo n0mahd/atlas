@@ -351,17 +351,17 @@ fn rp_id(w: &Writer) -> String {
 }
 
 /// Why an update isn't pushed or sent while mcp.toml holds a key.
-pub(crate) const MCP_KEY: &str = "mcp.toml holds what looks like a key or token, so Atlas won't push or send it. Set it as a key on the MCP page instead, name it in mcp.toml as {secret:<name>}, commit, then send again.";
+pub(crate) const MCP_KEY: &str = "mcp.toml holds what looks like a key or token, so Mixtape won't push or send it. Set it as a key on the MCP page instead, name it in mcp.toml as {secret:<name>}, commit, then send again.";
 
 /// An earlier commit not yet pushed holds a key in `mcp.toml`, though the latest doesn't.
-const MCP_KEY_EARLIER: &str = "An earlier commit that isn't pushed yet has what looks like a key or token in mcp.toml, and a push carries every commit, so Atlas won't push or send it. Rewrite that commit so it never held the key (for example, squash it into the one that took it out), then send again.";
+const MCP_KEY_EARLIER: &str = "An earlier commit that isn't pushed yet has what looks like a key or token in mcp.toml, and a push carries every commit, so Mixtape won't push or send it. Rewrite that commit so it never held the key (for example, squash it into the one that took it out), then send again.";
 
 /// Checks `mcp.toml` in every commit a push would carry: nothing leaves the hub with a key
 /// in it, whoever wrote it (Atlas or an agent). Refuses when the history can't be read.
 fn check_mcp_keys(knowledge: &std::path::Path) -> Result<(), String> {
     let unreadable = |e: String| {
         format!(
-            "Atlas couldn't read Knowledge's history to check mcp.toml for keys ({e}), so it won't push or send."
+            "Mixtape couldn't read Knowledge's history to check mcp.toml for keys ({e}), so it won't push or send."
         )
     };
     let repo = atlas_git::Repo::open(knowledge).map_err(|e| unreadable(e.to_string()))?;
@@ -1511,7 +1511,7 @@ pub(crate) mod tests {
         let (_, html) = call(&app, page()).await;
         assert!(html.contains("2 machines · 2 reporting"), "{html}");
         assert!(
-            html.contains("3 skills from Atlas") && html.contains("one thing failed"),
+            html.contains("3 skills from Mixtape") && html.contains("one thing failed"),
             "{html}"
         );
         assert!(!html.contains("local edit"), "{html}");
@@ -1526,7 +1526,7 @@ pub(crate) mod tests {
         let (_, html) = call(&app, page()).await;
         assert!(html.contains("Kept 2 local edits"), "{html}");
         assert!(
-            html.contains("In ~/.local/state/atlas-client/replaced. Make the change in Atlas"),
+            html.contains("In ~/.local/state/atlas-client/replaced. Make the change in Mixtape"),
             "{html}"
         );
     }
@@ -2171,7 +2171,7 @@ pub(crate) mod tests {
         assert_eq!(status, StatusCode::OK, "{body}");
         // The notice after sending names what else changed outside Atlas.
         let (_, page) = call(&hub.app, hub.get("/?sent=1")).await;
-        assert!(page.contains("1 note changed outside Atlas"), "{page}");
+        assert!(page.contains("1 note changed outside Mixtape"), "{page}");
     }
 
     #[tokio::test]
@@ -2561,7 +2561,7 @@ pub(crate) mod tests {
             let (status, page) = call(&hub.app, hub.post("/send/start", body, true)).await;
             assert_ne!(status, StatusCode::OK, "{page}");
             assert!(
-                page.contains("mcp.toml holds what looks like a key or token, so Atlas won"),
+                page.contains("mcp.toml holds what looks like a key or token, so Mixtape won"),
                 "{page}"
             );
             assert!(!page.contains(FAKE_TOKEN));
