@@ -1302,8 +1302,9 @@ stays in the logo, the Home banner and the landing page; the working app is quie
 plain sheets, a dark rail). The spec is `documents/design.md`.
 
 The rename lands in two branches so the ~40 open branches and installed machines don't
-break at once. This one changes everything people see: the app's text, page titles,
-icons, the landing page and the docs. The next renames what machines and scripts rely on:
+break at once. This one changes the brand people see: the hub's own pages and messages,
+page titles, icons, the landing page and the docs. Messages that other crates produce and
+the hub shows (machine reports from atlasd, some MCP and import notices) still say Atlas. The next renames what machines and scripts rely on:
 crates, the `atlasd` and `atlas-hub` binaries and services, config and state paths, the
 repository and the site's domain, with a migration for machines already paired. Until
 then, user-facing text says Mixtape while commands and paths still say atlas.

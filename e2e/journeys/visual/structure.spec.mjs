@@ -43,7 +43,7 @@ const WHEN_PRESENT = [
   { sel: ".toggle", check: (s) => s.borderTopStyle !== "none", what: "toggles have a border" },
   { sel: ".toggles", check: (s) => s.listStyleType === "none", what: "toggle lists have no bullets" },
   { sel: ".tabs", check: (s) => /flex/.test(s.display) && s.borderTopStyle === "solid" && s.borderTopLeftRadius === "6px", what: "grouped filters are one segmented control" },
-  { sel: ".row-flag-icon", check: (s) => s.color === "rgb(198, 47, 36)", what: "problems use the red circled !" },
+  { sel: ".row-flag-icon", check: (s) => s.color === "rgb(186, 42, 32)", what: "problems use the red circled !" },
   { sel: ".marginalia", check: (s) => s.fontStyle === "normal" && s.textTransform === "none", what: "notices aren't italic or all-caps" },
   { sel: ".rows", check: (s) => s.listStyleType === "none", what: "rows have no bullets" },
 ];

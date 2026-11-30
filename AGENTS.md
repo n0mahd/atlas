@@ -17,5 +17,5 @@ merge, so two branches never claim the same one.
   T3). It only writes each harness's own config files, and only the entries it manages.
 - Secrets (MCP API keys, tokens) never go in git. They live in the hub's keystore.
 - UI changes: prototype first, matching the approved design direction (a quiet working
-  interface, with the ornate medallion and serif wordmark kept for the brand and Home; see
+  interface, with the cassette emblem and slab wordmark kept for the brand and Home; see
   `documents/design.md`).

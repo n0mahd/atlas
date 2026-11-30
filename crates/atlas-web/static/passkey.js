@@ -1,4 +1,4 @@
-// Passkey ceremonies for Atlas: enrol, sign in, and send changes to the machines. Talks
+// Passkey ceremonies for Mixtape: enrol, sign in, and send changes to the machines. Talks
 // JSON to /auth/* and /send/*; webauthn-rs encodes binary fields as base64url strings,
 // browsers want ArrayBuffers.
 (function () {

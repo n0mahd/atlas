@@ -6,7 +6,7 @@
 //! entry). T3 Code's is its mark from the t3code repo (MIT,
 //! `apps/mobile/assets/widget/T3Mark.svg`); Herdr's is the ram from `herdrdev/herdr`
 //! `assets/logo.svg` without its background tile. Sparkles is lucide's (ISC). All are drawn
-//! in `currentColor`, so they take the ink, gilt or oxblood of their surroundings.
+//! in `currentColor`, so they take the ink, accent or problem red of their surroundings.
 
 use atlas_core::kernel::HarnessKind;
 

@@ -72,8 +72,8 @@ and file contents in `~/Knowledge`.
   28 November 2026 with the owner's redesign and its follow-up: the numerals are gone;
   `ul.agent-states`; **All on / All off** now named "All on: every skill in Global"
   (2.5.3); muted text, warn notices, the Hub badge and dark mode's filled buttons
-  brought to 4.5:1 (tokens `--muted`, `--oxblood`, dark `--verdigris`, and `--fill` /
-  `--danger-fill` behind white text); the phone top bar fits with the theme switch.
+  brought to 4.5:1 (tokens `--muted`, `--problem`, dark `--accent`, and the button and
+  problem fills behind their text); the phone top bar fits with the theme switch.
 - Hover colours aren't checked (axe reads the resting state).
 
 ## Gotchas

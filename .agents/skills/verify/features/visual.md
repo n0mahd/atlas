@@ -1,8 +1,8 @@
 # Visual regression
 
-Every screen looks as approved (documents/design.md: Stone & Instrument, a quiet working UI
-with the medallion and serif wordmark kept for Home) at desktop and phone width, in the light
-theme (warm stone) and the dark theme (graphite), and the System / Light / Dark switch in
+Every screen looks as approved (documents/design.md: Mixtape, a quiet working UI with the
+cassette emblem and slab wordmark kept for Home) at desktop and phone width, in the light
+theme (warm paper) and the dark theme (near black), and the System / Light / Dark switch in
 the rail picks between them.
 
 ## Routes
@@ -54,10 +54,10 @@ at the top of the rail; `/signin` signed out; the setup link the hub prints.
 
 - `e2e/journeys/visual/structure.spec.mjs`: `the stylesheet has no @media nested in @media`,
   `desktop styles apply: <screen>` (computed styles of known controls at 1280px in the
-  light theme, from documents/design.md: 152px dark rail with the theme switch, stone
-  ground without grain, sans UI, 22px titles, no numerals, 8px sheets, solid verdigris and
-  oxblood buttons, pill switches, segmented filters, the red !, plain notices; Home's
-  Cinzel wordmark and medallion. A control missing from a screen is skipped, except the
+  light theme, from documents/design.md: 168px dark rail with the theme switch and
+  stripe dashes, paper ground, Inter UI, 22px titles, 8px sheets, solid ink-on-cream and
+  problem-red buttons, pill switches, segmented filters, the red !, plain notices; Home's
+  tape banner with the emblem and the Alfa Slab One wordmark. A control missing from a screen is skipped, except the
   always-present ones).
 
 ## Evidence

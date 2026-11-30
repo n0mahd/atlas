@@ -35,7 +35,7 @@ never the only way something is told apart, and never text colour.
 | hair | `#E4E0D7` | `#2A282E` | 1px borders and dividers |
 | button | `#17171A` fill, `#FFF4DC` text | `#FFF4DC` fill, `#0A0A0C` text | primary buttons |
 | accent | `#1A6F82` | `#3EC6E0` | links, on switches, focus |
-| problem | `#C62F24` | `#FF6B60` | conflicts, drift, destructive actions |
+| problem | `#BA2A20` | `#FF6B60` | conflicts, drift, destructive actions |
 | cream | `#FFF4DC` | `#FFF4DC` | the cassette label, wordmark on dark |
 | tape | `#0A0A0C` | `#0A0A0C` | the brand banner and logo ground |
 
