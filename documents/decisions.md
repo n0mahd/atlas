@@ -1293,7 +1293,7 @@ What this can't see: paths a script opens while it runs, files a carried script 
 sources beside itself, and a script that differs between machines (the hub's copy wins).
 
 
-## 00XX · 2026-11-30 · The product is called Mixtape, with an 80s cassette brand
+## 0064 · 2026-11-30 · The product is called Mixtape, with an 80s cassette brand
 The owner renamed Atlas to Mixtape and replaced the Stone & Instrument look (decisions 0006
 and 0052) with an 80s cassette brand: a flat emblem in parallel outline strokes, an Alfa
 Slab One wordmark, and five stripes, one for each thing Mixtape carries (skills,
