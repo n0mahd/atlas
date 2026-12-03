@@ -161,11 +161,13 @@ exec "${shims}/../run-as" "$host" "$home" "$cmd"
 `,
   );
   // Runs a command as a machine: its HOME, its name (a private UTS namespace) and the shims.
+  // `setsid` detaches from any controlling /dev/tty so the install script runs non-interactively
+  // even when the hub itself was spawned under a PTY (as during SSH install journeys).
   writeExecutable(
     path.join(bin, "run-as"),
     `#!/bin/sh
 host="$1"; home="$2"; cmd="$3"
-exec env -i PATH="${shims}:/usr/local/bin:/usr/bin:/bin" HOME="$home" USER=verify LANG=C.UTF-8 \\
+exec setsid env -i PATH="${shims}:/usr/local/bin:/usr/bin:/bin" HOME="$home" USER=verify LANG=C.UTF-8 \\
   XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" XDG_STATE_HOME="$home/.local/state" \\
   XDG_CACHE_HOME="$home/.cache" GIT_CONFIG_GLOBAL="$home/.gitconfig" GIT_CONFIG_NOSYSTEM=1 \\
   unshare -r -u sh -c 'hostname "$1" && exec sh -c "$2"' sh "$host" "$cmd"

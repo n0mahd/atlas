@@ -130,7 +130,7 @@ test("servers outside Mixtape: one brought in, one with a key left on its machin
   const run = await mixtaped(laptop, "run");
   expect(run.code, run.out).toBe(0);
   const plugin = JSON.parse(fs.readFileSync(path.join(laptop.home, ".claude/skills/mixtape-mcp/.mcp.json"), "utf8"));
-  expect(Object.keys(plugin.mcpServers).sort()).toEqual(["browser", "docs"]);
+  expect(Object.keys(plugin.mcpServers).sort()).toEqual(["browser", "docs", "mixtape"]);
   expect(fs.readFileSync(path.join(laptop.home, ".codex/config.toml"), "utf8")).toContain("[mcp_servers.docs] # mixtape:docs");
   await owner.goto("/mcp");
   await owner.locator('[data-key="browser"] > summary').click();

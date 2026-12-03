@@ -87,8 +87,11 @@ test("laptop: pair, dry run, run, status: every harness gets its files and the o
   const run = await mixtaped(m, ["run"]);
   expect(run.code, run.out).toBe(0);
   expect(run.out).toContain(`Update ${n} is applied.`);
-  // The run did what the dry run said, step for step.
-  const steps = (out) => out.split("\n").filter((l) => l && !l.startsWith("problem:") && !l.startsWith("Update ") && !l.startsWith("fetched "));
+  // The run did what the dry run said, step for step (ignoring post-apply backup notes).
+  const steps = (out) =>
+    out
+      .split("\n")
+      .filter((l) => l && !l.startsWith("problem:") && !l.startsWith("Update ") && !l.startsWith("fetched ") && !l.startsWith("Kept a copy of "));
   expect(steps(run.out)).toEqual(steps(dry.out).map((l) => l.replace(/^would /, "")));
 
   // Skills: one folder per harness, none twice; harnesses that read a linked folder get none.
@@ -127,7 +130,10 @@ test("laptop: pair, dry run, run, status: every harness gets its files and the o
   expect(m.exists(".grok/hooks/mixtape.json"), "Grok runs Claude's copy, so no second one").toBe(false);
   expect(m.read(".grok/hooks/mine.json")).toBe(grokMine);
   expect(m.read(".config/muse/settings.json"), "Mixtape doesn't write Muse hooks").toBe(museSettings);
-  expect(m.read(".config/opencode/opencode.jsonc"), "comments and all").toBe(opencode);
+  const opencodeAfter = m.read(".config/opencode/opencode.jsonc");
+  expect(opencodeAfter, "owner comments and settings stay").toContain("// my OpenCode config");
+  expect(opencodeAfter, "inline comment stays").toContain('"theme": "tokyonight", // keep this comment');
+  expect(opencodeAfter, "built-in Mixtape MCP server wired").toContain(`${world.url}/gateway/mixtape`);
   expect(m.read(".codex/config.toml")).toBe(codexConfig);
 
   // Subagents: Claude Code only.
