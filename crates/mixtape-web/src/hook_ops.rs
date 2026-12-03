@@ -163,7 +163,7 @@ mod tests {
     use mixtape_core::kernel::HarnessKind;
 
     use super::*;
-    use crate::change::{ChangeError, Outcome, run};
+    use crate::change::{ChangeError, Outcome};
     use crate::test_repo::{git, repo};
 
     fn input(script: &str) -> HookInput {
@@ -184,7 +184,7 @@ mod tests {
 
     fn commit(plan: Result<(Vec<RepoChange>, Apply), String>) -> Result<Outcome, ChangeError> {
         let (repos, apply) = plan.map_err(ChangeError::Refused)?;
-        run(&Mutex::new(()), false, &repos, apply)
+        mixtape_fs::change::run(&Mutex::new(()), false, &repos, apply).map_err(ChangeError::Refused)
     }
 
     fn guard() -> Slug {

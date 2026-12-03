@@ -42,6 +42,9 @@ pub struct Pass {
     pub summary: Vec<String>,
     /// A release was refused or a change failed.
     pub failed: bool,
+    /// The update this run changed something on the machine for (not a dry run, not an
+    /// idle run), for Local Mixtape's "last update" ([`crate::last`]).
+    pub changed: Option<u64>,
     /// The state to keep: changed only when a release applied.
     pub state: State,
     pub report: Report,
@@ -108,6 +111,7 @@ pub fn run(
 ) -> Pass {
     let mut out = Outcome::default();
     let mut failed = false;
+    let mut changed_for = None;
     let mut next = state.clone();
     let keeper = Keeper::new(&paths.replaced, &paths.home, now);
 
@@ -155,59 +159,100 @@ pub fn run(
                         Ok(None) => return busy(paths, config, state, now, &keeper, out),
                         Err(e) => {
                             out.problems.push(format!("refused update {n}: {e}"));
-                            return finish(paths, config, state.clone(), (true, now), &keeper, out);
+                            return finish(
+                                paths,
+                                config,
+                                state.clone(),
+                                (true, None, now),
+                                &keeper,
+                                out,
+                            );
                         }
                     }
                 }
-                let copies = if dry_run {
-                    let (copies, notes) =
-                        sources::existing(&checked.release, &paths.sources, hub, &keeper);
-                    out.lines.extend(notes);
-                    copies
-                } else {
-                    sources::sync(&checked.release, &paths.sources, hub, &keeper)
-                };
-                out.lines.extend(copies.notes.iter().cloned());
-                let edits = kept_edits(paths, &copies.kept, &mut out);
-                if let Some(e) = &copies.refused {
+                let (ok, changed) = run_checked(
+                    paths,
+                    config,
+                    state,
+                    &mut next,
+                    checked,
+                    hub,
+                    (dry_run, &keeper),
+                    &mut out,
+                );
+                if !ok {
                     failed = true;
-                    out.problems.push(format!("refused update {n}: {e}"));
-                    out.summary.extend(edits);
-                } else {
-                    let before = out.lines.len();
-                    let ok = apply_release(
-                        paths,
-                        config,
-                        &copies,
-                        &checked.release,
-                        (dry_run, &keeper),
-                        &mut out,
-                    );
-                    out.summary.extend(edits);
-                    // An idle run (the same update, nothing to change) prints nothing, so a
-                    // run every minute doesn't fill the log.
-                    let changed = out.lines.len() > before || state.last_applied != Some(n);
-                    if !ok {
-                        failed = true;
-                    } else if !dry_run {
-                        next.last_applied = Some(n);
-                        next.last_digest = Some(checked.release.digest_hex());
-                        if checked.newer {
-                            next.owner_keys = checked.release.into_manifest().owner_keys;
-                        }
-                        if changed {
-                            out.lines.push(format!("Update {n} is applied."));
-                        }
-                    }
                 }
+                changed_for = changed;
             }
         },
     }
 
-    let pass = finish(paths, config, next, (failed, now), &keeper, out);
+    let pass = finish(
+        paths,
+        config,
+        next,
+        (failed, changed_for, now),
+        &keeper,
+        out,
+    );
     // Held to the end of the pass.
     drop(lock);
     pass
+}
+
+/// Syncs (or inspects for dry-run) a checked release, applies it, and updates `next`.
+#[allow(clippy::too_many_arguments)]
+fn run_checked(
+    paths: &Paths,
+    config: &Config,
+    state: &State,
+    next: &mut State,
+    checked: release::Checked,
+    hub: &dyn sources::Hub,
+    (dry_run, keeper): (bool, &Keeper),
+    out: &mut Outcome,
+) -> (bool, Option<u64>) {
+    let n = checked.release.number();
+    let copies = if dry_run {
+        let (copies, notes) = sources::existing(&checked.release, &paths.sources, hub, keeper);
+        out.lines.extend(notes);
+        copies
+    } else {
+        sources::sync(&checked.release, &paths.sources, hub, keeper)
+    };
+    out.lines.extend(copies.notes.iter().cloned());
+    let edits = kept_edits(paths, &copies.kept, out);
+    if let Some(e) = &copies.refused {
+        out.problems.push(format!("refused update {n}: {e}"));
+        out.summary.extend(edits);
+        return (false, None);
+    }
+    let before = out.lines.len();
+    let ok = apply_release(
+        paths,
+        config,
+        &copies,
+        &checked.release,
+        (dry_run, keeper),
+        out,
+    );
+    out.summary.extend(edits);
+    // An idle run (the same update, nothing to change) prints nothing, so a
+    // run every minute doesn't fill the log.
+    let changed = out.lines.len() > before || state.last_applied != Some(n);
+    let changed_for = (changed && !dry_run).then_some(n);
+    if ok && !dry_run {
+        next.last_applied = Some(n);
+        next.last_digest = Some(checked.release.digest_hex());
+        if checked.newer {
+            next.owner_keys = checked.release.into_manifest().owner_keys;
+        }
+        if changed {
+            out.lines.push(format!("Update {n} is applied."));
+        }
+    }
+    (ok, changed_for)
 }
 
 /// One pass at a time; and before anything else, whatever the hub says, a copy an
@@ -269,7 +314,14 @@ fn busy(
              the next run carries on"
         ));
     }
-    finish(paths, config, state.clone(), (false, now), keeper, out)
+    finish(
+        paths,
+        config,
+        state.clone(),
+        (false, None, now),
+        keeper,
+        out,
+    )
 }
 
 /// After this many runs in a row that found mixtaped's lock held, each says so to the hub.
@@ -293,7 +345,7 @@ fn finish(
     paths: &Paths,
     config: &Config,
     next: State,
-    (failed, now): (bool, u64),
+    (failed, changed, now): (bool, Option<u64>, u64),
     keeper: &Keeper,
     mut out: Outcome,
 ) -> Pass {
@@ -304,6 +356,7 @@ fn finish(
         left_alone: out.left_alone,
         summary: out.summary,
         failed,
+        changed,
         state: next,
         report,
     }
@@ -374,6 +427,7 @@ fn make_report(
             .iter()
             .map(shown)
             .collect(),
+        overrides: crate::overrides::load(&paths.overrides).unwrap_or_default(),
     }
 }
 
@@ -458,6 +512,12 @@ fn apply_release(
             .map(PathBuf::as_path),
     );
     out.problems.extend(desired.problems.iter().cloned());
+    match crate::overrides::load(&paths.overrides) {
+        Ok(off) => crate::overrides::apply(&off, &mut desired),
+        Err(e) => out
+            .problems
+            .push(format!("{e}; nothing is turned off on this machine")),
+    }
     let skipped = desired.keep_what_runs_here(&paths.home, &config.machine);
     said_once(paths, skipped, dry_run, out);
     if let Some(mcp) = desired.mcp.as_mut() {
@@ -552,8 +612,8 @@ fn said_once(paths: &Paths, lines: Vec<String>, dry_run: bool, out: &mut Outcome
     };
 }
 
-/// This machine's checkouts of the update's projects, and where memory links go.
-fn machine(
+/// The project checkouts and memory store this machine plans with.
+pub(crate) fn machine(
     paths: &Paths,
     config: &Config,
     manifest: &Manifest,

@@ -37,6 +37,20 @@ pub struct Paths {
     /// `~/.local/state/mixtape-client/replaced`: copies of what mixtaped replaced or removed
     /// when what took its place doesn't hold the same bytes, by UTC date ([`crate::keep`]).
     pub replaced: PathBuf,
+    /// `~/.local/state/mixtape-client/last-update.json`: what the last run that changed
+    /// something did, for Local Mixtape ([`crate::last`]).
+    pub last_update: PathBuf,
+    /// `~/.local/state/mixtape-client/ui`: Local Mixtape's address while it runs ([`crate::ui`]).
+    pub ui: PathBuf,
+    /// `~/.local/state/mixtape-client/outbox`: proposals waiting to reach the hub
+    /// ([`crate::outbox`]).
+    pub outbox: PathBuf,
+    /// `~/.config/mixtape/overrides.toml`: what is turned off on this machine only
+    /// ([`crate::overrides`]).
+    pub overrides: PathBuf,
+    /// `~/.cache/mixtape-client/preview`: checkouts of an update not applied yet, to show
+    /// what it would change ([`crate::preview`]).
+    pub preview: PathBuf,
 }
 
 impl Paths {
@@ -49,6 +63,11 @@ impl Paths {
             state: home.join(".local/state/mixtape-client/state.json"),
             sources: home.join(".local/share/mixtape/sources"),
             replaced: home.join(".local/state/mixtape-client/replaced"),
+            last_update: home.join(".local/state/mixtape-client/last-update.json"),
+            ui: home.join(".local/state/mixtape-client/ui"),
+            outbox: home.join(".local/state/mixtape-client/outbox"),
+            overrides: home.join(".config/mixtape/overrides.toml"),
+            preview: home.join(".cache/mixtape-client/preview"),
         }
     }
 }

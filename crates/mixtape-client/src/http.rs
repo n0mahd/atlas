@@ -273,3 +273,59 @@ pub fn admin_remove_machine(
     resp.json()
         .map_err(|e| format!("the hub's answer isn't valid: {e}"))
 }
+
+/// Why the hub didn't take a proposal.
+#[derive(Debug)]
+pub enum ProposalError {
+    /// The hub refused it for good (a rule it breaks, or this login is unpaired), in words.
+    Refused(String),
+    /// The hub couldn't be reached or is busy; try again later.
+    Later(String),
+}
+
+/// Sends one proposal (Local Mixtape). The hub keeps it aside until the owner decides.
+///
+/// # Errors
+/// Refused for good, or to be tried again later.
+pub fn send_proposal(
+    hub: &str,
+    token: &str,
+    proposal: &mixtape_core::proposal::NewProposal,
+) -> Result<mixtape_core::proposal::Status, ProposalError> {
+    let resp = client()
+        .map_err(ProposalError::Later)?
+        .post(format!("{hub}/api/proposals"))
+        .bearer_auth(token)
+        .json(proposal)
+        .send()
+        .map_err(|e| ProposalError::Later(e.to_string()))?;
+    let status = resp.status();
+    if status.is_success() {
+        return resp
+            .json()
+            .map_err(|e| ProposalError::Later(format!("the hub's answer isn't valid: {e}")));
+    }
+    let why = refused(resp);
+    if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
+        Err(ProposalError::Later(why))
+    } else {
+        Err(ProposalError::Refused(why))
+    }
+}
+
+/// This login's proposals and what became of them.
+///
+/// # Errors
+/// The hub is unreachable or refused the token.
+pub fn proposals(hub: &str, token: &str) -> Result<Vec<mixtape_core::proposal::Status>, String> {
+    let resp = client()?
+        .get(format!("{hub}/api/proposals"))
+        .bearer_auth(token)
+        .send()
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(refused(resp));
+    }
+    resp.json()
+        .map_err(|e| format!("the hub's answer isn't valid: {e}"))
+}

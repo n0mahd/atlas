@@ -2,10 +2,10 @@
    and the cassette brand (mark, MIXTAPE wordmark, five stripes) kept to the rail, the
    Home banner and the stripe dashes. No inline styles anywhere: the CSP forbids them. */
 
-@font-face { font-family: "Inter"; src: url("/static/fonts/inter.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
-@font-face { font-family: "Alfa Slab One"; src: url("/static/fonts/alfa-slab-one.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "IBM Plex Mono"; src: url("/static/fonts/ibm-plex-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "IBM Plex Mono"; src: url("/static/fonts/ibm-plex-mono-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("fonts/inter.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Alfa Slab One"; src: url("fonts/alfa-slab-one.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("fonts/ibm-plex-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("fonts/ibm-plex-mono-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
 
 :root {
   --ground: #F6F4EF;
@@ -256,6 +256,12 @@ main { flex: 1 1 auto; min-width: 0; padding: 22px 28px 48px; }
 /* ------------------------------------------------------------ masthead */
 
 .masthead { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+.running {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px;
+  font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--muted); border-bottom: 1px solid var(--hair); padding-bottom: 6px;
+}
+.check-code { margin: 10px 14px 4px; }
 .title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 h1 {
   margin: 0; font-family: var(--ui); font-weight: 600; font-size: 22px;

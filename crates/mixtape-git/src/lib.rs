@@ -507,8 +507,68 @@ impl Repo {
             )?;
         }
         let repo = Repo::open(dir)?;
+        repo.neutral_attributes()?;
         repo.set_origin(remote)?;
         Ok(repo)
+    }
+
+    /// Makes a copy's checkout write exactly the bytes git holds: `.git/info/attributes`
+    /// (which outranks any `.gitattributes` in the tree) turns off filters, which would run
+    /// programs from this login's git config (git-lfs among them), and line-ending, `ident`
+    /// and encoding conversions, which would change what agents read. Written only when it
+    /// differs, so an idle run still writes nothing.
+    ///
+    /// # Errors
+    /// The file couldn't be written.
+    pub fn neutral_attributes(&self) -> Result<(), GitError> {
+        const NEUTRAL: &str = "* -text -eol -ident -filter -working-tree-encoding\n";
+        let out = self.git(
+            &["rev-parse", "--git-path", "info/attributes"],
+            LOCAL_TIMEOUT,
+        )?;
+        let rel = trimmed(&out.stdout);
+        let p = Path::new(&rel);
+        let file = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            self.root.join(p)
+        };
+        if std::fs::read_to_string(&file).is_ok_and(|t| t == NEUTRAL) {
+            return Ok(());
+        }
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir)?;
+            let tmp = dir.join(".attributes.mixtape");
+            std::fs::write(&tmp, NEUTRAL)?;
+            std::fs::rename(&tmp, &file)?;
+        }
+        Ok(())
+    }
+
+    /// Fetches `commit` from `url` without naming it a remote or changing any config,
+    /// unless it's already here. For a copy that mustn't take on an untrusted address.
+    ///
+    /// # Errors
+    /// A URL that looks like an option, not a full commit id, or the fetch failed.
+    pub fn fetch_from(&self, url: &str, commit: &str) -> Result<(), GitError> {
+        check_oid(commit)?;
+        check_remote(url)?;
+        if self.has_commit(commit) {
+            return Ok(());
+        }
+        self.git(
+            &[
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--",
+                url,
+                commit,
+            ],
+            PUSH_TIMEOUT,
+        )?;
+        Ok(())
     }
 
     /// Points `origin` at `remote`, adding it when the repo has none (a copy that so far
@@ -544,7 +604,9 @@ impl Repo {
             };
             at.git(&["init", "--quiet"], LOCAL_TIMEOUT)?;
         }
-        Repo::open(dir)
+        let repo = Repo::open(dir)?;
+        repo.neutral_attributes()?;
+        Ok(repo)
     }
 
     /// Fetches `commit` from `origin` unless it's already here.
@@ -1183,17 +1245,7 @@ impl Repo {
     /// Writes the copy's own attributes (`info/attributes`, which outranks the repo's
     /// `.gitattributes`) so no file is converted or filtered on checkout.
     fn no_conversions(&self) -> Result<(), GitError> {
-        let out = self.git(
-            &["rev-parse", "--git-path", "info/attributes"],
-            LOCAL_TIMEOUT,
-        )?;
-        let path = self.root.join(trimmed(&out.stdout));
-        std::fs::create_dir_all(path.parent().unwrap_or(&self.root))?;
-        std::fs::write(
-            &path,
-            "* -text -eol -ident -filter -working-tree-encoding\n",
-        )?;
-        Ok(())
+        self.neutral_attributes()
     }
 
     /// HEAD, whether it is detached, and every path that differs from it, from one
@@ -2282,6 +2334,20 @@ impl Repo {
             "core.editor=true",
             "-c",
             "core.fsmonitor=false",
+            // Only git's own transports: no `<helper>::` remote, which would start whatever
+            // git-remote-<helper> program is installed.
+            "-c",
+            "protocol.allow=never",
+            "-c",
+            "protocol.https.allow=always",
+            "-c",
+            "protocol.http.allow=always",
+            "-c",
+            "protocol.ssh.allow=always",
+            "-c",
+            "protocol.git.allow=always",
+            "-c",
+            "protocol.file.allow=always",
         ])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")

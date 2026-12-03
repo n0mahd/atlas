@@ -418,6 +418,7 @@ mod tests {
             outside: Vec::new(),
             kept: Vec::new(),
             kept_edits: Vec::new(),
+            overrides: mixtape_core::distribution::Overrides::default(),
         };
         let t = 1_000_000;
 

@@ -202,12 +202,12 @@ mod tests {
     use mixtape_core::catalog::Keep;
 
     use super::*;
-    use crate::change::{ChangeError, Outcome, run};
+    use crate::change::{ChangeError, Outcome};
     use crate::test_repo::{git, repo};
 
     fn commit(plan: Result<Planned, String>) -> Result<Outcome, ChangeError> {
         let (repos, apply) = plan.map_err(ChangeError::Refused)?;
-        run(&Mutex::new(()), false, &repos, apply)
+        mixtape_fs::change::run(&Mutex::new(()), false, &repos, apply).map_err(ChangeError::Refused)
     }
 
     fn slug(s: &str) -> Slug {

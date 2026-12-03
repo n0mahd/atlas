@@ -64,9 +64,14 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("path has no folder"))?;
-    fs::create_dir_all(parent)?;
-    fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+    private_dir(parent)?;
     write_atomic(path, bytes, Some(0o600))
+}
+
+/// Makes `dir` if needed and leaves it open to this login only (0700).
+pub fn private_dir(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
 
 /// Points the link at `path` to `target` in one step: a temp link, then a rename over

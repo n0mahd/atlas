@@ -25,6 +25,8 @@ usage:
                                                   shows what would change, --summary says
                                                   what changed in two or three lines
   mixtaped status                                   show the pairing and the pending plan
+  mixtaped ui [--print]                             open Local Mixtape, this machine's page, in
+                                                  the browser; --print shows its address
   mixtaped auth <hub-url> <token>                   save a CLI token from Settings → CLI tokens
   mixtaped pair-code                                get a one-time install command from the hub
   mixtaped machines [list]                          list machines on the hub
@@ -64,6 +66,8 @@ fn main() -> ExitCode {
             ["run", "--dry-run"] => run(&paths, Mode::DryRun),
             ["run", "--summary"] => run(&paths, Mode::Summary),
             ["status"] => status(&paths),
+            ["ui"] => ui(&paths, mixtape_client::ui::Open::Browser),
+            ["ui", "--print"] => ui(&paths, mixtape_client::ui::Open::Print),
             ["auth", hub, token] => auth(&paths, hub, token),
             ["pair-code"] => pair_code(&paths),
             ["machines"] | ["machines", "list"] => machines_list(&paths),
@@ -249,8 +253,30 @@ fn run(paths: &Paths, mode: Mode) -> Result<ExitCode, String> {
         if pass.state != state {
             pass.state.save(&paths.state)?;
         }
+        if let Some(number) = pass.changed {
+            let last = mixtape_client::last::LastUpdate {
+                number,
+                at: now(),
+                summary: pass.summary.clone(),
+                lines: pass.lines.clone(),
+                problems: pass.problems.clone(),
+            };
+            if let Err(e) = last.save(&paths.last_update) {
+                eprintln!("problem: {e}");
+            }
+        }
         if reachable && let Err(e) = http::report(&config.hub, &config.token, &pass.report) {
             eprintln!("problem: couldn't send the report: {e}");
+        }
+        // Proposals made in Local Mixtape while the hub couldn't be reached go now.
+        if reachable {
+            let flushed = mixtape_client::outbox::flush(&paths.outbox, &config);
+            for s in &flushed.sent {
+                println!("Sent the proposal {} {} to the hub.", s.kind.word(), s.name);
+            }
+            for (name, why) in &flushed.refused {
+                eprintln!("problem: the hub refused the proposal {name}: {why}");
+            }
         }
     }
     Ok(if pass.failed {
@@ -289,6 +315,14 @@ fn status(paths: &Paths) -> Result<ExitCode, String> {
     for p in &pass.problems {
         println!("  problem: {p}");
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn ui(paths: &Paths, open: mixtape_client::ui::Open) -> Result<ExitCode, String> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    mixtape_client::ui::run(paths, open, runtime.as_deref())?;
     Ok(ExitCode::SUCCESS)
 }
 

@@ -83,7 +83,10 @@ skills work about to land):
    HTTP types, and `mixtape-core` defines no ports. A second front end (Local Mixtape, an MCP
    server) would have to copy them. Fix in steps: split each module into operations with
    no axum types and pages; then move the operations behind traits in an application
-   crate; then build `mixtape-testkit`.
+   crate; then build `mixtape-testkit`. First moves, for Local Mixtape: the commit pipeline
+   (`mixtape_fs::change`), the update review (`mixtape_fs::review`), and the "can act on
+   it" rule (`OutsideSkill::actionable`), reusing `mixtape_core::catalog::secret`; they go
+   to the application crate when it exists.
 2. Eleven source files are over 800 lines; `mixtape-web`'s `views.rs`, `edit.rs` and
    `distribute.rs` are over 1,500 each and hold four or more jobs apiece.
 3. Two commit pipelines (`edit.rs` and `change.rs`) each lock, check the branch, commit
@@ -176,8 +179,8 @@ Then the standing items:
   Copilot CLI's and Kiro's commands/subagents aren't written yet.
 - The check before sending (decision 0040) covers hooks, trusted passkeys and files the
   content scanner flags. Phase 4's
-  local MCP servers (`mcp.toml`) run by themselves too and must join the "runs by itself"
-  group in `mixtape-web::review` when they land.
+  local MCP servers (`mcp.toml`) run by themselves too and join the "runs by itself"
+  group in `mixtape_fs::review`.
 - Frontmatter is parsed with `serde_yaml_ng`, which sits on `unsafe-libyaml`, now
   unmaintained (RUSTSEC-2024-0449, ignored in `deny.toml` with its reason). A YAML parser
   in safe Rust would remove the ignore.
@@ -247,7 +250,7 @@ Then the standing items:
 - The hook editor edits Global hooks only; a project's hooks (`.agents/hooks`) are edited
   in its repo by hand. Its secret check is the script detector Bring in uses, with the same
   known gaps (listed below).
-- `mixtape-web::change` checks each touched path with its own `git status`; a bulk change of
+- `mixtape_fs::change` checks each touched path with its own `git status`; a bulk change of
   hundreds of skills would want one batched status call. Fine for tens.
 - MCP slice 1 (decision 0055) writes local servers for Claude Code, Codex, OpenCode, Pi and
   Antigravity only; Amp (`amp.mcpServers`), Muse (`mcpServers` in its `settings.json`) and
@@ -286,7 +289,8 @@ Then the standing items:
   would remove that gap.
 - The rule for what may be installed from a repo is written twice over two inputs: mixtaped
   checks files on disk (`mixtape_fs::library::{installable_file, installable_folder,
-  links_in}`), the hub's check before sending checks git tree entries (`mixtape-web::review`).
+  links_in}`), the check before sending checks git tree entries (`mixtape_fs::review`, used
+  by the hub and Local Mixtape).
   They agree today by tests on each side; one pure verdict over a list of entries (path,
   kind, mode, where a link leads) in `mixtape-core` would let both use it.
 

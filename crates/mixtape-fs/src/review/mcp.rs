@@ -6,19 +6,19 @@
 //! `mixtape_core::catalog::secret` flags reads as `••••`, and fields Mixtape doesn't know are
 //! named, not shown. Such a server is refused by every machine anyway.
 
+use crate::Sources;
 use mixtape_core::catalog::MCP_FILE;
 use mixtape_core::catalog::mcp::filled_in;
 use mixtape_core::catalog::mcp::{MCP_MAX_BYTES, paths_in};
 use mixtape_core::catalog::mcp_gateway::{secret_ref, valid_key_name};
 use mixtape_core::catalog::secret::{HIDDEN, looks_secret, mask_command, secret_env};
-use mixtape_fs::Sources;
 use mixtape_git::Repo;
 
 use super::{DiffLine, is_link, line_diff};
 
 /// A server that is new or changed in this update.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct McpChange {
+pub struct McpChange {
     pub name: String,
     pub new: bool,
     pub description: String,
@@ -68,13 +68,15 @@ fn agents(v: Option<&toml::Value>) -> String {
 /// The server's settings as label and value, secrets hidden, in a fixed order.
 /// A value in quotes, with quotes, backslashes, line breaks and every control or
 /// direction-changing character written as an escape, so what shows is what runs.
-pub(crate) fn quoted(value: &str) -> String {
+#[must_use]
+pub fn quoted(value: &str) -> String {
     format!("\"{}\"", escaped(value, true))
 }
 
 /// `value` with control and direction-changing characters written as `\u{…}`, so what is
 /// shown reads in the order it runs; `quotes` also escapes `"` and `\` for [`quoted`].
-pub(crate) fn escaped(value: &str, quotes: bool) -> String {
+#[must_use]
+pub fn escaped(value: &str, quotes: bool) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
         // Direction marks, zero-width and other invisible format characters.
@@ -295,19 +297,15 @@ fn from_repo(t: &toml::Table, sources: &Sources) -> bool {
         );
     }
     let paths = paths_in(values.iter().map(String::as_str), &home);
-    mixtape_fs::mcp::Unpinned::for_hub(sources).holds(&paths)
+    crate::mcp::Unpinned::for_hub(sources).holds(&paths)
 }
 
 /// The servers `head` adds or changes against `base` (none: every server is new).
 /// What a hub-run server can reach, said on its row wherever one is shown.
-pub(crate) const HUB_REACH: &str = "Runs on the hub. Can use the network, read what Mixtape shows, and reach other services on this machine.";
+pub const HUB_REACH: &str = "Runs on the hub. Can use the network, read what Mixtape shows, and reach other services on this machine.";
 
-pub(crate) fn changes(
-    repo: &Repo,
-    base: Option<&str>,
-    head: &str,
-    sources: &Sources,
-) -> Vec<McpChange> {
+#[must_use]
+pub fn changes(repo: &Repo, base: Option<&str>, head: &str, sources: &Sources) -> Vec<McpChange> {
     if is_link(repo, head, MCP_FILE) {
         return vec![McpChange {
             name: MCP_FILE.to_owned(),
@@ -330,7 +328,7 @@ pub(crate) fn changes(
         }
     };
     let text_now = String::from_utf8_lossy(&bytes);
-    let checked = mixtape_fs::mcp::parse_mcp(&text_now);
+    let checked = crate::mcp::parse_mcp(&text_now);
     let Some(now) = servers(repo, head) else {
         let why = checked
             .err()
@@ -347,7 +345,7 @@ pub(crate) fn changes(
     let mut before = base.and_then(|b| servers(repo, b)).unwrap_or_default();
     // A server machines skipped at the base never ran there, so it reads as new.
     if let Some(Ok(Some(old))) = base.map(|b| read_mcp(repo, b))
-        && let Ok(list) = mixtape_fs::mcp::parse_mcp(&String::from_utf8_lossy(&old))
+        && let Ok(list) = crate::mcp::parse_mcp(&String::from_utf8_lossy(&old))
     {
         before.retain(|name, _| !list.skipped.contains(name));
     }

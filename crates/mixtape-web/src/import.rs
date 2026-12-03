@@ -123,13 +123,11 @@ pub struct SkillsOutside {
     pub tidy: Option<String>,
 }
 
-/// Whether an outside skill is one the owner can act on: bring it in, or compare it with
-/// Mixtape's other copy. The one definition behind every "outside Mixtape" count (Home, the
-/// Skills page's section and Tidy up offer, the Tidy page); the rest (tools' and broken
-/// links, exact copies Mixtape already has) is listed with the built-in skills.
+/// Whether an outside skill is one the owner can act on ([`OutsideSkill::actionable`]):
+/// Home, the Skills page's section and Tidy up offer, the Tidy page.
 #[must_use]
 pub(crate) fn actionable(item: &OutsideSkill) -> bool {
-    !item.kept && item.blocked().is_none() && item.clash.as_ref().is_none_or(|c| !c.same)
+    item.actionable()
 }
 
 /// Where an outside skill comes from, in words, and the full path when the words shorten
@@ -394,22 +392,17 @@ pub struct HooksOutside {
     pub importable: usize,
 }
 
-/// Why a hook can't come in: [`OutsideHook::blocked`], a secret in its command, or it
-/// can run on this machine only and `machine` (this machine's paired name) is unknown.
+/// Why a hook can't come in: [`OutsideHook::blocked`] (which counts a secret in its
+/// command), or it can run on this machine only and `machine` (this machine's paired name)
+/// is unknown.
 fn hook_blocked(h: &OutsideHook, machine: &Result<String, String>) -> Option<String> {
-    h.blocked()
-        .or_else(|| {
-            (views::mask_secrets(&h.command) != h.command).then(|| {
-                "Holds what looks like a secret; secrets never go in git. Move it to an environment variable first".to_owned()
-            })
-        })
-        .or_else(|| {
-            h.carry
-                .machine_only
-                .as_ref()
-                .and(machine.as_ref().err())
-                .cloned()
-        })
+    h.blocked().or_else(|| {
+        h.carry
+            .machine_only
+            .as_ref()
+            .and(machine.as_ref().err())
+            .cloned()
+    })
 }
 
 #[must_use]
