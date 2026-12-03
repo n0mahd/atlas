@@ -221,6 +221,30 @@ pub struct Report {
     /// [`MAX_KEPT_EDITS`], newest first). Absent in reports from older clients.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept_edits: Vec<KeptCopy>,
+    /// What the person turned off on this machine only (Local Mixtape). Absent in reports
+    /// from older clients.
+    #[serde(default, skip_serializing_if = "Overrides::is_empty")]
+    pub overrides: Overrides,
+}
+
+/// Machine-only overrides: things turned off on one machine, kept in that machine's
+/// `~/.config/mixtape/overrides.toml` and never in git. They can only turn something off,
+/// so nothing runs on a machine that didn't arrive in a signed update.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Overrides {
+    /// Skills mixtaped doesn't link on this machine, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills_off: Vec<String>,
+    /// Hooks mixtaped doesn't install on this machine, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hooks_off: Vec<String>,
+}
+
+impl Overrides {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.skills_off.is_empty() && self.hooks_off.is_empty()
+    }
 }
 
 /// At most this many of [`Report::kept`] and of [`Report::kept_edits`] are sent.

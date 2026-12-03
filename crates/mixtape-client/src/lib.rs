@@ -9,6 +9,7 @@
 //! it receives.
 
 pub mod apply;
+pub mod bring;
 pub mod checkout;
 pub mod config;
 pub mod defs;
@@ -17,15 +18,21 @@ mod fsx;
 pub mod gateway;
 pub mod http;
 pub mod keep;
+pub mod last;
+pub mod outbox;
+pub mod overrides;
 pub mod pass;
 mod place;
 pub mod plan;
+pub mod preview;
 pub mod project;
+pub mod projects;
 pub mod release;
 pub mod report;
 pub mod sources;
 pub mod ssh;
 pub mod tree;
+pub mod ui;
 
 use std::path::Path;
 

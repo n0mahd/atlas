@@ -251,6 +251,15 @@ pub struct OutsideSkill {
 }
 
 impl OutsideSkill {
+    /// Whether the owner can act on it: bring it in, or compare it with Mixtape's other copy.
+    /// The one definition behind every "outside Mixtape" count (decision 0046), on the hub
+    /// and in Local Mixtape; the rest (tools' and broken links, exact copies Mixtape already
+    /// has) is listed with the built-in skills.
+    #[must_use]
+    pub fn actionable(&self) -> bool {
+        !self.kept && self.blocked().is_none() && self.clash.as_ref().is_none_or(|c| !c.same)
+    }
+
     /// Why it can't be brought in as it is, or None when it can.
     #[must_use]
     pub fn blocked(&self) -> Option<String> {
@@ -415,6 +424,12 @@ impl OutsideHook {
         }
         if self.mixtape_event.is_none() {
             return Some(format!("Mixtape has no {} event", self.event));
+        }
+        if mixtape_core::catalog::secret::mask_secrets(&self.command) != self.command {
+            return Some(
+                "Holds what looks like a secret; secrets never go in git. Move it to an environment variable first"
+                    .to_owned(),
+            );
         }
         match self.kind {
             HarnessKind::ClaudeCode | HarnessKind::Codex => None,

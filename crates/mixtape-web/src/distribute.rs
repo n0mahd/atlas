@@ -789,6 +789,7 @@ pub(crate) async fn review_page(
     page.totals = format!("Update {}", p.number);
     let mut page = crate::SendReviewPage {
         page,
+        code: mixtape_core::release::check_code(&p.digest),
         id,
         next: p.next.clone(),
         back: p.back.clone(),
@@ -797,7 +798,15 @@ pub(crate) async fn review_page(
         keys: p.review.keys.clone(),
         trusted: p.review.trusted.clone(),
         others: crate::views::OthersView::of(&p.review.others),
-        flagged: p.review.flagged.clone(),
+        flagged: p
+            .review
+            .flagged
+            .iter()
+            .map(|f| crate::FlaggedFileView {
+                name: f.name.clone(),
+                risk: crate::views::Risk::of(&f.flags),
+            })
+            .collect(),
         hooks_num: "",
         mcp_num: "",
         flagged_num: "",
@@ -813,6 +822,66 @@ pub(crate) async fn review_page(
     }
     page.flagged_num = SECTION_NUMS[n];
     let html = page.render()?;
+    Ok(axum::response::Html(html).into_response())
+}
+
+/// The newest update waiting for the owner's tap, as Local Mixtape reads it with a
+/// machine's token: its number, its exact manifest bytes and their check code. Reading it
+/// gives no power: only a passkey tap in the owner's session signs it.
+#[derive(Serialize)]
+struct PendingView {
+    number: u64,
+    /// The manifest bytes, base64url without padding, exactly as they would be signed.
+    manifest: String,
+    code: String,
+}
+
+pub(crate) async fn api_pending(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let w = writer(&s)?;
+    if w.clients.authenticate(&headers).is_none() {
+        return Ok((StatusCode::UNAUTHORIZED, "Unknown client token.\n").into_response());
+    }
+    let now = std::time::Instant::now();
+    let newest = w.pending.lock().ok().and_then(|map| {
+        map.values()
+            .filter(|p| p.expires > now)
+            .max_by_key(|p| p.expires)
+            .cloned()
+    });
+    Ok(match newest {
+        Some(p) => Json(PendingView {
+            number: p.number,
+            manifest: mixtape_signer::b64url(&p.bytes),
+            code: mixtape_core::release::check_code(&p.digest),
+        })
+        .into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    })
+}
+
+/// Where Local Mixtape sends the owner to check an update on a machine before sending it:
+/// a button that builds the update and always opens its check page.
+pub(crate) async fn check_page(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let w = writer(&s)?;
+    if session_of(w, &headers).is_none() {
+        return Ok(Redirect::to("/signin?next=/send/check").into_response());
+    }
+    let snap = s.snapshot().await?;
+    let page = s.page(
+        &headers,
+        "/settings",
+        "Check on a machine",
+        &snap,
+        &mixtape_core::kernel::Scope::Global,
+        false,
+    );
+    let html = crate::SendCheckPage { page }.render()?;
     Ok(axum::response::Html(html).into_response())
 }
 
@@ -4068,6 +4137,67 @@ pub(crate) mod tests {
             asked.load(Ordering::SeqCst),
             2,
             "an idle run downloads nothing"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_machine_reads_the_update_waiting_for_the_tap_and_nothing_more() {
+        let hub = SendHub::new();
+        let (_, token) = hub.writer().clients.pair("laptop", "me").unwrap();
+        let as_machine = |t: &str| {
+            Request::get("/api/pending")
+                .header("tailscale-user-login", LOGIN)
+                .header(header::AUTHORIZATION, format!("Bearer {t}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert_eq!(
+            call(&hub.app, as_machine("nope")).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            call(&hub.app, as_machine(&token)).await.0,
+            StatusCode::NO_CONTENT
+        );
+
+        // The owner opens the check page Local Mixtape links to and builds the update.
+        let (status, page) = call(&hub.app, hub.get("/send/check")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(page.contains("action=\"/send/review\""), "{page}");
+        let form = format!("csrf={}&next=%2F%3Fsent%3D1&back=%2F", hub.csrf);
+        let res = hub
+            .app
+            .clone()
+            .oneshot(post_form(&hub, "/send/review", form))
+            .await
+            .unwrap();
+        let to = res.headers()[header::LOCATION].to_str().unwrap().to_owned();
+        let id = to.trim_start_matches("/send/review/").to_owned();
+
+        let (status, body) = call(&hub.app, as_machine(&token)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let bytes = hub.pending_bytes(&id);
+        assert_eq!(
+            super::decode_b64(v["manifest"].as_str().unwrap()).unwrap(),
+            bytes
+        );
+        let code = mixtape_core::release::check_code(&Sha256::digest(&bytes));
+        assert_eq!(v["code"], code.as_str());
+        let (_, check) = call(&hub.app, hub.get(&to)).await;
+        assert!(check.contains(&format!("Check code {code}")), "{check}");
+
+        // Reading it changed nothing: the update is stored only by the owner's tap.
+        assert_eq!(hub.writer().releases.numbers(), Vec::<u64>::new());
+        let unsigned = Request::get("/send/check")
+            .header("tailscale-user-login", LOGIN)
+            .body(Body::empty())
+            .unwrap();
+        let res = hub.app.clone().oneshot(unsigned).await.unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::SEE_OTHER,
+            "signed out: sign in first"
         );
     }
 }

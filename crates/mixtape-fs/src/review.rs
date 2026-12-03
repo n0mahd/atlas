@@ -9,14 +9,14 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use crate::Sources;
 use mixtape_core::catalog::{HookEvent, HookManifest};
 use mixtape_core::release::{Manifest, OwnerKey, SourceId};
-use mixtape_fs::Sources;
 use mixtape_git::Repo;
 
-pub(crate) mod mcp;
+pub mod mcp;
 
-pub(crate) use mcp::{McpChange, escaped, quoted};
+pub use mcp::{McpChange, escaped, quoted};
 
 /// Largest file shown on the page.
 const SHOW_MAX: u64 = 256 * 1024;
@@ -115,7 +115,7 @@ fn classify(source: &SourceId, path: &str) -> Kind {
 
 /// One line of a diff, with how to show it.
 #[derive(Clone, Debug)]
-pub(crate) struct DiffLine {
+pub struct DiffLine {
     /// `add`, `del`, `ctx`, `hunk` or `file`.
     pub class: &'static str,
     pub text: String,
@@ -123,7 +123,7 @@ pub(crate) struct DiffLine {
 
 /// A file of a new hook, shown in full.
 #[derive(Clone, Debug)]
-pub(crate) struct HookFile {
+pub struct HookFile {
     /// Its name inside the hook's folder.
     pub name: String,
     pub text: String,
@@ -133,7 +133,7 @@ pub(crate) struct HookFile {
 
 /// A hook that is new or changed in this update.
 #[derive(Clone, Debug)]
-pub(crate) struct HookChange {
+pub struct HookChange {
     pub name: String,
     /// Hooks declared in a skill's or subagent's frontmatter: "in the skill writing".
     pub place: String,
@@ -164,7 +164,7 @@ pub(crate) struct HookChange {
 
 /// Counts of the other things agents act on that changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Others {
+pub struct Others {
     items: BTreeSet<Acted>,
     /// True: only changes made outside Mixtape's own editor are counted.
     outside: bool,
@@ -172,7 +172,8 @@ pub(crate) struct Others {
 
 impl Others {
     /// "3 notes and 1 skill changed outside Mixtape", or None when nothing changed.
-    pub(crate) fn line(&self) -> Option<String> {
+    #[must_use]
+    pub fn line(&self) -> Option<String> {
         if self.items.is_empty() {
             return None;
         }
@@ -210,7 +211,8 @@ impl Others {
 
     /// "1 note changed", "AGENTS.md and 2 skills changed": what an update carries, for the
     /// line beside the passkey tap. None when nothing counted changed.
-    pub(crate) fn summary(&self) -> Option<String> {
+    #[must_use]
+    pub fn summary(&self) -> Option<String> {
         let count = |f: fn(&Acted) -> bool| self.items.iter().filter(|a| f(a)).count();
         let plural =
             |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
@@ -244,7 +246,8 @@ impl Others {
     }
 
     /// What changed, one name per entry, for the expand.
-    pub(crate) fn names(&self) -> Vec<String> {
+    #[must_use]
+    pub fn names(&self) -> Vec<String> {
         self.items
             .iter()
             .map(|a| match a {
@@ -259,7 +262,7 @@ impl Others {
 
 /// What an update changes since the previous one.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Review {
+pub struct Review {
     pub hooks: Vec<HookChange>,
     /// MCP servers in `mcp.toml` that are new or changed.
     pub mcp: Vec<McpChange>,
@@ -279,7 +282,8 @@ impl Review {
     /// Whether the owner must look before signing: a hook, an MCP server or a trusted
     /// passkey changes, or the scanner flags something new or changed. The page only
     /// shows; Send stays.
-    pub(crate) fn needs_look(&self) -> bool {
+    #[must_use]
+    pub fn needs_look(&self) -> bool {
         !self.hooks.is_empty()
             || !self.mcp.is_empty()
             || !self.keys.is_empty()
@@ -305,10 +309,18 @@ fn scanned_paths(id: &SourceId, changed: &[mixtape_git::ChangedPath]) -> Vec<Str
 
 /// A new or changed file that the content scanner flags.
 #[derive(Clone, Debug)]
-pub(crate) struct FlaggedFile {
+pub struct FlaggedFile {
     /// Its path in its repo, with the repo named when it isn't Knowledge.
     pub name: String,
-    pub risk: crate::views::Risk,
+    pub flags: Vec<mixtape_core::scan::Flag>,
+}
+
+fn source_label(id: &SourceId) -> String {
+    match id {
+        SourceId::Knowledge => "Knowledge".to_owned(),
+        SourceId::PublicSkills => "Public skills".to_owned(),
+        SourceId::Project(p) => p.to_string(),
+    }
 }
 
 /// Bytes the scanner reads from one repo for one update; a first update of a huge store
@@ -329,7 +341,7 @@ fn flagged_files(repo: &Repo, id: &SourceId, head: &str, paths: &[String]) -> Ve
     };
     let name = |path: String| match id {
         SourceId::Knowledge => path,
-        _ => format!("{path} ({})", crate::release::label(id)),
+        _ => format!("{path} ({})", source_label(id)),
     };
     let too_large = not_scanned("Too large to check here, or past what one check reads");
     let mut out: Vec<FlaggedFile> = files
@@ -339,20 +351,20 @@ fn flagged_files(repo: &Repo, id: &SourceId, head: &str, paths: &[String]) -> Ve
             let flags = scan(&text, Format::of(&path));
             (!flags.is_empty()).then(|| FlaggedFile {
                 name: name(path),
-                risk: crate::views::Risk::of(&flags),
+                flags,
             })
         })
         .collect();
     out.extend(skipped.into_iter().map(|path| FlaggedFile {
         name: name(path),
-        risk: crate::views::Risk::of(std::slice::from_ref(&too_large)),
+        flags: vec![too_large.clone()],
     }));
     out
 }
 
 /// A passkey the update adds to or removes from what machines trust.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct KeyChange {
+pub struct KeyChange {
     /// The name the hub stores for it, such as "Phone".
     pub name: String,
     pub added: bool,
@@ -360,7 +372,8 @@ pub(crate) struct KeyChange {
 
 impl KeyChange {
     /// "This update adds the passkey 'Phone'".
-    pub(crate) fn text(&self) -> String {
+    #[must_use]
+    pub fn text(&self) -> String {
         let verb = if self.added { "adds" } else { "removes" };
         format!("This update {verb} the passkey '{}'", self.name)
     }
@@ -399,7 +412,8 @@ fn key_changes(previous: &Manifest, next: &Manifest) -> Vec<KeyChange> {
 }
 
 /// Plain words for when a hook runs.
-pub(crate) fn when(event: HookEvent) -> &'static str {
+#[must_use]
+pub fn when(event: HookEvent) -> &'static str {
     match event {
         HookEvent::SessionStart => "When a session starts",
         HookEvent::UserPrompt => "When you send a prompt",
@@ -419,7 +433,8 @@ fn root_of(sources: &Sources, id: &SourceId) -> Option<PathBuf> {
 
 /// Compares the commits `next` pins with those `previous` pinned. A repo whose previous
 /// commit is unknown here is read as if sent for the first time, so its hooks all show.
-pub(crate) fn review(sources: &Sources, previous: Option<&Manifest>, next: &Manifest) -> Review {
+#[must_use]
+pub fn review(sources: &Sources, previous: Option<&Manifest>, next: &Manifest) -> Review {
     let mut out = Review::default();
     match previous {
         Some(p) => out.keys = key_changes(p, next),
@@ -723,7 +738,8 @@ impl HookChange {
 
 /// The scripts in a hook's own folder that its one-line `run.sh` calls
 /// (`"$(dirname "$0")/x.py"`): what Bring in carried.
-pub(crate) fn carried(script: &str) -> Vec<String> {
+#[must_use]
+pub fn carried(script: &str) -> Vec<String> {
     use mixtape_core::catalog::hook_command::{PathAt, read, wrapper_line};
     let Some(line) = wrapper_line(script) else {
         return Vec::new();
@@ -741,7 +757,8 @@ pub(crate) fn carried(script: &str) -> Vec<String> {
 /// The local paths outside a hook's folder that its script names: its one command when it
 /// only wraps one, else every command line of a shell script. A script in another language
 /// isn't read.
-pub(crate) fn names_outside(script: &str) -> Vec<String> {
+#[must_use]
+pub fn names_outside(script: &str) -> Vec<String> {
     use mixtape_core::catalog::hook_command::{read, wrapper_line};
     if let Some(line) = wrapper_line(script) {
         return read(line).outside();
@@ -830,7 +847,8 @@ fn folder_link() -> HookChange {
 
 /// The `hooks` block of a markdown file's frontmatter, as written (`hooks:` at the start
 /// of a line, with everything indented or listed under it). None without one.
-pub(crate) fn frontmatter_hooks(text: &str) -> Option<String> {
+#[must_use]
+pub fn frontmatter_hooks(text: &str) -> Option<String> {
     let (Some(fm), _) = mixtape_core::catalog::split_frontmatter(text).ok()? else {
         return None;
     };

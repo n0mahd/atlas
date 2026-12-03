@@ -337,6 +337,23 @@ pub struct Signature {
     pub signature: String,
 }
 
+/// A short code for an update's exact bytes, from the SHA-256 of its manifest: the first
+/// four bytes as two groups of hex ("4F2A 9C1B"). The hub's check page and Local Mixtape show
+/// it so the owner can see both mean the same update. It is a check against mix-ups, not
+/// against a hub that is taken over (which can show any code).
+#[must_use]
+pub fn check_code(digest: &[u8]) -> String {
+    let hex = digest.iter().take(4).fold(String::new(), |mut s, b| {
+        use std::fmt::Write as _;
+        let _ = write!(s, "{b:02X}");
+        s
+    });
+    match hex.split_at_checked(4) {
+        Some((a, b)) => format!("{a} {b}"),
+        None => hex,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -10,18 +10,18 @@ when this page and the code disagree about which crates exist or which paths it 
 | Task | Read first |
 |---|---|
 | A page or form in the hub | `crates/mixtape-web/src/lib.rs` (routes), then the handler's module and `crates/mixtape-web/templates/` |
-| Saving an edit as a commit | `crates/mixtape-web/src/edit.rs`, `crates/mixtape-web/src/change.rs`, `crates/mixtape-git/src/lib.rs` |
+| Saving an edit as a commit | `crates/mixtape-web/src/edit.rs`, `crates/mixtape-fs/src/change.rs`, `crates/mixtape-git/src/lib.rs` |
 | Sign-in, sessions, passkeys | `crates/mixtape-web/src/auth.rs`, `crates/mixtape-signer/src/lib.rs`; who a request is from: `crates/mixtape-tailscale/src/lib.rs` |
-| Sending an update | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/release.rs`, `crates/mixtape-core/src/release.rs` |
+| Sending an update | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/release.rs`, `crates/mixtape-core/src/release.rs`, `crates/mixtape-fs/src/review.rs` (what an update changes, for the check before sending and Local Mixtape) |
 | Pairing and installing on a machine | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/install.rs`, `crates/mixtape-web/src/remote.rs` |
 | What mixtaped does on a machine | `crates/mixtape-client/src/pass.rs` (one run), `crates/mixtape-client/src/plan.rs`, `crates/mixtape-client/src/apply.rs` |
 | How a machine gets the pinned files | `crates/mixtape-web/src/trees.rs` (hub side), `crates/mixtape-client/src/sources.rs` (machine side), the pack and tree-validation functions in `crates/mixtape-git/src/lib.rs` |
 | How one agent's config is written | `crates/mixtape-harness/src/lib.rs` and that format's module; golden files in `crates/mixtape-harness/tests/` |
-| MCP servers | `crates/mixtape-core/src/catalog/mcp.rs` (rules), `crates/mixtape-core/src/catalog/secret.rs` (the one key detector), `crates/mixtape-fs/src/mcp.rs` (parsing, editing `mcp.toml`, scanning agents' own configs, `Unpinned`: which repo a path lives in), `crates/mixtape-fs/src/gitconfig.rs` (a checkout's remotes, read from `.git`), `crates/mixtape-harness/src/mcp/` (formats, and `outside.rs` reading agents' own servers), `crates/mixtape-client/src/plan/mcp.rs` (mixtaped), `crates/mixtape-web/src/mcp.rs` (the page), `crates/mixtape-web/src/review/mcp.rs` (the check before sending) |
+| MCP servers | `crates/mixtape-core/src/catalog/mcp.rs` (rules), `crates/mixtape-core/src/catalog/secret.rs` (the one key detector), `crates/mixtape-fs/src/mcp.rs` (parsing, editing `mcp.toml`, scanning agents' own configs, `Unpinned`: which repo a path lives in), `crates/mixtape-fs/src/gitconfig.rs` (a checkout's remotes, read from `.git`), `crates/mixtape-harness/src/mcp/` (formats, and `outside.rs` reading agents' own servers), `crates/mixtape-client/src/plan/mcp.rs` (mixtaped), `crates/mixtape-web/src/mcp.rs` (the page), `crates/mixtape-fs/src/review/mcp.rs` (the check before sending) |
 | Reading the store and agent folders | `crates/mixtape-fs/src/catalog.rs`, `crates/mixtape-fs/src/harness.rs` |
-| The content scanner and its flags | `crates/mixtape-core/src/scan.rs` (the checks; secrets go to `crates/mixtape-core/src/catalog/secret.rs`), `crates/mixtape-fs/src/catalog.rs` (each item's flags), `crates/mixtape-web/src/views.rs` (`Risk`), `crates/mixtape-web/src/review.rs` (`flagged_files`), `crates/mixtape-web/templates/risk.html` |
+| The content scanner and its flags | `crates/mixtape-core/src/scan.rs` (the checks; secrets go to `crates/mixtape-core/src/catalog/secret.rs`), `crates/mixtape-fs/src/catalog.rs` (each item's flags), `crates/mixtape-web/src/views.rs` (`Risk`), `crates/mixtape-fs/src/review.rs` (`flagged_files`), `crates/mixtape-web/templates/risk.html` |
 | Where a skill goes (agents, projects) | `documents/skills.md`, `crates/mixtape-core/src/catalog/placement.rs`, `crates/mixtape-harness/src/placement.rs`, `crates/mixtape-web/src/skills_place.rs` |
-| A change that touches several files | `crates/mixtape-web/src/change.rs`, `crates/mixtape-fs/src/library.rs` |
+| A change that touches several files | `crates/mixtape-fs/src/change.rs` (the pipeline both front ends call), `crates/mixtape-web/src/change.rs` (the hub's session check and answer), `crates/mixtape-fs/src/library.rs` |
 | Per-agent skill switches | `crates/mixtape-harness/src/switches.rs`, `crates/mixtape-harness/HARNESSES.md` |
 | Slash commands and subagents | `crates/mixtape-harness/src/commands.rs` (formats), `crates/mixtape-client/src/defs.rs` (mixtaped), `crates/mixtape-core/src/catalog/definition.rs` |
 | Creating, moving, deleting skills | `crates/mixtape-web/src/skill_ops.rs`, `crates/mixtape-web/src/library_pages.rs` |
@@ -35,6 +35,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | Skill updates from GitHub | `crates/mixtape-fs/src/lock.rs`, `crates/mixtape-web/src/updates.rs` |
 | Projects and memory on each machine | `crates/mixtape-client/src/project.rs`, `crates/mixtape-client/src/tree.rs` |
 | The MCP gateway and keys | `crates/mixtape-gateway/src/lib.rs` (one request), `crates/mixtape-gateway/src/stdio.rs` and `crates/mixtape-gateway/src/sandbox.rs` (hub-run servers and their walls), `crates/mixtape-web/src/gateway.rs` (signed servers, tokens, pages), `crates/mixtape-web/src/core_mcp/mod.rs` (built-in Mixtape MCP server at `/gateway/mixtape`), `crates/mixtape-keystore/src/lib.rs` |
+| Local Mixtape (`mixtaped ui`) | `documents/local-mixtape.md`, `crates/mixtape-client/src/ui/mod.rs` (server), `crates/mixtape-client/src/ui/gate.rs` (who may reach it), `crates/mixtape-client/templates/ui/` |
 
 ## Components
 - **mixtape-hub**: runs on whichever machine the user picks. Web UI over Tailscale, git
@@ -42,8 +43,8 @@ when this page and the code disagree about which crates exist or which paths it 
   store, the release builder, the MCP gateway and the keystore.
 - **mixtaped**: one per user account on every machine. Pulls signed releases from the hub,
   verifies them, computes a plan, writes each harness's files, reports status.
-- **Local Mixtape**: a downloadable desktop app (Tauri) on every machine, paired to the
-  hub. See "Local Mixtape" below.
+- **Local Mixtape**: `mixtaped ui`, a page mixtaped serves for its own login on `127.0.0.1`
+  and opens in the system browser. See "Local Mixtape" below and `documents/local-mixtape.md`.
 
 Clients store the hub's address at pairing time. No hostname appears in the code.
 
@@ -54,12 +55,12 @@ Built:
 |---|---|
 | `mixtape-core` | Domain types, wire formats and pure rules. No I/O, no tokio, no axum: `crates/mixtape-core/tests/dependency_allowlist.rs` fails if it gains a dependency outside its allowlist. It defines no ports (traits) and no use cases yet. |
 | `mixtape-harness` | One pure format per harness: desired entries + current bytes → new bytes. No I/O. Golden tests on real configs. |
-| `mixtape-fs` | Reads the store, each harness's folders and each project's agent folders; writes edits atomically. Writes into a repo go through a cap-std directory handle; the read-only scans of agent folders use plain `std::fs`. |
+| `mixtape-fs` | Reads the store, each harness's folders and each project's agent folders; writes edits atomically; `change`, the one way to commit a change to a store repo or a checkout (lock, branch, clean paths, one commit per repo, everything put back on failure), which the hub and Local Mixtape both call; and `review`, what an update changes from its pinned commits. Writes into a repo go through a cap-std directory handle; the read-only scans of agent folders use plain `std::fs`. |
 | `mixtape-git` | Git through the `git` CLI: commit, push, clone, fetch and checkout of a pinned commit; a pack of one validated tree (hub) and unpacking one into a staged copy before verifying and moving it in (mixtaped). Updating one of mixtaped's copies moves its old tree aside, hands the caller every difference from the commit last checked out (`refs/mixtape/applied`) to keep, and only then checks out a fresh tree; the copy's files and folders are left read-only. |
 | `mixtape-signer` | WebAuthn passkeys: enrolment, sign-in and signing an update. |
 | `mixtape-verify` | Checks an update's passkey signature and returns a `VerifiedRelease`, the only form the hub stores; mixtaped applies one, or the update it applied before. Pure, like the core. |
 | `mixtape-web` | The hub's UI and API (axum + askama + htmx). It also holds the write logic (saving, sending, pairing, tokens, sessions), which the target design puts behind ports in the core. |
-| `mixtape-client` | `mixtaped`: fetch, verify, plan, apply, report; and the `mixtaped machines` workstation commands. |
+| `mixtape-client` | `mixtaped`: fetch, verify, plan, apply, report; the `mixtaped machines` workstation commands; and Local Mixtape, the page `mixtaped ui` serves on `127.0.0.1` (axum + askama + htmx, built with the hub's stylesheet, scripts and marks from `crates/mixtape-web/`). |
 | `mixtape-tailscale` | Who a request is from: the login `tailscale serve` sets, believed only on a connection whose user id, as the kernel reports it (`SO_PEERCRED`), is tailscaled's. It doesn't call Tailscale's WhoIs: over a Unix socket the peer's address is only another header. |
 | `mixtape-hub` | The hub binary: configuration, the Unix socket, first run. |
 | `mixtape-keystore` | MCP keys on the hub: one age file per key (X25519, to the hub's own identity), read only into `Secret<T>`; export and restore of an encrypted backup. No serde, no web types. |
@@ -75,7 +76,7 @@ Phase 2 editing is live (decision 0016). Phase 3 is the client (`mixtaped`, deci
 Phase 4, slice 1 (decision 0055): `mixtape_core::catalog::mcp` (the `mcp.toml`
 shapes and rules), `mixtape_fs::mcp` (parses it, for the hub's catalog and mixtaped alike) and
 `mixtape_harness::mcp` (one MCP format per harness), the MCP page (`mixtape-web::mcp`) and MCP
-servers in the check before sending (`mixtape-web::review::mcp`). No key is ever stored:
+servers in the check before sending (`mixtape_fs::review::mcp`). No key is ever stored:
 `mixtape_core::catalog::secret` refuses or hides one wherever a value passes.
 
 Harnesses with a layout: Claude Code, Codex, OpenCode, Pi, Antigravity, Amp, Muse, Grok
@@ -170,8 +171,12 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
 - The limit of that promise: the hub serves the page that asks for the tap, so a hub
   machine or account that has itself been taken over can misuse the owner's next tap.
   The passkey protects against everyone who cannot get the owner to tap; it does not
-  make a compromised hub harmless. Signing on a device that shows what is being signed
-  (Local Mixtape) is the planned answer.
+  make a compromised hub harmless. Anything that can run script on the hub's origin counts
+  as taking it over, and one misused tap can be permanent: an update can replace the keys
+  machines trust with one the hub holds, after which the way back is pairing every
+  machine again. Local Mixtape's signing view (planned) shows what is being signed from
+  the machine's own checked copies and catches a mismatch afterwards on that machine, but
+  cannot stop a hub that is taken over from misusing a tap (`documents/local-mixtape.md`).
 - Who can act is guarded by a tap too: once a passkey exists, adding another, removing
   one and creating a CLI token each need a fresh tap from an enrolled passkey, and an
   enrolment finishes only under the authority it started with (decision 0038).
@@ -269,13 +274,32 @@ Planned: `ScopedPath`,
   --summary`, then starts the timer or launchd agent.
 
 ## Local Mixtape
-- Edits local files. Global edits go to the hub as proposals the user signs.
-- Machine-only overrides stay on that machine and show on the hub's Machines screen.
-- Project skills are edited in the local checkout and committed to `main`.
-- Offline edits queue until the hub is reachable.
-- Listens on localhost or a Unix socket only. Holds no MCP keys.
-- WebKitGTK's passkey support is weak on Linux, so the app opens the system browser for
-  the passkey tap.
+Design: `documents/local-mixtape.md` (decision "Local Mixtape is `mixtaped ui`").
+
+Built:
+- `mixtaped ui` serves this login's page on `127.0.0.1` behind a per-start secret path,
+  with `Host`, `Origin` and CSRF checks (`crates/mixtape-client/src/ui/gate.rs`), opens
+  the system browser through a 0600 redirect file, reuses a running one only while it
+  holds its lock, and stops after an hour unused.
+- This machine: its agents, what Mixtape manages here, what is outside Mixtape, the last
+  update that changed something (`mixtape-client::last`, written only by such a run) and
+  the dry run of what the hub has now. An update not applied yet is shown from its own
+  pinned trees, verified and planned in a preview checkout
+  (`crates/mixtape-client/src/preview.rs`), never by changing what agents read.
+- Machine-only overrides (`~/.config/mixtape/overrides.toml`) only turn skills or hooks
+  off on this machine and are reported to the hub.
+- Project skills in checkouts under `project_roots` are edited locally and committed to
+  `main` through `mixtape_fs::change`.
+- Proposals queue in `~/.local/state/mixtape-client/outbox/` (0600) and flush to the hub
+  when reachable; the hub exposes `GET /api/pending` and `GET /send/check` with a matching
+  check code.
+- It holds no MCP keys and logs no requests.
+
+Planned:
+- Hub-side proposal storage and approval pages (`/api/proposals`, Home's To review).
+- The full signing view in Local Mixtape, showing a pending update from commits this
+  machine checked, opening the hub only for the tap, and checking afterwards that the
+  stored update is the one shown.
 
 ## Moving the hub
 Restore the git store and the keystore on the new machine, then point clients at it.

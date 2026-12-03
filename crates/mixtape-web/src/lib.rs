@@ -27,7 +27,8 @@ mod mcp_keys;
 mod memory_ops;
 pub mod release;
 pub mod remote;
-mod review;
+// What an update changes, read from its pinned commits; shared with Local Mixtape.
+use mixtape_fs::review;
 mod skill_files;
 mod skill_ops;
 mod skills_place;
@@ -358,6 +359,42 @@ fn catalog_routes() -> Router<AppState> {
         .route("/import/compare-copies", get(tidy::compare_copies))
 }
 
+fn distribute_routes() -> Router<AppState> {
+    Router::new()
+        .route("/releases", get(distribute::releases_moved))
+        .route("/send/start", post(distribute::send_start))
+        .route("/send/finish", post(distribute::send_finish))
+        .route("/send/review", post(distribute::review_build))
+        .route("/send/check", get(distribute::check_page))
+        .route("/api/pending", get(distribute::api_pending))
+        .route("/send/review/{id}", get(distribute::review_page))
+        .route("/machines/pair", post(distribute::pair_code))
+        .route("/machines/pair/ssh", post(distribute::pair_ssh))
+        .route("/machines/forget", post(distribute::forget_machine_ui))
+        .route("/machines/{id}/remove", post(distribute::unpair))
+        .route("/machines/{id}/gateway/revoke", post(gateway::revoke))
+        .route("/gateway/{server}", any(gateway::serve))
+        .route("/api/gateway/token", post(gateway::api_token))
+        .route("/install", get(install::script))
+        .route("/install/{name}", get(install::binary))
+        .route("/api/pair", post(distribute::api_pair))
+        .route("/api/release", get(distribute::api_release))
+        .route("/api/source/{key}/{commit}", get(trees::api_source))
+        .route("/api/report", post(distribute::api_report))
+        .route(
+            "/api/admin/machines",
+            get(distribute::api_admin_machines).post(distribute::api_admin_add_machine),
+        )
+        .route(
+            "/api/admin/machines/{target}",
+            delete(distribute::api_admin_remove_machine),
+        )
+        .route(
+            "/api/admin/pair-code",
+            post(distribute::api_admin_pair_code),
+        )
+}
+
 /// Builds the hub's router.
 pub fn router(state: AppState, access: Access) -> Router {
     let access = Arc::new(access);
@@ -413,36 +450,7 @@ pub fn router(state: AppState, access: Access) -> Router {
         .route("/settings/keys/{id}/remove", post(edit::remove_key))
         .route("/settings/tokens", post(edit::create_token))
         .route("/settings/tokens/{id}/remove", post(edit::remove_token))
-        .route("/releases", get(distribute::releases_moved))
-        .route("/send/start", post(distribute::send_start))
-        .route("/send/finish", post(distribute::send_finish))
-        .route("/send/review", post(distribute::review_build))
-        .route("/send/review/{id}", get(distribute::review_page))
-        .route("/machines/pair", post(distribute::pair_code))
-        .route("/machines/pair/ssh", post(distribute::pair_ssh))
-        .route("/machines/forget", post(distribute::forget_machine_ui))
-        .route("/machines/{id}/remove", post(distribute::unpair))
-        .route("/machines/{id}/gateway/revoke", post(gateway::revoke))
-        .route("/gateway/{server}", any(gateway::serve))
-        .route("/api/gateway/token", post(gateway::api_token))
-        .route("/install", get(install::script))
-        .route("/install/{name}", get(install::binary))
-        .route("/api/pair", post(distribute::api_pair))
-        .route("/api/release", get(distribute::api_release))
-        .route("/api/source/{key}/{commit}", get(trees::api_source))
-        .route("/api/report", post(distribute::api_report))
-        .route(
-            "/api/admin/machines",
-            get(distribute::api_admin_machines).post(distribute::api_admin_add_machine),
-        )
-        .route(
-            "/api/admin/machines/{target}",
-            delete(distribute::api_admin_remove_machine),
-        )
-        .route(
-            "/api/admin/pair-code",
-            post(distribute::api_admin_pair_code),
-        )
+        .merge(distribute_routes())
         .route(
             "/skills/{home}/{name}/edit",
             get(edit::edit_skill).post(edit::save_skill),
@@ -627,11 +635,20 @@ struct HooksPage {
     outside: import::HooksOutside,
 }
 
+/// A new or changed file the content scanner flags, formatted for `send_review.html`.
+#[derive(Clone, Debug)]
+pub(crate) struct FlaggedFileView {
+    pub name: String,
+    pub risk: views::Risk,
+}
+
 /// The check before sending an update that adds or changes hooks.
 #[derive(Template)]
 #[template(path = "send_review.html")]
 pub(crate) struct SendReviewPage {
     pub page: Page,
+    /// The check code of the bytes the tap signs, which Local Mixtape shows too.
+    pub code: String,
     /// The pending update this page shows.
     pub id: String,
     pub next: String,
@@ -642,12 +659,19 @@ pub(crate) struct SendReviewPage {
     pub trusted: Vec<String>,
     pub others: Option<views::OthersView>,
     /// New or changed files the content scanner flags.
-    pub flagged: Vec<review::FlaggedFile>,
+    pub flagged: Vec<FlaggedFileView>,
     /// Section numerals: hooks, then MCP servers, then flagged files (after Passkeys when
     /// shown).
     pub hooks_num: &'static str,
     pub mcp_num: &'static str,
     pub flagged_num: &'static str,
+}
+
+/// Where Local Mixtape sends the owner to build an update and check it on a machine.
+#[derive(Template)]
+#[template(path = "send_check.html")]
+pub(crate) struct SendCheckPage {
+    pub page: Page,
 }
 
 impl SendReviewPage {

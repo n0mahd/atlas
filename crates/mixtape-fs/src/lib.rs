@@ -7,6 +7,7 @@
 
 pub mod bring_key;
 mod catalog;
+pub mod change;
 pub mod edit;
 pub mod gitconfig;
 mod harness;
@@ -16,6 +17,7 @@ pub mod lock;
 pub mod mcp;
 pub mod outside;
 mod paths;
+pub mod review;
 pub mod skill_files;
 pub mod skill_folder;
 

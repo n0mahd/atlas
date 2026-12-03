@@ -1813,3 +1813,34 @@ subagents"); every row was checked on an installed copy with a throwaway home.
   list or with a shell tool, a `permissionMode` that stops it asking. The check before
   sending (0040) is to list those when its page is updated; until then such changes are
   counted with the other things agents act on.
+
+## 00XX · 2026-12-03 · Local Mixtape is mixtaped ui
+Local Mixtape (`documents/local-mixtape.md`) is a page mixtaped serves for its own login,
+opened in the system browser, not a Tauri app (decision 0007 named Tauri). The system
+browser does the passkey tap well and WebKitGTK doesn't; every machine already has
+mixtaped, and the release workflow already builds it for every platform, so there is
+nothing new to install beyond a launcher entry. It reuses the hub's stylesheet, scripts
+and marks, built in from `crates/mixtape-web/`.
+- **Reach**: `127.0.0.1` only, a per-start secret as the first part of every path (no
+  cookies, because browsers share loopback cookies across ports), the browser opened
+  through a 0600 redirect file so the secret stays out of the process list, `Host`,
+  `Origin` and CSRF checks on every change, no CORS, reuse only under a held lock.
+- **Proposals**: the machine's existing token can send a proposal (a thing to bring in, or
+  an edit made here) to `POST /api/proposals`, and read the update the owner's session is
+  about to sign (`GET /api/pending`); it can't build or sign one. The hub keeps it in its
+  state folder, out of git, until the owner approves it on Home with a passkey session;
+  approving is an ordinary change, and sending it still needs the tap. The token gains no
+  way to change the store.
+- **Shared commit and review core**: `mixtape_fs::change` (preserving `Mixtape-Change: mcp`
+  and `commit_mcp`) and `mixtape_fs::review` (preserving MCP review and content-scanner
+  flags) are shared between the hub and Local Mixtape, and secret detection reuses
+  `mixtape_core::catalog::secret`.
+- **Overrides** live only on the machine (`~/.config/mixtape/overrides.toml`) and only
+  turn things off.
+- **Signing view**: Local Mixtape previews an update from pinned trees fetched from the
+  hub (or from the source's optional git remote without naming it a remote on any copy)
+  and verified against their tree hashes, opens the hub's page only for the tap, then
+  checks the stored update is the one it showed. That is detection on this machine; a hub
+  that is taken over can still misuse any tap (one misused tap can rotate the trusted keys
+  for good), and the design doc says so. Prevention (a second signature machines require,
+  or CTAP2 signing) is the owner's call.

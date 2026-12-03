@@ -88,6 +88,7 @@
       <div class="drawer"><ul class="list-plain mono">{% for n in o.names %}<li>{{ n }}</li>{% endfor %}</ul></div>
     </details>
     {% endif %}
+    <p class="mono muted check-code">Check code {{ code }}</p>
     <div class="setting-row confirm-bar">
       <button class="button-ink" type="button" data-action="send"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18v3c0 .6.4 1 1 1h4v-3h3v-3h2l1.4-1.4a6.5 6.5 0 1 0-4-4Z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>Send</button>
       <a class="link-cap" href="{{ back }}">Not now</a>
