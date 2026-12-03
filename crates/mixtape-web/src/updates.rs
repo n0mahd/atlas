@@ -22,6 +22,8 @@
 //! Fetched content is never executed; paths from GitHub are checked before they are joined
 //! to a folder; everything shown is escaped by the templates.
 
+pub(crate) mod batch;
+pub(crate) mod discover;
 mod github;
 mod plan;
 
@@ -61,12 +63,15 @@ const CHECK_DOWNLOADS: usize = 5;
 /// Diff text shown on one preview, in all.
 const SHOWN_TOTAL: usize = 1024 * 1024;
 
-/// The hub's update checker: the GitHub reader and the last check's listings.
+/// The hub's update checker: the GitHub reader, the last check's listings, and
+/// in-memory auto-update review items.
 #[derive(Debug)]
 pub(crate) struct Updates {
     github: GitHub,
     global_lock: PathBuf,
     last: tokio::sync::Mutex<Option<Arc<Check>>>,
+    review: tokio::sync::Mutex<BTreeMap<(String, String), batch::AutoReviewItem>>,
+    global_lock_write: tokio::sync::Mutex<()>,
 }
 
 /// The checks so far, merged: each repository's latest listing (or why it couldn't be
@@ -130,6 +135,8 @@ impl Updates {
             github: GitHub::new(api),
             global_lock,
             last: tokio::sync::Mutex::new(None),
+            review: tokio::sync::Mutex::new(BTreeMap::new()),
+            global_lock_write: tokio::sync::Mutex::new(()),
         }
     }
 }
@@ -792,11 +799,14 @@ impl Updates {
 
 #[derive(Debug)]
 struct Row {
+    home_key: String,
     name: String,
     source: String,
     state: String,
     href: Option<String>,
     problem: bool,
+    auto_updates: bool,
+    auto_override: &'static str,
 }
 
 #[derive(Template)]
@@ -806,6 +816,8 @@ struct UpdatesPage {
     rows: Vec<Row>,
     checked: String,
     left_out: usize,
+    updatable: usize,
+    auto_update_all: bool,
 }
 
 #[derive(Debug)]
@@ -911,25 +923,35 @@ pub(crate) async fn list(
         })
         .collect();
     let states = bounded(jobs).await;
+    let last = s.updates.last.lock().await.clone();
+    let snap = s.snapshot().await?;
+    let placements = &snap.catalog.placements;
+    let auto_update_all = placements.updates.auto_update_all;
     let rows = locked
         .iter()
         .zip(states)
-        .map(|(l, state)| Row {
-            name: l.name.to_string(),
-            source: l.src.slug(),
-            href: state.updatable().then(|| l.href()),
-            problem: matches!(state, Standing::Unknown(_) | Standing::Removed),
-            state: state.words(),
+        .map(|(l, state)| {
+            let scope = l.home.scope();
+            let auto_override = match placements.of(&l.home, &l.name).auto_update {
+                Some(true) => "on",
+                Some(false) => "off",
+                None => "default",
+            };
+            Row {
+                home_key: l.home.key().to_owned(),
+                name: l.name.to_string(),
+                source: l.src.slug(),
+                href: state.updatable().then(|| l.href()),
+                problem: matches!(state, Standing::Unknown(_) | Standing::Removed),
+                state: state.words(),
+                auto_updates: placements.auto_updates_skill(&scope, &l.name),
+                auto_override,
+            }
         })
         .collect::<Vec<_>>();
-    let last = s.updates.last.lock().await.clone();
-    let snap = s.snapshot().await?;
+    let updatable = rows.iter().filter(|r| r.href.is_some()).count();
     let mut page = s.page(&headers, "/skills", "Updates", &snap, &Scope::Global, false);
-    page.totals = format!(
-        "{} from GitHub · {} to update",
-        rows.len(),
-        rows.iter().filter(|r| r.href.is_some()).count()
-    );
+    page.totals = format!("{} from GitHub · {} to update", rows.len(), updatable);
     if q.checked.is_some() {
         let problems: Vec<String> = last
             .iter()
@@ -950,6 +972,8 @@ pub(crate) async fn list(
                 .as_ref()
                 .map_or_else(String::new, |c| github::clock(c.at)),
             left_out: unchecked(&locked, last.as_deref()),
+            updatable,
+            auto_update_all,
         }
         .render()?,
     )
@@ -1055,18 +1079,20 @@ async fn find(s: &AppState, home: &str, name: &str) -> Result<Locked, AppError> 
 }
 
 fn lock_note(l: &Locked) -> String {
-    match &l.place {
-        LockPlace::Repo { .. } if !l.lock.writable() => format!(
+    if !l.lock.writable() {
+        return format!(
             "The skills CLI's lock has version {}, which Mixtape doesn't write, so it stays as it is.",
             l.lock.version
-        ),
+        );
+    }
+    match &l.place {
         LockPlace::Repo { rel, .. } => {
             format!(
                 "The skills CLI's lock ({rel}) is updated in the same change, so npx skills update sees it as current."
             )
         }
         LockPlace::Outside { shown } => format!(
-            "The skills CLI's lock ({shown}) isn't in a repo Mixtape commits, so Mixtape leaves it alone; npx skills update may still offer this update."
+            "The skills CLI's lock ({shown}) sits outside git on the hub machine and is updated atomically after the commit, so npx skills update sees it as current."
         ),
     }
 }
@@ -1210,7 +1236,8 @@ fn iso_now() -> String {
 }
 
 /// `POST /skills/{home}/{name}/update`: writes the update the preview showed, as one
-/// change, and records it in the lock when the lock is in a repo Mixtape commits.
+/// change, and records it in the lock (in the same commit when in-repo, or atomically on
+/// disk for the hub's outside global lock).
 pub(crate) async fn apply(
     State(s): State<AppState>,
     headers: HeaderMap,
@@ -1224,14 +1251,25 @@ pub(crate) async fn apply(
         return Ok(change::ChangeError::Forbidden.into_response(&headers));
     }
     let skill = find(&s, &home, &name).await?;
-    let (repos, write) = match plan_change(&s, &skill, &fields).await {
+    let (repos, write, outside_global) = match plan_change(&s, &skill, &fields).await {
         Ok(planned) => planned,
         Err(why) => return Ok(refuse(&headers, &why)),
     };
-    match change::commit_change(&s, &headers, &csrf, repos, write).await {
-        Ok(outcome) => Ok(change::respond(&s, &headers, &outcome, &skill.href()).await),
-        Err(e) => Ok(e.into_response(&headers)),
+    let outcome = if repos.is_empty() {
+        change::Outcome::Unchanged
+    } else {
+        match change::commit_change(&s, &headers, &csrf, repos, write).await {
+            Ok(outcome) => outcome,
+            Err(e) => return Ok(e.into_response(&headers)),
+        }
+    };
+    if let Some((record, now)) = outside_global {
+        s.updates.upsert_global_lock_records(&[record], &now).await;
     }
+    s.updates
+        .clear_review_item(skill.home.key(), skill.name.as_str())
+        .await;
+    Ok(change::respond(&s, &headers, &outcome, &skill.href()).await)
 }
 
 /// The new folder's files: bytes and whether each is executable, by path.
@@ -1301,13 +1339,47 @@ fn resolve(prepared: &Prepared, fields: &[(String, String)]) -> Result<(NewFiles
     Ok((files, touched))
 }
 
+/// Post-commit global lock record to write atomically when `.skill-lock.json` is outside git.
+type OutsideGlobalUpdate = Option<((String, GitHubSource, Baseline), String)>;
+
+fn build_single_update_repos(
+    skill: &Locked,
+    touched: bool,
+    lock_target: Option<&(RepoKind, PathBuf, String)>,
+) -> Vec<RepoChange> {
+    let message = format!("Update {} from {}", skill.name, skill.src.slug());
+    let mut repos = Vec::new();
+    if touched {
+        repos.push(RepoChange {
+            kind: skill.kind.clone(),
+            root: skill.root.clone(),
+            paths: vec![PathBuf::from(&skill.rel)],
+            message: message.clone(),
+        });
+    }
+    if let Some((kind, root, rel)) = lock_target {
+        if let Some(r) = repos.iter_mut().find(|r| &r.root == root) {
+            r.paths.push(PathBuf::from(rel));
+        } else {
+            repos.push(RepoChange {
+                kind: kind.clone(),
+                root: root.clone(),
+                paths: vec![PathBuf::from(rel)],
+                message,
+            });
+        }
+    }
+    repos
+}
+
 /// Works the update out again (so it is exactly what the preview pinned) and returns the
-/// repos it commits and the write to run inside the change.
+/// repos it commits, the write to run inside the change, and any post-commit outside
+/// global lock update.
 async fn plan_change(
     s: &AppState,
     skill: &Locked,
     fields: &[(String, String)],
-) -> Result<(Vec<RepoChange>, change::Apply), String> {
+) -> Result<(Vec<RepoChange>, change::Apply, OutsideGlobalUpdate), String> {
     let Some(listed) = s.updates.listing(skill).await.filter(|l| l.tree.is_ok()) else {
         return Err("Check for updates first; nothing changed.".to_owned());
     };
@@ -1327,9 +1399,6 @@ async fn plan_change(
         );
     }
     let (files, touched) = resolve(&prepared, fields)?;
-    // What the lock records: the version taken, hashed the way its kind of record is. A
-    // project record gets the hash `npx skills update` compares, over every file it
-    // downloads, so the CLI then sees the skill as current.
     let baseline = match skill.lock.kind {
         LockKind::Global => Baseline::Tree(prepared.up.sha.clone()),
         LockKind::Project => match s
@@ -1348,30 +1417,24 @@ async fn plan_change(
         }
         _ => None,
     };
-    let message = format!("Update {} from {}", skill.name, skill.src.slug());
-    let mut repos = Vec::new();
-    if touched {
-        repos.push(RepoChange {
-            kind: skill.kind.clone(),
-            root: skill.root.clone(),
-            paths: vec![PathBuf::from(&skill.rel)],
-            message: message.clone(),
-        });
-    }
-    if let Some((kind, root, rel)) = &lock_target {
-        if let Some(r) = repos.iter_mut().find(|r| &r.root == root) {
-            r.paths.push(PathBuf::from(rel));
-        } else {
-            repos.push(RepoChange {
-                kind: kind.clone(),
-                root: root.clone(),
-                paths: vec![PathBuf::from(rel)],
-                message,
-            });
+    let now = iso_now();
+    let outside_global = match &skill.place {
+        LockPlace::Outside { .. }
+            if skill.lock.kind == LockKind::Global && skill.lock.writable() =>
+        {
+            Some((
+                (skill.name.to_string(), skill.src.clone(), baseline.clone()),
+                now.clone(),
+            ))
         }
-    }
-    if repos.is_empty() {
-        return Err("Keeping your version changes no file, and the lock isn't in a repo Mixtape commits; nothing changed.".to_owned());
+        _ => None,
+    };
+    let repos = build_single_update_repos(skill, touched, lock_target.as_ref());
+    if repos.is_empty() && outside_global.is_none() {
+        return Err(
+            "Keeping your version changes no file, and the lock isn't writable; nothing changed."
+                .to_owned(),
+        );
     }
     let new_tree = Tree {
         files: files
@@ -1387,17 +1450,13 @@ async fn plan_change(
     let (root, rel) = (skill.root.clone(), skill.rel.clone());
     let (lock_path, lock_kind) = (skill.lock.path.clone(), skill.lock.kind);
     let (name, source) = (skill.name.to_string(), skill.source.clone());
-    let now = iso_now();
     let pin = prepared.local.pin.clone();
     let write: change::Apply = Box::new(move || {
-        // The pin was checked before the git lock was taken; an edit or update committed
-        // since would be written over, so the folder is read again here, under the lock.
         still_pinned(&root, &rel, &pin)?;
         if touched {
             write_folder(&root, &rel, &new_tree)?;
         }
         if let Some((_, lock_root, lock_rel)) = lock_target {
-            // Read again under the git lock, so a change made meanwhile isn't overwritten.
             let fresh = lock::read_lock(&lock_path, lock_kind)
                 .ok()
                 .flatten()
@@ -1408,7 +1467,7 @@ async fn plan_change(
         }
         Ok(())
     });
-    Ok((repos, write))
+    Ok((repos, write, outside_global))
 }
 
 /// Refuses when the skill's folder is no longer the one the preview showed.
@@ -1428,6 +1487,521 @@ fn write_folder(root: &Path, rel: &str, tree: &Tree) -> Result<(), String> {
         .map_err(|e| format!("Removing the old copy failed: {e}."))?;
     mixtape_fs::library::write_tree(root, rel, tree)
         .map_err(|e| format!("Writing the update failed: {e}."))
+}
+
+// ---------------------------------------------------------------- Update all, Auto-update & Add from GitHub handlers
+
+#[derive(Debug)]
+struct BatchRowView {
+    index: Option<usize>,
+    key: String,
+    name: String,
+    source: String,
+    class_label: &'static str,
+    warn: bool,
+    detail: String,
+    flags: Vec<String>,
+    href: String,
+    local_pin: String,
+    upstream_pin: String,
+}
+
+#[derive(Template)]
+#[template(path = "updates_all.html")]
+struct UpdatesAllPage {
+    page: Page,
+    checked: bool,
+    rows: Vec<BatchRowView>,
+    applicable: usize,
+    conflicts: usize,
+    flagged: usize,
+    errors: usize,
+    send_on_save: bool,
+}
+
+/// `GET /skills/updates/all`: batch preview of all updatable skills.
+pub(crate) async fn batch_preview_page(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<crate::ListQuery>,
+) -> Result<Response, AppError> {
+    if let Some(r) = require_session(&s, &headers, "/skills/updates/all") {
+        return Ok(r);
+    }
+    let preview = batch::build_batch_preview(&s).await?;
+    let snap = s.snapshot().await?;
+    let mut page = s.page(
+        &headers,
+        "/skills",
+        "Update all skills",
+        &snap,
+        &Scope::Global,
+        false,
+    );
+    q.apply(&mut page, &s);
+    let mut next_idx = 0usize;
+    let mut touches_knowledge = false;
+    let rows: Vec<BatchRowView> = preview
+        .items
+        .iter()
+        .map(|item| {
+            let applicable = item.class.auto_applicable_in_batch();
+            let index = if applicable {
+                let idx = next_idx;
+                next_idx += 1;
+                if item.home_key == "private" {
+                    touches_knowledge = true;
+                }
+                Some(idx)
+            } else {
+                None
+            };
+            BatchRowView {
+                index,
+                key: format!("{}/{}", item.home_key, item.name),
+                name: item.name.clone(),
+                source: item.source.clone(),
+                class_label: item.class.label(),
+                warn: !applicable,
+                detail: item.detail.clone(),
+                flags: item.flags.clone(),
+                href: item.href.clone(),
+                local_pin: item.local_pin.clone(),
+                upstream_pin: item.upstream_pin.clone(),
+            }
+        })
+        .collect();
+    let send_on_save =
+        touches_knowledge && s.writer.as_ref().is_some_and(|w| w.settings().send_on_save);
+    Ok(Html(
+        UpdatesAllPage {
+            page,
+            checked: preview.checked,
+            rows,
+            applicable: preview.applicable_count(),
+            conflicts: preview.conflict_count,
+            flagged: preview.flagged_count,
+            errors: preview.error_count,
+            send_on_save,
+        }
+        .render()?,
+    )
+    .into_response())
+}
+
+/// `POST /skills/updates/all`: applies all pinned Clean & Merged skills in one atomic change.
+pub(crate) async fn batch_apply(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(fields): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    let csrf = field(&fields, "csrf").to_owned();
+    match batch::apply_all(&s, &headers, &csrf, &fields).await {
+        Ok(done) => {
+            tracing::info!(count = done.updated.len(), "batch updated skills");
+            Ok(change::respond(&s, &headers, &done.outcome, "/skills/updates").await)
+        }
+        Err(e) => Ok(e.into_response(&headers)),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct AutoUpdateForm {
+    #[serde(default)]
+    csrf: String,
+    /// `"all"` for `[updates] auto-update-all`, or a home key (`"private"`, `"public"`,
+    /// `"global"`, or a project slug) together with `name`.
+    #[serde(default)]
+    scope: String,
+    #[serde(default)]
+    name: String,
+    /// `"on"` / `"true"`, `"off"` / `"false"`, or `"default"` / `""` (per-skill only).
+    #[serde(default)]
+    mode: String,
+    #[serde(default)]
+    next: String,
+}
+
+/// `POST /skills/updates/auto`: toggles global `auto-update-all` or per-skill `auto-update`
+/// in `<knowledge>/mixtape/placements.toml` via `change::edit_placements`.
+pub(crate) async fn toggle_auto_update(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<AutoUpdateForm>,
+) -> Result<Response, AppError> {
+    if let Err(e) = change::authorise(&s, &headers, &form.csrf) {
+        return Ok(e.into_response(&headers));
+    }
+    let next = if form.next.is_empty() {
+        "/skills/updates"
+    } else {
+        form.next.as_str()
+    };
+    if form.scope == "all" {
+        let on = match form.mode.as_str() {
+            "on" | "true" | "1" => true,
+            "off" | "false" | "0" => false,
+            _ => {
+                return Ok(change::form_error(
+                    &headers,
+                    AppError::Bad("Auto-update mode must be on or off.".to_owned()),
+                ));
+            }
+        };
+        let message = if on {
+            "Turn auto-update on for all skills".to_owned()
+        } else {
+            "Turn auto-update off for all skills".to_owned()
+        };
+        let res = change::edit_placements(&s, &headers, &form.csrf, message, move |p| {
+            p.updates.auto_update_all = on;
+            Ok(())
+        })
+        .await;
+        return Ok(match res {
+            Ok(outcome) => change::respond(&s, &headers, &outcome, next).await,
+            Err(e) => e.into_response(&headers),
+        });
+    }
+
+    let Ok(slug) = Slug::new(form.name.clone()) else {
+        return Ok(change::form_error(
+            &headers,
+            AppError::Bad("Invalid skill name.".to_owned()),
+        ));
+    };
+    let scope = if form.scope == "global" || form.scope == "private" || form.scope == "public" {
+        Scope::Global
+    } else if let Some(proj) = s
+        .sources
+        .projects
+        .iter()
+        .find(|p| p.name.as_str() == form.scope)
+    {
+        Scope::Project(proj.name.clone())
+    } else {
+        return Ok(change::form_error(
+            &headers,
+            AppError::Bad(format!("Unknown scope '{}'.", form.scope)),
+        ));
+    };
+    let value = match form.mode.as_str() {
+        "on" | "true" | "1" => Some(true),
+        "off" | "false" | "0" => Some(false),
+        "default" | "" => None,
+        _ => {
+            return Ok(change::form_error(
+                &headers,
+                AppError::Bad("Auto-update mode must be on, off, or default.".to_owned()),
+            ));
+        }
+    };
+    let mode_word = match value {
+        Some(true) => "on",
+        Some(false) => "off",
+        None => "default",
+    };
+    let message = format!("Set auto-update for {slug} to {mode_word}");
+    let res = change::edit_placements(&s, &headers, &form.csrf, message, move |p| {
+        p.set_auto_update(&scope, &slug, value);
+        Ok(())
+    })
+    .await;
+    Ok(match res {
+        Ok(outcome) => change::respond(&s, &headers, &outcome, next).await,
+        Err(e) => e.into_response(&headers),
+    })
+}
+
+#[derive(Debug)]
+struct DiscoveredView {
+    slug: String,
+    description: String,
+    folder: String,
+    tree_sha: String,
+    file_count: usize,
+    flags: Vec<String>,
+    already_exists: bool,
+}
+
+#[derive(Debug)]
+struct RejectedView {
+    folder: String,
+    reason: String,
+}
+
+#[derive(Template)]
+#[template(path = "add_github.html")]
+struct AddGitHubPage {
+    page: Page,
+    repo_input: String,
+    git_ref: String,
+    target: String,
+    targets: Vec<(String, String)>,
+    error: String,
+    discovered_repo: String,
+    discovered_ref: String,
+    skills: Vec<DiscoveredView>,
+    rejected: Vec<RejectedView>,
+    truncated: bool,
+    send_on_save: bool,
+}
+
+fn target_choices(s: &AppState) -> Vec<(String, String)> {
+    let mut out = vec![("global".to_owned(), "Global (Knowledge)".to_owned())];
+    for p in &s.sources.projects {
+        out.push((p.name.to_string(), format!("Project: {}", p.name)));
+    }
+    out
+}
+
+/// `GET /skills/add-github`: renders the Add from GitHub form. Never fetches GitHub on GET.
+pub(crate) async fn add_github_form(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<crate::ListQuery>,
+) -> Result<Response, AppError> {
+    if let Some(r) = require_session(&s, &headers, "/skills/add-github") {
+        return Ok(r);
+    }
+    let snap = s.snapshot().await?;
+    let mut page = s.page(
+        &headers,
+        "/skills",
+        "Add from GitHub",
+        &snap,
+        &Scope::Global,
+        false,
+    );
+    q.apply(&mut page, &s);
+    let target = if q.scope.is_empty() {
+        "global".to_owned()
+    } else {
+        q.scope
+    };
+    let send_on_save = s.writer.as_ref().is_some_and(|w| w.settings().send_on_save);
+    Ok(Html(
+        AddGitHubPage {
+            page,
+            repo_input: String::new(),
+            git_ref: String::new(),
+            target,
+            targets: target_choices(&s),
+            error: String::new(),
+            discovered_repo: String::new(),
+            discovered_ref: String::new(),
+            skills: Vec::new(),
+            rejected: Vec::new(),
+            truncated: false,
+            send_on_save,
+        }
+        .render()?,
+    )
+    .into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct DiscoverForm {
+    #[serde(default)]
+    csrf: String,
+    #[serde(default)]
+    repo: String,
+    #[serde(default)]
+    git_ref: String,
+    #[serde(default)]
+    target: String,
+}
+
+fn render_add_github_error(
+    s: &AppState,
+    page: Page,
+    form: DiscoverForm,
+    target: String,
+    send_on_save: bool,
+    status: axum::http::StatusCode,
+    error: String,
+) -> Result<Response, AppError> {
+    let html = AddGitHubPage {
+        page,
+        repo_input: form.repo,
+        git_ref: form.git_ref,
+        target,
+        targets: target_choices(s),
+        error,
+        discovered_repo: String::new(),
+        discovered_ref: String::new(),
+        skills: Vec::new(),
+        rejected: Vec::new(),
+        truncated: false,
+        send_on_save,
+    }
+    .render()?;
+    Ok((status, Html(html)).into_response())
+}
+
+fn to_discovered_views(
+    result: discover::DiscoveryResult,
+) -> (Vec<DiscoveredView>, Vec<RejectedView>, bool) {
+    let skills = result
+        .skills
+        .into_iter()
+        .map(|sk| DiscoveredView {
+            slug: sk.slug.to_string(),
+            description: sk.description,
+            folder: sk.folder,
+            tree_sha: sk.tree_sha,
+            file_count: sk.files.len(),
+            flags: sk.scan.reasons(),
+            already_exists: sk.already_exists,
+        })
+        .collect();
+    let rejected = result
+        .rejected
+        .into_iter()
+        .map(|r| RejectedView {
+            folder: r.folder,
+            reason: r.reason,
+        })
+        .collect();
+    (skills, rejected, result.truncated)
+}
+
+/// `POST /skills/add-github/discover`: validates the GitHub repo input and lists
+/// discoverable skills (and scanner flags) without writing anything.
+pub(crate) async fn add_github_discover(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<DiscoverForm>,
+) -> Result<Response, AppError> {
+    if let Err(e) = change::authorise(&s, &headers, &form.csrf) {
+        return Ok(e.into_response(&headers));
+    }
+    let snap = s.snapshot().await?;
+    let page = s.page(
+        &headers,
+        "/skills",
+        "Add from GitHub",
+        &snap,
+        &Scope::Global,
+        false,
+    );
+    let target_str = if form.target.is_empty() {
+        "global".to_owned()
+    } else {
+        form.target.clone()
+    };
+    let send_on_save =
+        target_str == "global" && s.writer.as_ref().is_some_and(|w| w.settings().send_on_save);
+
+    let (home, _, _, _) = match discover::resolve_target(&s, &target_str) {
+        Ok(t) => t,
+        Err(AppError::Bad(why)) => {
+            return render_add_github_error(
+                &s,
+                page,
+                form,
+                target_str,
+                send_on_save,
+                axum::http::StatusCode::BAD_REQUEST,
+                why,
+            );
+        }
+        Err(e) => return Err(e),
+    };
+    let spec = match discover::parse_github_input(&form.repo, Some(&form.git_ref)) {
+        Ok(spec) => spec,
+        Err(why) => {
+            return render_add_github_error(
+                &s,
+                page,
+                form,
+                target_str,
+                send_on_save,
+                axum::http::StatusCode::BAD_REQUEST,
+                why,
+            );
+        }
+    };
+
+    let existing = discover::existing_slugs_in(&snap.catalog.skills, &home);
+    let result = match discover::discover_skills(&s.updates.github, &spec, &existing).await {
+        Ok(result) => result,
+        Err(why) => {
+            return render_add_github_error(
+                &s,
+                page,
+                form,
+                target_str,
+                send_on_save,
+                axum::http::StatusCode::OK,
+                why,
+            );
+        }
+    };
+    let (skills, rejected, truncated) = to_discovered_views(result);
+    Ok(Html(
+        AddGitHubPage {
+            page,
+            repo_input: form.repo,
+            git_ref: spec.git_ref.clone().unwrap_or_default(),
+            target: target_str,
+            targets: target_choices(&s),
+            error: String::new(),
+            discovered_repo: spec.slug(),
+            discovered_ref: spec.git_ref.unwrap_or_default(),
+            skills,
+            rejected,
+            truncated,
+            send_on_save,
+        }
+        .render()?,
+    )
+    .into_response())
+}
+
+/// `POST /skills/add-github/install`: installs selected skill(s) from GitHub into Global
+/// or a registered project in one atomic commit and records them in the lock file.
+pub(crate) async fn add_github_install(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(fields): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    let csrf = field(&fields, "csrf").to_owned();
+    if let Err(e) = change::authorise(&s, &headers, &csrf) {
+        return Ok(e.into_response(&headers));
+    }
+    let repo = field(&fields, "repo");
+    let git_ref = field(&fields, "git_ref");
+    let target = field(&fields, "target");
+    let spec = match discover::parse_github_input(repo, Some(git_ref)) {
+        Ok(spec) => spec,
+        Err(why) => return Ok(refuse(&headers, &why)),
+    };
+    let selected: Vec<String> = fields
+        .iter()
+        .filter(|(k, _)| k == "skill")
+        .map(|(_, v)| v.clone())
+        .collect();
+    let mut pins: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    for (k, v) in &fields {
+        if k == "pin"
+            && let Some((sha, folder)) = v.split_once(':')
+            && github::is_sha(sha)
+        {
+            pins.insert(folder.to_owned(), sha.to_owned());
+        }
+    }
+    match discover::install_selected(&s, &headers, &csrf, &spec, target, &selected, &pins).await {
+        Ok(outcome) => {
+            let next = if target.is_empty() || target == "global" || target == "private" {
+                "/skills".to_owned()
+            } else {
+                format!("/skills?scope={target}")
+            };
+            Ok(change::respond(&s, &headers, &outcome, &next).await)
+        }
+        Err(e) => Ok(e.into_response(&headers)),
+    }
 }
 
 #[cfg(test)]

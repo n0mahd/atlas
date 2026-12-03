@@ -1888,13 +1888,14 @@ and marks, built in from `crates/mixtape-web/`.
   for good), and the design doc says so. Prevention (a second signature machines require,
   or CTAP2 signing) is the owner's call.
 
-## 00XX · 2026-12-03 · Timed 24-hour passkey delegation for routine background sync
+## 0081 · 2026-12-03 · Timed 24-hour passkey delegation for routine background sync
 Routine edits (skills, instructions, memory notes, restrictive-only skill placements,
-read-only subagents and plain slash commands) made in the hub UI can auto-release in the
-background for up to 24 hours after a single owner passkey tap, while every
-security-sensitive change — and every agent-written change via `/gateway/mixtape`
-(`Mixtape-Change: mcp`) — continues to require a direct passkey tap, enforced
-cryptographically on every client machine (`mixtaped`).
+read-only subagents and plain slash commands) made in the hub UI — and clean, unedited,
+unflagged upstream skill auto-updates — can auto-release in the background for up to 24
+hours after a single owner passkey tap, while every security-sensitive change — and every
+agent-written change via `/gateway/mixtape` (`Mixtape-Change: mcp`) or outside git commit —
+continues to require a direct passkey tap, enforced cryptographically on every client
+machine (`mixtaped`).
 - **Wire format (`mixtape-core`)**: `Delegation` (`#[serde(deny_unknown_fields)]`: `format`,
   `hub`, `delegate_public_key`, `issued_at`, `expires_at`, `scope: "routine-only"`),
   `SignedDelegation` (owner WebAuthn assertion over domain-separated
@@ -1922,27 +1923,73 @@ cryptographically on every client machine (`mixtaped`).
   is empty on an upgraded client), and diffs each fetched verified tree against
   `refs/mixtape/applied^{tree}` using a strict allow-list (`routine_diff_reasons`):
   whole-tree case-collision detection, reserved top-level spelling checks, no top-level
-  dot-paths, strict per-source routine paths, mode `100644` only, NUL-free UTF-8 `<= 1 MiB`,
-  no shebangs, no executable/script/code/binary extensions, no paths referenced by existing
-  hooks, strict frontmatter key allow-lists for `SKILL.md`/`commands/*.md`/`agents/*.md`
-  with raw YAML anchor/alias/merge-key/tag refusal and fail-closed parsing (plus inline
-  `` !`…` `` rejection and non-empty read-only `tools` enforcement on agents), strict
+  dot-paths (except `.agents/skills/<slug>/...` in project repos), strict per-source routine
+  paths, mode `100644` only, NUL-free UTF-8 `<= 1 MiB`, no shebangs, no
+  executable/script/code/binary extensions, no paths referenced by existing hooks, strict
+  frontmatter key allow-lists for `SKILL.md`/`commands/*.md`/`agents/*.md` with raw YAML
+  anchor/alias/merge-key/tag refusal and fail-closed parsing (plus inline `` !`…` ``
+  rejection and a strict read-only `tools` allow-list on agents), strict
   `mixtape/placements.toml` policy (no deletion, no `claude-reads-agents-md` or `[keep]` or
-  `only-projects` changes, `off` may only grow), and zero `mixtape_core::scan` flags. Any
-  violation causes total refusal with zero side effects.
-- **Hub store, revocation, and routes (`mixtape-web::delegation`)**: `<state>/delegation.json`
-  (written atomically via `create_new` unique temp files mode `0600`, OS CSPRNG seed via
-  `getrandom`, `Zeroizing` in memory for both raw and base64 secret keys, never logged or
-  exposed in HTTP responses or `Debug`). Immediate hub-side revocation (`POST /delegation/revoke`
-  or removing a passkey) deletes `<state>/delegation.json`, zeroizes the key, and persists a
-  monotonic `revoked_before` cutoff in `<state>/delegation-revoked.json`; the next owner-tap
-  update embeds `delegations_not_before` so every paired machine cryptographically rejects
-  earlier delegations even if the hub key was previously stolen. `GET /delegation/status`
-  requires an authenticated passkey session (`401 Unauthorized` otherwise).
-  `distribute::try_auto_release` runs only after unlock and routine UI saves (`edit.rs`,
-  `change.rs`), never for Core MCP writes (`core_mcp/write.rs`).
+  `only-projects` changes, `off` may only grow, `[updates]`/`auto-update` switches allowed),
+  strict `skills-lock.json` policy in projects (only updating `computedHash` on already-tracked
+  skills, never adding or redirecting a source repo), and zero `mixtape_core::scan` flags.
+  Any violation causes total refusal with zero side effects.
+- **Hub store, commit-origin gate, revocation, and routes (`mixtape-web::delegation`)**:
+  `<state>/delegation.json` (written atomically via `create_new` unique temp files mode
+  `0600`, OS CSPRNG seed via `getrandom`, `Zeroizing` in memory for both raw and base64
+  secret keys, never logged or exposed in HTTP responses or `Debug`). Immediate hub-side
+  revocation (`POST /delegation/revoke` or removing a passkey) deletes
+  `<state>/delegation.json`, zeroizes the key, and persists a monotonic `revoked_before`
+  cutoff in `<state>/delegation-revoked.json` (failing the revoke request if persistence
+  fails); the next owner-tap update embeds `delegations_not_before` so every paired machine
+  cryptographically rejects earlier delegations even if the hub key was previously stolen.
+  `GET /delegation/status` requires an authenticated passkey session (`401 Unauthorized`
+  otherwise). `distribute::auto_release_reasons` walks `commits_between` on every changed
+  source and refuses auto-release unless every commit carries `Mixtape-Change: hub` or
+  `Mixtape-Change: auto-update` (preventing `Mixtape-Change: mcp` or outside git commits
+  from riding along on a later UI save or unlock).
 - **Clock trust and residual risk**: Delegation expiry rests on each client machine's local
   wall clock (`now`); a machine whose clock is set far behind cannot detect expiry until an
   owner-signed revocation epoch arrives. Plain text edits to instructions, memory notes, or
   skill markdown remain within routine scope and are gated by the content scanner (whose
   pattern-based limits are documented in the debt register).
+
+## 0082 · 2026-12-03 · Updatable skills: Update all, auto-update, and Add from GitHub
+Skills tracked from GitHub gain batch updates (**Update all**), an opt-in background
+**Auto-update** loop, and **Add from GitHub** discovery and installation, while keeping full
+compatibility with `skills` CLI v1.7.0 (`vercel-labs/skills`):
+- **Auto-update settings live in git (`mixtape/placements.toml`), never in `.skill-lock.json`:**
+  top-level `[updates] auto-update-all = true` (omitted when `false`) and per-skill
+  `auto-update = true | false` on `[global.<name>]` / `[project.<p>.<name>]` (omitted when
+  `None`, inheriting `auto-update-all`). Existing `placements.toml` files remain byte-identical
+  when defaults are unchanged.
+- **Lock compatibility and atomic global writes:** `mixtape_fs::lock::LockFile::with_record`
+  and `upsert_record` create or update v3 global locks (2-space indent, no trailing newline)
+  and v1 project locks (sorted by name, trailing newline). Project locks commit inside the
+  project repo; the hub's global `.skill-lock.json` is written atomically after the commit
+  via `write_global_lock` (creating a `0700` parent folder if needed and refusing symlinks on
+  the immediate parent or target). Because `.skill-lock.json` lives outside git on the hub
+  machine only, whether global source records should also move into `<knowledge>` is recorded
+  in `documents/strategy.md`.
+- **Update all (`/skills/updates/all`):** previews every tracked skill with an available
+  update as `Clean`, `Merged`, `Conflict` (skipped), `Flagged` (content scanner flags or
+  added/changed executable `0755` scripts — skipped for individual passkey review) or `Error`,
+  then applies all pinned `Clean` and `Merged` skills in one atomic `mixtape_fs::change::run`
+  (one commit per affected repo), re-checking every skill folder under the git lock before
+  writing anything.
+- **Auto-update timer (6h default in `mixtape-hub`):** off by default (zero GitHub calls
+  when nothing is opted in), respects GitHub's rate-limit reset window and `MAX_REPOS` /
+  `CONCURRENCY` limits. Strictly commits only unedited, clean, unflagged, non-executable
+  updates with `"Auto-update skill <name> from <owner>/<repo>"` and trailer
+  `Mixtape-Change: auto-update`, and triggers `distribute::try_auto_release` so clean updates
+  auto-sync while a 24-hour delegation is active. Any skill with local edits, conflicts,
+  content scanner flags, files over 1 MiB, auto-starting files, or executable (`0755`) files
+  is never auto-applied and is recorded in memory for Home's **To review**.
+- **Add from GitHub (`/skills/add-github`):** strictly validates `owner/repo` and
+  `https://github.com/owner/repo[.git|/tree/<ref>]` inputs, never fetches GitHub on `GET`,
+  discovers `SKILL.md` folders via `GitHub::list_tree` with SHA verification and pre-download
+  size checks, refuses symlinks (`120000`), submodules (`160000`), unsafe slugs,
+  auto-starting files, oversized folders and existing-name collisions, runs
+  `mixtape_core::scan` before adding, pins each discovered folder's `tree_sha` into the
+  install form (refusing if upstream changed since discovery), and installs selected skills
+  into Global or a registered Project in one atomic commit plus v1.7.0 lock record.

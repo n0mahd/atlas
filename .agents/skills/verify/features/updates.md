@@ -6,6 +6,9 @@ GitHub source and updated in place (documents/skills.md).
 ## Routes
 - `GET /skills/updates`
 - `POST /skills/updates/check`
+- `GET /skills/updates/all`
+- `POST /skills/updates/all`
+- `POST /skills/updates/auto`
 - `GET /skills/{home}/{name}/update`
 - `POST /skills/{home}/{name}/update`
 
@@ -14,7 +17,23 @@ GitHub source and updated in place (documents/skills.md).
   GitHub nothing.
 - Per skill: unedited skills update; edited ones merge; a clash is shown and nothing is
   written. The lock entry moves to the new folder hash; an execute-bit change counts.
-- Project locks are written; locks outside Mixtape are left alone.
+- **Update all** (`/skills/updates/all`): batch preview classifying every updatable skill
+  as Clean, Merged, Conflict (skipped), Flagged (content scanner flag or added/changed
+  executable `0755` script, skipped for individual passkey review) or Error; applies Clean
+  and Merged skills in one atomic commit per affected repo with stale-folder checks under
+  the git lock.
+- **Auto-update** (`POST /skills/updates/auto` + 6h hub background loop): settings live in
+  `mixtape/placements.toml` (`[updates] auto-update-all` and per-skill `auto-update`).
+  Strictly commits only unedited, clean, unflagged, non-executable updates with trailer
+  `Mixtape-Change: auto-update`; edited, clashing, flagged or executable updates are held
+  for owner review in Home's **To review**.
+- **Add from GitHub** (`/skills/add-github`): parses `owner/repo` or `https://github.com/...`
+  (with optional `/tree/<ref>`), discovers skills via `GitHub::list_tree`, refuses symlinks,
+  submodules, unsafe slugs and oversized folders, runs the content scanner before adding,
+  and installs into Global or a registered project in one atomic commit with v1.7.0 lock
+  records.
+- Project locks are written in the same project commit; the hub's global `.skill-lock.json`
+  is updated atomically on disk after commit (creating parent `0700` dir, refusing symlinks).
 - Rate limits say when to try again; redirects stay on the API's origin; a folder hash
   that doesn't add up is refused. A passkey session is needed.
 

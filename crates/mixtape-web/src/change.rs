@@ -146,6 +146,33 @@ pub(crate) async fn commit_mcp(
     outcome
 }
 
+/// Runs `apply` and commits `repos` for a clean, unflagged background skill auto-update.
+///
+/// Always carries the `Mixtape-Change: auto-update` trailer and never pushes automatically
+/// without a passkey (a caller hook decides whether to release).
+pub(crate) async fn commit_auto_update(
+    s: &AppState,
+    mut repos: Vec<RepoChange>,
+    apply: Apply,
+) -> Result<Outcome, ChangeError> {
+    let w = Arc::clone(s.writer.as_ref().ok_or(ChangeError::ReadOnly)?);
+    for r in &mut repos {
+        r.message = mixtape_git::with_auto_update_trailer(&r.message);
+    }
+    let writer = Arc::clone(&w);
+    let outcome = tokio::task::spawn_blocking(move || {
+        mixtape_fs::change::run(&writer.git, false, &repos, apply).map_err(ChangeError::Refused)
+    })
+    .await
+    .unwrap_or_else(|_| {
+        Err(ChangeError::Refused(
+            "The auto-update stopped unexpectedly.".to_owned(),
+        ))
+    });
+    s.invalidate().await;
+    outcome
+}
+
 /// Changes `mixtape/placements.toml` alone, as one commit in the knowledge repo: the file
 /// is read and written inside the change, under the git lock (see
 /// [`mixtape_fs::change::rewrite_placements`]).

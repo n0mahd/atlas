@@ -23,6 +23,6 @@ pub mod skill_files;
 pub mod skill_folder;
 pub mod subagents;
 
-pub use catalog::load_catalog;
+pub use catalog::{load_catalog, parse_skill_frontmatter};
 pub use harness::{scan_harnesses, scan_projects};
 pub use paths::{Project, Sources, discover_projects};

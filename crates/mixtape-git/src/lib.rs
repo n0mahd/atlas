@@ -21,6 +21,8 @@ pub const MIXTAPE_TRAILER_KEY: &str = "Mixtape-Change";
 pub const MIXTAPE_TRAILER: &str = "Mixtape-Change: hub";
 /// The trailer commits made through the built-in Mixtape MCP server carry.
 pub const MIXTAPE_MCP_TRAILER: &str = "Mixtape-Change: mcp";
+/// The trailer commits made by the hub's background skill auto-updater carry.
+pub const MIXTAPE_AUTO_UPDATE_TRAILER: &str = "Mixtape-Change: auto-update";
 
 fn has_mixtape_trailer(message: &str) -> bool {
     let prefix = format!("{MIXTAPE_TRAILER_KEY}:");
@@ -28,13 +30,23 @@ fn has_mixtape_trailer(message: &str) -> bool {
 }
 
 /// `message` with [`MIXTAPE_TRAILER`] as its last paragraph (once), preserving any
-/// existing `Mixtape-Change:` trailer such as [`MIXTAPE_MCP_TRAILER`].
+/// existing `Mixtape-Change:` trailer such as [`MIXTAPE_MCP_TRAILER`] or
+/// [`MIXTAPE_AUTO_UPDATE_TRAILER`].
 #[must_use]
 pub fn with_mixtape_trailer(message: &str) -> String {
     if has_mixtape_trailer(message) {
         return message.to_owned();
     }
     format!("{}\n\n{MIXTAPE_TRAILER}", message.trim_end())
+}
+
+/// `message` with [`MIXTAPE_AUTO_UPDATE_TRAILER`] as its last paragraph (once).
+#[must_use]
+pub fn with_auto_update_trailer(message: &str) -> String {
+    if has_mixtape_trailer(message) {
+        return message.to_owned();
+    }
+    format!("{}\n\n{MIXTAPE_AUTO_UPDATE_TRAILER}", message.trim_end())
 }
 
 /// The git trailer key recording which paired machine submitted an MCP commit.

@@ -75,6 +75,9 @@ pub(crate) struct Entry {
     #[serde(rename = "type")]
     pub kind: String,
     pub sha: String,
+    /// Byte size reported by GitHub for `blob` entries, when present.
+    #[serde(default)]
+    pub size: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -225,6 +228,16 @@ impl GitHub {
             .map_err(|_| Problem::Unavailable)
     }
 
+    /// Whether GitHub's rate-limit pause window is currently active.
+    pub(crate) fn is_rate_limited(&self) -> bool {
+        let now = SystemTime::now();
+        self.paused_until
+            .lock()
+            .ok()
+            .and_then(|g| *g)
+            .is_some_and(|until| now < until)
+    }
+
     /// The repository's whole tree at `git_ref`, or its default branch. One request.
     pub(crate) async fn repo_tree(
         &self,
@@ -235,6 +248,16 @@ impl GitHub {
         self.tree(owner, repo, git_ref.unwrap_or("HEAD"))
             .await?
             .ok_or(Problem::NotFound)
+    }
+
+    /// Alias of [`Self::repo_tree`]: lists a GitHub repository's tree at `git_ref` (or `HEAD`).
+    pub(crate) async fn list_tree(
+        &self,
+        owner: &str,
+        repo: &str,
+        git_ref: Option<&str>,
+    ) -> Result<RepoTree, Problem> {
+        self.repo_tree(owner, repo, git_ref).await
     }
 
     /// Every file under the tree with this SHA, checked against it; `Ok(None)` when GitHub

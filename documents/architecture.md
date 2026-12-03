@@ -33,7 +33,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | Bringing things into Mixtape, Tidy up | `crates/mixtape-fs/src/outside.rs`, `crates/mixtape-web/src/import.rs`, `crates/mixtape-web/src/tidy.rs` |
 | A hook's command and the script it carries | `crates/mixtape-core/src/catalog/hook_command.rs` (reading the line), `crates/mixtape-fs/src/hook_carry.rs` (copying the script), `crates/mixtape-web/src/hook_repair.rs` (Home's one-time repair), `crates/mixtape-client/src/desired.rs` (`keep_what_runs_here`) |
 | Instruction files | `crates/mixtape-harness/src/readers.rs`, `crates/mixtape-harness/src/instructions.rs`, `crates/mixtape-web/src/instructions_manage.rs` |
-| Skill updates from GitHub | `crates/mixtape-fs/src/lock.rs`, `crates/mixtape-web/src/updates.rs` |
+| Skill updates & Add from GitHub | `crates/mixtape-fs/src/lock.rs`, `crates/mixtape-web/src/updates.rs`, `crates/mixtape-web/src/updates/batch.rs` (Update all & background auto-update), `crates/mixtape-web/src/updates/discover.rs` (Add from GitHub) |
 | Projects and memory on each machine | `crates/mixtape-client/src/project.rs`, `crates/mixtape-client/src/tree.rs` |
 | The MCP gateway and keys | `crates/mixtape-gateway/src/lib.rs` (one request), `crates/mixtape-gateway/src/stdio.rs` and `crates/mixtape-gateway/src/sandbox.rs` (hub-run servers and their walls), `crates/mixtape-web/src/gateway.rs` (signed servers, tokens, pages), `crates/mixtape-web/src/core_mcp/mod.rs` (built-in Mixtape MCP server at `/gateway/mixtape`), `crates/mixtape-keystore/src/lib.rs` |
 | Local Mixtape (`mixtaped ui`) | `documents/local-mixtape.md`, `crates/mixtape-client/src/ui/mod.rs` (server), `crates/mixtape-client/src/ui/gate.rs` (who may reach it), `crates/mixtape-client/templates/ui/` |
@@ -207,9 +207,11 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
   decision 00XX also the files of each tree a stored `VerifiedRelease` pins, for Knowledge
   and public skills: that tree only, never a commit, history, an unverified release or an
   unpinned tree. Unpairing a machine ends its token.
-- The hub also reads public GitHub repos (no sign-in) when the
-  owner checks skills installed with `npx skills` for updates; every file is checked
-  against its git SHA and nothing fetched is run (decision 0030).
+- The hub also reads public GitHub repos (no sign-in) when the owner checks skills for
+  updates, adds skills from GitHub, or enables opt-in skill auto-updates in
+  `mixtape/placements.toml`; every file is checked against its git SHA, nothing fetched is
+  run, and auto-update never applies edited, conflicted, flagged or executable skills
+  without owner review (decision 0030 and "Updatable skills").
 - mixtaped runs as a user service, never as root, and never executes content it receives.
   A local stdio MCP server starts, and a hook is installed, only if it arrived in a
   signed release (decisions 0009, 0010).
