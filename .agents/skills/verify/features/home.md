@@ -32,6 +32,9 @@ Instructions, Memory, Hooks, MCP servers), and **To review** when something wait
 - Tiles: none while Mixtape holds and finds nothing. Five columns on desktop, three under
   1000 px, two on phones with the fifth across both.
 
+- Background sync band between the tiles and To review (signed-in owner, after the first
+  signed update): see `send.md`.
+
 ## How to get to it (owner's view)
 Open the hub.
 

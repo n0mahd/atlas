@@ -24,10 +24,14 @@
     var res = await fetch(url, {
       method: "POST",
       credentials: "same-origin",
-      headers: { "Content-Type": "application/json", "X-Mixtape-CSRF": csrf() },
+      headers: { "Content-Type": "application/json", "Accept": "application/json", "X-Mixtape-CSRF": csrf() },
       body: JSON.stringify(body)
     });
-    if (!res.ok) throw new Error((await res.text()).trim() || "Something went wrong.");
+    if (!res.ok) {
+      var text = (await res.text()).trim();
+      try { text = JSON.parse(text).error || text; } catch (e) {}
+      throw new Error(text || "Something went wrong.");
+    }
     return res.json();
   }
 
@@ -137,6 +141,69 @@
         signature: toB64(cred.response.signature)
       }
     });
+  }
+
+  // Background sync (decision 0081): one tap signs a routine-only delegation that lets the
+  // hub send routine updates on its own for 24 hours. Resolves once the hub holds it.
+  async function unlockSync() {
+    var opts = await post("/delegation/start", {});
+    var cred = await navigator.credentials.get({ publicKey: {
+      challenge: toBuf(opts.challenge),
+      rpId: opts.rpId,
+      allowCredentials: opts.allowCredentials.map(function (c) { return { id: toBuf(c.id), type: c.type }; }),
+      userVerification: opts.userVerification,
+      timeout: opts.timeout
+    } });
+    return post("/delegation/finish", {
+      pending: opts.pending,
+      credential: {
+        credential_id: toB64(cred.rawId),
+        authenticator_data: toB64(cred.response.authenticatorData),
+        client_data_json: toB64(cred.response.clientDataJSON),
+        signature: toB64(cred.response.signature)
+      }
+    });
+  }
+
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-delegation-unlock]");
+    if (!button) return;
+    event.preventDefault();
+    var box = button.closest("section") || document;
+    var error = box.querySelector(".sync-error");
+    var fail = function (message) {
+      if (!error) return;
+      error.textContent = message;
+      error.hidden = false;
+    };
+    if (!window.PublicKeyCredential || !window.fetch) return fail("This browser can't use passkeys.");
+    if (error) error.hidden = true;
+    button.disabled = true;
+    // The page shows the live state, and any update the unlock sent at once.
+    unlockSync().then(function () { location.reload(); }).catch(function (e) {
+      button.disabled = false;
+      fail(e && e.name === "NotAllowedError" ? "The passkey prompt was closed, so background sync stays locked." : (e.message || String(e)));
+    });
+  });
+
+  // What is left of an unlocked background sync, counted down on the page.
+  function left(secs) {
+    var h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60);
+    if (h > 0) return h + "h " + m + "m";
+    return m > 0 ? m + "m" : "under a minute";
+  }
+  function countdown() {
+    var now = Date.now() / 1000, ended = false;
+    document.querySelectorAll("[data-expires-at]").forEach(function (el) {
+      var secs = Number(el.getAttribute("data-expires-at")) - now;
+      if (secs <= 0) ended = true;
+      else el.textContent = left(secs);
+    });
+    if (ended) location.reload();
+  }
+  if (document.querySelector("[data-expires-at]")) {
+    countdown();
+    setInterval(countdown, 30000);
   }
 
   function withParam(url, key) {

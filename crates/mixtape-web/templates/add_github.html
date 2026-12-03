@@ -1,15 +1,15 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="sections">
-  <section class="section" id="add-github">
-    <div class="section-head"><span class="num" aria-hidden="true">I</span><h2>Add skills from GitHub</h2></div>
+  <section class="section" id="add-github" aria-labelledby="find-head">
+    <div class="section-head step-head"><span class="step-mark{% if !discovered_repo.is_empty() %} done{% endif %}" aria-hidden="true">1</span><h2 id="find-head">Find skills in a repo</h2></div>
     {% if !error.is_empty() %}<p class="marginalia warn-note" role="alert">{{ error }}</p>{% endif %}
-    <form method="post" action="/skills/add-github/discover">
+    <form class="find-form" method="post" action="/skills/add-github/discover" data-busy="Looking…">
       <input type="hidden" name="csrf" value="{{ page.csrf }}">
-      <label>Repository <input type="text" name="repo" value="{{ repo_input }}" placeholder="owner/repo or https://github.com/owner/repo" required></label>
-      <label>Ref (optional) <input type="text" name="git_ref" value="{{ git_ref }}" placeholder="default branch"></label>
-      <label>Install to
-        <select name="target">
+      <label class="field grow">Repository<input class="search mono" type="text" name="repo" value="{{ repo_input }}" placeholder="owner/repo or a GitHub URL" required autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label class="field ref">Branch or tag<input class="search mono" type="text" name="git_ref" value="{{ git_ref }}" placeholder="default branch" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label class="field ref">Add to
+        <select class="select" name="target">
           {% for t in targets %}
           <option value="{{ t.0 }}"{% if t.0 == target %} selected{% endif %}>{{ t.1 }}</option>
           {% endfor %}
@@ -17,12 +17,15 @@
       </label>
       <button class="button-ink" type="submit">Discover skills</button>
     </form>
+    <p class="section-note">Reads the public repo once, without signing in to GitHub. Nothing is added yet.</p>
+  </section>
 
-    {% if !discovered_repo.is_empty() %}
-    <h3>Skills in <span class="mono">{{ discovered_repo }}</span>{% if !discovered_ref.is_empty() %} (<span class="mono">{{ discovered_ref }}</span>){% endif %}</h3>
-    {% if truncated %}<p class="marginalia">GitHub truncated the repository listing; individual skill folders were verified separately.</p>{% endif %}
+  {% if !discovered_repo.is_empty() %}
+  <section class="section" id="discovered" aria-labelledby="choose-head">
+    <div class="section-head step-head"><span class="step-mark" aria-hidden="true">2</span><h2 id="choose-head">Choose what to add</h2><span class="count">{{ skills.len() }} found</span></div>
+    <p class="section-note">From <span class="mono">{{ discovered_repo }}</span>{% if !discovered_ref.is_empty() %} at <span class="mono">{{ discovered_ref }}</span>{% endif %}.{% if truncated %} GitHub cut the listing short, so each skill folder was checked on its own.{% endif %}</p>
     {% if skills.is_empty() %}
-    <p class="empty">No installable skills were found in this repository.</p>
+    <p class="empty">No skills this hub can add were found in this repo.</p>
     {% else %}
     <form method="post" action="/skills/add-github/install"{% if send_on_save %} data-send-on-save{% endif %}>
       <input type="hidden" name="csrf" value="{{ page.csrf }}">
@@ -31,29 +34,38 @@
       <input type="hidden" name="target" value="{{ target }}">
       <ul class="rows">
         {% for sk in skills %}
-        <li><div class="row static">
+        <li>
           <input type="hidden" name="pin" value="{{ sk.tree_sha }}:{{ sk.folder }}">
-          <label>
-            <input type="checkbox" name="skill" value="{{ sk.folder }}"{% if sk.already_exists %} disabled{% endif %}>
-            <span class="row-name">{{ sk.slug }}</span>
+          <label class="found-row{% if sk.already_exists %} taken{% endif %}">
+            <input type="checkbox" name="skill" value="{{ sk.folder }}"{% if sk.already_exists %} disabled{% else if sk.flags.is_empty() %} checked{% endif %}>
+            <span class="row-main">
+              <span class="row-name">{{ sk.slug }}</span>
+              {% if !sk.description.is_empty() %}<span class="row-desc">{{ sk.description }}</span>{% endif %}
+              <span class="found-meta"><span class="row-meta mono">{{ sk.folder }} · {{ sk.file_count }} file{% if sk.file_count != 1 %}s{% endif %}</span>{% if sk.already_exists %}<span class="row-kind">Already in Mixtape</span>{% else if sk.flags.is_empty() %}<span class="row-kind ok">Clean</span>{% else %}<span class="row-kind warn"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>Flagged</span>{% endif %}</span>
+              {% if !sk.flags.is_empty() %}
+              <ul class="flags">
+                {% for f in sk.flags %}
+                <li>{{ f }}</li>
+                {% endfor %}
+              </ul>
+              {% endif %}
+            </span>
           </label>
-          <span class="row-desc">{{ sk.description }} · {{ sk.file_count }} file(s){% if sk.already_exists %} · Already exists{% endif %}</span>
-          {% if !sk.flags.is_empty() %}
-          <ul class="flags">
-            {% for f in sk.flags %}
-            <li>{{ f }}</li>
-            {% endfor %}
-          </ul>
-          {% endif %}
-        </div></li>
+        </li>
         {% endfor %}
       </ul>
-      <button class="button-ink" type="submit">Install selected</button>
+      <div class="add-foot">
+        <span class="editor-note">Adds to {% for t in targets %}{% if t.0 == target %}<strong>{{ t.1 }}</strong>{% endif %}{% endfor %} and tracks each skill for updates. Flagged skills start unticked: read what was found before you add one.{% if send_on_save %} Sending them to your machines asks for a passkey tap unless background sync is unlocked and nothing added is flagged.{% endif %}</span>
+        <button class="button-ink" type="submit">Add selected</button>
+      </div>
+      <p class="marginalia warn-note" data-error hidden role="alert"></p>
     </form>
     {% endif %}
+  </section>
 
-    {% if !rejected.is_empty() %}
-    <h3>Refused folders</h3>
+  {% if !rejected.is_empty() %}
+  <section class="section" id="refused" aria-labelledby="refused-head">
+    <div class="section-head"><h2 id="refused-head">Refused folders</h2><span class="count">{{ rejected.len() }}</span></div>
     <ul class="rows">
       {% for r in rejected %}
       <li><div class="row static">
@@ -61,8 +73,8 @@
       </div></li>
       {% endfor %}
     </ul>
-    {% endif %}
-    {% endif %}
   </section>
+  {% endif %}
+  {% endif %}
 </div>
 {% endblock %}

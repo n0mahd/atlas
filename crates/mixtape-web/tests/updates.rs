@@ -1625,9 +1625,9 @@ async fn auto_update_commits_clean_skips_edited_flagged_executable_and_surfaces_
     let (status, home_page) = hub.get("/").await;
     assert_eq!(status, StatusCode::OK);
     assert!(home_page.contains("To review"), "{home_page}");
-    assert!(home_page.contains("Skill beta has an update waiting for review"));
-    assert!(home_page.contains("Skill risky has an update waiting for review"));
-    assert!(home_page.contains("Skill execs has an update waiting for review"));
+    assert!(home_page.contains("Skill update beta waits for you"));
+    assert!(home_page.contains("Skill update risky waits for you"));
+    assert!(home_page.contains("Skill update execs waits for you"));
     assert!(home_page.contains("/skills/private/risky/update"));
     assert!(home_page.contains("/skills/private/execs/update"));
 }

@@ -3,22 +3,37 @@ Appearance
 System
 Light
 Dark
-IUpdates0
+IBackground synclocked
+LockedSend your first update with a passkey tap. Your machines learn your passkey from it, and then one tap can unlock routine syncing for 24 hours.
+Synced automatically while unlocked
+Edits to skills, instructions and memory
+Turning a skill off for an agent
+Clean skill updates from GitHub: no local edits, no scripts, nothing flagged
+Always asks for your passkey
+Hooks and MCP servers
+Turning a skill back on, or changing which projects it goes to
+Passkeys, CLI tokens and projects
+Scripts, executable files and anything the scanner flags
+Changes an agent makes through Mixtape's MCP server
+Locking out a lost passkey on every machine, with your next tap
+Auto-update tracked skillsOff
+Checks GitHub every 6 hours and commits only clean, unedited, unflagged updates. Edited, flagged and script updates wait in Home's To review. Each skill can opt out.
+IIUpdates0
 Send changes to my machines when I saveOne passkey tap saves and sends. Machines update within a minute.
 Also push project repos after savingPushing main may deploy the project.
 Save
 Nothing has been sent to your machines yet
 Send now
-IIPasskeys1
+IIIPasskeys1
 Verify laptop[masked]
 Add a second passkey, such as your phone or a security key, so losing one doesn't lock you out.
 Name the new passkey
 Add a passkey
 Sign out everywhereEnds every passkey session, this one too. Each browser signs in again with a passkey.
 Sign out all
-IIICLI tokens0
+IVCLI tokens0
 Create a CLI tokenLets another computer add and remove machines from its terminal.
 Name the CLI token
 Create token
-IVGateway use0
+VGateway use0
 No tool calls yet.

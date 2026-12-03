@@ -17,7 +17,6 @@ use crate::updates::{
     Asks, Check, Fate, Listed, LockPlace, Locked, NewFiles, Prepared, Standing, Updates, bounded,
     field, iso_now, locate, read_local, repo_key, still_pinned, write_folder,
 };
-use crate::views::Notice;
 use crate::{AppError, AppState};
 
 /// Default interval between background auto-update checks (6 hours).
@@ -287,8 +286,13 @@ fn parse_batch_requests(
     let mut i = 0usize;
     loop {
         let key = field(fields, &format!("s{i}"));
+        // Each row carries its pins; an unticked row sends them without its `s{i}`.
         if key.is_empty() {
-            break;
+            if field(fields, &format!("l{i}")).is_empty() {
+                break;
+            }
+            i += 1;
+            continue;
         }
         let Some((home_key, name)) = key.split_once('/') else {
             return Err(ChangeError::Refused(
@@ -703,23 +707,6 @@ impl Updates {
     pub(crate) async fn review_items(&self) -> Vec<AutoReviewItem> {
         self.review.lock().await.values().cloned().collect()
     }
-
-    /// Notices for Home's **To review** section.
-    pub(crate) async fn review_notices(&self) -> Vec<Notice> {
-        self.review
-            .lock()
-            .await
-            .values()
-            .map(|item| Notice {
-                text: format!(
-                    "Skill {} has an update waiting for review: {}",
-                    item.name, item.reason
-                ),
-                href: item.href.clone(),
-                action: "Review",
-            })
-            .collect()
-    }
 }
 
 async fn refresh_auto_update_repos(state: &AppState, opted_in: &[Locked]) -> usize {
@@ -1006,4 +993,36 @@ pub async fn run_auto_update_tick(state: &AppState) -> AutoUpdateTickReport {
         process_auto_update_skill(state, skill, &mut report).await;
     }
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_batch_requests;
+
+    fn fields(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    /// Update all's ticks: an unticked row sends its pins without `s{i}` and is left out,
+    /// while the rows after it still count.
+    #[test]
+    fn an_unticked_row_is_skipped_and_later_rows_still_apply() {
+        let f = fields(&[
+            ("s0", "private/alpha"),
+            ("l0", "a1"),
+            ("u0", "a2"),
+            ("l1", "b1"),
+            ("u1", "b2"),
+            ("s2", "shop/gamma"),
+            ("l2", "c1"),
+            ("u2", "c2"),
+        ]);
+        let got = parse_batch_requests(&f).unwrap();
+        let names: Vec<_> = got.iter().map(|r| (r.0.as_str(), r.1.as_str())).collect();
+        assert_eq!(names, [("private", "alpha"), ("shop", "gamma")]);
+        assert!(parse_batch_requests(&fields(&[("l0", "a1"), ("u0", "a2")])).is_err());
+    }
 }

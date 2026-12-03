@@ -10,7 +10,9 @@ verify-hublaptop (not paired)
 Filter skills
 Subagents 1
 Needs attention 0
+Updates
 Select
+Add from GitHub
 New skill
 Tidy up: 1 project skill
 IGlobal3

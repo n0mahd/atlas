@@ -795,6 +795,72 @@ impl Updates {
     }
 }
 
+// ---------------------------------------------------------------- Auto-update on the Skills list
+
+/// A tracked skill's Auto-update switch, for its drawer on the Skills list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AutoRow {
+    /// The home key the switch posts (`private`, `public` or a project).
+    pub scope: String,
+    pub on: bool,
+    /// The skill has its own setting instead of following the default.
+    pub overridden: bool,
+}
+
+impl AutoRow {
+    /// "On · follows the default", "Off (override)" and so on.
+    pub(crate) const fn state(&self) -> &'static str {
+        match (self.on, self.overridden) {
+            (true, false) => "On · follows the default",
+            (false, false) => "Off · follows the default",
+            (true, true) => "On (override)",
+            (false, true) => "Off (override)",
+        }
+    }
+}
+
+/// The Auto-update switches the Skills list shows, by `home/name`: only skills with a
+/// GitHub lock record, and only for a signed-in owner. Reads nothing beyond the snapshot.
+#[derive(Debug, Default)]
+pub(crate) struct AutoUpdates {
+    rows: HashMap<String, AutoRow>,
+    /// Saving the switch commits to Knowledge and the owner sends on save.
+    pub send: bool,
+}
+
+impl AutoUpdates {
+    pub(crate) fn of(s: &AppState, snap: &crate::views::Snapshot, signed_in: bool) -> Self {
+        let Some(w) = s.writer.as_ref().filter(|_| signed_in) else {
+            return Self::default();
+        };
+        let placements = &snap.catalog.placements;
+        let rows = snap
+            .catalog
+            .skills
+            .iter()
+            .filter(|sk| snap.library.source(&sk.home, sk.name.as_str()).is_some())
+            .map(|sk| {
+                let own = placements.of(&sk.home, &sk.name).auto_update;
+                let row = AutoRow {
+                    scope: sk.home.key().to_owned(),
+                    on: own.unwrap_or(placements.updates.auto_update_all),
+                    overridden: own.is_some(),
+                };
+                (format!("{}/{}", sk.home.key(), sk.name), row)
+            })
+            .collect();
+        Self {
+            rows,
+            send: w.settings().send_on_save,
+        }
+    }
+
+    /// The switch for the row whose key is `home/name`, if it is tracked.
+    pub(crate) fn row(&self, key: &str) -> Option<&AutoRow> {
+        self.rows.get(key)
+    }
+}
+
 // ---------------------------------------------------------------- pages
 
 #[derive(Debug)]
@@ -818,6 +884,8 @@ struct UpdatesPage {
     left_out: usize,
     updatable: usize,
     auto_update_all: bool,
+    /// Auto-update switches commit to Knowledge and the owner sends on save.
+    send_on_save: bool,
 }
 
 #[derive(Debug)]
@@ -974,6 +1042,7 @@ pub(crate) async fn list(
             left_out: unchecked(&locked, last.as_deref()),
             updatable,
             auto_update_all,
+            send_on_save: s.writer.as_ref().is_some_and(|w| w.settings().send_on_save),
         }
         .render()?,
     )
@@ -1498,7 +1567,8 @@ struct BatchRowView {
     name: String,
     source: String,
     class_label: &'static str,
-    warn: bool,
+    /// "Clean", "Merged", "Conflict", "Flagged" or "Error", for the row's pill.
+    short: &'static str,
     detail: String,
     flags: Vec<String>,
     href: String,
@@ -1517,6 +1587,8 @@ struct UpdatesAllPage {
     flagged: usize,
     errors: usize,
     send_on_save: bool,
+    /// Background sync is unlocked, so routine updates reach machines without a tap.
+    sync_active: bool,
 }
 
 /// `GET /skills/updates/all`: batch preview of all updatable skills.
@@ -1562,7 +1634,7 @@ pub(crate) async fn batch_preview_page(
                 name: item.name.clone(),
                 source: item.source.clone(),
                 class_label: item.class.label(),
-                warn: !applicable,
+                short: item.class.short(),
                 detail: item.detail.clone(),
                 flags: item.flags.clone(),
                 href: item.href.clone(),
@@ -1583,6 +1655,7 @@ pub(crate) async fn batch_preview_page(
             flagged: preview.flagged_count,
             errors: preview.error_count,
             send_on_save,
+            sync_active: s.delegation_status().active,
         }
         .render()?,
     )

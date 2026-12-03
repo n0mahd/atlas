@@ -903,6 +903,17 @@ fn push_knowledge_for_release(
     Ok(())
 }
 
+/// The hub holds at least one update signed with the owner's passkey. Until then nothing
+/// can sync on its own: machines learn the owner's keys from that first signed update.
+pub(crate) fn has_owner_release(writer: &Writer) -> bool {
+    writer.releases.numbers().iter().any(|n| {
+        writer
+            .releases
+            .get(*n)
+            .is_some_and(|r| r.signature.is_some())
+    })
+}
+
 /// Pure blocking core of [`try_auto_release`]: checks scope, signs with the active
 /// ephemeral Ed25519 key, verifies with [`mixtape_verify::verify_release_at`], pushes
 /// Knowledge if configured, and stores the `VerifiedRelease` under the git lock.
@@ -917,13 +928,7 @@ fn run_auto_release(
     let Ok(_guard) = writer.git.lock() else {
         return AutoReleaseOutcome::Failed("Another save is stuck.".to_owned());
     };
-    let has_owner_release = writer.releases.numbers().iter().any(|n| {
-        writer
-            .releases
-            .get(*n)
-            .is_some_and(|r| r.signature.is_some())
-    });
-    if !has_owner_release {
+    if !has_owner_release(writer) {
         return AutoReleaseOutcome::NotDelegated;
     }
     let Some(latest_signed) = writer.releases.latest() else {
