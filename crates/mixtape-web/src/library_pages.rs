@@ -231,7 +231,7 @@ pub(crate) async fn bulk(State(s): State<AppState>, headers: HeaderMap, body: St
         Action::Delete => skill_ops::delete_skills(&s, &headers, &b.csrf, asked.skills).await,
     };
     match result {
-        Ok(outcome) => respond(&s, &headers, &outcome, &back),
+        Ok(outcome) => respond(&s, &headers, &outcome, &back).await,
         Err(ChangeError::Refused(msg)) if !wants_json(&headers) => {
             refused_page(&s, &headers, &msg, &back).await
         }
@@ -538,7 +538,7 @@ async fn new_skill(s: &AppState, headers: &HeaderMap, f: &NewForm) -> Result<Res
     };
     let next = format!("/skills/{}/{name}", home.key());
     match skill_ops::create_skill(s, headers, &f.csrf, home, name, f.description.clone()).await {
-        Ok(outcome) => Ok(respond(s, headers, &outcome, &next)),
+        Ok(outcome) => Ok(respond(s, headers, &outcome, &next).await),
         Err(ChangeError::Refused(msg)) => fail(msg).await,
         Err(e) => Ok(e.into_response(headers)),
     }

@@ -203,16 +203,16 @@ impl Authenticator {
         let a = self.assert(&options);
         let r = &a["response"];
         let text = |v: &Value| v.as_str().unwrap().to_owned();
-        let signed = mixtape_core::release::SignedRelease {
-            number: manifest.number,
-            manifest: b64url(&bytes),
-            signature: mixtape_core::release::Signature {
+        let signed = mixtape_core::release::SignedRelease::owner(
+            manifest.number,
+            b64url(&bytes),
+            mixtape_core::release::Signature {
                 credential_id: text(&a["id"]),
                 authenticator_data: text(&r["authenticatorData"]),
                 client_data_json: text(&r["clientDataJSON"]),
                 signature: text(&r["signature"]),
             },
-        };
+        );
         let rp_id = rp_id(&self.origin);
         let hub = mixtape_verify::Hub {
             origin: &self.origin,

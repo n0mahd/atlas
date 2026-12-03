@@ -234,6 +234,7 @@ impl World {
             sources: self.sources.clone(),
             owner_keys: keys.iter().map(|k| k.owner()).collect(),
             projects: Vec::new(),
+            delegations_not_before: None,
         }
     }
 
@@ -255,11 +256,11 @@ impl World {
 
 fn signed(manifest: &Manifest, by: &Key) -> SignedRelease {
     let bytes = serde_json::to_vec(manifest).unwrap();
-    SignedRelease {
-        number: manifest.number,
-        manifest: encode(&bytes),
-        signature: by.sign(&Sha256::digest(&bytes)),
-    }
+    SignedRelease::owner(
+        manifest.number,
+        encode(&bytes),
+        by.sign(&Sha256::digest(&bytes)),
+    )
 }
 
 /// Every entry under `dir`, without following links: link targets, file bytes and modes.
@@ -517,7 +518,7 @@ fn a_bad_signature_is_refused() {
         |w, key| {
             let mut r = signed(&w.manifest(3, &[key]), key);
             let other = signed(&w.manifest(4, &[key]), key);
-            r.signature.signature = other.signature.signature;
+            r.signature.as_mut().unwrap().signature = other.signature.unwrap().signature;
             r
         },
         "signature doesn't verify",

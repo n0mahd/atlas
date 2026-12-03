@@ -1133,6 +1133,1068 @@ fn parse_diff(text: &str, dir: &str) -> Vec<DiffLine> {
     out
 }
 
+/// Checks whether every difference between `old_tree` and `new_tree` in `repo` (for
+/// `source`) is strictly routine and safe to apply under a timed 24-hour delegation.
+///
+/// Uses a strict allow-list model: returns an empty list ONLY when every change stays
+/// inside allowed routine content paths, carries mode `100644`, is valid NUL-free UTF-8
+/// text (`<= 1 MiB`) without a shebang or executable/code extension, passes strict
+/// frontmatter/YAML and `mixtape/placements.toml` rules, touches no file referenced by
+/// existing hooks, introduces no case collisions, and triggers zero content-scanner flags.
+///
+/// # Errors
+/// When the trees or a changed blob cannot be read from git (fail-closed).
+pub fn routine_diff_reasons(
+    repo: &Repo,
+    source: &SourceId,
+    old_tree: &str,
+    new_tree: &str,
+) -> Result<Vec<String>, String> {
+    use std::collections::BTreeMap;
+
+    if old_tree == new_tree {
+        return Ok(Vec::new());
+    }
+
+    let old_entries = repo
+        .list_tree(old_tree)
+        .map_err(|e| format!("couldn't read previously applied tree: {e}"))?;
+    let new_entries = repo
+        .list_tree(new_tree)
+        .map_err(|e| format!("couldn't read new update tree: {e}"))?;
+
+    let old_map: BTreeMap<String, (String, String)> = old_entries
+        .into_iter()
+        .map(|(mode, oid, path)| (path, (mode, oid)))
+        .collect();
+    let new_map: BTreeMap<String, (String, String)> = new_entries
+        .into_iter()
+        .map(|(mode, oid, path)| (path, (mode, oid)))
+        .collect();
+
+    let mut reasons = Vec::new();
+
+    // 1. Whole-tree case-collision check (prevents macOS APFS case-collision bypasses).
+    check_tree_case_collisions(&new_map, &mut reasons);
+
+    // 2. Reject any top-level entry in the candidate tree whose lowercase name collides
+    //    with a reserved directory/file under a different spelling (e.g. `Skills/`).
+    check_tree_reserved_top_level(&new_map, &mut reasons);
+
+    // 3. Collect all paths referenced by existing hooks in the applied tree.
+    let hook_refs = collect_hook_references(repo, &old_map);
+
+    let mut all_paths: BTreeSet<&str> = BTreeSet::new();
+    for p in old_map.keys() {
+        all_paths.insert(p.as_str());
+    }
+    for p in new_map.keys() {
+        all_paths.insert(p.as_str());
+    }
+
+    for path in all_paths {
+        let old_entry = old_map.get(path);
+        let new_entry = new_map.get(path);
+        if old_entry == new_entry {
+            continue;
+        }
+        check_routine_path(
+            repo,
+            source,
+            path,
+            &old_map,
+            new_entry,
+            &hook_refs,
+            &mut reasons,
+        )?;
+    }
+
+    Ok(reasons)
+}
+
+/// Top-level reserved names (lowercase -> canonical spelling).
+const RESERVED_TOP_LEVEL: [(&str, &str); 10] = [
+    ("hooks", "hooks"),
+    ("mcp.toml", "mcp.toml"),
+    ("skills", "skills"),
+    ("instructions", "instructions"),
+    ("memory", "memory"),
+    ("commands", "commands"),
+    ("agents", "agents"),
+    ("mixtape", "mixtape"),
+    ("agents.md", "AGENTS.md"),
+    ("claude.md", "CLAUDE.md"),
+];
+
+/// Executable, script, source code, and binary extensions refused under delegation
+/// (case-insensitive).
+const FORBIDDEN_EXTENSIONS: &[&str] = &[
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "ksh",
+    "csh",
+    "py",
+    "pyw",
+    "pyc",
+    "js",
+    "mjs",
+    "cjs",
+    "ts",
+    "mts",
+    "cts",
+    "jsx",
+    "tsx",
+    "rb",
+    "pl",
+    "pm",
+    "ps1",
+    "psm1",
+    "psd1",
+    "bat",
+    "cmd",
+    "php",
+    "lua",
+    "awk",
+    "sed",
+    "r",
+    "swift",
+    "go",
+    "rs",
+    "c",
+    "cc",
+    "cpp",
+    "cxx",
+    "h",
+    "hpp",
+    "java",
+    "kt",
+    "scala",
+    "cs",
+    "vb",
+    "vbs",
+    "wsf",
+    "applescript",
+    "scpt",
+    "exe",
+    "dll",
+    "so",
+    "dylib",
+    "wasm",
+    "jar",
+    "class",
+    "o",
+    "a",
+    "bin",
+    "com",
+    "msi",
+    "dmg",
+    "pkg",
+    "deb",
+    "rpm",
+    "appimage",
+];
+
+/// Strict frontmatter top-level key allow-list for `SKILL.md` (case-insensitive).
+const SKILL_ALLOWED_KEYS: &[&str] = &[
+    "name",
+    "description",
+    "license",
+    "compatibility",
+    "metadata",
+    "version",
+    "author",
+    "tags",
+    "argument-hint",
+    "disable-model-invocation",
+    "user-invocable",
+    "model",
+];
+
+/// Strict frontmatter top-level key allow-list for `commands/*.md` (case-insensitive).
+const COMMAND_ALLOWED_KEYS: &[&str] = &[
+    "name",
+    "description",
+    "argument-hint",
+    "model",
+    "disable-model-invocation",
+];
+
+/// Strict frontmatter top-level key allow-list for `agents/*.md` (case-insensitive).
+const AGENT_ALLOWED_KEYS: &[&str] = &["name", "description", "model", "color", "tools"];
+
+/// Checks the entire candidate tree for any two paths or directory prefixes that collide
+/// under ASCII case folding.
+fn check_tree_case_collisions(
+    new_map: &std::collections::BTreeMap<String, (String, String)>,
+    reasons: &mut Vec<String>,
+) {
+    use std::collections::BTreeMap;
+
+    let mut seen_files: BTreeMap<String, &str> = BTreeMap::new();
+    let mut seen_dirs: BTreeMap<String, String> = BTreeMap::new();
+
+    for path in new_map.keys() {
+        let lower = path.to_ascii_lowercase();
+        if let Some(prev) = seen_files.insert(lower.clone(), path.as_str())
+            && prev != path.as_str()
+        {
+            reasons.push(format!(
+                "{path} collides in case with {prev} (requires a passkey tap)"
+            ));
+        }
+        if let Some(prev_dir) = seen_dirs.get(&lower) {
+            reasons.push(format!(
+                "{path} collides in case with directory {prev_dir} (requires a passkey tap)"
+            ));
+        }
+        let mut prefix = String::new();
+        let parts: Vec<&str> = path.split('/').collect();
+        for dir in &parts[..parts.len().saturating_sub(1)] {
+            if !prefix.is_empty() {
+                prefix.push('/');
+            }
+            prefix.push_str(dir);
+            let prefix_lower = prefix.to_ascii_lowercase();
+            if let Some(prev_file) = seen_files.get(&prefix_lower) {
+                reasons.push(format!(
+                    "directory {prefix} collides in case with {prev_file} (requires a passkey tap)"
+                ));
+            }
+            if let Some(prev_dir) = seen_dirs.get(&prefix_lower) {
+                if prev_dir != &prefix {
+                    let msg = format!(
+                        "directory {prefix} collides in case with {prev_dir} (requires a passkey tap)"
+                    );
+                    if !reasons.contains(&msg) {
+                        reasons.push(msg);
+                    }
+                }
+            } else {
+                seen_dirs.insert(prefix_lower, prefix.clone());
+            }
+        }
+    }
+}
+
+/// Checks if `top` matches a reserved top-level name under a non-canonical spelling.
+fn wrong_case_reserved(top: &str) -> Option<&'static str> {
+    RESERVED_TOP_LEVEL
+        .iter()
+        .find(|(lower, canonical)| top.eq_ignore_ascii_case(lower) && top != *canonical)
+        .map(|(_, canonical)| *canonical)
+}
+
+fn check_tree_reserved_top_level(
+    new_map: &std::collections::BTreeMap<String, (String, String)>,
+    reasons: &mut Vec<String>,
+) {
+    let mut reported: BTreeSet<&str> = BTreeSet::new();
+    for path in new_map.keys() {
+        let top = path.split('/').next().unwrap_or("");
+        if let Some(canonical) = wrong_case_reserved(top)
+            && reported.insert(top)
+        {
+            reasons.push(format!(
+                "{top} differs from reserved name {canonical} only in case (requires a passkey tap)"
+            ));
+        }
+    }
+}
+
+#[derive(Default)]
+struct HookReferences {
+    /// Lowercased path strings named in existing hook commands/scripts.
+    paths: BTreeSet<String>,
+    /// Lowercased basenames of scripts executed by existing hooks.
+    script_basenames: BTreeSet<String>,
+}
+
+impl HookReferences {
+    fn record_path(&mut self, raw: &str, is_script: bool) {
+        let trimmed = raw
+            .trim()
+            .trim_matches(['"', '\''])
+            .trim_start_matches("~/")
+            .replace('\\', "/");
+        if trimmed.is_empty() {
+            return;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if is_script
+            && let Some(base) = lower.rsplit('/').next()
+            && !base.is_empty()
+        {
+            self.script_basenames.insert(base.to_owned());
+        }
+        self.paths.insert(lower);
+    }
+
+    fn matches(&self, repo_path: &str) -> bool {
+        let path_lower = repo_path.to_ascii_lowercase();
+        let slash_path = format!("/{path_lower}");
+        let base_lower = path_lower.rsplit('/').next().unwrap_or(path_lower.as_str());
+        if self.script_basenames.contains(base_lower) {
+            return true;
+        }
+        for r in &self.paths {
+            let stripped = r
+                .trim_start_matches("./")
+                .trim_start_matches("../")
+                .trim_start_matches('/');
+            if r == &path_lower
+                || stripped == path_lower
+                || r.ends_with(&slash_path)
+                || stripped.ends_with(&slash_path)
+            {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Scans all `hooks/*/hook.toml` and their scripts in the applied tree (`old_map`) to find
+/// any path referenced by a currently active hook.
+fn collect_hook_references(
+    repo: &Repo,
+    old_map: &std::collections::BTreeMap<String, (String, String)>,
+) -> HookReferences {
+    use mixtape_core::catalog::hook_command::{PathAt, read, wrapper_line};
+    use mixtape_core::scan::MAX_SCAN_BYTES;
+
+    let mut refs = HookReferences::default();
+    let mut record_line = |line: &str| {
+        let cmd = read(line);
+        for s in &cmd.scripts {
+            match &s.path {
+                PathAt::Home(rest) => refs.record_path(rest, true),
+                PathAt::Absolute(p) | PathAt::Own(p) => refs.record_path(p, true),
+            }
+        }
+        for p in &cmd.also {
+            refs.record_path(p, false);
+        }
+        for p in &cmd.also_at {
+            match p {
+                PathAt::Home(rest) => refs.record_path(rest, false),
+                PathAt::Absolute(abs) | PathAt::Own(abs) => refs.record_path(abs, false),
+            }
+        }
+        // Also collect any raw path-like tokens (containing `/`) so unclear shell lines
+        // (e.g. `$REPO/skills/foo/helper.txt`) are still caught.
+        for tok in line.split_whitespace() {
+            let cleaned = tok.trim_matches(['"', '\'', ';', '&', '|', '(', ')']);
+            if cleaned.contains('/') {
+                refs.record_path(cleaned, false);
+            }
+        }
+    };
+
+    for (path, (_, oid)) in old_map {
+        let parts: Vec<&str> = path.split('/').collect();
+        if parts.len() != 3
+            || !parts[0].eq_ignore_ascii_case("hooks")
+            || !parts[2].eq_ignore_ascii_case("hook.toml")
+        {
+            continue;
+        }
+        let Ok(bytes) = repo.read_blob(oid, MAX_SCAN_BYTES as u64) else {
+            continue;
+        };
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            continue;
+        };
+        let Ok(manifest) = toml::from_str::<HookManifest>(text) else {
+            continue;
+        };
+        record_line(&manifest.run);
+        let script_path = format!("{}/{}/{}", parts[0], parts[1], manifest.run);
+        if let Some((_, script_oid)) = old_map.get(&script_path)
+            && let Ok(script_bytes) = repo.read_blob(script_oid, MAX_SCAN_BYTES as u64)
+            && let Ok(script_text) = std::str::from_utf8(&script_bytes)
+        {
+            if let Some(line) = wrapper_line(script_text) {
+                record_line(line);
+            }
+            for line in script_text.lines() {
+                let t = line.trim();
+                if t.is_empty() || t.starts_with('#') {
+                    continue;
+                }
+                record_line(t);
+            }
+        }
+    }
+    refs
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RoutineKind {
+    Plain,
+    SkillMd,
+    Command,
+    Agent,
+    Placements,
+}
+
+fn has_valid_components(parts: &[&str]) -> bool {
+    !parts.is_empty()
+        && parts
+            .iter()
+            .all(|c| !c.is_empty() && *c != "." && *c != ".." && !c.eq_ignore_ascii_case(".git"))
+}
+
+fn is_valid_skill_slug(slug: &str) -> bool {
+    !slug.starts_with('.') && mixtape_core::kernel::Slug::new(slug).is_ok()
+}
+
+fn is_valid_md_subpath(rest: &[&str]) -> bool {
+    !rest.is_empty()
+        && rest.iter().all(|c| !c.starts_with('.'))
+        && rest.last().is_some_and(|f| f.strip_suffix(".md").is_some())
+}
+
+fn skill_routine_kind(rest: &[&str]) -> RoutineKind {
+    if rest
+        .last()
+        .is_some_and(|f| f.eq_ignore_ascii_case("SKILL.md"))
+    {
+        RoutineKind::SkillMd
+    } else {
+        RoutineKind::Plain
+    }
+}
+
+/// Classifies a path against the strict routine-only allow-list for `source`.
+/// Returns `None` if the path is outside the allow-list (and therefore must be refused).
+fn allowed_routine_kind(source: &SourceId, parts: &[&str]) -> Option<RoutineKind> {
+    if !has_valid_components(parts) {
+        return None;
+    }
+    let first = parts[0];
+    if first.starts_with('.') || wrong_case_reserved(first).is_some() {
+        return None;
+    }
+    match (source, parts) {
+        (SourceId::Knowledge | SourceId::Project(_), ["skills", slug, rest @ ..])
+        | (SourceId::PublicSkills, [slug, rest @ ..])
+            if is_valid_skill_slug(slug)
+                && !rest.is_empty()
+                && !mixtape_harness::skills::starts_by_itself(rest) =>
+        {
+            Some(skill_routine_kind(rest))
+        }
+        (SourceId::Knowledge | SourceId::Project(_), ["instructions", rest @ ..])
+        | (SourceId::Knowledge, ["memory", rest @ ..])
+            if !rest.is_empty() =>
+        {
+            Some(RoutineKind::Plain)
+        }
+        (SourceId::Knowledge | SourceId::Project(_), ["AGENTS.md"])
+        | (SourceId::PublicSkills, ["README.md"]) => Some(RoutineKind::Plain),
+        (SourceId::Knowledge | SourceId::Project(_), ["commands", rest @ ..])
+            if is_valid_md_subpath(rest) =>
+        {
+            Some(RoutineKind::Command)
+        }
+        (SourceId::Knowledge | SourceId::Project(_), ["agents", rest @ ..])
+            if is_valid_md_subpath(rest) =>
+        {
+            Some(RoutineKind::Agent)
+        }
+        (SourceId::Knowledge, ["mixtape", "placements.toml"]) => Some(RoutineKind::Placements),
+        _ => None,
+    }
+}
+
+fn check_routine_path(
+    repo: &Repo,
+    source: &SourceId,
+    path: &str,
+    old_map: &std::collections::BTreeMap<String, (String, String)>,
+    new_entry: Option<&(String, String)>,
+    hook_refs: &HookReferences,
+    reasons: &mut Vec<String>,
+) -> Result<(), String> {
+    let parts: Vec<&str> = path.split('/').collect();
+    let first = parts.first().copied().unwrap_or("");
+
+    // Hooks and MCP server config always need an owner passkey tap (including deletions
+    // and case variants on case-insensitive filesystems).
+    if first.eq_ignore_ascii_case("hooks") {
+        reasons.push(format!("{path} changes hooks (requires a passkey tap)"));
+        return Ok(());
+    }
+    if first.eq_ignore_ascii_case(mixtape_core::catalog::MCP_FILE) {
+        reasons.push(format!(
+            "{path} changes MCP servers (requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+
+    // Files inside a skill folder that an agent starts by itself.
+    let skill_rest = match (source, parts.as_slice()) {
+        (SourceId::Knowledge | SourceId::Project(_), ["skills", name, rest @ ..])
+            if !name.starts_with('.') =>
+        {
+            Some(rest)
+        }
+        (SourceId::PublicSkills, [name, rest @ ..]) if !name.starts_with('.') => Some(rest),
+        _ => None,
+    };
+    if skill_rest.is_some_and(mixtape_harness::skills::starts_by_itself) {
+        reasons.push(format!(
+            "{path} is a file an agent starts by itself (requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+
+    if new_entry.is_none() {
+        // Deletion check: refuse deleting placements.toml or any non-routine path.
+        if path.eq_ignore_ascii_case(mixtape_core::catalog::PLACEMENTS_FILE) {
+            reasons.push(format!(
+                "{path} deletes placements configuration (requires a passkey tap)"
+            ));
+            return Ok(());
+        }
+        if allowed_routine_kind(source, &parts).is_none() {
+            reasons.push(format!(
+                "{path} deletes a file outside routine sync scope (requires a passkey tap)"
+            ));
+        }
+        return Ok(());
+    }
+
+    let Some((new_mode, new_oid)) = new_entry else {
+        unreachable!();
+    };
+
+    if first.starts_with('.') {
+        reasons.push(format!(
+            "{path} is a top-level dot-file or dot-folder outside routine scope (requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+    if let Some(canonical) = wrong_case_reserved(first) {
+        reasons.push(format!(
+            "{path} uses wrong-cased reserved top-level name {first} instead of {canonical} (requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+
+    let Some(kind) = allowed_routine_kind(source, &parts) else {
+        reasons.push(format!(
+            "{path} is outside the routine sync allow-list (requires a passkey tap)"
+        ));
+        return Ok(());
+    };
+
+    if hook_refs.matches(path) {
+        reasons.push(format!(
+            "{path} is referenced by an existing hook (requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+
+    // Only plain regular non-executable files (100644) are permitted under delegation.
+    if new_mode == "100755" {
+        reasons.push(format!(
+            "{path} is executable (mode 100755; requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+    if new_mode == "120000" {
+        reasons.push(format!(
+            "{path} is a symlink (mode 120000; requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+    if new_mode != "100644" {
+        reasons.push(format!(
+            "{path} has disallowed file mode {new_mode} (requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+
+    // Refuse executable, script, code, and binary file extensions.
+    if let Some(ext) = parts
+        .last()
+        .and_then(|name| name.rsplit_once('.').map(|(_, ext)| ext))
+        && FORBIDDEN_EXTENSIONS
+            .iter()
+            .any(|banned| ext.eq_ignore_ascii_case(banned))
+    {
+        reasons.push(format!(
+            "{path} has disallowed code/executable extension .{ext} (requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+
+    check_routine_blob(repo, path, kind, old_map, new_oid, reasons)
+}
+
+/// Checks raw YAML frontmatter text BEFORE parsing for YAML features that cause parser
+/// differentials or hidden key injection: merge keys (`<<:`), explicit tags (`!!`), and
+/// anchors/aliases (`&name`, `*name`).
+fn check_raw_frontmatter_yaml(path: &str, raw_fm: &str, reasons: &mut Vec<String>) -> bool {
+    let mut bad = false;
+    for line in raw_fm.lines() {
+        if has_yaml_merge_key(line) {
+            reasons.push(format!(
+                "{path} uses YAML merge keys (<<:) in frontmatter (requires a passkey tap)"
+            ));
+            bad = true;
+            break;
+        }
+        if line.contains("!!") {
+            reasons.push(format!(
+                "{path} uses explicit YAML tags (!!) in frontmatter (requires a passkey tap)"
+            ));
+            bad = true;
+            break;
+        }
+        if has_yaml_anchor_or_alias(line) {
+            reasons.push(format!(
+                "{path} uses YAML anchors or aliases in frontmatter (requires a passkey tap)"
+            ));
+            bad = true;
+            break;
+        }
+    }
+    bad
+}
+
+fn has_yaml_merge_key(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i + 2 < bytes.len() {
+        if bytes[i] == b'<' && bytes[i + 1] == b'<' {
+            let mut j = i + 2;
+            while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b':' {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Matches `(^|[\s:\[\{,-])[&*][A-Za-z0-9_-]` on a frontmatter line.
+fn has_yaml_anchor_or_alias(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if (b == b'&' || b == b'*') && i + 1 < bytes.len() {
+            let next = bytes[i + 1];
+            let next_ok = next.is_ascii_alphanumeric() || next == b'_' || next == b'-';
+            let prev_ok = i == 0
+                || matches!(
+                    bytes[i - 1],
+                    b' ' | b'\t' | b'\r' | b':' | b'[' | b'{' | b',' | b'-'
+                );
+            if prev_ok && next_ok {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Strict YAML mapping parser that requires string keys and rejects duplicate keys
+/// (including case-folding duplicates).
+struct StrictFrontmatterMap(Vec<String>);
+
+impl<'de> serde::Deserialize<'de> for StrictFrontmatterMap {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct MapVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for MapVisitor {
+            type Value = StrictFrontmatterMap;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a YAML mapping with unique string keys")
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(StrictFrontmatterMap(Vec::new()))
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(StrictFrontmatterMap(Vec::new()))
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut keys = Vec::new();
+                let mut seen = BTreeSet::new();
+                while let Some((key, _val)) = map.next_entry::<String, serde_yaml_ng::Value>()? {
+                    let lower = key.to_ascii_lowercase();
+                    if !seen.insert(lower) {
+                        return Err(serde::de::Error::custom(format!(
+                            "duplicate frontmatter key {key:?}"
+                        )));
+                    }
+                    keys.push(key);
+                }
+                Ok(StrictFrontmatterMap(keys))
+            }
+        }
+
+        deserializer.deserialize_any(MapVisitor)
+    }
+}
+
+/// Validates YAML frontmatter strictly against `allowed_keys` (case-insensitive) and returns
+/// the body text when frontmatter is absent or valid. Fails closed on malformed/unparseable
+/// frontmatter, YAML anchors/aliases/merge keys/tags, duplicate keys, or unknown keys.
+fn check_strict_frontmatter<'a>(
+    path: &str,
+    text: &'a str,
+    allowed_keys: &[&str],
+    reasons: &mut Vec<String>,
+) -> Option<&'a str> {
+    let trimmed_bom = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let (fm, body) = match mixtape_core::catalog::split_frontmatter(text) {
+        Ok(pair) => pair,
+        Err(e) => {
+            reasons.push(format!(
+                "{path} has malformed frontmatter ({e}; requires a passkey tap)"
+            ));
+            return None;
+        }
+    };
+    let Some(fm) = fm else {
+        // Refuse ambiguous opening fences like `---   \n` that another parser might treat as YAML.
+        if trimmed_bom
+            .lines()
+            .next()
+            .is_some_and(|l| l.trim() == "---")
+        {
+            reasons.push(format!(
+                "{path} has ambiguous frontmatter delimiter (requires a passkey tap)"
+            ));
+            return None;
+        }
+        return Some(body);
+    };
+    if check_raw_frontmatter_yaml(path, fm.0, reasons) {
+        return None;
+    }
+    if fm.0.trim().is_empty() {
+        return Some(body);
+    }
+    let parsed = match serde_yaml_ng::from_str::<StrictFrontmatterMap>(fm.0) {
+        Ok(m) => m,
+        Err(e) => {
+            reasons.push(format!(
+                "{path} has unparseable YAML frontmatter ({e}; requires a passkey tap)"
+            ));
+            return None;
+        }
+    };
+    for key in &parsed.0 {
+        if !allowed_keys.iter().any(|ok| key.eq_ignore_ascii_case(ok)) {
+            reasons.push(format!(
+                "{path} sets disallowed frontmatter key {key:?} (requires a passkey tap)"
+            ));
+        }
+    }
+    Some(body)
+}
+
+fn is_dangerous_agent_tool(tool: &str) -> bool {
+    let base = tool.split('(').next().unwrap_or(tool).trim();
+    if base.is_empty() || base.contains('*') {
+        return true;
+    }
+    let lower = base.to_ascii_lowercase();
+    lower.starts_with("mcp__")
+        || lower.starts_with("mcp:")
+        || matches!(
+            lower.as_str(),
+            "bash"
+                | "bashoutput"
+                | "shell"
+                | "run_command"
+                | "exec"
+                | "execute"
+                | "command"
+                | "cmd"
+                | "terminal"
+                | "powershell"
+                | "pwsh"
+                | "sh"
+                | "zsh"
+        )
+}
+
+fn check_placements_policy(
+    repo: &Repo,
+    path: &str,
+    old_map: &std::collections::BTreeMap<String, (String, String)>,
+    new_text: &str,
+    reasons: &mut Vec<String>,
+) -> Result<(), String> {
+    use mixtape_core::catalog::{Placement, Placements};
+    use mixtape_core::kernel::Slug;
+    use mixtape_core::scan::MAX_SCAN_BYTES;
+
+    let new_p: Placements = match toml::from_str(new_text) {
+        Ok(p) => p,
+        Err(e) => {
+            reasons.push(format!(
+                "{path} is not valid placements.toml ({e}; requires a passkey tap)"
+            ));
+            return Ok(());
+        }
+    };
+    let old_p: Placements = if let Some((_, old_oid)) = old_map.get(path) {
+        let old_bytes = repo
+            .read_blob(old_oid, MAX_SCAN_BYTES as u64)
+            .map_err(|e| format!("couldn't read previous {path}: {e}"))?;
+        let Ok(old_text) = std::str::from_utf8(&old_bytes) else {
+            reasons.push(format!(
+                "previous {path} is not valid UTF-8 (requires a passkey tap)"
+            ));
+            return Ok(());
+        };
+        match toml::from_str(old_text) {
+            Ok(p) => p,
+            Err(e) => {
+                reasons.push(format!(
+                    "previous {path} could not be parsed ({e}; requires a passkey tap)"
+                ));
+                return Ok(());
+            }
+        }
+    } else {
+        Placements::default()
+    };
+
+    if new_p.instructions.claude_reads_agents_md != old_p.instructions.claude_reads_agents_md {
+        reasons.push(format!(
+            "{path} changes claude-reads-agents-md (requires a passkey tap)"
+        ));
+    }
+    if new_p.keep != old_p.keep {
+        reasons.push(format!(
+            "{path} changes [keep] entries (requires a passkey tap)"
+        ));
+    }
+
+    let check_map = |section: &str,
+                     old_items: &std::collections::BTreeMap<Slug, Placement>,
+                     new_items: &std::collections::BTreeMap<Slug, Placement>,
+                     reasons: &mut Vec<String>| {
+        let default_p = Placement::default();
+        let mut slugs: BTreeSet<&Slug> = BTreeSet::new();
+        slugs.extend(old_items.keys());
+        slugs.extend(new_items.keys());
+        for slug in slugs {
+            let old_item = old_items.get(slug).unwrap_or(&default_p);
+            let new_item = new_items.get(slug).unwrap_or(&default_p);
+            if new_item.only_projects != old_item.only_projects {
+                reasons.push(format!(
+                    "{path} changes only-projects for {section}.{slug} (requires a passkey tap)"
+                ));
+            }
+            if !old_item.off.is_subset(&new_item.off) {
+                reasons.push(format!(
+                    "{path} re-enables a switched-off agent for {section}.{slug} (requires a passkey tap)"
+                ));
+            }
+        }
+    };
+
+    check_map("global", &old_p.global, &new_p.global, reasons);
+    check_map("command", &old_p.command, &new_p.command, reasons);
+    check_map("agent", &old_p.agent, &new_p.agent, reasons);
+
+    let empty_project = std::collections::BTreeMap::new();
+    let mut projects: BTreeSet<&Slug> = BTreeSet::new();
+    projects.extend(old_p.project.keys());
+    projects.extend(new_p.project.keys());
+    for proj in projects {
+        let old_items = old_p.project.get(proj).unwrap_or(&empty_project);
+        let new_items = new_p.project.get(proj).unwrap_or(&empty_project);
+        check_map(&format!("project.{proj}"), old_items, new_items, reasons);
+    }
+
+    Ok(())
+}
+
+fn check_command_blob(path: &str, text: &str, reasons: &mut Vec<String>) {
+    use mixtape_core::catalog::DefKind;
+
+    if let Some(body) = check_strict_frontmatter(path, text, COMMAND_ALLOWED_KEYS, reasons)
+        && body.contains("!`")
+    {
+        reasons.push(format!(
+            "{path} contains inline shell command syntax (!`...`; requires a passkey tap)"
+        ));
+    }
+    match mixtape_harness::commands::parse(text) {
+        Err(e) => {
+            reasons.push(format!(
+                "{path} could not be parsed as a command ({e}; requires a passkey tap)"
+            ));
+        }
+        Ok(def) => {
+            let runs = def.runs_by_itself(DefKind::Command);
+            if !runs.is_empty() {
+                reasons.push(format!(
+                    "{path} can run by itself: {} (requires a passkey tap)",
+                    runs.join("; ")
+                ));
+            }
+        }
+    }
+}
+
+fn check_agent_blob(path: &str, text: &str, reasons: &mut Vec<String>) {
+    use mixtape_core::catalog::DefKind;
+
+    if let Some(body) = check_strict_frontmatter(path, text, AGENT_ALLOWED_KEYS, reasons)
+        && body.contains("!`")
+    {
+        reasons.push(format!(
+            "{path} contains inline shell command syntax (!`...`; requires a passkey tap)"
+        ));
+    }
+    match mixtape_harness::commands::parse(text) {
+        Err(e) => {
+            reasons.push(format!(
+                "{path} could not be parsed as a subagent ({e}; requires a passkey tap)"
+            ));
+        }
+        Ok(def) => {
+            let runs = def.runs_by_itself(DefKind::Agent);
+            if !runs.is_empty() {
+                reasons.push(format!(
+                    "{path} can run by itself: {} (requires a passkey tap)",
+                    runs.join("; ")
+                ));
+            }
+            match def.tools.get("tools") {
+                None => {
+                    if runs.is_empty() {
+                        reasons.push(format!(
+                            "{path} must declare a non-empty read-only tools list (requires a passkey tap)"
+                        ));
+                    }
+                }
+                Some(tools) if tools.is_empty() => {
+                    reasons.push(format!(
+                        "{path} declares an empty tools list (requires a passkey tap)"
+                    ));
+                }
+                Some(tools) => {
+                    for tool in tools {
+                        if is_dangerous_agent_tool(tool) {
+                            reasons.push(format!(
+                                "{path} grants disallowed tool {tool:?} (requires a passkey tap)"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn check_routine_blob(
+    repo: &Repo,
+    path: &str,
+    kind: RoutineKind,
+    old_map: &std::collections::BTreeMap<String, (String, String)>,
+    new_oid: &str,
+    reasons: &mut Vec<String>,
+) -> Result<(), String> {
+    use mixtape_core::scan::{Format, MAX_SCAN_BYTES, scan};
+    use mixtape_git::GitError;
+
+    let bytes = match repo.read_blob(new_oid, MAX_SCAN_BYTES as u64) {
+        Ok(b) => b,
+        Err(GitError::TooLarge(_, _)) => {
+            reasons.push(format!(
+                "{path} exceeds the 1 MiB scan limit (requires a passkey tap)"
+            ));
+            return Ok(());
+        }
+        Err(e) => {
+            return Err(format!("couldn't read {path} to verify routine scope: {e}"));
+        }
+    };
+
+    if bytes.contains(&0) {
+        reasons.push(format!(
+            "{path} contains NUL bytes (binary file; requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        reasons.push(format!(
+            "{path} is not valid UTF-8 (requires a passkey tap)"
+        ));
+        return Ok(());
+    };
+
+    if text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .starts_with("#!")
+    {
+        reasons.push(format!(
+            "{path} starts with a #! shebang (requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+
+    match kind {
+        RoutineKind::Placements => {
+            check_placements_policy(repo, path, old_map, text, reasons)?;
+        }
+        RoutineKind::SkillMd => {
+            if let Some(body) = check_strict_frontmatter(path, text, SKILL_ALLOWED_KEYS, reasons)
+                && body.contains("!`")
+            {
+                reasons.push(format!(
+                    "{path} contains inline shell command syntax (!`...`; requires a passkey tap)"
+                ));
+            }
+        }
+        RoutineKind::Command => check_command_blob(path, text, reasons),
+        RoutineKind::Agent => check_agent_blob(path, text, reasons),
+        RoutineKind::Plain => {}
+    }
+
+    // Content scanner: zero flags allowed under delegation.
+    let flags = scan(text, Format::of(path));
+    if !flags.is_empty() {
+        let mut labels: Vec<&str> = Vec::new();
+        for f in &flags {
+            if !labels.contains(&f.label) {
+                labels.push(f.label);
+            }
+        }
+        reasons.push(format!(
+            "{path} was flagged by the content scanner: {} (requires a passkey tap)",
+            labels.join(", ")
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1182,6 +2244,7 @@ mod tests {
             }],
             owner_keys: Vec::new(),
             projects: Vec::new(),
+            delegations_not_before: None,
         };
         let r = review(&sources, None, &next);
         assert_eq!(r.hooks.len(), 1, "{:?}", r.hooks);
@@ -1351,6 +2414,77 @@ mod tests {
                 ("add", "+echo new"),
                 ("ctx", " same"),
             ]
+        );
+    }
+
+    #[test]
+    fn project_and_public_skills_allow_lists_refuse_dot_and_code_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        let write_commit = |rel: &str, body: &str| {
+            let p = dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, body).unwrap();
+            git(&["add", rel]);
+            git(&["commit", "-q", "-m", rel]);
+            git(&["rev-parse", "HEAD^{tree}"])
+        };
+
+        git(&["init", "-q"]);
+        let base = write_commit("AGENTS.md", "# Base\n");
+        let repo = Repo::open(dir).unwrap();
+        let proj = SourceId::Project(mixtape_core::kernel::Slug::new("shop").unwrap());
+
+        // Allowed on Project: skills/<slug>/SKILL.md + AGENTS.md.
+        let good = write_commit(
+            "skills/docs/SKILL.md",
+            "---\nname: docs\ndescription: Docs\n---\nHello.\n",
+        );
+        assert_eq!(
+            routine_diff_reasons(&repo, &proj, &base, &good).unwrap(),
+            Vec::<String>::new()
+        );
+
+        // Refused on Project: code file outside allow-list (`src/lib.rs`) and `.claude/settings.json`.
+        let bad_code = write_commit("src/lib.rs", "pub fn x() {}\n");
+        assert_ne!(
+            routine_diff_reasons(&repo, &proj, &good, &bad_code).unwrap(),
+            Vec::<String>::new()
+        );
+        let bad_dot = write_commit(".claude/settings.json", "{}\n");
+        assert_ne!(
+            routine_diff_reasons(&repo, &proj, &bad_code, &bad_dot).unwrap(),
+            Vec::<String>::new()
+        );
+
+        // PublicSkills: README.md and <slug>/SKILL.md allowed; .github/workflow.yml refused.
+        let pub_base = write_commit("README.md", "# Public skills\n");
+        let pub_good = write_commit(
+            "notes/SKILL.md",
+            "---\nname: notes\ndescription: Notes\n---\nClean.\n",
+        );
+        assert_eq!(
+            routine_diff_reasons(&repo, &SourceId::PublicSkills, &pub_base, &pub_good).unwrap(),
+            Vec::<String>::new()
+        );
+        let pub_bad = write_commit(".github/workflows/ci.yml", "name: ci\n");
+        assert_ne!(
+            routine_diff_reasons(&repo, &SourceId::PublicSkills, &pub_good, &pub_bad).unwrap(),
+            Vec::<String>::new()
         );
     }
 }

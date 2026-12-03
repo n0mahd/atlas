@@ -362,12 +362,7 @@ pub(crate) async fn create(
     };
     let csrf = field(&form, "csrf");
     match commit_change(&s, &headers, csrf, repos, apply).await {
-        Ok(o) => Ok(respond(
-            &s,
-            &headers,
-            &o,
-            &format!("/hooks#hook-global-{name}"),
-        )),
+        Ok(o) => Ok(respond(&s, &headers, &o, &format!("/hooks#hook-global-{name}")).await),
         Err(ChangeError::Refused(msg)) => refuse(&s, &headers, f, msg).await,
         Err(e) => Ok(e.into_response(&headers)),
     }
@@ -421,12 +416,7 @@ pub(crate) async fn save(
     };
     let csrf = field(&form, "csrf");
     match commit_change(&s, &headers, csrf, repos, apply).await {
-        Ok(o) => Ok(respond(
-            &s,
-            &headers,
-            &o,
-            &format!("/hooks#hook-global-{name}"),
-        )),
+        Ok(o) => Ok(respond(&s, &headers, &o, &format!("/hooks#hook-global-{name}")).await),
         Err(ChangeError::Refused(msg)) => refuse(&s, &headers, f, msg).await,
         Err(e) => Ok(e.into_response(&headers)),
     }

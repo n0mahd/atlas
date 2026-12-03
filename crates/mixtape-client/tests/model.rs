@@ -108,6 +108,7 @@ fn universe() -> Vec<Offer> {
                     sources: Vec::new(),
                     owner_keys: keys.iter().map(|w| owner_key(*w)).collect(),
                     projects: Vec::new(),
+                    delegations_not_before: None,
                 };
                 let bytes = serde_json::to_vec(&manifest).unwrap();
                 let digest = Sha256::digest(&bytes)
@@ -123,11 +124,11 @@ fn universe() -> Vec<Offer> {
                         signer,
                         keys: keys.clone(),
                         digest: digest.clone(),
-                        signed: SignedRelease {
+                        signed: SignedRelease::owner(
                             number,
-                            manifest: encode(&bytes),
-                            signature: sign(signer, &Sha256::digest(&bytes)),
-                        },
+                            encode(&bytes),
+                            sign(signer, &Sha256::digest(&bytes)),
+                        ),
                     });
                 }
             }
@@ -152,6 +153,9 @@ impl Node {
             owner_keys: self.trusted.iter().map(|w| owner_key(*w)).collect(),
             last_applied: self.last,
             last_digest: self.digest.clone(),
+            last_projects: Vec::new(),
+            last_sources: Vec::new(),
+            delegations_not_before: None,
         }
     }
 }

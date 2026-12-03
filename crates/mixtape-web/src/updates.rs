@@ -1229,7 +1229,7 @@ pub(crate) async fn apply(
         Err(why) => return Ok(refuse(&headers, &why)),
     };
     match change::commit_change(&s, &headers, &csrf, repos, write).await {
-        Ok(outcome) => Ok(change::respond(&s, &headers, &outcome, &skill.href())),
+        Ok(outcome) => Ok(change::respond(&s, &headers, &outcome, &skill.href()).await),
         Err(e) => Ok(e.into_response(&headers)),
     }
 }

@@ -2,10 +2,13 @@
 //! signed here exactly as an authenticator and browser would.
 
 use ciborium::Value;
-use mixtape_core::release::{KeyAlg, OwnerKey, Signature as Assertion, SignedRelease};
+use mixtape_core::release::{
+    DelegatedSignature, Delegation, DelegationScope, FORMAT, KeyAlg, MAX_DELEGATION_TTL, Manifest,
+    OwnerKey, Signature as Assertion, SignedDelegation, SignedRelease, TrustLevel,
+};
 use mixtape_verify::{
     Expected, ReleaseRefused, VerifyError, already_applied, encode, owner_key, owner_key_from_cose,
-    verify, verify_release,
+    verify, verify_delegation, verify_release, verify_release_at,
 };
 use sha2::{Digest, Sha256};
 
@@ -632,6 +635,7 @@ fn manifest_json(number: u64) -> Vec<u8> {
         sources: Vec::new(),
         owner_keys: Vec::new(),
         projects: Vec::new(),
+        delegations_not_before: None,
     })
     .unwrap()
 }
@@ -639,11 +643,11 @@ fn manifest_json(number: u64) -> Vec<u8> {
 /// An update labelled `label` whose manifest bytes are `bytes`, signed by `owner` for HUB.
 fn update(owner: &Owner, bytes: &[u8], label: u64) -> SignedRelease {
     let digest = Sha256::digest(bytes);
-    SignedRelease {
-        number: label,
-        manifest: encode(bytes),
-        signature: owner.assert_with(RP, UP_UV, &client_data("webauthn.get", &digest, ORIGIN, "")),
-    }
+    SignedRelease::owner(
+        label,
+        encode(bytes),
+        owner.assert_with(RP, UP_UV, &client_data("webauthn.get", &digest, ORIGIN, "")),
+    )
 }
 
 #[test]
@@ -677,7 +681,10 @@ fn an_unsigned_update_is_refused_for_its_signature_before_its_manifest_is_read()
             String::from_utf8_lossy(&bytes)
         );
         let mut tampered = update(&owner, &bytes, label);
-        tampered.signature.signature = update(&owner, b"other bytes", label).signature.signature;
+        tampered.signature.as_mut().unwrap().signature = update(&owner, b"other bytes", label)
+            .signature
+            .unwrap()
+            .signature;
         assert!(matches!(
             verify_release(tampered, &keys, &HUB),
             Err(ReleaseRefused::Signature(_))
@@ -739,5 +746,367 @@ fn only_the_exact_update_applied_before_is_recognised_without_a_signature() {
     assert_eq!(
         already_applied(other, 7, &hex).unwrap_err(),
         ReleaseRefused::NotApplied
+    );
+}
+
+fn manifest_with_keys(number: u64, created: u64, keys: Vec<OwnerKey>) -> Vec<u8> {
+    serde_json::to_vec(&Manifest {
+        format: FORMAT,
+        number,
+        created,
+        hub: ORIGIN.to_owned(),
+        sources: Vec::new(),
+        owner_keys: keys,
+        projects: Vec::new(),
+        delegations_not_before: None,
+    })
+    .unwrap()
+}
+
+fn sign_delegation(owner: &Owner, del: &Delegation) -> SignedDelegation {
+    let bytes = serde_json::to_vec(del).unwrap();
+    let digest = mixtape_verify::delegation_challenge(&bytes);
+    let signature = owner.assert_with(RP, UP_UV, &client_data("webauthn.get", &digest, ORIGIN, ""));
+    SignedDelegation { bytes, signature }
+}
+
+fn make_delegated_release(
+    owner: &Owner,
+    delegate: &ed25519_dalek::SigningKey,
+    del: &Delegation,
+    manifest_bytes: &[u8],
+    number: u64,
+) -> SignedRelease {
+    use ed25519_dalek::Signer as _;
+    let digest: [u8; 32] = Sha256::digest(manifest_bytes).into();
+    let ed_sig = delegate.sign(&digest);
+    SignedRelease::delegated(
+        number,
+        encode(manifest_bytes),
+        DelegatedSignature {
+            delegation: sign_delegation(owner, del),
+            signature: encode(&ed_sig.to_bytes()),
+        },
+    )
+}
+
+#[test]
+fn valid_delegation_and_delegated_release_verify() {
+    let owner = Owner::es256(1);
+    let delegate = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
+    let now = 1_700_000_000;
+    let del = Delegation {
+        format: FORMAT,
+        hub: ORIGIN.to_owned(),
+        delegate_public_key: encode(delegate.verifying_key().as_bytes()),
+        issued_at: now,
+        expires_at: now + MAX_DELEGATION_TTL,
+        scope: DelegationScope::RoutineOnly,
+    };
+    let signed_del = sign_delegation(&owner, &del);
+    let keys = [owner.key()];
+
+    let parsed = verify_delegation(&signed_del, ORIGIN, &keys, now + 100).unwrap();
+    assert_eq!(parsed, del);
+
+    let m_bytes = manifest_with_keys(2, now + 100, keys.to_vec());
+    let rel = make_delegated_release(&owner, &delegate, &del, &m_bytes, 2);
+    let verified = verify_release_at(&rel, ORIGIN, &keys, Some(1), now + 100, None).unwrap();
+    assert_eq!(verified.number(), 2);
+    assert_eq!(
+        verified.trust_level(),
+        TrustLevel::Delegated {
+            expires_at: del.expires_at
+        }
+    );
+
+    // Owner release has TrustLevel::Owner.
+    let owner_rel = update(&owner, &m_bytes, 2);
+    let owner_verified =
+        verify_release_at(&owner_rel, ORIGIN, &keys, Some(1), now + 100, None).unwrap();
+    assert_eq!(owner_verified.trust_level(), TrustLevel::Owner);
+}
+
+#[test]
+fn delegation_rejects_expiry_ttl_skew_wrong_hub_and_forged_key() {
+    let owner = Owner::es256(1);
+    let stranger = Owner::es256(2);
+    let delegate = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
+    let pk = encode(delegate.verifying_key().as_bytes());
+    let now = 1_700_000_000;
+    let keys = [owner.key()];
+
+    let base = Delegation {
+        format: FORMAT,
+        hub: ORIGIN.to_owned(),
+        delegate_public_key: pk.clone(),
+        issued_at: now,
+        expires_at: now + 3600,
+        scope: DelegationScope::RoutineOnly,
+    };
+
+    // Expired at exact boundary (now == expires_at) and past it.
+    let s = sign_delegation(&owner, &base);
+    assert_eq!(
+        verify_delegation(&s, ORIGIN, &keys, base.expires_at).unwrap_err(),
+        VerifyError::DelegationExpired
+    );
+    assert_eq!(
+        verify_delegation(&s, ORIGIN, &keys, base.expires_at + 1).unwrap_err(),
+        VerifyError::DelegationExpired
+    );
+
+    // Issued too far in the future (> 300s skew).
+    assert!(matches!(
+        verify_delegation(&s, ORIGIN, &keys, now - 301).unwrap_err(),
+        VerifyError::DelegationInvalid(_)
+    ));
+    // Within 300s skew is accepted.
+    assert!(verify_delegation(&s, ORIGIN, &keys, now - 300).is_ok());
+
+    // TTL > 24h rejected.
+    let too_long = Delegation {
+        expires_at: now + MAX_DELEGATION_TTL + 1,
+        ..base.clone()
+    };
+    assert!(matches!(
+        verify_delegation(&sign_delegation(&owner, &too_long), ORIGIN, &keys, now).unwrap_err(),
+        VerifyError::DelegationInvalid(_)
+    ));
+
+    // expires_at <= issued_at rejected.
+    let zero_ttl = Delegation {
+        expires_at: now,
+        ..base.clone()
+    };
+    assert!(matches!(
+        verify_delegation(&sign_delegation(&owner, &zero_ttl), ORIGIN, &keys, now).unwrap_err(),
+        VerifyError::DelegationInvalid(_)
+    ));
+
+    // Wrong hub in payload rejected.
+    let wrong_hub = Delegation {
+        hub: "https://other.example.com".to_owned(),
+        ..base.clone()
+    };
+    assert!(matches!(
+        verify_delegation(&sign_delegation(&owner, &wrong_hub), ORIGIN, &keys, now).unwrap_err(),
+        VerifyError::DelegationInvalid(_)
+    ));
+
+    // Unsupported format rejected.
+    let bad_format = Delegation {
+        format: FORMAT + 1,
+        ..base.clone()
+    };
+    assert!(matches!(
+        verify_delegation(&sign_delegation(&owner, &bad_format), ORIGIN, &keys, now).unwrap_err(),
+        VerifyError::DelegationInvalid(_)
+    ));
+
+    // Stranger signature rejected.
+    assert_eq!(
+        verify_delegation(&sign_delegation(&stranger, &base), ORIGIN, &keys, now).unwrap_err(),
+        VerifyError::UnknownKey
+    );
+}
+
+#[test]
+fn delegated_release_refuses_first_release_key_rotation_ambiguous_and_expired_creation() {
+    let owner = Owner::es256(1);
+    let extra = Owner::es256(2);
+    let delegate = ed25519_dalek::SigningKey::from_bytes(&[11u8; 32]);
+    let other_delegate = ed25519_dalek::SigningKey::from_bytes(&[12u8; 32]);
+    let now = 1_700_000_000;
+    let keys = [owner.key()];
+    let del = Delegation {
+        format: FORMAT,
+        hub: ORIGIN.to_owned(),
+        delegate_public_key: encode(delegate.verifying_key().as_bytes()),
+        issued_at: now,
+        expires_at: now + 3600,
+        scope: DelegationScope::RoutineOnly,
+    };
+
+    // First release on a newly paired machine (last_applied == None) MUST be owner-signed.
+    let m1 = manifest_with_keys(1, now + 10, keys.to_vec());
+    let first_del = make_delegated_release(&owner, &delegate, &del, &m1, 1);
+    assert_eq!(
+        verify_release_at(&first_del, ORIGIN, &keys, None, now + 10, None).unwrap_err(),
+        ReleaseRefused::DelegatedFirstRelease
+    );
+
+    // Key rotation (adding or changing keys) in delegated release is refused.
+    let m_rotate = manifest_with_keys(2, now + 10, vec![owner.key(), extra.key()]);
+    let rotate_rel = make_delegated_release(&owner, &delegate, &del, &m_rotate, 2);
+    assert_eq!(
+        verify_release_at(&rotate_rel, ORIGIN, &keys, Some(1), now + 10, None).unwrap_err(),
+        ReleaseRefused::DelegatedKeyChange
+    );
+
+    // Signed by wrong Ed25519 delegate key is refused.
+    let m2 = manifest_with_keys(2, now + 10, keys.to_vec());
+    let wrong_del = make_delegated_release(&owner, &other_delegate, &del, &m2, 2);
+    assert_eq!(
+        verify_release_at(&wrong_del, ORIGIN, &keys, Some(1), now + 10, None).unwrap_err(),
+        ReleaseRefused::Signature(VerifyError::BadSignature)
+    );
+
+    // Manifest created after delegation.expires_at is refused even if checked earlier.
+    let m_late = manifest_with_keys(2, del.expires_at + 1, keys.to_vec());
+    let late_rel = make_delegated_release(&owner, &delegate, &del, &m_late, 2);
+    assert_eq!(
+        verify_release_at(&late_rel, ORIGIN, &keys, Some(1), now + 10, None).unwrap_err(),
+        ReleaseRefused::Signature(VerifyError::DelegationExpired)
+    );
+
+    // Both signature and delegated set -> AmbiguousSignature.
+    let mut both = update(&owner, &m2, 2);
+    both.delegated = make_delegated_release(&owner, &delegate, &del, &m2, 2).delegated;
+    assert_eq!(
+        verify_release_at(&both, ORIGIN, &keys, Some(1), now + 10, None).unwrap_err(),
+        ReleaseRefused::AmbiguousSignature
+    );
+
+    // Neither signature nor delegated set -> AmbiguousSignature.
+    let neither = SignedRelease {
+        number: 2,
+        manifest: encode(&m2),
+        signature: None,
+        delegated: None,
+    };
+    assert_eq!(
+        verify_release_at(&neither, ORIGIN, &keys, Some(1), now + 10, None).unwrap_err(),
+        ReleaseRefused::AmbiguousSignature
+    );
+}
+
+#[test]
+fn l7_domain_separation_rejects_bare_sha256_and_unknown_delegation_fields() {
+    let owner = Owner::es256(1);
+    let delegate = ed25519_dalek::SigningKey::from_bytes(&[21u8; 32]);
+    let now = 1_700_000_000;
+    let keys = [owner.key()];
+    let del = Delegation {
+        format: FORMAT,
+        hub: ORIGIN.to_owned(),
+        delegate_public_key: encode(delegate.verifying_key().as_bytes()),
+        issued_at: now,
+        expires_at: now + 3600,
+        scope: DelegationScope::RoutineOnly,
+    };
+    let bytes = serde_json::to_vec(&del).unwrap();
+
+    // Signing bare SHA-256(bytes) without the domain separation prefix MUST fail.
+    let bare_digest = Sha256::digest(&bytes);
+    let bare_sig = owner.assert_with(
+        RP,
+        UP_UV,
+        &client_data("webauthn.get", &bare_digest, ORIGIN, ""),
+    );
+    let bare_del = SignedDelegation {
+        bytes,
+        signature: bare_sig,
+    };
+    assert_eq!(
+        verify_delegation(&bare_del, ORIGIN, &keys, now + 10).unwrap_err(),
+        VerifyError::WrongChallenge
+    );
+
+    // Unknown field inside signed delegation payload MUST fail (`deny_unknown_fields`).
+    let extra_bytes = format!(
+        r#"{{"format":1,"hub":"{ORIGIN}","delegate_public_key":"{}","issued_at":{now},"expires_at":{},"scope":"routine-only","admin":true}}"#,
+        encode(delegate.verifying_key().as_bytes()),
+        now + 3600
+    )
+    .into_bytes();
+    let extra_digest = mixtape_verify::delegation_challenge(&extra_bytes);
+    let extra_sig = owner.assert_with(
+        RP,
+        UP_UV,
+        &client_data("webauthn.get", &extra_digest, ORIGIN, ""),
+    );
+    let extra_del = SignedDelegation {
+        bytes: extra_bytes,
+        signature: extra_sig,
+    };
+    assert_eq!(
+        verify_delegation(&extra_del, ORIGIN, &keys, now + 10).unwrap_err(),
+        VerifyError::DelegationInvalid("malformed payload")
+    );
+}
+
+#[test]
+fn m4_revocation_epoch_rejects_earlier_delegations() {
+    let owner = Owner::es256(1);
+    let delegate = ed25519_dalek::SigningKey::from_bytes(&[22u8; 32]);
+    let now = 1_700_000_000;
+    let keys = [owner.key()];
+    let del = Delegation {
+        format: FORMAT,
+        hub: ORIGIN.to_owned(),
+        delegate_public_key: encode(delegate.verifying_key().as_bytes()),
+        issued_at: now,
+        expires_at: now + 3600,
+        scope: DelegationScope::RoutineOnly,
+    };
+    let m2 = manifest_with_keys(2, now + 10, keys.to_vec());
+    let rel = make_delegated_release(&owner, &delegate, &del, &m2, 2);
+
+    // Cutoff after issued_at -> DelegationRevoked!
+    assert_eq!(
+        verify_release_at(&rel, ORIGIN, &keys, Some(1), now + 10, Some(now + 1)).unwrap_err(),
+        ReleaseRefused::Signature(VerifyError::DelegationRevoked)
+    );
+    // Cutoff equal to issued_at -> still valid.
+    assert!(verify_release_at(&rel, ORIGIN, &keys, Some(1), now + 10, Some(now)).is_ok());
+}
+
+#[test]
+fn l1_already_applied_preserves_real_trust_level_and_m5_verify_stored_allows_expired_serving() {
+    let owner = Owner::es256(1);
+    let delegate = ed25519_dalek::SigningKey::from_bytes(&[23u8; 32]);
+    let now = 1_700_000_000;
+    let keys = [owner.key()];
+    let del = Delegation {
+        format: FORMAT,
+        hub: ORIGIN.to_owned(),
+        delegate_public_key: encode(delegate.verifying_key().as_bytes()),
+        issued_at: now,
+        expires_at: now + 3600,
+        scope: DelegationScope::RoutineOnly,
+    };
+    let m2 = manifest_with_keys(2, now + 10, keys.to_vec());
+    let del_rel = make_delegated_release(&owner, &delegate, &del, &m2, 2);
+    let verified = verify_release_at(&del_rel, ORIGIN, &keys, Some(1), now + 10, None).unwrap();
+
+    // L1: already_applied must preserve TrustLevel::Delegated (never upgrade to Owner).
+    let reapplied = already_applied(del_rel.clone(), 2, &verified.digest_hex()).unwrap();
+    assert_eq!(
+        reapplied.trust_level(),
+        TrustLevel::Delegated {
+            expires_at: del.expires_at
+        }
+    );
+
+    // Owner release still yields TrustLevel::Owner.
+    let owner_rel = update(&owner, &m2, 2);
+    let owner_v = verify_release_at(&owner_rel, ORIGIN, &keys, Some(1), now + 10, None).unwrap();
+    let owner_re = already_applied(owner_rel, 2, &owner_v.digest_hex()).unwrap();
+    assert_eq!(owner_re.trust_level(), TrustLevel::Owner);
+
+    // M5: verify_stored_release verifies full signature chain + TTL <= 24h without wall-clock expiry,
+    // while still rejecting a forged signature or >24h TTL.
+    let stored = mixtape_verify::verify_stored_release(&del_rel, ORIGIN, &keys, Some(1)).unwrap();
+    assert_eq!(stored.number(), 2);
+    let oversized_delegation = Delegation {
+        expires_at: now + MAX_DELEGATION_TTL + 1,
+        ..del
+    };
+    let oversized_release =
+        make_delegated_release(&owner, &delegate, &oversized_delegation, &m2, 2);
+    assert!(
+        mixtape_verify::verify_stored_release(&oversized_release, ORIGIN, &keys, Some(1)).is_err(),
+        "verify_stored_release must still enforce MAX_DELEGATION_TTL"
     );
 }

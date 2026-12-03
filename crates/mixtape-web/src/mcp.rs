@@ -899,7 +899,7 @@ pub(crate) async fn save(
     )
     .await;
     Ok(match outcome {
-        Ok(o) => respond(&s, &headers, &o, &format!("/mcp#server-{name}")),
+        Ok(o) => respond(&s, &headers, &o, &format!("/mcp#server-{name}")).await,
         Err(e) => e.into_response(&headers),
     })
 }
@@ -921,7 +921,7 @@ pub(crate) async fn remove(
     )
     .await;
     Ok(match outcome {
-        Ok(o) => respond(&s, &headers, &o, "/mcp"),
+        Ok(o) => respond(&s, &headers, &o, "/mcp").await,
         Err(e) => e.into_response(&headers),
     })
 }
@@ -1008,7 +1008,7 @@ pub(crate) async fn bring_in(
     )
     .await;
     Ok(match outcome {
-        Ok(o) => respond(&s, &headers, &o, &format!("/mcp#server-{name}")),
+        Ok(o) => respond(&s, &headers, &o, &format!("/mcp#server-{name}")).await,
         Err(e) => e.into_response(&headers),
     })
 }

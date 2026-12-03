@@ -270,6 +270,7 @@ impl World {
             sources: self.sources.clone(),
             owner_keys: keys.iter().map(|k| k.owner()).collect(),
             projects: self.projects.clone(),
+            delegations_not_before: None,
         }
     }
 
@@ -330,11 +331,11 @@ pub fn unseal_all(dir: &Path) {
 
 pub fn signed(manifest: &Manifest, by: &Key) -> SignedRelease {
     let bytes = serde_json::to_vec(manifest).unwrap();
-    SignedRelease {
-        number: manifest.number,
-        manifest: encode(&bytes),
-        signature: by.sign(&Sha256::digest(&bytes)),
-    }
+    SignedRelease::owner(
+        manifest.number,
+        encode(&bytes),
+        by.sign(&Sha256::digest(&bytes)),
+    )
 }
 
 /// Every entry under `dir`, without following links: link targets, file bytes and modes.

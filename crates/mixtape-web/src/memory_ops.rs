@@ -234,7 +234,7 @@ pub(crate) async fn delete_one(
         Err(msg) => return ChangeError::Refused(msg).into_response(&headers),
     };
     match change::commit_change(&s, &headers, &f.csrf, vec![repo], apply).await {
-        Ok(outcome) => change::respond(&s, &headers, &outcome, "/memory"),
+        Ok(outcome) => change::respond(&s, &headers, &outcome, "/memory").await,
         Err(e) => e.into_response(&headers),
     }
 }
@@ -314,7 +314,7 @@ pub(crate) async fn bulk(State(s): State<AppState>, headers: HeaderMap, body: St
     };
     let back = safe_back(&b.back);
     match change::commit_change(&s, &headers, &b.csrf, vec![repo], apply).await {
-        Ok(outcome) => change::respond(&s, &headers, &outcome, &back),
+        Ok(outcome) => change::respond(&s, &headers, &outcome, &back).await,
         Err(ChangeError::Refused(msg)) if !wants_json(&headers) => {
             refused_page(&s, &headers, &msg, &back).await
         }

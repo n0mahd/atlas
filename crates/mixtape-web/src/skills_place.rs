@@ -696,7 +696,7 @@ async fn finish(
     back: String,
 ) -> Result<Response, AppError> {
     match result {
-        Ok(outcome) => Ok(change::respond(s, headers, &outcome, next)),
+        Ok(outcome) => Ok(change::respond(s, headers, &outcome, next).await),
         // The page script shows a refusal in place; a page here would make it post again.
         Err(e @ (ChangeError::Forbidden | ChangeError::ReadOnly)) => Ok(e.into_response(headers)),
         Err(e @ ChangeError::Refused(_)) if wants_json(headers) => Ok(e.into_response(headers)),

@@ -10,6 +10,10 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
 - `GET /settings`
 - `POST /send/start`
 - `POST /send/finish`
+- `POST /delegation/start`
+- `POST /delegation/finish`
+- `POST /delegation/revoke`
+- `GET /delegation/status`
 - `GET /releases`
 - `GET /memory/{name}/edit`
 - `POST /memory/{name}/edit`
@@ -44,7 +48,8 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
   code: check it yourself" (Mixtape doesn't read that code). Removing `MCP.toml` in another
   case needs a look. Rust: `distribute::tests` `inline_code_is_left_to_the_owner`,
   `removing_a_case_variant_mcp_toml_needs_a_look`.
-- Settings → Updates lists "Update N · date · passkey name", newest first.
+- Settings → Updates lists "Update N · date · passkey name", newest first (delegated updates show "(delegated)").
+- Timed 24-hour delegation (`POST /delegation/start`, `POST /delegation/finish`, `POST /delegation/revoke`, `GET /delegation/status`): one passkey tap unlocks routine background syncing for up to 24 hours; routine UI saves (with `send_on_save` on) auto-release without another tap, while agent writes via `/gateway/mixtape` (`Mixtape-Change: mcp`) and all non-routine changes (hooks, MCP servers, key changes, project/source remote changes, non-allow-listed paths, executable/code/binary/shebang/hook-referenced files, symlinks, disallowed frontmatter/YAML features, non-restrictive `placements.toml` edits, `runs_by_itself` commands/subagents, and content-scanner-flagged files) stay queued for a passkey tap and are refused cryptographically by every client machine (`crates/mixtape-client/tests/delegation.rs`, `crates/mixtape-web/src/delegation.rs`).
 - `/releases` redirects to Settings → Updates.
 - The check page also opens when the update carries a new or changed file the content
   scanner flags, or that is too large to check ("Not scanned: too large"), in a

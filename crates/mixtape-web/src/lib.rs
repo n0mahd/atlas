@@ -9,6 +9,7 @@ mod auth;
 mod change;
 pub mod clients;
 mod core_mcp;
+pub mod delegation;
 mod distribute;
 mod edit;
 mod gateway;
@@ -186,6 +187,16 @@ impl AppState {
         );
         self.updates = Arc::new(updates::Updates::with(api, global_lock));
         self
+    }
+
+    /// Current timed background sync delegation status (never includes secret keys).
+    #[must_use]
+    pub fn delegation_status(&self) -> delegation::DelegationStatus {
+        self.writer
+            .as_ref()
+            .map_or_else(delegation::DelegationStatus::default, |w| {
+                w.delegation.status(clients::now())
+            })
     }
 
     /// The names machines were paired under (mixtaped's `--machine`).
@@ -407,6 +418,10 @@ fn distribute_routes() -> Router<AppState> {
         .route("/releases", get(distribute::releases_moved))
         .route("/send/start", post(distribute::send_start))
         .route("/send/finish", post(distribute::send_finish))
+        .route("/delegation/start", post(delegation::start))
+        .route("/delegation/finish", post(delegation::finish))
+        .route("/delegation/revoke", post(delegation::revoke))
+        .route("/delegation/status", get(delegation::status))
         .route("/send/review", post(distribute::review_build))
         .route("/send/check", get(distribute::check_page))
         .route("/api/pending", get(distribute::api_pending))

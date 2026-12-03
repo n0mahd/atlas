@@ -96,6 +96,7 @@ pub fn build(
         sources: pinned,
         owner_keys,
         projects,
+        delegations_not_before: None,
     };
     Ok((manifest, skipped))
 }
@@ -262,6 +263,7 @@ mod tests {
                 sources: Vec::new(),
                 owner_keys: Vec::new(),
                 projects: Vec::new(),
+                delegations_not_before: None,
             })
         };
         assert!(store.latest().is_none());

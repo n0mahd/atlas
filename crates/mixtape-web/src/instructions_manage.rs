@@ -1116,7 +1116,7 @@ pub(crate) async fn run(
         // CLAUDE.local.md: made, but nothing to commit (it is kept out of git).
         return Redirect::to(&next).into_response();
     }
-    change::respond(&s, &headers, &outcome, &next)
+    change::respond(&s, &headers, &outcome, &next).await
 }
 
 /// A change's session check, done before the change reads anything.
@@ -1154,7 +1154,7 @@ pub(crate) async fn claude_option(
         Ok(())
     };
     match change::edit_placements(&s, &headers, &form.csrf, message, edit).await {
-        Ok(outcome) => change::respond(&s, &headers, &outcome, "/instructions"),
+        Ok(outcome) => change::respond(&s, &headers, &outcome, "/instructions").await,
         Err(e) => e.into_response(&headers),
     }
 }

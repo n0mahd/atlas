@@ -18,6 +18,9 @@ mixtape-harness = { path = "../mixtape-harness" }
 mixtape-signer = { path = "../mixtape-signer" }
 mixtape-tailscale = { path = "../mixtape-tailscale" }
 mixtape-verify = { path = "../mixtape-verify" }
+ed25519-dalek.workspace = true
+getrandom.workspace = true
+zeroize.workspace = true
 toml.workspace = true
 sha2.workspace = true
 axum.workspace = true

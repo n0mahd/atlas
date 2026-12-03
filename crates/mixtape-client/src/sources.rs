@@ -16,7 +16,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use mixtape_core::release::{Source, SourceId};
 use mixtape_fs::library::{MAX_BYTES, read_tree};
 use mixtape_git::{Content, LocalChange, MAX_PACK_BYTES, Recovered, Repo, TreeLimits};
-use mixtape_verify::ApplicableRelease;
+use mixtape_verify::{ApplicableRelease, TrustLevel};
 
 use crate::display;
 use crate::keep::Keeper;
@@ -106,9 +106,9 @@ fn already_here(repo: &Repo, source: &Source) -> Result<Option<String>, String> 
 /// Reads the hub's pack of the pinned tree into an isolated staging repo, verifies its
 /// signed tree hash and tree safety checks, and only then moves the verified pack into
 /// `repo`. A wrong, oversized or unsafe pack never touches `repo`.
-fn from_hub(repo: &Repo, source: &Source, hub: &dyn Hub) -> Result<(), String> {
+fn from_hub(repo: &Repo, source: &Source, hub: &dyn Hub) -> Result<String, String> {
     let mut pack = hub.tree(&source.id.key(), source.commit.as_str())?;
-    repo.import_verified_pack(
+    repo.import_verified_pack_named(
         &mut pack,
         source.tree.as_str(),
         MAX_PACK_BYTES,
@@ -118,8 +118,13 @@ fn from_hub(repo: &Repo, source: &Source, hub: &dyn Hub) -> Result<(), String> {
 }
 
 /// Makes sure the copy holds the pinned tree, fetching it only when it doesn't: from the
-/// hub, else from the remote. Returns the commit to check out.
-fn fetch_and_check(source: &Source, dir: &Path, hub: &dyn Hub) -> Result<(Repo, String), String> {
+/// hub, else from the remote. Returns the commit to check out and the hub pack name (if a
+/// fresh pack was imported from the hub, so a later scope refusal can drop it).
+fn fetch_and_check(
+    source: &Source,
+    dir: &Path,
+    hub: &dyn Hub,
+) -> Result<(Repo, String, Option<String>), String> {
     let name = label(&source.id);
     let repo = Repo::init_or_open(dir).map_err(|e| match e {
         // Part of it was removed by hand (its folders are read-only, so `rm -rf` alone
@@ -133,13 +138,13 @@ fn fetch_and_check(source: &Source, dir: &Path, hub: &dyn Hub) -> Result<(Repo, 
         e => format!("couldn't open {name}'s copy: {e}"),
     })?;
     if let Some(commit) = already_here(&repo, source)? {
-        return Ok((repo, commit));
+        return Ok((repo, commit, None));
     }
     let hub_failed = match from_hub(&repo, source, hub) {
-        Ok(()) => {
+        Ok(pack_name) => {
             let commit = already_here(&repo, source)?
                 .ok_or_else(|| format!("{name} from the hub can't be read back"))?;
-            return Ok((repo, commit));
+            return Ok((repo, commit, Some(pack_name)));
         }
         Err(e) => e,
     };
@@ -159,7 +164,7 @@ fn fetch_and_check(source: &Source, dir: &Path, hub: &dyn Hub) -> Result<(Repo, 
             source.commit.as_str()
         )
     })?;
-    Ok((repo, commit))
+    Ok((repo, commit, None))
 }
 
 /// Keeps every [`LocalChange`] of the copy at `dir` through `keeper`, under its path in
@@ -401,15 +406,35 @@ pub fn sync(
     for source in &manifest.sources {
         let dir = sources_dir.join(key(&source.id));
         match fetch_and_check(source, &dir, hub) {
-            Ok((repo, commit)) => ready.push((source, repo, commit, dir)),
+            Ok((repo, commit, pack)) => ready.push((source, repo, commit, dir, pack)),
             Err(e) if feeds_home(&source.id) => {
+                for (_, repo, _, _, pack) in &ready {
+                    if let Some(p) = pack {
+                        let _ = repo.drop_pack(p);
+                    }
+                }
                 copies.refused = Some(e);
                 return copies;
             }
             Err(e) => copies.problems.push(e),
         }
     }
-    for (source, repo, commit, dir) in ready {
+    // Cryptographic routine-only scope enforcement BEFORE touching any working tree,
+    // sealing any copy, or updating refs/mixtape/applied.
+    if matches!(release.trust_level(), TrustLevel::Delegated { .. }) {
+        for (source, repo, _, _, _) in &ready {
+            if let Err(reason) = crate::scope::check_source_tree(repo, source) {
+                for (_, r, _, _, pack) in &ready {
+                    if let Some(p) = pack {
+                        let _ = r.drop_pack(p);
+                    }
+                }
+                copies.refused = Some(reason);
+                return copies;
+            }
+        }
+    }
+    for (source, repo, commit, dir, _) in ready {
         match check_out(source, &repo, &commit, &dir, keeper, &mut copies.kept) {
             Ok(()) => {
                 copies.dirs.insert(source.id.clone(), dir);
@@ -472,7 +497,15 @@ pub fn existing(
             ));
             continue;
         }
-        let fetched = fetch_and_check(source, &dir, hub).and_then(|(repo, commit)| {
+        let fetched = fetch_and_check(source, &dir, hub).and_then(|(repo, commit, pack)| {
+            if matches!(release.trust_level(), TrustLevel::Delegated { .. })
+                && let Err(reason) = crate::scope::check_source_tree(&repo, source)
+            {
+                if let Some(p) = pack {
+                    let _ = repo.drop_pack(&p);
+                }
+                return Err(reason);
+            }
             check_out(source, &repo, &commit, &dir, keeper, &mut copies.kept)
         });
         match fetched {

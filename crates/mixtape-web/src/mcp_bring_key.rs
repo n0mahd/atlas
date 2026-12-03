@@ -326,12 +326,7 @@ pub(crate) async fn confirm(
         }
     }
     tracing::warn!("brought in {name} from {file}; its key is in the keystore");
-    Ok(respond(
-        &s,
-        &headers,
-        &outcome,
-        &format!("/mcp#server-{name}"),
-    ))
+    Ok(respond(&s, &headers, &outcome, &format!("/mcp#server-{name}")).await)
 }
 
 #[cfg(test)]

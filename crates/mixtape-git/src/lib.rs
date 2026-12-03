@@ -1597,6 +1597,22 @@ impl Repo {
         max_pack: u64,
         limits: TreeLimits,
     ) -> Result<(), GitError> {
+        self.import_verified_pack_named(pack, expected_tree, max_pack, limits)
+            .map(|_| ())
+    }
+
+    /// Like [`Repo::import_verified_pack`], returning the imported pack name so the caller
+    /// can drop it with [`Repo::drop_pack`] if a higher-level check refuses the tree.
+    ///
+    /// # Errors
+    /// `WrongTree`, `UnsafeTree`, `TooLarge`, `Timeout`, or git/IO failures.
+    pub fn import_verified_pack_named(
+        &self,
+        pack: &mut dyn Read,
+        expected_tree: &str,
+        max_pack: u64,
+        limits: TreeLimits,
+    ) -> Result<String, GitError> {
         check_oid(expected_tree)?;
         let stage = StageRepo::new(&self.root)?;
         let name = stage.repo.import_pack(pack, max_pack)?;
@@ -1616,7 +1632,7 @@ impl Repo {
                 std::fs::rename(&src, dst_dir.join(&file))?;
             }
         }
-        Ok(())
+        Ok(name)
     }
 
     /// Deletes a pack [`Repo::import_pack`] read, when what it held turned out wrong.
@@ -2064,6 +2080,72 @@ impl Repo {
         }
         let out = self.git(&["cat-file", "blob", &oid], LOCAL_TIMEOUT)?;
         Ok(Some(out.stdout))
+    }
+
+    /// The tree object id of the commit last checked out by mixtaped
+    /// (`refs/mixtape/applied^{tree}`), or `None` if nothing has been applied here yet.
+    ///
+    /// # Errors
+    /// Git failures.
+    pub fn applied_tree(&self) -> Result<Option<String>, GitError> {
+        let Some(commit) = self.applied()? else {
+            return Ok(None);
+        };
+        self.tree_of(&commit).map(Some)
+    }
+
+    /// Every entry in `tree_oid` recursively as `(mode, blob_oid, path)` via
+    /// `git ls-tree -r -z`.
+    ///
+    /// # Errors
+    /// `InvalidPath`, `UnsafeTree` (malformed or non-UTF-8 entry), or git failures.
+    pub fn list_tree(&self, tree_oid: &str) -> Result<Vec<(String, String, String)>, GitError> {
+        check_oid(tree_oid)?;
+        let out = self.git(&["ls-tree", "-r", "-z", tree_oid], LOCAL_TIMEOUT)?;
+        let mut entries = Vec::new();
+        for raw in out.stdout.split(|&b| b == 0).filter(|e| !e.is_empty()) {
+            let Some(tab) = raw.iter().position(|&b| b == b'\t') else {
+                return Err(GitError::UnsafeTree("malformed ls-tree entry".to_owned()));
+            };
+            let meta = std::str::from_utf8(&raw[..tab])
+                .map_err(|_| GitError::UnsafeTree("non-UTF-8 ls-tree metadata".to_owned()))?;
+            let path = std::str::from_utf8(&raw[tab + 1..])
+                .map_err(|_| GitError::UnsafeTree("non-UTF-8 path in tree".to_owned()))?;
+            let mut parts = meta.split_whitespace();
+            let (Some(mode), Some(_kind), Some(oid), None) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+            else {
+                return Err(GitError::UnsafeTree(
+                    "malformed ls-tree metadata".to_owned(),
+                ));
+            };
+            check_oid(oid)?;
+            entries.push((mode.to_owned(), oid.to_owned(), path.to_owned()));
+        }
+        Ok(entries)
+    }
+
+    /// Reads blob `oid` up to `max_bytes`.
+    ///
+    /// # Errors
+    /// `InvalidPath`, `TooLarge` when the blob exceeds `max_bytes`, or git failures.
+    pub fn read_blob(&self, oid: &str, max_bytes: u64) -> Result<Vec<u8>, GitError> {
+        check_oid(oid)?;
+        let size_out = self.git(&["cat-file", "-s", oid], LOCAL_TIMEOUT)?;
+        let size: u64 = trimmed(&size_out.stdout)
+            .parse()
+            .map_err(|_| GitError::UnsafeTree("unreadable blob size".to_owned()))?;
+        if size > max_bytes {
+            return Err(GitError::TooLarge(PathBuf::from(oid), size));
+        }
+        let out = self.git(&["cat-file", "blob", oid], LOCAL_TIMEOUT)?;
+        if out.stdout.len() as u64 > max_bytes {
+            return Err(GitError::TooLarge(
+                PathBuf::from(oid),
+                out.stdout.len() as u64,
+            ));
+        }
+        Ok(out.stdout)
     }
 
     /// Every file under folder `rel` in `commit` with its tree mode (`100644`, `100755`,
