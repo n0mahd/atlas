@@ -62,6 +62,9 @@ use serde::Deserialize;
 use mixtape_core::kernel::Scope;
 
 pub use crate::edit::Writer;
+pub use crate::updates::batch::{
+    AutoReviewItem, AutoUpdateTickReport, DEFAULT_AUTO_UPDATE_INTERVAL, run_auto_update_tick,
+};
 use crate::views::{Page, Snapshot};
 
 /// Who may use the hub: Tailscale logins such as `user@github`, as `tailscale serve`
@@ -269,6 +272,21 @@ impl AppState {
         gateway::reload(self).await;
     }
 
+    /// Spawns the background skill auto-update loop, checking opted-in skills every
+    /// `interval`.
+    #[must_use]
+    pub fn spawn_auto_update_loop(
+        &self,
+        interval: std::time::Duration,
+    ) -> tokio::task::JoinHandle<()> {
+        updates::Updates::spawn_auto_update_loop(self.clone(), interval)
+    }
+
+    /// Skills whose upstream updates were held for owner review by the auto-update loop.
+    pub async fn auto_update_review_items(&self) -> Vec<AutoReviewItem> {
+        self.updates.review_items().await
+    }
+
     /// Drops the cached read, so the next page shows a change just made.
     async fn invalidate(&self) {
         *self.cache.lock().await = None;
@@ -304,6 +322,15 @@ fn catalog_routes() -> Router<AppState> {
             "/skills/new",
             get(library_pages::new_form).post(library_pages::new_save),
         )
+        .route("/skills/add-github", get(updates::add_github_form))
+        .route(
+            "/skills/add-github/discover",
+            post(updates::add_github_discover),
+        )
+        .route(
+            "/skills/add-github/install",
+            post(updates::add_github_install),
+        )
         .route("/skills/confirm", get(library_pages::confirm))
         .route("/skills/bulk", post(library_pages::bulk))
         .route(
@@ -336,6 +363,11 @@ fn catalog_routes() -> Router<AppState> {
         )
         .route("/skills/updates", get(updates::list))
         .route("/skills/updates/check", post(updates::check))
+        .route(
+            "/skills/updates/all",
+            get(updates::batch_preview_page).post(updates::batch_apply),
+        )
+        .route("/skills/updates/auto", post(updates::toggle_auto_update))
         .route(
             "/skills/{home}/{name}/update",
             get(updates::preview).post(updates::apply),
@@ -902,10 +934,12 @@ async fn overview(
     // Until the first update is sent, Get started's last step is where Send lives.
     let waiting = text.filter(|_| start.as_ref().is_none_or(|g| g.sent));
     let bringing_in = start.as_ref().is_some_and(|g| g.bringing_in);
+    let mut v = views::overview(&snap, &s.paired_machines(), &s.this_machine(), bringing_in);
+    v.notices.extend(s.updates.review_notices().await);
     Ok(Html(
         OverviewPage {
             page,
-            v: views::overview(&snap, &s.paired_machines(), &s.this_machine(), bringing_in),
+            v,
             start,
             waiting,
             can_send,

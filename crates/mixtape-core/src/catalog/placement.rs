@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::{DefKind, SkillHome};
-use crate::kernel::{HarnessKind, Slug};
+use crate::kernel::{HarnessKind, Scope, Slug};
 
 /// The file's path inside the knowledge repo.
 pub const PLACEMENTS_FILE: &str = "mixtape/placements.toml";
@@ -45,12 +45,16 @@ pub struct Placement {
     /// `None` means globally. Ignored for a project's own skill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only_projects: Option<BTreeSet<Slug>>,
+    /// Per-skill auto-update override: `Some(true)` = on, `Some(false)` = off,
+    /// `None` = follow `[updates] auto-update-all`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_update: Option<bool>,
 }
 
 impl Placement {
     #[must_use]
     pub fn is_default(&self) -> bool {
-        self.off.is_empty() && self.only_projects.is_none()
+        self.off.is_empty() && self.only_projects.is_none() && self.auto_update.is_none()
     }
 
     /// Whether `kind` should get the skill.
@@ -142,6 +146,29 @@ pub struct Placements {
     pub keep: Keep,
     #[serde(default, skip_serializing_if = "InstructionSettings::is_default")]
     pub instructions: InstructionSettings,
+    #[serde(default, skip_serializing_if = "UpdatesConfig::is_default")]
+    pub updates: UpdatesConfig,
+}
+
+/// Skill auto-update settings (`[updates]` in `mixtape/placements.toml`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct UpdatesConfig {
+    /// When true, every GitHub-tracked skill auto-updates unless its own `auto-update = false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub auto_update_all: bool,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+impl UpdatesConfig {
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        !self.auto_update_all
+    }
 }
 
 fn keep_is_empty(k: &Keep) -> bool {
@@ -201,6 +228,7 @@ impl InstructionSettings {
 static DEFAULT: Placement = Placement {
     off: BTreeSet::new(),
     only_projects: None,
+    auto_update: None,
 };
 
 impl Placements {
@@ -272,6 +300,7 @@ impl Placements {
                 Placement {
                     off: placement.off,
                     only_projects: None,
+                    auto_update: None,
                 },
             );
         }
@@ -280,6 +309,31 @@ impl Placements {
     /// Forgets a skill (after it is deleted or moved to another home).
     pub fn remove(&mut self, home: &SkillHome, name: &Slug) {
         self.set(home, name, Placement::default());
+    }
+
+    /// Whether background auto-update is enabled for the skill in `scope`:
+    /// per-skill `auto_update` override when set, otherwise `updates.auto_update_all`.
+    #[must_use]
+    pub fn auto_updates_skill(&self, scope: &Scope, name: &Slug) -> bool {
+        let placement = match scope {
+            Scope::Global => self.global.get(name),
+            Scope::Project(p) => self.project.get(p).and_then(|m| m.get(name)),
+        };
+        placement
+            .and_then(|p| p.auto_update)
+            .unwrap_or(self.updates.auto_update_all)
+    }
+
+    /// Sets or clears a skill's per-skill `auto_update` override, removing the table
+    /// when it returns to default so the file stays minimal.
+    pub fn set_auto_update(&mut self, scope: &Scope, name: &Slug, value: Option<bool>) {
+        let home = match scope {
+            Scope::Global => SkillHome::Private,
+            Scope::Project(p) => SkillHome::Project(p.clone()),
+        };
+        let mut p = self.of(&home, name).clone();
+        p.auto_update = value;
+        self.set(&home, name, p);
     }
 }
 
@@ -325,6 +379,7 @@ mod tests {
         let off = |k: &[HarnessKind]| Placement {
             off: k.iter().copied().collect(),
             only_projects: Some(BTreeSet::from([slug("ignored")])),
+            auto_update: None,
         };
         p.set_def(DefKind::Command, &slug("review"), off(&[HarnessKind::Pi]));
         p.set_def(DefKind::Agent, &slug("review"), off(&[HarnessKind::Codex]));
@@ -360,8 +415,59 @@ mod tests {
             Placement {
                 off: BTreeSet::new(),
                 only_projects: Some(BTreeSet::from([slug("other")])),
+                auto_update: None,
             },
         );
         assert_eq!(p, Placements::default());
+    }
+
+    #[test]
+    fn auto_update_settings_follow_overrides_and_elide_defaults() {
+        let mut p = Placements::default();
+        let skill = slug("socratic-tutor");
+        let proj = slug("shop");
+        let pskill = slug("charts");
+
+        // Off by default everywhere.
+        assert!(!p.auto_updates_skill(&Scope::Global, &skill));
+        assert!(!p.auto_updates_skill(&Scope::Project(proj.clone()), &pskill));
+        assert_eq!(serde_json::to_string(&p).unwrap(), "{}");
+
+        // Turning auto_update_all on enables every skill unless explicitly opted out.
+        p.updates.auto_update_all = true;
+        assert!(p.auto_updates_skill(&Scope::Global, &skill));
+        assert!(p.auto_updates_skill(&Scope::Project(proj.clone()), &pskill));
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(
+            json.contains("\"updates\":{\"auto-update-all\":true}"),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<Placements>(&json).unwrap(), p);
+
+        // Per-skill opt-out overrides auto_update_all.
+        p.set_auto_update(&Scope::Global, &skill, Some(false));
+        assert!(!p.auto_updates_skill(&Scope::Global, &skill));
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(json.contains("\"auto-update\":false"), "{json}");
+        assert_eq!(serde_json::from_str::<Placements>(&json).unwrap(), p);
+
+        // Per-skill opt-in overrides auto_update_all = false.
+        p.updates.auto_update_all = false;
+        p.set_auto_update(&Scope::Global, &skill, Some(true));
+        p.set_auto_update(&Scope::Project(proj.clone()), &pskill, Some(true));
+        assert!(p.auto_updates_skill(&Scope::Global, &skill));
+        assert!(p.auto_updates_skill(&Scope::Project(proj.clone()), &pskill));
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(
+            !json.contains("\"updates\""),
+            "default updates elided: {json}"
+        );
+        assert_eq!(serde_json::from_str::<Placements>(&json).unwrap(), p);
+
+        // Clearing back to None drops the tables completely.
+        p.set_auto_update(&Scope::Global, &skill, None);
+        p.set_auto_update(&Scope::Project(proj.clone()), &pskill, None);
+        assert_eq!(p, Placements::default());
+        assert_eq!(serde_json::to_string(&p).unwrap(), "{}");
     }
 }

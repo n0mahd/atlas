@@ -30,6 +30,24 @@ const MAX_DEPTH: usize = 4;
 /// Bytes of a skill's other files (scripts, references) scanned per skill.
 const SKILL_FILES_BUDGET: u64 = 4 * 1024 * 1024;
 
+/// Parses a `SKILL.md`'s frontmatter the same way [`load_catalog`] does (accepting unquoted
+/// colons in plain YAML values).
+///
+/// # Errors
+/// When the frontmatter delimiter is broken or the YAML cannot be parsed.
+pub fn parse_skill_frontmatter(text: &str) -> Result<SkillFrontmatter, String> {
+    match split_frontmatter(text) {
+        Ok((None, _)) => Ok(SkillFrontmatter::default()),
+        Ok((Some(fm), _)) if fm.0.trim().is_empty() => Ok(SkillFrontmatter::default()),
+        Ok((Some(fm), _)) => match serde_yaml_ng::from_str::<SkillFrontmatter>(fm.0) {
+            Ok(parsed) => Ok(parsed),
+            Err(e) => serde_yaml_ng::from_str::<SkillFrontmatter>(&quote_plain_values(fm.0))
+                .map_err(|_| format!("frontmatter isn't valid YAML: {e}")),
+        },
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// Reads everything in the store. Never fails as a whole: anything unreadable becomes a
 /// [`Problem`] next to the items that did load.
 #[must_use]

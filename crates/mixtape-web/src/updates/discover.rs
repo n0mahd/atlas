@@ -1,0 +1,706 @@
+//! **Add from GitHub**: parse a repository reference, discover skills in its tree using
+//! [`GitHub::list_tree`], validate slugs/paths/limits, scan incoming files with
+//! `mixtape_core::scan`, and install selected skill(s) in one atomic commit with a
+//! `skills` CLI v1.7.0 lock record.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use mixtape_core::catalog::SkillHome;
+use mixtape_core::catalog::edit::RepoKind;
+use mixtape_core::kernel::Slug;
+use mixtape_fs::library::{MAX_BYTES, MAX_FILES, Tree, TreeFile};
+use mixtape_fs::lock::{self, Baseline, GitHubSource, LockKind};
+
+use crate::change::{self, RepoChange};
+use crate::updates::github::GitHub;
+use crate::updates::plan::{self, ScanReport};
+use crate::updates::{LockPlace, iso_now, place_of, store_roots};
+use crate::{AppError, AppState};
+
+/// Maximum number of candidate skill folders inspected in a single repository discovery.
+const MAX_DISCOVERED: usize = 50;
+
+/// Parsed, strictly validated GitHub repository reference.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GitHubRepoSpec {
+    pub owner: String,
+    pub repo: String,
+    pub git_ref: Option<String>,
+}
+
+impl GitHubRepoSpec {
+    pub(crate) fn slug(&self) -> String {
+        format!("{}/{}", self.owner, self.repo)
+    }
+}
+
+/// Parses user input for **Add from GitHub**:
+/// - `owner/repo` (with optional `.git`)
+/// - `https://github.com/owner/repo` (with optional `.git` or trailing `/`)
+/// - `https://github.com/owner/repo/tree/<ref>`
+/// - Optional separate `ref_override` (overrides any `/tree/<ref>` in the URL).
+///
+/// Strictly rejects non-GitHub URLs, HTTP, credentials/userinfo, query strings, fragments,
+/// traversal, control characters, CLI option-like leading `-`, and invalid owner/repo/ref
+/// names.
+pub(crate) fn parse_github_input(
+    input: &str,
+    ref_override: Option<&str>,
+) -> Result<GitHubRepoSpec, String> {
+    let raw = input.trim();
+    if raw.is_empty() {
+        return Err(
+            "Enter a GitHub repository (owner/repo or https://github.com/owner/repo).".to_owned(),
+        );
+    }
+    if raw.starts_with('-')
+        || raw.chars().any(|c| c.is_control() || c.is_whitespace())
+        || raw.contains(['\\', '?', '#'])
+    {
+        return Err("That doesn't look like a valid GitHub repository.".to_owned());
+    }
+
+    let (owner, repo_raw, url_ref) = if raw.contains("://") || raw.starts_with("git@") {
+        // Strictly require https://github.com/<owner>/<repo>[/tree/<ref>].
+        let prefix = "https://github.com/";
+        if raw.len() < prefix.len() || !raw[..prefix.len()].eq_ignore_ascii_case(prefix) {
+            return Err(
+                "Only https://github.com/owner/repo URLs (or owner/repo) are supported.".to_owned(),
+            );
+        }
+        let rest = raw[prefix.len()..].trim_end_matches('/');
+        if rest.contains('@') {
+            return Err("GitHub URLs with credentials aren't allowed.".to_owned());
+        }
+        let parts: Vec<&str> = rest.split('/').collect();
+        match parts.as_slice() {
+            [owner, repo] => (*owner, *repo, None),
+            [owner, repo, "tree", rest @ ..] if !rest.is_empty() => {
+                (*owner, *repo, Some(rest.join("/")))
+            }
+            _ => {
+                return Err(
+                    "Use https://github.com/owner/repo or https://github.com/owner/repo/tree/<ref>."
+                        .to_owned(),
+                );
+            }
+        }
+    } else {
+        let trimmed = raw.trim_end_matches('/');
+        let parts: Vec<&str> = trimmed.split('/').collect();
+        match parts.as_slice() {
+            [owner, repo] => (*owner, *repo, None),
+            _ => {
+                return Err("Use owner/repo or https://github.com/owner/repo.".to_owned());
+            }
+        }
+    };
+
+    // Strip a single `.git` suffix before checking `is_repo` so `x/...git` can't become `..`.
+    let repo = repo_raw.strip_suffix(".git").unwrap_or(repo_raw);
+    if !lock::is_owner(owner) || !lock::is_repo(repo) {
+        return Err("Invalid GitHub owner or repository name.".to_owned());
+    }
+
+    let chosen_ref = match ref_override.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(r) => Some(r.to_owned()),
+        None => url_ref,
+    };
+    if let Some(r) = &chosen_ref
+        && !lock::is_ref(r)
+    {
+        return Err("Invalid git ref (branch or tag name).".to_owned());
+    }
+
+    Ok(GitHubRepoSpec {
+        owner: owner.to_owned(),
+        repo: repo.to_owned(),
+        git_ref: chosen_ref,
+    })
+}
+
+/// One valid skill discovered in a GitHub repository, ready for preview and installation.
+#[derive(Clone, Debug)]
+pub(crate) struct DiscoveredSkill {
+    pub slug: Slug,
+    pub description: String,
+    /// Folder inside the repository (`""` for root `SKILL.md`, `"socratic-tutor"`,
+    /// `"skills/pdf"`, ...).
+    pub folder: String,
+    /// Verified git tree SHA of the skill folder (`skillFolderHash` for v3 global lock).
+    pub tree_sha: String,
+    /// Files to install (excluding ignored paths like `.DS_Store`, `metadata.json`).
+    pub files: Vec<(String, Arc<[u8]>, bool)>,
+    /// `computedHash` over all non-unhashed upstream files (for v1 project lock).
+    pub computed_hash: String,
+    /// Content scanner flags, executable scripts, and auto-start file findings.
+    pub scan: ScanReport,
+    /// Whether a skill with this slug already exists in the chosen destination.
+    pub already_exists: bool,
+}
+
+/// A candidate folder containing `SKILL.md` that was refused during discovery.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RejectedSkill {
+    pub folder: String,
+    pub reason: String,
+}
+
+/// Full outcome of discovering skills in a GitHub repository.
+#[derive(Clone, Debug)]
+pub(crate) struct DiscoveryResult {
+    pub skills: Vec<DiscoveredSkill>,
+    pub rejected: Vec<RejectedSkill>,
+    pub truncated: bool,
+}
+
+async fn resolve_candidate_upstream(
+    github: &GitHub,
+    spec: &GitHubRepoSpec,
+    tree: &crate::updates::github::RepoTree,
+    folder: &str,
+) -> Result<plan::Upstream, String> {
+    if !folder.is_empty() && !lock::is_safe_rel(folder) {
+        return Err("Unsafe folder path.".to_owned());
+    }
+    if tree.truncated {
+        if folder.is_empty() {
+            return Err(
+                "Repository listing was truncated; root skill cannot be verified.".to_owned(),
+            );
+        }
+        let sha = tree
+            .tree
+            .iter()
+            .find(|e| e.kind == "tree" && e.path == folder)
+            .map(|e| e.sha.clone())
+            .ok_or_else(|| {
+                "Repository listing was truncated before this folder's tree SHA.".to_owned()
+            })?;
+        let own = github
+            .tree_by_sha(&spec.owner, &spec.repo, &sha)
+            .await
+            .map_err(|p| p.sentence())?
+            .ok_or_else(|| "Skill folder tree could not be found.".to_owned())?;
+        return Ok(plan::upstream_of(&own.tree, "", &sha));
+    }
+    let sha = if folder.is_empty() {
+        tree.sha.clone()
+    } else {
+        tree.tree
+            .iter()
+            .find(|e| e.kind == "tree" && e.path == folder)
+            .map(|e| e.sha.clone())
+            .ok_or_else(|| "Missing folder tree SHA.".to_owned())?
+    };
+    if !plan::folder_sha_holds(&tree.tree, folder, &sha) {
+        return Err("Folder tree SHA does not match its entries.".to_owned());
+    }
+    Ok(plan::upstream_of(&tree.tree, folder, &sha))
+}
+
+async fn inspect_candidate(
+    github: &GitHub,
+    spec: &GitHubRepoSpec,
+    tree: &crate::updates::github::RepoTree,
+    folder: &str,
+    existing: &BTreeSet<Slug>,
+    seen_slugs: &mut BTreeSet<Slug>,
+) -> Result<DiscoveredSkill, String> {
+    let up = resolve_candidate_upstream(github, spec, tree, folder).await?;
+    if up.unsupported {
+        return Err("Contains symlinks, submodules, or unsafe file paths.".to_owned());
+    }
+    if up.side.len() > MAX_FILES || up.files.len() > MAX_FILES {
+        return Err(format!("Too many files (over {MAX_FILES})."));
+    }
+    let skill_md_key = up
+        .side
+        .keys()
+        .find(|k| k.eq_ignore_ascii_case("skill.md"))
+        .cloned()
+        .ok_or_else(|| "SKILL.md is missing or not a regular file.".to_owned())?;
+    if let Some(auto) = up.side.keys().find(|p| plan::starts_by_itself_rel(p)) {
+        return Err(format!(
+            "Contains {auto}, which an agent would start by itself."
+        ));
+    }
+
+    let mut fetched: BTreeMap<String, (Arc<[u8]>, bool)> = BTreeMap::new();
+    let mut total_bytes = 0_u64;
+    for (rel, f) in &up.files {
+        if lock::is_unhashed_path(rel) {
+            continue;
+        }
+        let bytes = github
+            .blob(&spec.owner, &spec.repo, &f.sha)
+            .await
+            .map_err(|p| p.sentence())?;
+        total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+        if total_bytes > MAX_BYTES {
+            return Err("Skill exceeds the 20 MB size limit.".to_owned());
+        }
+        fetched.insert(rel.clone(), (bytes, f.executable));
+    }
+
+    let skill_md_bytes = fetched
+        .get(&skill_md_key)
+        .map(|(b, _)| b)
+        .ok_or_else(|| "SKILL.md could not be read.".to_owned())?;
+    let skill_md_text = std::str::from_utf8(skill_md_bytes)
+        .map_err(|_| "SKILL.md is not valid UTF-8 text.".to_owned())?;
+    let fm = mixtape_fs::parse_skill_frontmatter(skill_md_text)
+        .map_err(|why| format!("SKILL.md {why}."))?;
+
+    let raw_name = fm
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            if folder.is_empty() {
+                Some(spec.repo.as_str())
+            } else {
+                folder.rsplit('/').next()
+            }
+        })
+        .unwrap_or("");
+    let slug = Slug::new(raw_name.to_owned()).map_err(|_| {
+        format!(
+            "Unsafe or invalid skill name {raw_name:?} (must be lowercase a-z, 0-9, and hyphens)."
+        )
+    })?;
+    if !seen_slugs.insert(slug.clone()) {
+        return Err(format!("Duplicate skill name '{slug}' in this repository."));
+    }
+
+    let hash_inputs: Vec<(&str, &[u8])> = fetched
+        .iter()
+        .map(|(p, (b, _))| (p.as_str(), &b[..]))
+        .collect();
+    let computed_hash = lock::computed_hash(&hash_inputs);
+    let install_files: Vec<(String, Arc<[u8]>, bool)> = up
+        .side
+        .keys()
+        .filter_map(|rel| {
+            let (bytes, exec) = fetched.get(rel)?;
+            Some((rel.clone(), Arc::clone(bytes), *exec))
+        })
+        .collect();
+    let scan = plan::scan_incoming_files(
+        install_files
+            .iter()
+            .map(|(p, b, x)| (p.as_str(), &b[..], *x)),
+    );
+    let already_exists = existing.contains(&slug);
+
+    Ok(DiscoveredSkill {
+        slug,
+        description: fm.description.trim().to_owned(),
+        folder: folder.to_owned(),
+        tree_sha: up.sha,
+        files: install_files,
+        computed_hash,
+        scan,
+        already_exists,
+    })
+}
+
+/// Discovers every skill folder (containing `SKILL.md`) in `spec`, verifying tree SHAs,
+/// refusing symlinks (`120000`), submodules (`160000`), unsafe names/paths, and oversized
+/// folders, and scanning every discovered file with `mixtape_core::scan`.
+pub(crate) async fn discover_skills(
+    github: &GitHub,
+    spec: &GitHubRepoSpec,
+    existing: &BTreeSet<Slug>,
+) -> Result<DiscoveryResult, String> {
+    let tree = github
+        .list_tree(&spec.owner, &spec.repo, spec.git_ref.as_deref())
+        .await
+        .map_err(|p| p.sentence())?;
+
+    let mut folders: BTreeSet<String> = BTreeSet::new();
+    for e in &tree.tree {
+        if e.kind == "tree" {
+            continue;
+        }
+        let folder = match e.path.rsplit_once('/') {
+            Some((dir, file)) if file.eq_ignore_ascii_case("skill.md") => dir.to_owned(),
+            None if e.path.eq_ignore_ascii_case("skill.md") => String::new(),
+            _ => continue,
+        };
+        folders.insert(folder);
+    }
+
+    let mut skills = Vec::new();
+    let mut rejected = Vec::new();
+    let mut seen_slugs: BTreeSet<Slug> = BTreeSet::new();
+    for folder in folders.into_iter().take(MAX_DISCOVERED) {
+        let shown = if folder.is_empty() {
+            "(repository root)".to_owned()
+        } else {
+            folder.clone()
+        };
+        match inspect_candidate(github, spec, &tree, &folder, existing, &mut seen_slugs).await {
+            Ok(skill) => skills.push(skill),
+            Err(reason) => rejected.push(RejectedSkill {
+                folder: shown,
+                reason,
+            }),
+        }
+    }
+
+    Ok(DiscoveryResult {
+        skills,
+        rejected,
+        truncated: tree.truncated,
+    })
+}
+
+/// Resolves a destination scope string (`"global"` / `"private"` or a registered project
+/// slug) into its [`SkillHome`], repo kind, repo root, and skill parent prefix.
+pub(crate) fn resolve_target(
+    s: &AppState,
+    target: &str,
+) -> Result<(SkillHome, RepoKind, PathBuf, &'static str), AppError> {
+    if target.is_empty() || target == "global" || target == "private" {
+        return Ok((
+            SkillHome::Private,
+            RepoKind::Knowledge,
+            s.sources.knowledge.clone(),
+            "skills",
+        ));
+    }
+    let project = s
+        .sources
+        .projects
+        .iter()
+        .find(|p| p.name.as_str() == target)
+        .ok_or_else(|| AppError::Bad(format!("Unknown project '{target}'.")))?;
+    Ok((
+        SkillHome::Project(project.name.clone()),
+        RepoKind::Project(project.name.clone()),
+        project.root.clone(),
+        ".agents/skills",
+    ))
+}
+
+/// Existing skill slugs in `target_home` (for collision detection during discovery/install).
+pub(crate) fn existing_slugs_in(
+    skills: &[mixtape_core::catalog::Skill],
+    target: &SkillHome,
+) -> BTreeSet<Slug> {
+    skills
+        .iter()
+        .filter(|sk| match target {
+            SkillHome::Private | SkillHome::Public => {
+                matches!(sk.home, SkillHome::Private | SkillHome::Public)
+            }
+            SkillHome::Project(p) => sk.home == SkillHome::Project(p.clone()),
+        })
+        .map(|sk| sk.name.clone())
+        .collect()
+}
+
+type LockRecordTuple = (String, GitHubSource, Baseline);
+
+struct InstallPlan {
+    repos: Vec<RepoChange>,
+    apply: change::Apply,
+    outside_global: Option<(Vec<LockRecordTuple>, String)>,
+}
+
+fn install_lock_entries(
+    spec: &GitHubRepoSpec,
+    lock_kind: LockKind,
+    picked: &[DiscoveredSkill],
+) -> (Vec<LockRecordTuple>, Vec<(String, Tree)>) {
+    let entries = picked
+        .iter()
+        .map(|sk| {
+            let src = GitHubSource {
+                owner: spec.owner.clone(),
+                repo: spec.repo.clone(),
+                folder: Some(sk.folder.clone()),
+                git_ref: spec.git_ref.clone(),
+            };
+            let baseline = match lock_kind {
+                LockKind::Global => Baseline::Tree(sk.tree_sha.clone()),
+                LockKind::Project => Baseline::Content(sk.computed_hash.clone()),
+            };
+            (sk.slug.to_string(), src, baseline)
+        })
+        .collect();
+    let trees = picked
+        .iter()
+        .map(|sk| {
+            let tree = Tree {
+                files: sk
+                    .files
+                    .iter()
+                    .map(|(p, bytes, exec)| TreeFile {
+                        rel: PathBuf::from(p),
+                        bytes: bytes.to_vec(),
+                        executable: *exec,
+                    })
+                    .collect(),
+                skipped: Vec::new(),
+            };
+            (sk.slug.to_string(), tree)
+        })
+        .collect();
+    (entries, trees)
+}
+
+fn build_install_plan(
+    s: &AppState,
+    spec: &GitHubRepoSpec,
+    home: &SkillHome,
+    kind: &RepoKind,
+    root: &Path,
+    prefix: &str,
+    picked: &[DiscoveredSkill],
+) -> InstallPlan {
+    let roots = store_roots(&s.sources);
+    let (lock_kind, lock_path, lock_place) = match home {
+        SkillHome::Private | SkillHome::Public => {
+            let path = s.updates.global_lock.clone();
+            let place = place_of(&path, &roots, &s.sources);
+            (LockKind::Global, path, place)
+        }
+        SkillHome::Project(_) => (
+            LockKind::Project,
+            lock::project_lock_path(root),
+            LockPlace::Repo {
+                kind: kind.clone(),
+                root: root.to_path_buf(),
+                rel: lock::PROJECT_LOCK_FILE.to_owned(),
+            },
+        ),
+    };
+    let message = if picked.len() == 1 {
+        format!("Add skill {} from {}", picked[0].slug, spec.slug())
+    } else {
+        format!("Add {} skills from {}", picked.len(), spec.slug())
+    };
+    let paths: Vec<PathBuf> = picked
+        .iter()
+        .map(|sk| PathBuf::from(format!("{prefix}/{}", sk.slug)))
+        .collect();
+    let repo_lock = match &lock_place {
+        LockPlace::Repo {
+            kind: lkind,
+            root: lroot,
+            rel: lrel,
+        } => Some((lkind.clone(), lroot.clone(), lrel.clone())),
+        LockPlace::Outside { .. } => None,
+    };
+
+    let mut repos = vec![RepoChange {
+        kind: kind.clone(),
+        root: root.to_path_buf(),
+        paths,
+        message: message.clone(),
+    }];
+    if let Some((lkind, lroot, lrel)) = &repo_lock {
+        if let Some(r) = repos.iter_mut().find(|r| &r.root == lroot) {
+            r.paths.push(PathBuf::from(lrel));
+        } else {
+            repos.push(RepoChange {
+                kind: lkind.clone(),
+                root: lroot.clone(),
+                paths: vec![PathBuf::from(lrel)],
+                message,
+            });
+        }
+    }
+
+    let now = iso_now();
+    let (lock_entries, raw_trees) = install_lock_entries(spec, lock_kind, picked);
+    let to_write: Vec<(String, Tree)> = raw_trees
+        .into_iter()
+        .map(|(slug, tree)| (format!("{prefix}/{slug}"), tree))
+        .collect();
+    let outside_global = (repo_lock.is_none() && lock_kind == LockKind::Global)
+        .then(|| (lock_entries.clone(), now.clone()));
+    let commit_root = root.to_path_buf();
+    let apply: change::Apply = Box::new(move || {
+        for (rel, _) in &to_write {
+            if commit_root.join(rel).exists() {
+                return Err(format!("{rel} already exists; nothing changed."));
+            }
+        }
+        for (rel, tree) in &to_write {
+            mixtape_fs::library::write_tree(&commit_root, rel, tree)
+                .map_err(|e| format!("Writing {rel} failed: {e}."))?;
+        }
+        if let Some((_, lroot, lrel)) = repo_lock {
+            let mut lock_file = lock::read_or_fresh(&lock_path, lock_kind)
+                .map_err(|e| format!("Reading the skills CLI's lock failed: {e}."))?;
+            if !lock_file.writable() {
+                return Err(format!(
+                    "The skills CLI's lock has version {}, which Mixtape doesn't write.",
+                    lock_file.version
+                ));
+            }
+            for (name, src, baseline) in &lock_entries {
+                if !lock_file.upsert_record(name, src, baseline, &now) {
+                    return Err(format!("Could not record '{name}' in the lock file."));
+                }
+            }
+            let text = lock_file.text();
+            mixtape_fs::library::write_file(&lroot, &lrel, text.as_bytes())
+                .map_err(|e| format!("Writing the lock failed: {e}."))?;
+        }
+        Ok(())
+    });
+
+    InstallPlan {
+        repos,
+        apply,
+        outside_global,
+    }
+}
+
+/// Plans and commits installing `selected_folders` from `spec` into `target` in one atomic
+/// change, updating project `skills-lock.json` inside the commit or global `.skill-lock.json`
+/// atomically after the commit succeeds.
+pub(crate) async fn install_selected(
+    s: &AppState,
+    headers: &axum::http::HeaderMap,
+    csrf: &str,
+    spec: &GitHubRepoSpec,
+    target: &str,
+    selected_folders: &[String],
+) -> Result<change::Outcome, change::ChangeError> {
+    change::authorise(s, headers, csrf)?;
+    if selected_folders.is_empty() {
+        return Err(change::ChangeError::Refused(
+            "Select at least one skill to install; nothing changed.".to_owned(),
+        ));
+    }
+    let (home, kind, root, prefix) = resolve_target(s, target).map_err(|e| match e {
+        AppError::Bad(m) => change::ChangeError::Refused(m),
+        _ => change::ChangeError::Refused("Unknown install destination.".to_owned()),
+    })?;
+    let snap = s
+        .snapshot()
+        .await
+        .map_err(|_| change::ChangeError::Refused("Could not read the store.".to_owned()))?;
+    let existing = existing_slugs_in(&snap.catalog.skills, &home);
+    let discovered = discover_skills(&s.updates.github, spec, &existing)
+        .await
+        .map_err(change::ChangeError::Refused)?;
+
+    let wanted: BTreeSet<&str> = selected_folders.iter().map(String::as_str).collect();
+    let mut picked: Vec<DiscoveredSkill> = Vec::new();
+    for skill in discovered.skills {
+        if wanted.contains(skill.folder.as_str()) {
+            if skill.already_exists {
+                return Err(change::ChangeError::Refused(format!(
+                    "A skill named '{}' already exists there; nothing changed.",
+                    skill.slug
+                )));
+            }
+            picked.push(skill);
+        }
+    }
+    if picked.len() != wanted.len() {
+        return Err(change::ChangeError::Refused(
+            "One or more selected skills could not be verified from GitHub; nothing changed."
+                .to_owned(),
+        ));
+    }
+
+    let plan = build_install_plan(s, spec, &home, &kind, &root, prefix, &picked);
+    let outcome = change::commit_change(s, headers, csrf, plan.repos, plan.apply).await?;
+    if let Some((entries, now)) = plan.outside_global
+        && matches!(outcome, change::Outcome::Committed { .. })
+    {
+        s.updates.upsert_global_lock_records(&entries, &now).await;
+    }
+    Ok(outcome)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_supported_github_inputs_and_rejects_unsafe_ones() {
+        assert_eq!(
+            parse_github_input("janestreet/agent_skills", None).unwrap(),
+            GitHubRepoSpec {
+                owner: "janestreet".to_owned(),
+                repo: "agent_skills".to_owned(),
+                git_ref: None,
+            }
+        );
+        assert_eq!(
+            parse_github_input("https://github.com/acme/skills.git", None).unwrap(),
+            GitHubRepoSpec {
+                owner: "acme".to_owned(),
+                repo: "skills".to_owned(),
+                git_ref: None,
+            }
+        );
+        assert_eq!(
+            parse_github_input("https://github.com/acme/skills/", None).unwrap(),
+            GitHubRepoSpec {
+                owner: "acme".to_owned(),
+                repo: "skills".to_owned(),
+                git_ref: None,
+            }
+        );
+        assert_eq!(
+            parse_github_input("https://github.com/acme/skills/tree/v1.2/sub", None).unwrap(),
+            GitHubRepoSpec {
+                owner: "acme".to_owned(),
+                repo: "skills".to_owned(),
+                git_ref: Some("v1.2/sub".to_owned()),
+            }
+        );
+        // Separate git_ref overrides URL ref.
+        assert_eq!(
+            parse_github_input("https://github.com/acme/skills/tree/old", Some("release-2"))
+                .unwrap(),
+            GitHubRepoSpec {
+                owner: "acme".to_owned(),
+                repo: "skills".to_owned(),
+                git_ref: Some("release-2".to_owned()),
+            }
+        );
+
+        for bad in [
+            "",
+            "   ",
+            "acme",
+            "acme/repo/extra",
+            "http://github.com/acme/skills",
+            "https://gitlab.com/acme/skills",
+            "https://github.com.evil.test/acme/skills",
+            "https://user:pass@github.com/acme/skills",
+            "git@github.com:acme/skills.git",
+            "file:///etc/passwd",
+            "-flag/repo",
+            "acme/..",
+            "acme/...git",
+            "../acme/skills",
+            "acme/skills?foo=1",
+            "acme/skills#frag",
+            "acme/skills\nnewline",
+            "https://github.com/acme/skills/blob/main/SKILL.md",
+            "https://github.com/acme/skills/tree/../escape",
+            "https://github.com/acme/skills/tree/-badref",
+        ] {
+            assert!(
+                parse_github_input(bad, None).is_err(),
+                "expected rejection for {bad:?}"
+            );
+        }
+        assert!(parse_github_input("acme/skills", Some("-opt")).is_err());
+        assert!(parse_github_input("acme/skills", Some("a..b")).is_err());
+    }
+}

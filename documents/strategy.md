@@ -370,10 +370,21 @@ Then the standing items:
   `git gc --prune` in a copy every so many updates would bound it. mixtaped builds from
   before decision 00XX can't read a manifest whose source has no remote, so update those
   machines before sending from a repo without one.
+- Global skill lock records (`.skill-lock.json`, v3 for `npx skills`) still live outside
+  git on the hub machine only (`$XDG_STATE_HOME/skills/.skill-lock.json` or
+  `~/.agents/.skill-lock.json`). The hub updates that file atomically on add/update so the
+  CLI stays in sync, while auto-update switches live in git (`mixtape/placements.toml`),
+  but moving the hub to a new machine or inspecting tracked global skills from another
+  machine doesn't carry `.skill-lock.json` through git. Whether global lock records should
+  also live inside `<knowledge>` (e.g. `mixtape/skill-sources.toml` or mirroring into
+  Knowledge) is an open question.
 
 ## Open decisions (the owner's)
 - When the write logic moves out of `mixtape-web`, does it go into `mixtape-core` or a new
   application crate? The allowlist test assumes the core stays free of I/O crates.
+- Should global skill lock records (currently in the out-of-git `.skill-lock.json` on the
+  hub machine for `npx skills` compatibility) also move into `<knowledge>` so moving hubs
+  preserves upstream tracking without copying local state?
 
 ## Keeping this true
 Change this page and `documents/architecture.md` in the same commit as the code that

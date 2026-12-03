@@ -18,9 +18,14 @@
 //! written. A rewrite keeps the file's indent, trailing newline, key order and record order.
 
 use std::collections::BTreeMap;
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
+use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use cap_std::ambient_authority;
+use cap_std::fs::PermissionsExt as _;
+use cap_std::fs::{Dir, OpenOptions, Permissions};
 use serde_json::{Map, Value};
 use sha1::Digest as _;
 
@@ -213,7 +218,8 @@ fn is_hex(s: &str, len: usize) -> bool {
 
 /// A GitHub account name: letters, digits and hyphens (and the underscore of managed
 /// accounts), at most 39, not starting with a hyphen.
-fn is_owner(s: &str) -> bool {
+#[must_use]
+pub fn is_owner(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 39
         && !s.starts_with('-')
@@ -222,7 +228,8 @@ fn is_owner(s: &str) -> bool {
 }
 
 /// A GitHub repository name: `[A-Za-z0-9_.-]`, at most 100, never `.` or `..`.
-fn is_repo(s: &str) -> bool {
+#[must_use]
+pub fn is_repo(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 100
         && s != "."
@@ -328,6 +335,106 @@ impl LockFile {
         Some(self.render(data))
     }
 
+    /// Upserts `name`'s GitHub record in place, matching `skills` CLI v1.7.0's shape:
+    /// - Global (`version: 3`): `source`, `sourceType: "github"`, `sourceUrl`, optional `ref`,
+    ///   optional `skillPath`, `skillFolderHash`, `installedAt`, `updatedAt`. Existing records
+    ///   for the same `source` preserve their `installedAt` and any unknown fields.
+    /// - Project (`version: 1`): `source`, `sourceType: "github"`, optional `ref`, optional
+    ///   `skillPath`, `computedHash` (skills sorted by name when rendered).
+    ///
+    /// Returns `false` when the file isn't writable or `baseline` is the other lock's kind.
+    pub fn upsert_record(
+        &mut self,
+        name: &str,
+        src: &GitHubSource,
+        baseline: &Baseline,
+        now: &str,
+    ) -> bool {
+        if !self.writable() {
+            return false;
+        }
+        let source = src.slug();
+        let skill_path = src.folder.as_deref().map(|f| {
+            if f.is_empty() {
+                "SKILL.md".to_owned()
+            } else {
+                format!("{f}/SKILL.md")
+            }
+        });
+        let Some(skills) = self.data.get_mut("skills").and_then(Value::as_object_mut) else {
+            return false;
+        };
+        let existing_same = skills
+            .get(name)
+            .and_then(Value::as_object)
+            .filter(|o| o.get("source").and_then(Value::as_str) == Some(source.as_str()))
+            .cloned();
+
+        let entry = match (self.kind, baseline) {
+            (LockKind::Global, Baseline::Tree(sha)) => {
+                let mut map = existing_same.unwrap_or_default();
+                let installed_at = map
+                    .get("installedAt")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map_or_else(|| now.to_owned(), str::to_owned);
+                let source_url = map
+                    .get("sourceUrl")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map_or_else(|| format!("https://github.com/{source}.git"), str::to_owned);
+                map.insert("source".to_owned(), Value::String(source));
+                map.insert("sourceType".to_owned(), Value::String("github".to_owned()));
+                map.insert("sourceUrl".to_owned(), Value::String(source_url));
+                if let Some(r) = &src.git_ref {
+                    map.insert("ref".to_owned(), Value::String(r.clone()));
+                }
+                if let Some(sp) = &skill_path {
+                    map.insert("skillPath".to_owned(), Value::String(sp.clone()));
+                }
+                map.insert("skillFolderHash".to_owned(), Value::String(sha.clone()));
+                map.insert("installedAt".to_owned(), Value::String(installed_at));
+                map.insert("updatedAt".to_owned(), Value::String(now.to_owned()));
+                Value::Object(map)
+            }
+            (LockKind::Project, Baseline::Content(hash)) => {
+                let mut map = existing_same.unwrap_or_default();
+                map.insert("source".to_owned(), Value::String(source));
+                map.insert("sourceType".to_owned(), Value::String("github".to_owned()));
+                if let Some(r) = &src.git_ref {
+                    map.insert("ref".to_owned(), Value::String(r.clone()));
+                }
+                if let Some(sp) = &skill_path {
+                    map.insert("skillPath".to_owned(), Value::String(sp.clone()));
+                }
+                map.insert("computedHash".to_owned(), Value::String(hash.clone()));
+                Value::Object(map)
+            }
+            _ => return false,
+        };
+        if let Some(record) = Record::from_json(&entry) {
+            self.records.insert(name.to_owned(), record);
+        }
+        skills.insert(name.to_owned(), entry);
+        true
+    }
+
+    /// Returns the lock's new text with `name`'s GitHub record upserted (inserting a new
+    /// record or updating an existing one), preserving the file's formatting and CLI v1.7.0
+    /// shape. `None` when the file isn't writable or `baseline` is the other lock's kind.
+    #[must_use]
+    pub fn with_record(
+        &self,
+        name: &str,
+        src: &GitHubSource,
+        baseline: &Baseline,
+        now: &str,
+    ) -> Option<String> {
+        let mut next = self.clone();
+        next.upsert_record(name, src, baseline, now)
+            .then(|| next.text())
+    }
+
     fn render(&self, mut data: Map<String, Value>) -> String {
         if self.kind == LockKind::Project
             && self.sorted
@@ -376,6 +483,96 @@ pub fn read_lock(path: &Path, kind: LockKind) -> Result<Option<LockFile>, LockEr
         return Err(LockError::TooBig);
     }
     parse_lock(&text, path, kind).map(Some)
+}
+
+/// Reads a lock file, or returns a fresh empty lock of `kind` when the file does not exist
+/// yet. Existing corrupt, too-big, symlinked (for project) or older-version locks still
+/// return `Err` so Mixtape never overwrites a file it couldn't read.
+///
+/// # Errors
+/// As [`read_lock`].
+pub fn read_or_fresh(path: &Path, kind: LockKind) -> Result<LockFile, LockError> {
+    Ok(read_lock(path, kind)?.unwrap_or_else(|| LockFile::fresh(path, kind)))
+}
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Atomically writes the global `skills` CLI lock file (temp file + rename), creating its
+/// parent directory (`0700`) if missing and refusing symlinks on either the parent
+/// directory or the target file itself.
+///
+/// # Errors
+/// `LockError::Link` if the parent directory or target file is a symlink, `Invalid` if the
+/// path has no parent/filename or points to a non-file, or `Io` on filesystem failure.
+pub fn write_global_lock(path: &Path, text: &str) -> Result<(), LockError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| LockError::Invalid("lock path has no parent directory".to_owned()))?;
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty() && !n.contains('/') && *n != "." && *n != "..")
+        .ok_or_else(|| LockError::Invalid("lock path has no valid file name".to_owned()))?;
+
+    match std::fs::symlink_metadata(parent) {
+        Ok(m) if m.file_type().is_symlink() => return Err(LockError::Link),
+        Ok(m) if !m.is_dir() => {
+            return Err(LockError::Invalid(
+                "lock parent is not a directory".to_owned(),
+            ));
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Walk up to make sure no existing ancestor component we're about to traverse
+            // immediately above is a symlinked directory when creating the direct parent.
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(parent)
+                .map_err(|err| LockError::Io(err.to_string()))?;
+        }
+        Err(e) => return Err(LockError::Io(e.to_string())),
+    }
+
+    let dir = Dir::open_ambient_dir(parent, ambient_authority())
+        .map_err(|e| LockError::Io(e.to_string()))?;
+    match dir.symlink_metadata(file_name) {
+        Ok(m) if m.file_type().is_symlink() => return Err(LockError::Link),
+        Ok(m) if !m.is_file() => return Err(LockError::Invalid("not a file".to_owned())),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(LockError::Io(e.to_string())),
+    }
+
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!(".{file_name}.mixtape-tmp.{}.{seq}", std::process::id());
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    let result = (|| -> Result<(), LockError> {
+        let mut f = dir
+            .open_with(&tmp_name, &opts)
+            .map_err(|e| LockError::Io(e.to_string()))?;
+        f.set_permissions(Permissions::from_mode(0o600))
+            .map_err(|e| LockError::Io(e.to_string()))?;
+        f.write_all(text.as_bytes())
+            .map_err(|e| LockError::Io(e.to_string()))?;
+        f.sync_all().map_err(|e| LockError::Io(e.to_string()))?;
+        drop(f);
+        // Re-check right before rename so a symlink swapped in meanwhile is caught.
+        if let Ok(m) = dir.symlink_metadata(file_name)
+            && m.file_type().is_symlink()
+        {
+            return Err(LockError::Link);
+        }
+        dir.rename(&tmp_name, &dir, file_name)
+            .map_err(|e| LockError::Io(e.to_string()))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = dir.remove_file(&tmp_name);
+    }
+    result
 }
 
 /// Parses a lock's text.
@@ -1202,5 +1399,141 @@ mod tests {
         assert_eq!(hash_folder(&root.join("x")).unwrap().tree_sha, expected);
         std::os::unix::fs::symlink("SKILL.md", root.join("x/link")).unwrap();
         assert!(hash_folder(&root.join("x")).is_none());
+    }
+
+    #[test]
+    fn socratic_tutor_v3_lock_shape_and_round_trip() {
+        let live_json = r#"{
+  "version": 3,
+  "skills": {
+    "socratic-tutor": {
+      "source": "janestreet/agent_skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/janestreet/agent_skills.git",
+      "skillPath": "socratic-tutor/SKILL.md",
+      "skillFolderHash": "13f2666c7b404ce5a0a4b93a3613b99e415a48bc",
+      "installedAt": "2026-11-01T10:00:00.000Z",
+      "updatedAt": "2026-11-01T10:00:00.000Z"
+    }
+  },
+  "dismissed": {}
+}"#;
+        let lock = parse_lock(live_json, Path::new(".skill-lock.json"), LockKind::Global).unwrap();
+        let rec = &lock.records["socratic-tutor"];
+        let gh = rec.github().unwrap();
+        assert_eq!(gh.owner, "janestreet");
+        assert_eq!(gh.repo, "agent_skills");
+        assert_eq!(gh.folder.as_deref(), Some("socratic-tutor"));
+        assert_eq!(
+            rec.baseline(LockKind::Global),
+            Some(Baseline::Tree(
+                "13f2666c7b404ce5a0a4b93a3613b99e415a48bc".to_owned()
+            ))
+        );
+
+        // Creating the exact same record from a fresh v3 lock produces identical CLI v1.7.0 JSON.
+        let fresh = LockFile::fresh(Path::new(".skill-lock.json"), LockKind::Global);
+        let written = fresh
+            .with_record(
+                "socratic-tutor",
+                &gh,
+                &Baseline::Tree("13f2666c7b404ce5a0a4b93a3613b99e415a48bc".to_owned()),
+                "2026-11-01T10:00:00.000Z",
+            )
+            .unwrap();
+        assert_eq!(written, live_json);
+        assert!(
+            !written.ends_with('\n'),
+            "v3 global lock has no trailing newline"
+        );
+
+        // Updating preserves installedAt while bumping skillFolderHash and updatedAt.
+        let new_sha = "f".repeat(40);
+        let updated = lock
+            .with_record(
+                "socratic-tutor",
+                &gh,
+                &Baseline::Tree(new_sha.clone()),
+                "2026-12-03T12:00:00.000Z",
+            )
+            .unwrap();
+        let back: Value = serde_json::from_str(&updated).unwrap();
+        assert_eq!(
+            back["skills"]["socratic-tutor"]["installedAt"],
+            "2026-11-01T10:00:00.000Z"
+        );
+        assert_eq!(
+            back["skills"]["socratic-tutor"]["updatedAt"],
+            "2026-12-03T12:00:00.000Z"
+        );
+        assert_eq!(
+            back["skills"]["socratic-tutor"]["skillFolderHash"],
+            new_sha.as_str()
+        );
+        assert!(!updated.ends_with('\n'));
+
+        // Project v1 lock: sorted by name, WITH trailing newline.
+        let mut proj = LockFile::fresh(Path::new("skills-lock.json"), LockKind::Project);
+        assert!(proj.upsert_record(
+            "zeta",
+            &gh,
+            &Baseline::Content("a".repeat(64)),
+            "2026-12-03T12:00:00.000Z",
+        ));
+        assert!(proj.upsert_record(
+            "alpha",
+            &gh,
+            &Baseline::Content("b".repeat(64)),
+            "2026-12-03T12:00:00.000Z",
+        ));
+        let proj_text = proj.text();
+        assert!(
+            proj_text.ends_with("}\n"),
+            "v1 project lock has trailing newline"
+        );
+        assert!(proj_text.find("\"alpha\"") < proj_text.find("\"zeta\""));
+        let proj_val: Value = serde_json::from_str(&proj_text).unwrap();
+        assert_eq!(proj_val["version"], 1);
+        assert_eq!(
+            proj_val["skills"]["alpha"]["source"],
+            "janestreet/agent_skills"
+        );
+        assert_eq!(proj_val["skills"]["alpha"]["sourceType"], "github");
+        assert_eq!(proj_val["skills"]["alpha"]["computedHash"], "b".repeat(64));
+    }
+
+    #[test]
+    fn write_global_lock_creates_0700_dir_writes_atomically_and_refuses_symlinks() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let nested = tmp.path().join("state/skills/.skill-lock.json");
+        let text = "{\"version\":3,\"skills\":{},\"dismissed\":{}}";
+        write_global_lock(&nested, text).unwrap();
+        assert_eq!(std::fs::read_to_string(&nested).unwrap(), text);
+        let dir_mode = std::fs::metadata(nested.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(dir_mode, 0o700);
+
+        // Symlinked target file is refused and target stays untouched.
+        let victim = tmp.path().join("victim.json");
+        std::fs::write(&victim, "keep").unwrap();
+        let sym_file = tmp.path().join("state/skills/link.json");
+        std::os::unix::fs::symlink(&victim, &sym_file).unwrap();
+        assert_eq!(write_global_lock(&sym_file, text), Err(LockError::Link));
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+
+        // Symlinked parent directory is refused.
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        let sym_dir = tmp.path().join("symdir");
+        std::os::unix::fs::symlink(&outside, &sym_dir).unwrap();
+        assert_eq!(
+            write_global_lock(&sym_dir.join(".skill-lock.json"), text),
+            Err(LockError::Link)
+        );
+        assert!(!outside.join(".skill-lock.json").exists());
     }
 }

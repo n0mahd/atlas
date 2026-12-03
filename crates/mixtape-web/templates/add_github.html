@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="sections">
+  <section class="section" id="add-github">
+    <div class="section-head"><span class="num" aria-hidden="true">I</span><h2>Add skills from GitHub</h2></div>
+    {% if !error.is_empty() %}<p class="marginalia warn-note" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" action="/skills/add-github/discover">
+      <input type="hidden" name="csrf" value="{{ page.csrf }}">
+      <label>Repository <input type="text" name="repo" value="{{ repo_input }}" placeholder="owner/repo or https://github.com/owner/repo" required></label>
+      <label>Ref (optional) <input type="text" name="git_ref" value="{{ git_ref }}" placeholder="default branch"></label>
+      <label>Install to
+        <select name="target">
+          {% for t in targets %}
+          <option value="{{ t.0 }}"{% if t.0 == target %} selected{% endif %}>{{ t.1 }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="button-ink" type="submit">Discover skills</button>
+    </form>
+
+    {% if !discovered_repo.is_empty() %}
+    <h3>Skills in <span class="mono">{{ discovered_repo }}</span>{% if !discovered_ref.is_empty() %} (<span class="mono">{{ discovered_ref }}</span>){% endif %}</h3>
+    {% if truncated %}<p class="marginalia">GitHub truncated the repository listing; individual skill folders were verified separately.</p>{% endif %}
+    {% if skills.is_empty() %}
+    <p class="empty">No installable skills were found in this repository.</p>
+    {% else %}
+    <form method="post" action="/skills/add-github/install"{% if send_on_save %} data-send-on-save{% endif %}>
+      <input type="hidden" name="csrf" value="{{ page.csrf }}">
+      <input type="hidden" name="repo" value="{{ discovered_repo }}">
+      <input type="hidden" name="git_ref" value="{{ discovered_ref }}">
+      <input type="hidden" name="target" value="{{ target }}">
+      <ul class="rows">
+        {% for sk in skills %}
+        <li><div class="row static">
+          <label>
+            <input type="checkbox" name="skill" value="{{ sk.folder }}"{% if sk.already_exists %} disabled{% endif %}>
+            <span class="row-name">{{ sk.slug }}</span>
+          </label>
+          <span class="row-desc">{{ sk.description }} · {{ sk.file_count }} file(s){% if sk.already_exists %} · Already exists{% endif %}</span>
+          {% if !sk.flags.is_empty() %}
+          <ul class="flags">
+            {% for f in sk.flags %}
+            <li>{{ f }}</li>
+            {% endfor %}
+          </ul>
+          {% endif %}
+        </div></li>
+        {% endfor %}
+      </ul>
+      <button class="button-ink" type="submit">Install selected</button>
+    </form>
+    {% endif %}
+
+    {% if !rejected.is_empty() %}
+    <h3>Refused folders</h3>
+    <ul class="rows">
+      {% for r in rejected %}
+      <li><div class="row static">
+        <span class="row-main"><span class="row-name mono">{{ r.folder }}</span><span class="row-desc update-state warn">{{ r.reason }}</span></span>
+      </div></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

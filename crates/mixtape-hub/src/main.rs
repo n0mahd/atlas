@@ -326,6 +326,7 @@ async fn main() {
         .with_skills_lock(skills_lock)
         .with_hub_walls(walls);
     state.load_gateway().await;
+    let _auto_update = state.spawn_auto_update_loop(mixtape_web::DEFAULT_AUTO_UPDATE_INTERVAL);
     let serve = Serve::new(config.serve_uid.unwrap_or(Serve::DEFAULT_UID));
     let app = mixtape_web::router(state, Access::new(config.allowed_logins, serve));
 

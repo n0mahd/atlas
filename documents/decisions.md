@@ -1887,3 +1887,40 @@ and marks, built in from `crates/mixtape-web/`.
   that is taken over can still misuse any tap (one misused tap can rotate the trusted keys
   for good), and the design doc says so. Prevention (a second signature machines require,
   or CTAP2 signing) is the owner's call.
+
+## 00XX · 2026-12-03 · Updatable skills: Update all, auto-update, and Add from GitHub
+Skills tracked from GitHub gain batch updates (**Update all**), an opt-in background
+**Auto-update** loop, and **Add from GitHub** discovery and installation, while keeping full
+compatibility with `skills` CLI v1.7.0 (`vercel-labs/skills`):
+- **Auto-update settings live in git (`mixtape/placements.toml`), never in `.skill-lock.json`:**
+  top-level `[updates] auto-update-all = true` (omitted when `false`) and per-skill
+  `auto-update = true | false` on `[global.<name>]` / `[project.<p>.<name>]` (omitted when
+  `None`, inheriting `auto-update-all`). Existing `placements.toml` files remain byte-identical
+  when defaults are unchanged.
+- **Lock compatibility and atomic global writes:** `mixtape_fs::lock::LockFile::with_record`
+  and `upsert_record` create or update v3 global locks (2-space indent, no trailing newline)
+  and v1 project locks (sorted by name, trailing newline). Project locks commit inside the
+  project repo; the hub's global `.skill-lock.json` is written atomically after the commit
+  via `write_global_lock` (creating a `0700` parent folder if needed and refusing symlinks).
+  Because `.skill-lock.json` lives outside git on the hub machine only, whether global
+  source records should also move into `<knowledge>` is recorded in `documents/strategy.md`.
+- **Update all (`/skills/updates/all`):** previews every tracked skill with an available
+  update as `Clean`, `Merged`, `Conflict` (skipped), `Flagged` (content scanner flags or
+  added/changed executable `0755` scripts — skipped for individual passkey review) or `Error`,
+  then applies all pinned `Clean` and `Merged` skills in one atomic `mixtape_fs::change::run`
+  (one commit per affected repo), re-checking every skill folder under the git lock before
+  writing anything.
+- **Auto-update timer (6h default in `mixtape-hub`):** off by default (zero GitHub calls
+  when nothing is opted in), respects GitHub's rate-limit reset window and `MAX_REPOS` /
+  `CONCURRENCY` limits. Strictly commits only unedited, clean, unflagged, non-executable
+  updates with `"Auto-update skill <name> from <owner>/<repo>"` and trailer
+  `Mixtape-Change: auto-update`, and invokes `on_clean_auto_update` (ready for Track 1's
+  timed auto-release integration). Any skill with local edits, conflicts, content scanner
+  flags, files over 1 MiB, auto-starting files, or executable (`0755`) files is never
+  auto-applied and is recorded in memory for Home's **To review**.
+- **Add from GitHub (`/skills/add-github`):** strictly validates `owner/repo` and
+  `https://github.com/owner/repo[.git|/tree/<ref>]` inputs, never fetches GitHub on `GET`,
+  discovers `SKILL.md` folders via `GitHub::list_tree` with SHA verification, refuses
+  symlinks (`120000`), submodules (`160000`), unsafe slugs, auto-starting files, oversized
+  folders and existing-name collisions, runs `mixtape_core::scan` before adding, and
+  installs into Global or a registered Project in one atomic commit plus v1.7.0 lock record.

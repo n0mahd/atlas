@@ -851,6 +851,7 @@ mod tests {
             Placement {
                 off: BTreeSet::from([HarnessKind::Codex]),
                 only_projects: Some(BTreeSet::from([Slug::new("mixtape").unwrap()])),
+                auto_update: None,
             },
         );
         write_placements(repo.path(), &p, &base).unwrap();
@@ -865,6 +866,26 @@ mod tests {
         ));
         assert!(write_placements(repo.path(), &p, &now).is_ok());
         assert!(parse_placements("[global.x]\noff = [\"nobody\"]\n").is_err());
+
+        // Existing placements.toml without [updates] or auto-update stays byte-identical.
+        let existing = "[global.pdf-tools]\noff = [\"codex\"]\nonly-projects = [\"mixtape\"]\n\n[keep]\nitems = [\"skill:~/.claude/skills/omarchy\"]\n";
+        let parsed = parse_placements(existing).unwrap();
+        assert!(parsed.updates.is_default());
+        assert_eq!(toml::to_string_pretty(&parsed).unwrap(), existing);
+
+        // Auto-update settings round-trip cleanly in TOML.
+        let mut with_updates = Placements::default();
+        with_updates.updates.auto_update_all = true;
+        with_updates.set_auto_update(
+            &mixtape_core::kernel::Scope::Global,
+            &Slug::new("socratic-tutor").unwrap(),
+            Some(false),
+        );
+        let rendered = toml::to_string_pretty(&with_updates).unwrap();
+        assert!(rendered.contains("[updates]"), "{rendered}");
+        assert!(rendered.contains("auto-update-all = true"), "{rendered}");
+        assert!(rendered.contains("auto-update = false"), "{rendered}");
+        assert_eq!(parse_placements(&rendered).unwrap(), with_updates);
     }
 
     #[test]

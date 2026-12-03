@@ -316,9 +316,9 @@ How it works (`mixtape-web::skill_ops`, `library`, `library_pages`):
 
 ## Updates
 
-**Check for updates** (Skills page, signed in; never automatic) compares each store skill
-that has a `skills` CLI lock record from GitHub with its source (`mixtape-web::updates`,
-records from `mixtape_fs::lock`). Global skills (knowledge, public) use the global lock
+**Check for updates** (Skills page, signed in) compares each store skill that has a `skills`
+CLI lock record from GitHub with its source (`mixtape-web::updates`, records from
+`mixtape_fs::lock`). Global skills (knowledge, public) use the global lock
 (`$XDG_STATE_HOME/skills/.skill-lock.json`, else `~/.agents/.skill-lock.json`), project
 skills their repo's `skills-lock.json`. A check lists each source repo's tree once through
 GitHub's API without signing in (at most 20 repos, four at a time, 10 s and size limits;
@@ -328,22 +328,61 @@ its own too, and for an edited project skill it fetches the few files that tell 
 it is (never `.git` or `node_modules`). The listings merge with earlier checks' and stay in
 memory for the hub's run; nothing is written, and showing the Updates page asks GitHub
 nothing. A folder's SHA from a listing is trusted only once its entries add up to it.
-Redirects are followed only to the API's own origin. When GitHub's limit is
-used up the page says when to try again and nothing more is asked until then. **Preview**
-shows each changed file as a diff before anything is written. With the installed version
-(the record's baseline) a file only the source changed takes theirs, one only the owner
-changed keeps theirs, one both changed is merged line by line, and clashing lines are the
-owner's choice per file (keep mine or take theirs). A file whose execute bit
-changed counts as changed. A global record's baseline is a git tree
-SHA, fetched again from GitHub; a project record holds only a hash of the files, so for an
-edited project skill every difference is the owner's choice. **Update** is one change
-(`change::commit_change`): the folder is rewritten (execute bits kept) and the lock record
-gets what `npx skills update` would write, so the CLI then sees the skill as current. The
-folder is read again under the git lock, and an update is refused if the folder changed
-since the preview. A lock
-that isn't inside a repo Mixtape commits (the global one usually isn't) is left alone and the
-preview says so. Links, submodules and unsafe names in a source are refused; fetched files
-are never run; everything is checked against its git SHA and shown escaped.
+Redirects are followed only to the API's own origin. When GitHub's limit is used up the page
+says when to try again and nothing more is asked until then.
+
+- **Single-skill preview and update** (`/skills/{home}/{name}/update`): shows each changed
+  file as a diff before anything is written. With the installed version (the record's
+  baseline) a file only the source changed takes theirs, one only the owner changed keeps
+  theirs, one both changed is merged line by line, and clashing lines are the owner's choice
+  per file (keep mine or take theirs). A file whose execute bit changed counts as changed. A
+  global record's baseline is a git tree SHA, fetched again from GitHub; a project record
+  holds only a hash of the files, so for an edited project skill every difference is the
+  owner's choice. **Update** is one change (`change::commit_change`): the folder is rewritten
+  (execute bits kept) and the lock record gets what `npx skills update` (v1.7.0) would write,
+  so the CLI then sees the skill as current. Project `skills-lock.json` is written in the
+  same project commit; when the global lock sits outside git on the hub machine, it is
+  updated atomically after the commit (`lock::write_global_lock`, creating its `0700` parent
+  folder if missing and refusing symlinks). The folder is read again under the git lock, and
+  an update is refused if the folder changed since the preview.
+- **Update all** (`/skills/updates/all`, `mixtape-web::updates::batch`): builds a batch
+  preview across every tracked skill with an available upstream update, classifying each as
+  **Clean** (unedited locally, clean upstream), **Merged** (locally edited, 3-way merges
+  cleanly), **Conflict** (clashing edits — skipped by Update all), **Flagged** (content
+  scanner flags or adds/changes executable `0755` scripts — skipped by Update all so the
+  owner reviews it individually with their passkey), or **Error**. Applying commits all
+  pinned Clean and Merged skills in one atomic change (`mixtape_fs::change::run`, one commit
+  per affected repo: Knowledge, PublicSkills and each affected Project), re-checking every
+  skill folder under the git lock before writing anything and updating locks in-repo or
+  atomically for the hub's global lock.
+- **Auto-update** (`POST /skills/updates/auto` + 6-hour hub background loop): opt-in
+  settings live in git in `<knowledge>/mixtape/placements.toml` (never in the out-of-git
+  `.skill-lock.json`): `[updates] auto-update-all = true` for the global default and
+  `auto-update = true | false` on individual skill tables. Off by default (zero background
+  GitHub calls until enabled). When enabled, the hub's background timer respects GitHub's
+  rate-limit reset window and `MAX_REPOS` / `CONCURRENCY` limits and enforces strict safety:
+  it **never** auto-applies a skill with local edits, conflicts, content scanner flags,
+  files over the 1 MiB scan limit, auto-starting files, or any executable (`0755`) file —
+  instead recording those in memory so Home's **To review** surfaces them for owner passkey
+  review. Strictly unedited, clean, unflagged, non-executable updates commit via
+  `mixtape_fs::change::run` with `"Auto-update skill <name> from <owner>/<repo>"` and
+  trailer `Mixtape-Change: auto-update`, update the lock record, invalidate the snapshot
+  cache, and invoke the `on_clean_auto_update` hook point.
+- **Add from GitHub** (`/skills/add-github`, `mixtape-web::updates::discover`): accepts
+  `owner/repo`, `https://github.com/owner/repo[.git]`, or
+  `https://github.com/owner/repo/tree/<ref>` (plus optional separate `git_ref`), rejecting
+  non-GitHub URLs, traversal, control characters and CLI-option shapes. Never fetches GitHub
+  on `GET`. On `POST /skills/add-github/discover`, lists the tree via `GitHub::list_tree`,
+  finds every folder containing `SKILL.md` (at root or nested), verifies folder tree SHAs,
+  refuses symlinks (`120000`), submodules (`160000`), unsafe slugs, auto-starting files and
+  oversized folders (`MAX_FILES` / `MAX_BYTES`), and scans every file with
+  `mixtape_core::scan` so flags show before installing. `POST /skills/add-github/install`
+  installs selected skill(s) into Global (`<knowledge>/skills/<name>`) or a registered
+  Project (`<repo>/.agents/skills/<name>`) in one atomic commit (refusing existing-name
+  collisions) and writes the `skills` CLI v1.7.0 lock record.
+
+Links, submodules and unsafe names in a source are refused; fetched files are never run;
+everything is checked against its git SHA and shown escaped.
 
 ## What is not here yet
 

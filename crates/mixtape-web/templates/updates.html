@@ -4,6 +4,14 @@
   <section class="section" id="from-github">
     <div class="section-head"><span class="num" aria-hidden="true">I</span><h2>Installed from GitHub</h2><span class="count">{{ rows.len() }}</span></div>
     {% include "updates_button.html" %}
+    {% if updatable > 0 %}<a class="link-cap" href="/skills/updates/all">Update all ({{ updatable }})</a>{% endif %}
+    <a class="link-cap" href="/skills/add-github">Add from GitHub</a>
+    <form class="inline-form" method="post" action="/skills/updates/auto">
+      <input type="hidden" name="csrf" value="{{ page.csrf }}">
+      <input type="hidden" name="scope" value="all">
+      <input type="hidden" name="mode" value="{% if auto_update_all %}off{% else %}on{% endif %}">
+      <button class="button-plain button-small" type="submit">Auto-update all: {% if auto_update_all %}On{% else %}Off{% endif %}</button>
+    </form>
     {% if checked.is_empty() %}<p class="marginalia">Not checked yet.</p>{% else %}<p class="marginalia">Checked at {{ checked }} UTC.{% if left_out > 0 %} {{ left_out }} more sources wait for the next check.{% endif %}</p>{% endif %}
     {% if rows.is_empty() %}
     <p class="empty">No skill here was installed from GitHub with the skills CLI.</p>
@@ -12,6 +20,13 @@
       {% for r in rows %}
       <li><div class="row static">
         <span class="row-main"><span class="row-name">{{ r.name }}</span><span class="row-desc update-state{% if r.problem %} warn{% endif %}">{{ r.state }} · <span class="mono">{{ r.source }}</span></span></span>
+        <form class="inline-form" method="post" action="/skills/updates/auto">
+          <input type="hidden" name="csrf" value="{{ page.csrf }}">
+          <input type="hidden" name="scope" value="{{ r.home_key }}">
+          <input type="hidden" name="name" value="{{ r.name }}">
+          <input type="hidden" name="mode" value="{% if r.auto_updates %}off{% else %}on{% endif %}">
+          <button class="button-plain button-small" type="submit" data-auto-override="{{ r.auto_override }}">Auto: {% if r.auto_updates %}On{% else %}Off{% endif %}</button>
+        </form>
         {% if let Some(href) = r.href %}<a class="link-cap" href="{{ href }}" aria-label="Preview the update to {{ r.name }}">Preview</a>{% endif %}
       </div></li>
       {% endfor %}

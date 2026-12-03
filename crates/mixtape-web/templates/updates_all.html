@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="sections">
+  <section class="section" id="update-all">
+    <div class="section-head"><span class="num" aria-hidden="true">I</span><h2>Update all skills</h2><span class="count">{{ rows.len() }}</span></div>
+    {% if !checked %}
+    <p class="marginalia">Not checked yet.</p>
+    {% include "updates_button.html" %}
+    {% else if rows.is_empty() %}
+    <p class="empty">All tracked skills are up to date.</p>
+    {% else %}
+    <p class="marginalia">{{ applicable }} ready to apply{% if conflicts > 0 %} · {{ conflicts }} with conflicts (skipped){% endif %}{% if flagged > 0 %} · {{ flagged }} flagged for review (skipped){% endif %}{% if errors > 0 %} · {{ errors }} with errors{% endif %}.</p>
+    <ul class="rows">
+      {% for r in rows %}
+      <li><div class="row static">
+        <span class="row-main">
+          <span class="row-name">{{ r.name }}</span>
+          <span class="row-desc update-state{% if r.warn %} warn{% endif %}">{{ r.class_label }} · {{ r.detail }} · <span class="mono">{{ r.source }}</span></span>
+          {% if !r.flags.is_empty() %}
+          <ul class="flags">
+            {% for flag in r.flags %}
+            <li>{{ flag }}</li>
+            {% endfor %}
+          </ul>
+          {% endif %}
+        </span>
+        <a class="link-cap" href="{{ r.href }}">Preview</a>
+      </div></li>
+      {% endfor %}
+    </ul>
+    {% if applicable > 0 %}
+    <form class="update-form" method="post" action="/skills/updates/all"{% if send_on_save %} data-send-on-save{% endif %}>
+      <input type="hidden" name="csrf" value="{{ page.csrf }}">
+      {% for r in rows %}
+      {% if let Some(idx) = r.index %}
+      <input type="hidden" name="s{{ idx }}" value="{{ r.key }}">
+      <input type="hidden" name="l{{ idx }}" value="{{ r.local_pin }}">
+      <input type="hidden" name="u{{ idx }}" value="{{ r.upstream_pin }}">
+      {% endif %}
+      {% endfor %}
+      <button class="button-ink" type="submit">Update {{ applicable }} skill{% if applicable != 1 %}s{% endif %}</button>
+    </form>
+    {% endif %}
+    {% endif %}
+    <p><a class="link-cap" href="/skills/updates">All updates</a></p>
+  </section>
+</div>
+{% endblock %}

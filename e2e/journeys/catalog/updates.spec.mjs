@@ -6,7 +6,8 @@
 // Seed: acme/skills has `tone`, `layout` and `charts` at v1 (first commit) and v2 (HEAD).
 // Knowledge holds tone (unedited) and layout (the owner edited line one, the source the
 // last line); shop holds charts, recorded in its committed skills-lock.json. The global
-// lock sits in the CLI's state folder, outside any repo, so Mixtape leaves it alone.
+// lock sits in the CLI's state folder, outside any repo, and is updated atomically after
+// each global update commits.
 
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -141,7 +142,7 @@ test("the preview shows each change and writes nothing; Update takes the new ver
   await expect(files.filter({ hasText: "SKILL.md" }).first()).toContainText("Uses the new version");
   await expect(files.filter({ hasText: "examples.md" })).toContainText("New file");
   await expect(owner.getByLabel("Changes to SKILL.md")).toContainText("+Write plainly and briefly.");
-  await expect(owner.locator("#update-why")).toHaveText(/isn't in a repo Mixtape commits, so Mixtape leaves it alone/);
+  await expect(owner.locator("#update-why")).toHaveText(/updated atomically after the commit/);
   await shot(owner, "tone preview");
   expect(fs.readFileSync(path.join(world.knowledge, "skills/tone/SKILL.md"), "utf8"), "the preview writes nothing").toContain("Write plainly.\n");
 
@@ -159,8 +160,11 @@ test("the preview shows each change and writes nothing; Update takes the new ver
   expect(fs.statSync(path.join(world.knowledge, "skills/tone/check.sh")).mode & 0o111, "the script stays executable").not.toBe(0);
   // Knowledge saves send: the commit reached the remote.
   expect(git(world, path.join(world.remotes, "Knowledge.git"), "rev-parse", "main")).toBe(commit.sha);
-  // The global lock is outside git, so it is left exactly as it was.
-  expect(fs.readFileSync(world.globalLock, "utf8")).toBe(lockBefore);
+  // The global lock is updated atomically with tone's new tree SHA (no trailing newline).
+  const lockAfter = fs.readFileSync(world.globalLock, "utf8");
+  expect(lockAfter).not.toBe(lockBefore);
+  expect(lockAfter.endsWith("\n")).toBe(false);
+  expect(JSON.parse(lockAfter).skills.tone.skillFolderHash).not.toBe(JSON.parse(lockBefore).skills.tone.skillFolderHash);
 });
 
 test("an update to a skill the owner edited merges both edits", async ({ owner, world }) => {
@@ -195,13 +199,12 @@ test("a project skill's update commits the folder and its skills-lock.json to th
   const lock = JSON.parse(atHead(world, shop, "skills-lock.json"));
   expect(lock.skills.charts.computedHash).toBe(crypto.createHash("sha256").update("SKILL.md").update(now).digest("hex"));
 
-  // The next check finds tone and charts current. layout is still offered: its record
-  // is in the global lock, which is outside git and so left at v1 (documents/skills.md:
-  // "npx skills update may still offer this update"), while the folder is now merged.
+  // The next check finds tone, charts and layout current (with layout keeping your edits),
+  // because the global lock was atomically updated to v2.
   await owner.goto("/skills/updates");
   await owner.locator("form.updates-check").getByRole("button", { name: "Check for updates" }).click();
   await expect(owner).toHaveURL(/\/skills\/updates\?checked=1/);
   for (const name of ["tone", "charts"]) await expect(row(owner, name)).not.toContainText("Update available");
-  await expect(row(owner, "layout").locator(".update-state")).toHaveText(/^Update available · you edited it/);
+  await expect(row(owner, "layout").locator(".update-state")).toHaveText(/^Current, with your edits/);
   await shot(owner, "after the updates");
 });

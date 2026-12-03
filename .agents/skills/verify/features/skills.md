@@ -8,6 +8,9 @@
 - `POST /skills/{home}/{name}/edit`
 - `GET /skills/new`
 - `POST /skills/new`
+- `GET /skills/add-github`
+- `POST /skills/add-github/discover`
+- `POST /skills/add-github/install`
 - `GET /skills/confirm`
 - `POST /skills/bulk`
 - `GET /skills/{home}/{name}/files/{*path}`

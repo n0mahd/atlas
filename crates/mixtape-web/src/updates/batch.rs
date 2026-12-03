@@ -1,0 +1,1005 @@
+//! **Update all** (`BatchPreview` + `apply_all`) and **Auto-update** (timer-based
+//! background loop with strict safety checks and Home's **To review** reporting).
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use axum::http::HeaderMap;
+use mixtape_core::catalog::edit::RepoKind;
+use mixtape_fs::library::{Tree, TreeFile};
+use mixtape_fs::lock::{self, Baseline, GitHubSource, LockKind};
+
+use crate::change::{self, ChangeError, RepoChange};
+use crate::updates::plan::{self, BatchClass, ScanReport};
+use crate::updates::{
+    Asks, Check, Fate, Listed, LockPlace, Locked, NewFiles, Prepared, Standing, Updates, bounded,
+    field, iso_now, locate, read_local, repo_key, still_pinned, write_folder,
+};
+use crate::views::Notice;
+use crate::{AppError, AppState};
+
+/// Default interval between background auto-update checks (6 hours).
+pub const DEFAULT_AUTO_UPDATE_INTERVAL: Duration = Duration::from_hours(6);
+
+type LockUpdateItem = (String, GitHubSource, Baseline);
+type RepoLockMap = BTreeMap<PathBuf, (LockKind, PathBuf, String, Vec<LockUpdateItem>)>;
+
+// ---------------------------------------------------------------- Update all
+
+/// One skill in a [`BatchPreview`].
+#[derive(Clone, Debug)]
+pub(crate) struct BatchItem {
+    pub home_key: String,
+    pub name: String,
+    pub source: String,
+    pub class: BatchClass,
+    pub detail: String,
+    pub flags: Vec<String>,
+    pub href: String,
+    pub local_pin: String,
+    pub upstream_pin: String,
+}
+
+/// Preview of **Update all** across every tracked skill with an available upstream update.
+#[derive(Clone, Debug)]
+pub(crate) struct BatchPreview {
+    pub checked: bool,
+    pub items: Vec<BatchItem>,
+    pub clean_count: usize,
+    pub merged_count: usize,
+    pub conflict_count: usize,
+    pub flagged_count: usize,
+    pub error_count: usize,
+}
+
+impl BatchPreview {
+    pub(crate) fn applicable_count(&self) -> usize {
+        self.clean_count + self.merged_count
+    }
+}
+
+/// Scans the incoming (added or modified) files of a [`Prepared`] update:
+/// - For `Fate::Theirs`: scans `theirs` bytes and checks `theirs_executable`.
+/// - For `Fate::Merged`: scans merged bytes and checks merged `exec`.
+/// - Unchanged files or `Fate::Mine` (only local edits) are NOT incoming changes.
+fn scan_update_incoming(prepared: &Prepared) -> ScanReport {
+    let mut entries: Vec<(&str, &[u8], bool)> = Vec::new();
+    for f in &prepared.files {
+        match &f.fate {
+            Fate::Theirs => {
+                if let Some(bytes) = &f.theirs {
+                    entries.push((f.path.as_str(), &bytes[..], f.theirs_executable));
+                }
+            }
+            Fate::Merged(bytes, exec) => {
+                entries.push((f.path.as_str(), bytes.as_slice(), *exec));
+            }
+            Fate::Mine | Fate::Clash => {}
+        }
+    }
+    plan::scan_incoming_files(entries)
+}
+
+/// Scans EVERY file in the resulting skill folder of an unedited upstream update (used by
+/// background Auto-update, which rejects if ANY file in the skill is flagged, oversized,
+/// executable `0755`, or auto-starting).
+fn scan_all_resulting_files(files: &NewFiles) -> ScanReport {
+    plan::scan_incoming_files(
+        files
+            .iter()
+            .map(|(p, (bytes, exec))| (p.as_str(), &bytes[..], *exec)),
+    )
+}
+
+/// Builds a [`BatchPreview`] across every tracked skill using the latest cached check
+/// listing (never writes anything to disk).
+pub(crate) async fn build_batch_preview(s: &AppState) -> Result<BatchPreview, AppError> {
+    let locked = locate(s).await?;
+    let last = s.updates.last.lock().await.clone();
+    if last.is_none() {
+        return Ok(BatchPreview {
+            checked: false,
+            items: Vec::new(),
+            clean_count: 0,
+            merged_count: 0,
+            conflict_count: 0,
+            flagged_count: 0,
+            error_count: 0,
+        });
+    }
+
+    let jobs = locked
+        .into_iter()
+        .map(|l| {
+            let s = s.clone();
+            Box::pin(async move { classify_one(&s, &l).await })
+                as std::pin::Pin<Box<dyn Future<Output = Option<BatchItem>> + Send>>
+        })
+        .collect();
+
+    let items: Vec<BatchItem> = bounded(jobs).await.into_iter().flatten().collect();
+    let count = |c: BatchClass| items.iter().filter(|i| i.class == c).count();
+    Ok(BatchPreview {
+        checked: true,
+        clean_count: count(BatchClass::Clean),
+        merged_count: count(BatchClass::Merged),
+        conflict_count: count(BatchClass::Conflict),
+        flagged_count: count(BatchClass::Flagged),
+        error_count: count(BatchClass::Error),
+        items,
+    })
+}
+
+fn batch_error_item(l: &Locked, detail: String) -> BatchItem {
+    BatchItem {
+        home_key: l.home.key().to_owned(),
+        name: l.name.to_string(),
+        source: l.src.slug(),
+        class: BatchClass::Error,
+        detail,
+        flags: Vec::new(),
+        href: l.href(),
+        local_pin: String::new(),
+        upstream_pin: String::new(),
+    }
+}
+
+async fn classify_one(s: &AppState, l: &Locked) -> Option<BatchItem> {
+    let listed = s.updates.listing(l).await?;
+    if let Err(p) = &listed.tree {
+        return Some(batch_error_item(l, p.sentence()));
+    }
+
+    let folder = l.folder();
+    let local = tokio::task::spawn_blocking(move || read_local(&folder))
+        .await
+        .unwrap_or_else(|_| Err("Reading the skill stopped.".to_owned()));
+    match s.updates.state_of(l, local, Asks::Nothing).await {
+        Standing::Current | Standing::EditedOnly | Standing::NotChecked => return None,
+        Standing::Removed => {
+            return Some(batch_error_item(l, "No longer in its source.".to_owned()));
+        }
+        Standing::Unknown(why) => return Some(batch_error_item(l, why)),
+        Standing::Update { .. } | Standing::Differs => {}
+    }
+
+    let prepared = match s.updates.prepare(l, &listed).await {
+        Ok(p) => p,
+        Err(why) => return Some(batch_error_item(l, why)),
+    };
+    if !prepared.state.updatable() {
+        return None;
+    }
+
+    let edited = matches!(
+        prepared.state,
+        Standing::Update { edited: true } | Standing::Differs
+    );
+    let has_clash = prepared.files.iter().any(|f| matches!(f.fate, Fate::Clash));
+    let scan = scan_update_incoming(&prepared);
+    let class = plan::classify_batch(edited, has_clash, &scan);
+    let detail = match class {
+        BatchClass::Clean => format!("{} file(s) updated", prepared.files.len()),
+        BatchClass::Merged => format!("{} file(s) merged cleanly", prepared.files.len()),
+        BatchClass::Conflict => {
+            let n = prepared
+                .files
+                .iter()
+                .filter(|f| matches!(f.fate, Fate::Clash))
+                .count();
+            format!("{n} clashing file(s); review individually")
+        }
+        BatchClass::Flagged => {
+            let summary = scan.summary();
+            if summary.is_empty() {
+                "Flagged for review".to_owned()
+            } else {
+                format!("Requires passkey review: {summary}")
+            }
+        }
+        BatchClass::Error => "Could not prepare update".to_owned(),
+    };
+
+    Some(BatchItem {
+        home_key: l.home.key().to_owned(),
+        name: l.name.to_string(),
+        source: l.src.slug(),
+        class,
+        detail,
+        flags: scan.reasons(),
+        href: l.href(),
+        local_pin: prepared.local.pin,
+        upstream_pin: prepared.up.sha,
+    })
+}
+
+/// Resolves a prepared update that has zero clashes into its final file map.
+fn resolve_non_clashing(prepared: &Prepared) -> Result<(NewFiles, bool), String> {
+    let mut files: NewFiles = prepared
+        .local
+        .files
+        .iter()
+        .map(|(k, f)| (k.clone(), (Arc::clone(&f.bytes), f.executable)))
+        .collect();
+    let mut touched = false;
+    for f in &prepared.files {
+        match &f.fate {
+            Fate::Mine => {}
+            Fate::Theirs => {
+                touched = true;
+                match &f.theirs {
+                    Some(b) => {
+                        files.insert(f.path.clone(), (Arc::clone(b), f.theirs_executable));
+                    }
+                    None => {
+                        files.remove(&f.path);
+                    }
+                }
+            }
+            Fate::Merged(bytes, exec) => {
+                files.insert(f.path.clone(), (Arc::from(bytes.as_slice()), *exec));
+                touched = true;
+            }
+            Fate::Clash => {
+                return Err("Clashing file cannot be applied in batch.".to_owned());
+            }
+        }
+    }
+    Ok((files, touched))
+}
+
+fn new_files_to_tree(files: &NewFiles) -> Tree {
+    Tree {
+        files: files
+            .iter()
+            .map(|(rel, (bytes, executable))| TreeFile {
+                rel: PathBuf::from(rel),
+                bytes: bytes.to_vec(),
+                executable: *executable,
+            })
+            .collect(),
+        skipped: Vec::new(),
+    }
+}
+
+/// One skill ready to be written inside an atomic batch commit.
+struct PlannedBatchSkill {
+    skill: Locked,
+    local_pin: String,
+    tree: Tree,
+    touched: bool,
+    baseline: Baseline,
+}
+
+/// Summary returned by [`apply_all`].
+#[derive(Debug)]
+pub(crate) struct BatchApplyOutcome {
+    pub outcome: change::Outcome,
+    pub updated: Vec<String>,
+}
+
+fn parse_batch_requests(
+    fields: &[(String, String)],
+) -> Result<Vec<(String, String, String, String)>, ChangeError> {
+    let mut requested = Vec::new();
+    let mut i = 0usize;
+    loop {
+        let key = field(fields, &format!("s{i}"));
+        if key.is_empty() {
+            break;
+        }
+        let Some((home_key, name)) = key.split_once('/') else {
+            return Err(ChangeError::Refused(
+                "Invalid skill reference in batch update; nothing changed.".to_owned(),
+            ));
+        };
+        requested.push((
+            home_key.to_owned(),
+            name.to_owned(),
+            field(fields, &format!("l{i}")).to_owned(),
+            field(fields, &format!("u{i}")).to_owned(),
+        ));
+        i += 1;
+    }
+    if requested.is_empty() {
+        return Err(ChangeError::Refused(
+            "No clean or merged skills to update; nothing changed.".to_owned(),
+        ));
+    }
+    Ok(requested)
+}
+
+async fn prepare_batch_skills(
+    s: &AppState,
+    requested: Vec<(String, String, String, String)>,
+) -> Result<Vec<PlannedBatchSkill>, ChangeError> {
+    let locked = locate(s)
+        .await
+        .map_err(|_| ChangeError::Refused("Could not read skills; nothing changed.".to_owned()))?;
+    let mut planned = Vec::new();
+    for (home_key, name, local_pin, upstream_pin) in requested {
+        let Some(skill) = locked
+            .iter()
+            .find(|l| l.home.key() == home_key && l.name.as_str() == name)
+            .cloned()
+        else {
+            return Err(ChangeError::Refused(format!(
+                "Skill '{name}' is no longer tracked; open Update all again. Nothing changed."
+            )));
+        };
+        let Some(listed) = s.updates.listing(&skill).await.filter(|l| l.tree.is_ok()) else {
+            return Err(ChangeError::Refused(
+                "Check for updates first; nothing changed.".to_owned(),
+            ));
+        };
+        let prepared = s
+            .updates
+            .prepare(&skill, &listed)
+            .await
+            .map_err(|why| ChangeError::Refused(format!("{why} Nothing changed.")))?;
+        if !prepared.state.updatable()
+            || prepared.local.pin != local_pin
+            || prepared.up.sha != upstream_pin
+        {
+            return Err(ChangeError::Refused(format!(
+                "Skill '{name}' or its source changed since the preview. Open Update all again; nothing changed."
+            )));
+        }
+        let edited = matches!(
+            prepared.state,
+            Standing::Update { edited: true } | Standing::Differs
+        );
+        let has_clash = prepared.files.iter().any(|f| matches!(f.fate, Fate::Clash));
+        let scan = scan_update_incoming(&prepared);
+        let class = plan::classify_batch(edited, has_clash, &scan);
+        if !class.auto_applicable_in_batch() {
+            return Err(ChangeError::Refused(format!(
+                "Skill '{name}' is {} and cannot be updated in batch; nothing changed.",
+                class.label()
+            )));
+        }
+        let (files, touched) = resolve_non_clashing(&prepared).map_err(ChangeError::Refused)?;
+        let baseline = match skill.lock.kind {
+            LockKind::Global => Baseline::Tree(prepared.up.sha.clone()),
+            LockKind::Project => match s
+                .updates
+                .upstream_hashes(&skill, &prepared.up, &prepared.local, None)
+                .await
+            {
+                Ok(Some([download, _])) => Baseline::Content(download),
+                Ok(None) => {
+                    return Err(ChangeError::Refused(format!(
+                        "Source for '{name}' is too big to update; nothing changed."
+                    )));
+                }
+                Err(e) => {
+                    return Err(ChangeError::Refused(format!(
+                        "{} Nothing changed.",
+                        e.sentence()
+                    )));
+                }
+            },
+        };
+        planned.push(PlannedBatchSkill {
+            skill,
+            local_pin: prepared.local.pin,
+            tree: new_files_to_tree(&files),
+            touched,
+            baseline,
+        });
+    }
+    Ok(planned)
+}
+
+fn group_batch_repos(
+    planned: &[PlannedBatchSkill],
+) -> (
+    Vec<RepoChange>,
+    RepoLockMap,
+    Vec<LockUpdateItem>,
+    Vec<String>,
+) {
+    let mut repo_order: Vec<PathBuf> = Vec::new();
+    let mut repo_map: HashMap<PathBuf, (RepoKind, Vec<PathBuf>, Vec<String>)> = HashMap::new();
+    let mut add_repo_path = |kind: &RepoKind, root: &PathBuf, path: PathBuf, label: &str| {
+        if !repo_map.contains_key(root) {
+            repo_order.push(root.clone());
+        }
+        let entry = repo_map
+            .entry(root.clone())
+            .or_insert_with(|| (kind.clone(), Vec::new(), Vec::new()));
+        if !entry.1.contains(&path) {
+            entry.1.push(path);
+        }
+        if !entry.2.iter().any(|n| n == label) {
+            entry.2.push(label.to_owned());
+        }
+    };
+
+    let mut repo_locks: RepoLockMap = BTreeMap::new();
+    let mut outside_global_locks: Vec<LockUpdateItem> = Vec::new();
+    let mut updated_names: Vec<String> = Vec::new();
+
+    for p in planned {
+        updated_names.push(p.skill.name.to_string());
+        if p.touched {
+            add_repo_path(
+                &p.skill.kind,
+                &p.skill.root,
+                PathBuf::from(&p.skill.rel),
+                p.skill.name.as_str(),
+            );
+        }
+        let item = (
+            p.skill.name.to_string(),
+            p.skill.src.clone(),
+            p.baseline.clone(),
+        );
+        match &p.skill.place {
+            LockPlace::Repo { kind, root, rel } if p.skill.lock.writable() => {
+                add_repo_path(kind, root, PathBuf::from(rel), p.skill.name.as_str());
+                repo_locks
+                    .entry(p.skill.lock.path.clone())
+                    .or_insert_with(|| (p.skill.lock.kind, root.clone(), rel.clone(), Vec::new()))
+                    .3
+                    .push(item);
+            }
+            LockPlace::Outside { .. }
+                if p.skill.lock.kind == LockKind::Global && p.skill.lock.writable() =>
+            {
+                outside_global_locks.push(item);
+            }
+            _ => {}
+        }
+    }
+
+    let repos = repo_order
+        .into_iter()
+        .filter_map(|root| {
+            let (kind, paths, names) = repo_map.remove(&root)?;
+            if paths.is_empty() {
+                return None;
+            }
+            let message = if names.len() == 1 {
+                planned
+                    .iter()
+                    .find(|p| p.skill.name.as_str() == names[0])
+                    .map_or_else(
+                        || format!("Update {}", names[0]),
+                        |p| format!("Update {} from {}", p.skill.name, p.skill.src.slug()),
+                    )
+            } else {
+                format!(
+                    "Update {} skills from GitHub ({})",
+                    names.len(),
+                    names.join(", ")
+                )
+            };
+            Some(RepoChange {
+                kind,
+                root,
+                paths,
+                message,
+            })
+        })
+        .collect();
+
+    (repos, repo_locks, outside_global_locks, updated_names)
+}
+
+/// Applies all pinned `Clean` and `Merged` skills from a [`BatchPreview`] in **one atomic
+/// change** via `mixtape_fs::change::run` (one commit per affected repo: Knowledge,
+/// `PublicSkills`, and each affected Project repo).
+///
+/// Re-checks every skill's classification and pins (and re-reads each folder under the git
+/// lock before writing anything), never overwrites a conflicting or flagged skill, updates
+/// project `skills-lock.json` inside the project commit, and atomically updates the global
+/// lock file after the commit succeeds.
+pub(crate) async fn apply_all(
+    s: &AppState,
+    headers: &HeaderMap,
+    csrf: &str,
+    fields: &[(String, String)],
+) -> Result<BatchApplyOutcome, ChangeError> {
+    change::authorise(s, headers, csrf)?;
+    let requested = parse_batch_requests(fields)?;
+    let planned = prepare_batch_skills(s, requested).await?;
+    let (repos, repo_locks, outside_global_locks, updated_names) = group_batch_repos(&planned);
+    if repos.is_empty() {
+        return Err(ChangeError::Refused(
+            "Nothing to write in any repository; nothing changed.".to_owned(),
+        ));
+    }
+
+    let now = iso_now();
+    let apply_now = now.clone();
+    let writes: Vec<(PathBuf, String, String, Tree, bool)> = planned
+        .iter()
+        .map(|p| {
+            (
+                p.skill.root.clone(),
+                p.skill.rel.clone(),
+                p.local_pin.clone(),
+                p.tree.clone(),
+                p.touched,
+            )
+        })
+        .collect();
+
+    let apply: change::Apply = Box::new(move || {
+        for (root, rel, pin, _, _) in &writes {
+            still_pinned(root, rel, pin)?;
+        }
+        for (root, rel, _, tree, touched) in &writes {
+            if *touched {
+                write_folder(root, rel, tree)?;
+            }
+        }
+        for (lock_path, (lock_kind, lock_root, lock_rel, items)) in &repo_locks {
+            let mut lock_file = lock::read_lock(lock_path, *lock_kind)
+                .ok()
+                .flatten()
+                .ok_or_else(|| "The skills CLI's lock changed or can't be read.".to_owned())?;
+            for (name, src, baseline) in items {
+                if !lock_file.upsert_record(name, src, baseline, &apply_now) {
+                    return Err(format!(
+                        "The skills CLI's lock couldn't be updated for {name}."
+                    ));
+                }
+            }
+            let text = lock_file.text();
+            mixtape_fs::library::write_file(lock_root, lock_rel, text.as_bytes())
+                .map_err(|e| format!("Writing the lock failed: {e}."))?;
+        }
+        Ok(())
+    });
+
+    let outcome = change::commit_change(s, headers, csrf, repos, apply).await?;
+    if !outside_global_locks.is_empty() && matches!(outcome, change::Outcome::Committed { .. }) {
+        s.updates
+            .upsert_global_lock_records(&outside_global_locks, &now)
+            .await;
+    }
+    for p in &planned {
+        s.updates
+            .clear_review_item(p.skill.home.key(), p.skill.name.as_str())
+            .await;
+    }
+
+    Ok(BatchApplyOutcome {
+        outcome,
+        updated: updated_names,
+    })
+}
+
+// ---------------------------------------------------------------- Auto-update
+
+/// A skill whose upstream update was NOT auto-applied by the background timer because it
+/// had local edits, clashes, content scanner flags, or executable (`0755`) files.
+/// Surfaced in Home's **To review** section so the owner reviews and taps their passkey.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AutoReviewItem {
+    pub home_key: String,
+    pub name: String,
+    pub source: String,
+    pub reason: String,
+    pub flags: Vec<String>,
+    pub href: String,
+}
+
+/// Summary of one clean skill update committed by the background auto-update loop, passed
+/// to [`on_clean_auto_update`].
+#[derive(Clone, Debug)]
+pub(crate) struct AutoUpdateApplied {
+    pub home_key: String,
+    pub name: String,
+    pub source: String,
+    pub repo_kind: RepoKind,
+    pub sha: String,
+}
+
+/// Result of one [`run_auto_update_tick`] pass (useful for observability and tests).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AutoUpdateTickReport {
+    pub checked_repos: usize,
+    pub updated: Vec<String>,
+    pub needs_review: Vec<String>,
+    pub skipped_rate_limit: bool,
+}
+
+/// Hook invoked after a clean, unflagged skill auto-update commits cleanly.
+/// Ready to invoke Track 1's `try_auto_release` when merged.
+fn on_clean_auto_update(_state: &AppState, applied: &AutoUpdateApplied) {
+    tracing::info!(
+        skill = %applied.name,
+        home = %applied.home_key,
+        repo = ?applied.repo_kind,
+        source = %applied.source,
+        commit = %applied.sha,
+        "auto-update committed clean skill update"
+    );
+}
+
+impl Updates {
+    /// Spawns the background auto-update loop, running [`run_auto_update_tick`] every
+    /// `interval` (skipping missed ticks and waiting one full interval after boot so hub
+    /// startup never hammers GitHub).
+    pub(crate) fn spawn_auto_update_loop(
+        state: AppState,
+        interval: Duration,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            let start = tokio::time::Instant::now() + interval;
+            let mut ticker = tokio::time::interval_at(start, interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticker.tick().await;
+                let report = run_auto_update_tick(&state).await;
+                if !report.updated.is_empty() || !report.needs_review.is_empty() {
+                    tracing::info!(
+                        updated = report.updated.len(),
+                        needs_review = report.needs_review.len(),
+                        "auto-update tick finished"
+                    );
+                }
+            }
+        })
+    }
+
+    /// Atomically upserts one or more global skill records into the hub's out-of-git
+    /// `.skill-lock.json` file, serialized behind `global_lock_write`. Refuses symlinks
+    /// and newer lock versions cleanly (logging a warning without breaking commits).
+    pub(crate) async fn upsert_global_lock_records(&self, entries: &[LockUpdateItem], now: &str) {
+        if entries.is_empty() {
+            return;
+        }
+        let _guard = self.global_lock_write.lock().await;
+        let path = self.global_lock.clone();
+        let entries = entries.to_vec();
+        let now = now.to_owned();
+        let res = tokio::task::spawn_blocking(move || -> Result<(), String> {
+            let mut lock_file =
+                lock::read_or_fresh(&path, LockKind::Global).map_err(|e| e.to_string())?;
+            if !lock_file.writable() {
+                return Err(format!(
+                    "global lock version {} is newer than supported",
+                    lock_file.version
+                ));
+            }
+            for (name, src, baseline) in &entries {
+                lock_file.upsert_record(name, src, baseline, &now);
+            }
+            let text = lock_file.text();
+            lock::write_global_lock(&path, &text).map_err(|e| e.to_string())
+        })
+        .await;
+        match res {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::warn!("global lock not updated: {e}"),
+            Err(e) => tracing::warn!("global lock update task failed: {e}"),
+        }
+    }
+
+    pub(crate) async fn record_review_item(&self, item: AutoReviewItem) {
+        self.review
+            .lock()
+            .await
+            .insert((item.home_key.clone(), item.name.clone()), item);
+    }
+
+    pub(crate) async fn clear_review_item(&self, home_key: &str, name: &str) {
+        self.review
+            .lock()
+            .await
+            .remove(&(home_key.to_owned(), name.to_owned()));
+    }
+
+    /// Snapshot of pending auto-update review items (for tests and views).
+    pub(crate) async fn review_items(&self) -> Vec<AutoReviewItem> {
+        self.review.lock().await.values().cloned().collect()
+    }
+
+    /// Notices for Home's **To review** section.
+    pub(crate) async fn review_notices(&self) -> Vec<Notice> {
+        self.review
+            .lock()
+            .await
+            .values()
+            .map(|item| Notice {
+                text: format!(
+                    "Skill {} has an update waiting for review: {}",
+                    item.name, item.reason
+                ),
+                href: item.href.clone(),
+                action: "Review",
+            })
+            .collect()
+    }
+}
+
+async fn refresh_auto_update_repos(state: &AppState, opted_in: &[Locked]) -> usize {
+    let mut repos: BTreeMap<String, Vec<Locked>> = BTreeMap::new();
+    for l in opted_in {
+        repos.entry(repo_key(&l.src)).or_default().push(l.clone());
+    }
+    let prev = state.updates.last.lock().await.clone();
+    let round = prev.as_ref().map_or(1, |c| c.round + 1);
+    let since = |key: &String| {
+        prev.as_ref()
+            .and_then(|c| c.repos.get(key))
+            .filter(|r| r.tree.is_ok())
+            .map_or(0, |r| r.round)
+    };
+    let mut order: Vec<&String> = repos.keys().collect();
+    order.sort_by_key(|k| (since(k), (*k).clone()));
+    let picked: Vec<(String, Vec<Locked>)> = order
+        .into_iter()
+        .take(crate::updates::MAX_REPOS)
+        .map(|k| (k.clone(), repos[k].clone()))
+        .collect();
+    let checked = picked.len();
+
+    let jobs = picked
+        .iter()
+        .map(|(_, skills)| {
+            let (s, skills) = (state.clone(), skills.clone());
+            Box::pin(async move { s.updates.list_repo(&skills, round).await })
+                as std::pin::Pin<Box<dyn Future<Output = Listed> + Send>>
+        })
+        .collect();
+    let listed = bounded(jobs).await;
+    let mut merged: HashMap<String, Listed> = prev
+        .iter()
+        .flat_map(|c| c.repos.iter())
+        .map(|(k, r)| (k.clone(), r.clone()))
+        .collect();
+    merged.extend(picked.iter().map(|(k, _)| k.clone()).zip(listed));
+    *state.updates.last.lock().await = Some(Arc::new(Check {
+        at: SystemTime::now(),
+        round,
+        repos: merged,
+    }));
+    checked
+}
+
+async fn record_auto_review(state: &AppState, skill: &Locked, reason: &str, flags: Vec<String>) {
+    state
+        .updates
+        .record_review_item(AutoReviewItem {
+            home_key: skill.home.key().to_owned(),
+            name: skill.name.to_string(),
+            source: skill.src.slug(),
+            reason: reason.to_owned(),
+            flags,
+            href: skill.href(),
+        })
+        .await;
+}
+
+async fn process_auto_update_skill(
+    state: &AppState,
+    skill: &Locked,
+    report: &mut AutoUpdateTickReport,
+) {
+    let Some(listed) = state
+        .updates
+        .listing(skill)
+        .await
+        .filter(|l| l.tree.is_ok())
+    else {
+        return;
+    };
+    let Ok(prepared) = state.updates.prepare(skill, &listed).await else {
+        return;
+    };
+
+    match prepared.state {
+        Standing::Current | Standing::EditedOnly => {
+            state
+                .updates
+                .clear_review_item(skill.home.key(), skill.name.as_str())
+                .await;
+            return;
+        }
+        Standing::Removed | Standing::NotChecked | Standing::Unknown(_) => return,
+        Standing::Update { edited: true } | Standing::Differs => {
+            record_auto_review(state, skill, "has local edits or conflicts", Vec::new()).await;
+            report.needs_review.push(skill.name.to_string());
+            return;
+        }
+        Standing::Update { edited: false } => {}
+    }
+
+    if prepared
+        .files
+        .iter()
+        .any(|f| !matches!(f.fate, Fate::Theirs))
+    {
+        record_auto_review(state, skill, "has local edits or conflicts", Vec::new()).await;
+        report.needs_review.push(skill.name.to_string());
+        return;
+    }
+
+    let Ok((files, touched)) = resolve_non_clashing(&prepared) else {
+        return;
+    };
+    if !touched {
+        return;
+    }
+
+    let scan = scan_all_resulting_files(&files);
+    if !scan.is_strictly_clean() {
+        let summary = scan.summary();
+        let reason = if summary.is_empty() {
+            "flagged by safety scan".to_owned()
+        } else {
+            summary
+        };
+        record_auto_review(state, skill, &reason, scan.reasons()).await;
+        report.needs_review.push(skill.name.to_string());
+        return;
+    }
+
+    commit_clean_auto_update(state, skill, &prepared, &files, report).await;
+}
+
+async fn commit_clean_auto_update(
+    state: &AppState,
+    skill: &Locked,
+    prepared: &Prepared,
+    files: &NewFiles,
+    report: &mut AutoUpdateTickReport,
+) {
+    let baseline = match skill.lock.kind {
+        LockKind::Global => Baseline::Tree(prepared.up.sha.clone()),
+        LockKind::Project => match state
+            .updates
+            .upstream_hashes(skill, &prepared.up, &prepared.local, None)
+            .await
+        {
+            Ok(Some([download, _])) => Baseline::Content(download),
+            _ => return,
+        },
+    };
+
+    let lock_target = match &skill.place {
+        LockPlace::Repo { kind, root, rel } if skill.lock.writable() => {
+            Some((kind.clone(), root.clone(), rel.clone()))
+        }
+        _ => None,
+    };
+    let message = format!("Auto-update skill {} from {}", skill.name, skill.src.slug());
+    let mut commit_repos = vec![RepoChange {
+        kind: skill.kind.clone(),
+        root: skill.root.clone(),
+        paths: vec![PathBuf::from(&skill.rel)],
+        message: message.clone(),
+    }];
+    if let Some((kind, root, rel)) = &lock_target {
+        if let Some(r) = commit_repos.iter_mut().find(|r| &r.root == root) {
+            r.paths.push(PathBuf::from(rel));
+        } else {
+            commit_repos.push(RepoChange {
+                kind: kind.clone(),
+                root: root.clone(),
+                paths: vec![PathBuf::from(rel)],
+                message,
+            });
+        }
+    }
+
+    let new_tree = new_files_to_tree(files);
+    let (root, rel) = (skill.root.clone(), skill.rel.clone());
+    let (lock_path, lock_kind) = (skill.lock.path.clone(), skill.lock.kind);
+    let name_str = skill.name.to_string();
+    let src_clone = skill.src.clone();
+    let baseline_for_apply = baseline.clone();
+    let now = iso_now();
+    let now_for_apply = now.clone();
+    let pin = prepared.local.pin.clone();
+    let lock_target_for_apply = lock_target.clone();
+
+    let apply: change::Apply = Box::new(move || {
+        still_pinned(&root, &rel, &pin)?;
+        write_folder(&root, &rel, &new_tree)?;
+        if let Some((_, lock_root, lock_rel)) = lock_target_for_apply {
+            let mut lock_file = lock::read_lock(&lock_path, lock_kind)
+                .ok()
+                .flatten()
+                .ok_or_else(|| "The skills CLI's lock changed or can't be read.".to_owned())?;
+            if !lock_file.upsert_record(&name_str, &src_clone, &baseline_for_apply, &now_for_apply)
+            {
+                return Err("The skills CLI's lock couldn't be written.".to_owned());
+            }
+            let fresh = lock_file.text();
+            mixtape_fs::library::write_file(&lock_root, &lock_rel, fresh.as_bytes())
+                .map_err(|e| format!("Writing the lock failed: {e}."))?;
+        }
+        Ok(())
+    });
+
+    match change::commit_auto_update(state, commit_repos, apply).await {
+        Ok(change::Outcome::Committed { sha, .. }) => {
+            if lock_target.is_none() && skill.lock.kind == LockKind::Global && skill.lock.writable()
+            {
+                state
+                    .updates
+                    .upsert_global_lock_records(
+                        &[(skill.name.to_string(), skill.src.clone(), baseline)],
+                        &now,
+                    )
+                    .await;
+            }
+            state
+                .updates
+                .clear_review_item(skill.home.key(), skill.name.as_str())
+                .await;
+            report.updated.push(skill.name.to_string());
+            on_clean_auto_update(
+                state,
+                &AutoUpdateApplied {
+                    home_key: skill.home.key().to_owned(),
+                    name: skill.name.to_string(),
+                    source: skill.src.slug(),
+                    repo_kind: skill.kind.clone(),
+                    sha,
+                },
+            );
+        }
+        Ok(change::Outcome::Unchanged) => {}
+        Err(e) => {
+            tracing::warn!(skill = %skill.name, "auto-update commit refused: {e:?}");
+        }
+    }
+}
+
+/// Runs one background auto-update tick:
+/// - Does nothing (zero GitHub calls) if the hub is read-only or no skill has auto-update enabled.
+/// - Respects GitHub rate-limit pause window and `MAX_REPOS` / `CONCURRENCY` limits.
+/// - For each opted-in skill with an upstream update:
+///   - NEVER auto-applies if locally edited or clashing -> records in Home's **To review**.
+///   - Scans EVERY incoming file with `mixtape_core::scan::scan` AND checks for any
+///     executable (`0755`) or auto-starting file or file over scan size -> if ANY is found,
+///     records in Home's **To review** with flags/reason and does NOT auto-apply.
+///   - If strictly unedited locally, clean, unflagged, and zero executables -> commits via
+///     `mixtape_fs::change::run` with `"Auto-update skill <name> from <owner>/<repo>"` and
+///     trailer `Mixtape-Change: auto-update`, updates lock record (in-repo for project,
+///     atomic file for global), invalidates snapshot cache, and calls `on_clean_auto_update`.
+pub async fn run_auto_update_tick(state: &AppState) -> AutoUpdateTickReport {
+    let mut report = AutoUpdateTickReport::default();
+    if state.writer.is_none() {
+        return report;
+    }
+
+    let sources = Arc::clone(&state.sources);
+    let global_lock = state.updates.global_lock.clone();
+    let Ok((placements, locked)) = tokio::task::spawn_blocking(move || {
+        let catalog = mixtape_fs::load_catalog(&sources);
+        let locked = crate::updates::locate_all(&sources, &catalog.skills, &global_lock);
+        (catalog.placements, locked)
+    })
+    .await
+    else {
+        return report;
+    };
+
+    let opted_in: Vec<Locked> = locked
+        .into_iter()
+        .filter(|l| placements.auto_updates_skill(&l.home.scope(), &l.name))
+        .collect();
+    if opted_in.is_empty() {
+        return report;
+    }
+    if state.updates.github.is_rate_limited() {
+        report.skipped_rate_limit = true;
+        return report;
+    }
+
+    report.checked_repos = refresh_auto_update_repos(state, &opted_in).await;
+    for skill in &opted_in {
+        process_auto_update_skill(state, skill, &mut report).await;
+    }
+    report
+}
