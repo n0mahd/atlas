@@ -266,6 +266,40 @@ fn push_to_local_bare_remote() {
 }
 
 #[test]
+fn push_commit_pushes_only_the_pinned_commit() {
+    let dir = fixture();
+    let p = dir.path();
+    let remote = tempfile::tempdir().unwrap();
+    sh(remote.path(), &["init", "--quiet", "--bare"]);
+    let url = remote.path().to_str().unwrap();
+    sh(p, &["remote", "add", "origin", url]);
+    sh(p, &["push", "--quiet", "-u", "origin", "main"]);
+    let first = sh(p, &["rev-parse", "HEAD"]).trim().to_owned();
+
+    let repo = Repo::open(p).unwrap();
+    assert_eq!(repo.is_pushed(&first).unwrap(), Some(true));
+
+    fs::write(p.join("a.md"), "a v2\n").unwrap();
+    let pinned = repo.commit_file(Path::new("a.md"), "Pinned", None).unwrap();
+    fs::write(p.join("a.md"), "a v3\n").unwrap();
+    let later = repo.commit_file(Path::new("a.md"), "Later", None).unwrap();
+
+    assert_eq!(repo.is_pushed(&pinned).unwrap(), Some(false));
+    assert_eq!(repo.is_pushed(&later).unwrap(), Some(false));
+
+    repo.push_commit(&pinned).unwrap();
+    assert_eq!(sh(remote.path(), &["rev-parse", "main"]).trim(), pinned);
+    assert_eq!(repo.is_pushed(&first).unwrap(), Some(true));
+    assert_eq!(repo.is_pushed(&pinned).unwrap(), Some(true));
+    assert_eq!(repo.is_pushed(&later).unwrap(), Some(false));
+    assert_eq!(repo.unpushed().unwrap(), Some(1));
+    assert!(matches!(
+        repo.push_commit("not-an-oid"),
+        Err(GitError::InvalidPath(_))
+    ));
+}
+
+#[test]
 fn push_without_upstream_fails_fast() {
     let dir = fixture();
     let repo = Repo::open(dir.path()).unwrap();
@@ -857,4 +891,18 @@ fn says_whether_a_path_holds_anything_git_ignores() {
     assert!(repo.has_ignored(Path::new("stash")).unwrap());
     assert!(!repo.has_ignored(Path::new("missing")).unwrap());
     assert!(repo.has_ignored(Path::new("../x")).is_err());
+}
+
+#[test]
+fn file_at_errors_when_a_listed_blob_is_missing() {
+    let dir = fixture();
+    let p = dir.path();
+    let head = sh(p, &["rev-parse", "HEAD"]).trim().to_owned();
+    let blob = sh(p, &["rev-parse", "HEAD:a.md"]).trim().to_owned();
+    fs::remove_file(p.join(".git/objects").join(&blob[..2]).join(&blob[2..])).unwrap();
+    let repo = Repo::open(p).unwrap();
+    assert!(matches!(
+        repo.file_at(&head, "a.md", 1024),
+        Err(GitError::Command { .. })
+    ));
 }

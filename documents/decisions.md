@@ -1312,6 +1312,7 @@ crates, the `atlasd` and `atlas-hub` binaries and services, config and state pat
 repository and the site's domain, with a migration for machines already paired. Until
 then, user-facing text says Mixtape while commands and paths still say atlas.
 
+<<<<<<< HEAD
 ## 0065 · 2026-12-03 · The landing page moves to mixtapeai.dev
 The owner bought `mixtapeai.dev` for Mixtape. The site's Worker is now `mixtape-site` and serves
 both `mixtapeai.dev` and `www.mixtapeai.dev` as Workers custom domains; the page's canonical and
@@ -1467,3 +1468,25 @@ bwrap --unshare-all --share-net --unshare-user --disable-userns --die-with-paren
   tries to download the tool again, into the server's own folder): name the install's own
   path. Paths the server should write (a filesystem server's folder) are
   read-only.
+
+## 0068 · 2026-12-03 · Knowledge pushes only after the passkey tap
+Previously `atlas-web::distribute::prepare` (called by `/send/start`) pushed Knowledge to
+its git remote before building the update manifest and before showing Check before sending
+(decision 0063 noted the gap for carried hook scripts). That meant an edit or carried script
+could reach the git remote before the owner reviewed it or tapped their passkey.
+
+Now `/send/start` is read-only with respect to remote git: `atlas-web::release::build` pins
+Knowledge at its local `HEAD` (commit and tree hash) when its branch has a configured
+upstream and unpushed commits, and otherwise at its upstream; public skills stay pinned at
+their upstream as before. Only in `/send/finish`, strictly after `atlas_verify::verify`
+accepts the owner's passkey signature and before the signed update is saved, does the hub
+push Knowledge:
+
+- **Exact pinned commit only.** `atlas_git::Repo::push_commit` pushes `<pinned>:<merge>`
+  (skipping the push when `is_pushed` sees the upstream already holds that commit, e.g.
+  when a later commit was pushed in between). A commit made locally between `/send/start`
+  and `/send/finish` stays unpushed and unreviewed until the next send.
+- **Fail closed.** Under the hub's git lock, the hub checks that the release number is
+  still unused, re-checks `mcp.toml` across `@{upstream}..<pinned>` for keys, and pushes.
+  If the push fails for any reason, no signed update is stored and the error is returned so
+  the owner can fix the remote and send again.

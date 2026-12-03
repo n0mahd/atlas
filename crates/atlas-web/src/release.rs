@@ -18,12 +18,14 @@ pub struct Skipped {
     pub reason: String,
 }
 
-/// Builds the next manifest from the sources machines use (Knowledge and public skills),
-/// each pinned at its upstream's commit: that is what a machine can fetch. Project repos
-/// aren't pinned, because atlasd doesn't distribute them; each is named with its remote
-/// (a user name taken out of http(s) addresses) so machines can find their own checkouts,
-/// sorted by name so the signed bytes don't depend on the order projects were registered
-/// in. A project whose remote holds a password or token is left out with a reason.
+/// Builds the next manifest from the sources machines use (Knowledge and public skills).
+/// Knowledge is pinned at HEAD when ahead of its upstream (the hub pushes that exact
+/// commit after the passkey tap) and otherwise at its upstream; public skills are always
+/// pinned at their upstream, since Mixtape never pushes them. Project repos aren't pinned,
+/// because atlasd doesn't distribute them; each is named with its remote (a user name
+/// taken out of http(s) addresses) so machines can find their own checkouts, sorted by
+/// name so the signed bytes don't depend on the order projects were registered in. A
+/// project whose remote holds a password or token is left out with a reason.
 ///
 /// # Errors
 /// A sentence for the owner when a source's remote address holds a password or token:
@@ -43,7 +45,7 @@ pub fn build(
     let mut pinned = Vec::new();
     let mut skipped = Vec::new();
     for (id, root) in repos {
-        match pin(&root) {
+        match pin(&root, id == SourceId::Knowledge) {
             Ok((remote, commit, tree)) => {
                 let Some(remote) = without_credentials(&remote) else {
                     return Err(format!(
@@ -112,16 +114,21 @@ pub fn label(id: &SourceId) -> String {
     }
 }
 
-fn pin(root: &Path) -> Result<(String, CommitId, TreeHash), String> {
+fn pin(root: &Path, include_unpushed: bool) -> Result<(String, CommitId, TreeHash), String> {
     let repo = atlas_git::Repo::open(root).map_err(|e| e.to_string())?;
     let remote = repo
         .remote_url()
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "has no git remote, so machines can't fetch it".to_owned())?;
-    let (commit, tree) = repo
+    let upstream = repo
         .upstream_head()
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "isn't pushed anywhere yet, so machines can't fetch it".to_owned())?;
+    let (commit, tree) = if include_unpushed && repo.unpushed().ok().flatten().unwrap_or(0) > 0 {
+        repo.head().map_err(|e| e.to_string())?
+    } else {
+        upstream
+    };
     Ok((
         remote,
         CommitId::new(commit).map_err(|e| e.to_string())?,
@@ -374,6 +381,14 @@ mod tests {
             "{skipped:?}"
         );
 
+        let push_to_bare = |dir: &Path, bare_name: &str| -> PathBuf {
+            let bare = tmp.path().join(bare_name);
+            git(tmp.path(), &["init", "-q", "--bare", bare_name]);
+            git(dir, &["remote", "add", "origin", bare.to_str().unwrap()]);
+            git(dir, &["push", "-q", "-u", "origin", "main"]);
+            bare
+        };
+
         let bare = tmp.path().join("k.git");
         git(tmp.path(), &["init", "-q", "--bare", "k.git"]);
         git(&k, &["remote", "add", "origin", bare.to_str().unwrap()]);
@@ -392,8 +407,24 @@ mod tests {
         assert!(skipped[0].reason.contains("isn't pushed"), "{skipped:?}");
 
         git(&k, &["push", "-q", "-u", "origin", "main"]);
-        let pushed = git(&k, &["rev-parse", "HEAD"]);
-        git(&k, &["commit", "-q", "--allow-empty", "-m", "local only"]);
+        std::fs::write(k.join("note.md"), "local\n").unwrap();
+        git(&k, &["add", "note.md"]);
+        git(&k, &["commit", "-q", "-m", "local only"]);
+        let local_head = git(&k, &["rev-parse", "HEAD"]);
+        let local_tree = git(&k, &["rev-parse", "HEAD^{tree}"]);
+
+        let pub_dir = init("pub");
+        let _ = push_to_bare(&pub_dir, "pub.git");
+        let pub_pushed = git(&pub_dir, &["rev-parse", "HEAD"]);
+        git(
+            &pub_dir,
+            &["commit", "-q", "--allow-empty", "-m", "unpushed"],
+        );
+        let sources = Sources {
+            public_skills: Some(pub_dir),
+            ..sources
+        };
+
         let (m, skipped) = build(&sources, 1, "https://hub", Vec::new(), 0).unwrap();
         assert_eq!(skipped, Vec::new());
         assert_eq!(
@@ -404,13 +435,12 @@ mod tests {
             }],
             "named with its remote, never its token, and not pinned"
         );
-        assert_eq!(m.sources.len(), 1);
+        assert_eq!(m.sources.len(), 2);
         assert_eq!(m.sources[0].id, SourceId::Knowledge);
         assert_eq!(m.sources[0].remote, bare.to_str().unwrap());
-        assert_eq!(
-            m.sources[0].commit.as_str(),
-            pushed,
-            "the upstream's commit"
-        );
+        assert_eq!(m.sources[0].commit.as_str(), local_head);
+        assert_eq!(m.sources[0].tree.as_str(), local_tree);
+        assert_eq!(m.sources[1].id, SourceId::PublicSkills);
+        assert_eq!(m.sources[1].commit.as_str(), pub_pushed);
     }
 }

@@ -112,14 +112,18 @@ Elsewhere or planned:
 1. An edit in the UI becomes a git commit.
 2. Planned: a scanner flags anything risky (it never blocks silently). Today nothing
    inspects content before it is saved or sent.
-3. Save sends (decision 0024): the hub pushes Knowledge if needed and builds update N
-   (a signed release underneath), pinning Knowledge and public skills at their upstream
-   commits and tree hashes. Project repos aren't pinned: the update only names each
-   project and its remote, so atlasd can find its checkouts (decision 0027).
-4. The same Save asks for one passkey tap, which signs the update; the hub checks the
-   signature before storing it. The UI calls these "updates", never "releases". When the
-   update adds or changes a hook, or changes the passkeys machines trust, the owner first
-   sees a check page built from the exact manifest bytes being signed (decision 0040).
+3. Save sends (decision 0024): the hub builds update N (a signed release underneath),
+   pinning Knowledge at its local HEAD when ahead of upstream (otherwise its upstream) and
+   public skills at their upstream commit, with their tree hashes, without pushing anything
+   to a git remote. Project repos aren't pinned: the update only names each project and its
+   remote, so atlasd can find its checkouts (decision 0027).
+4. The same Save asks for one passkey tap, which signs the update. When the update adds or
+   changes a hook, an MCP server or the passkeys machines trust, the owner first sees a
+   check page built from the exact manifest bytes being signed (decision 0040); nothing
+   leaves the hub before the tap. Once the passkey signature checks out, the hub pushes
+   only the exact Knowledge commit the update pins (unless its upstream already holds it)
+   and then stores the update; if the push fails, nothing is stored. The UI calls these
+   "updates", never "releases".
 5. atlasd pulls the update and checks the signature, that N is higher than the last
    one it applied, and the tree hash. One pass at a time: before bringing a local copy to
    the pinned commit it keeps everything in it that differs from the commit it last checked

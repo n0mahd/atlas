@@ -69,9 +69,11 @@ An update carries your knowledge repo as it is when you send, not only what you 
 in Mixtape. Anything you or an agent committed to it some other way goes out with the next
 update, hooks included.
 
-Opening Check before sending pushes the knowledge repo to its git remote; your machines
-get nothing until you tap your passkey. If you run your own sync job on the hub's
-knowledge repo, it can push Mixtape's commits before you've checked them.
+Knowledge doesn't leave the hub before you tap your passkey: opening Check before sending does not
+push the knowledge repo. After your passkey signature checks out, the hub pushes only the
+exact commit you reviewed and then stores the update; if the push fails, nothing is stored.
+If you run your own sync job on the hub's knowledge repo, it can still push Mixtape's
+commits before you've checked them.
 
 When Bring in carries a hook's script into Mixtape, it checks the script for secrets; that
 check is a best-effort guard for common key shapes, and Check before sending, which marks
