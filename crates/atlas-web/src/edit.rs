@@ -1333,7 +1333,7 @@ async fn save(
             Err(e) => return Err(fail(e.to_string())),
         };
         // The branch was checked just above, under the save lock; no need to ask git twice.
-        let sha = match repo.commit_file(rel, &format!("Edit {label} in Atlas"), None) {
+        let sha = match repo.commit_file(rel, &format!("Edit {label} in Mixtape"), None) {
             Ok(sha) => sha,
             Err(atlas_git::GitError::NothingToCommit) => return Ok(Saved::Unchanged),
             Err(e) => {
@@ -1784,7 +1784,7 @@ mod tests {
         assert!(on_disk.ends_with("New body.\n") && !on_disk.contains('\r'));
         assert_eq!(
             git(&hub.knowledge, &["log", "-1", "--format=%s"]).trim(),
-            "Edit memory fact in Atlas"
+            "Edit memory fact in Mixtape"
         );
         assert_eq!(
             git(

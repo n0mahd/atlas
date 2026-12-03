@@ -93,7 +93,7 @@ test("a project's CLAUDE.md merges into its AGENTS.md", async ({ owner, world })
   await expect(owner.locator("article.prose")).toContainText("The checkout flow lives in web/checkout/.");
   await shot(owner, "shop AGENTS.md after the merge");
 
-  expect(commitsSince(world, shop(world), before)).toEqual(["Merge CLAUDE.md into AGENTS.md in Atlas"]);
+  expect(commitsSince(world, shop(world), before)).toEqual(["Merge CLAUDE.md into AGENTS.md in Mixtape"]);
   expect(filesOf(world, shop(world))).toEqual(["AGENTS.md", "CLAUDE.md"]);
   const agents = atHead(world, shop(world), "AGENTS.md");
   expect(agents).toContain("Run the tests before committing.");
@@ -113,7 +113,7 @@ test("a project's only CLAUDE.md becomes its AGENTS.md", async ({ owner, world }
   await shot(owner, "notes AGENTS.md");
 
   const commit = lastCommit(world, notes(world));
-  expect(commit.subject).toBe("Rename CLAUDE.md to AGENTS.md in Atlas");
+  expect(commit.subject).toBe("Rename CLAUDE.md to AGENTS.md in Mixtape");
   expect(git(world, notes(world), "show", "--name-status", "--format=", "HEAD"), "git sees a rename").toMatch(/^R\d+\tCLAUDE\.md\tAGENTS\.md$/);
   expect(atHead(world, notes(world), "AGENTS.md")).toBe(NOTES_CLAUDE.trimEnd());
   expect(tracked(world, notes(world), "CLAUDE.md")).toBe(false);
@@ -133,7 +133,7 @@ test("Move to Global adds the project's text to Global, then deletes the project
   await shot(owner, "Global after the move");
 
   expect(commitsSince(world, world.knowledge, kBefore)).toEqual(["Add shop/AGENTS.md to Global"]);
-  expect(commitsSince(world, shop(world), sBefore)).toEqual(["Move AGENTS.md to Global in Atlas"]);
+  expect(commitsSince(world, shop(world), sBefore)).toEqual(["Move AGENTS.md to Global in Mixtape"]);
   const global = atHead(world, world.knowledge, "AGENTS.md");
   expect(global).toContain("<!-- atlas: from shop/AGENTS.md");
   expect(global).toContain("Run the tests before committing.");
@@ -154,7 +154,7 @@ test("Copy to this project puts Global's text in the project's AGENTS.md; Global
   await shot(owner, "shop AGENTS.md from Global");
 
   const commit = lastCommit(world, shop(world));
-  expect(commit.subject).toBe("Copy Global's instructions into AGENTS.md in Atlas");
+  expect(commit.subject).toBe("Copy Global's instructions into AGENTS.md in Mixtape");
   expect(commit.files).toEqual(["AGENTS.md"]);
   expect(atHead(world, shop(world), "AGENTS.md")).toContain("Always use the simplest solution that works.");
   expect(atHead(world, world.knowledge, "AGENTS.md")).toBe(globalBefore);

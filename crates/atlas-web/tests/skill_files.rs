@@ -268,7 +268,7 @@ async fn editing_a_file_is_one_commit_and_keeps_the_execute_bit() {
         &["show", "--name-only", "--format=%B", "HEAD"],
     );
     assert!(
-        head.starts_with("Edit pdf/scripts/run.sh in Atlas"),
+        head.starts_with("Edit pdf/scripts/run.sh in Mixtape"),
         "{head}"
     );
     assert!(head.contains("Atlas-Change: hub"), "{head}");
@@ -387,7 +387,7 @@ async fn adding_asks_first_and_the_new_file_is_not_executable() {
     status_clean(&hub.knowledge);
     assert!(
         git(&hub.knowledge, &["log", "-1", "--format=%s"])
-            .starts_with("Add pdf/bin/tool.sh in Atlas")
+            .starts_with("Add pdf/bin/tool.sh in Mixtape")
     );
 
     // Something is already there.
@@ -438,7 +438,7 @@ async fn renaming_keeps_the_execute_bit_and_the_scripts_note() {
         &["show", "--name-status", "--format=%s", "HEAD"],
     );
     assert!(
-        changed.starts_with("Rename pdf/scripts/run.sh to tool in Atlas"),
+        changed.starts_with("Rename pdf/scripts/run.sh to tool in Mixtape"),
         "{changed}"
     );
     // The page still says it has scripts, by its execute bit (the name says nothing).

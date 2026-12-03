@@ -406,7 +406,7 @@ async fn deleting_asks_first_then_removes_folder_and_entry_in_one_commit() {
         &hub.knowledge,
         &["show", "--name-only", "--format=%s", "HEAD"],
     );
-    assert!(changed.starts_with("Delete pdf in Atlas"), "{changed}");
+    assert!(changed.starts_with("Delete pdf in Mixtape"), "{changed}");
     assert!(changed.contains("atlas/placements.toml"));
     assert!(changed.contains("skills/pdf/SKILL.md"));
 }

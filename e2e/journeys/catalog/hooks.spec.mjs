@@ -98,7 +98,7 @@ test("Delete hook in its drawer removes it from Atlas in one commit", async ({ o
 
   const commit = lastCommit(world, world.knowledge);
   expect(commit.sha).not.toBe(before);
-  expect(commit.subject).toBe("Delete hook no-rm in Atlas");
+  expect(commit.subject).toBe("Delete hook no-rm in Mixtape");
   expect(commit.files.sort()).toEqual(["hooks/no-rm/check.sh", "hooks/no-rm/hook.toml"]);
   expect(fs.existsSync(path.join(world.knowledge, "hooks/no-rm"))).toBe(false);
   expect(remoteHead(world, "Knowledge"), "the change was sent").toBe(commit.sha);

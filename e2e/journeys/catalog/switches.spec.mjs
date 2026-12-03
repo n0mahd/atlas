@@ -39,7 +39,7 @@ test("a per-agent switch turns a skill off and back on for that agent, one commi
   await shot(owner, "Codex switched off");
 
   let commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Turn pdf-tools off for Codex in Atlas");
+  expect(commit.subject).toBe("Turn pdf-tools off for Codex in Mixtape");
   expect(commit.files).toEqual(["atlas/placements.toml"]);
   expect(tomlTable(placements(world), "global.pdf-tools")).toMatch(/^off = \["codex"\]$/m);
   expect(remoteHead(world, "Knowledge"), "the change was sent").toBe(commit.sha);
@@ -48,7 +48,7 @@ test("a per-agent switch turns a skill off and back on for that agent, one commi
   await expect(flash(owner)).toContainText("Turned on for Codex");
   await expect(sw(owner, "Codex", "pdf-tools")).toHaveAttribute("aria-checked", "true");
   commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Turn pdf-tools on for Codex in Atlas");
+  expect(commit.subject).toBe("Turn pdf-tools on for Codex in Mixtape");
   expect(tomlTable(placements(world), "global.pdf-tools"), "no exception left").toBe("");
 });
 
@@ -59,7 +59,7 @@ test("turning every agent off toggles directly without another page", async ({ o
   for (const agent of ["Claude", "Codex", "Pi"]) await expect(sw(owner, agent, "deploy")).toHaveAttribute("aria-checked", "false");
   await shot(owner, "deploy off for every agent");
   const commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Turn deploy off for every agent in Atlas");
+  expect(commit.subject).toBe("Turn deploy off for every agent in Mixtape");
   expect(commit.files).toEqual(["atlas/placements.toml"]);
   const off = tomlTable(placements(world), "global.deploy");
   for (const id of ["claude-code", "codex", "pi"]) expect(off).toContain(`"${id}"`);
@@ -67,7 +67,7 @@ test("turning every agent off toggles directly without another page", async ({ o
   // Back on for every agent toggles straight back.
   await press(owner, all(owner, "deploy"), /turned=on.*agent=all/);
   await expect(all(owner, "deploy")).toHaveAttribute("aria-checked", "true");
-  expect(lastCommit(world, world.knowledge).subject).toBe("Turn deploy on for every agent in Atlas");
+  expect(lastCommit(world, world.knowledge).subject).toBe("Turn deploy on for every agent in Mixtape");
   expect(tomlTable(placements(world), "global.deploy")).toBe("");
 });
 
@@ -87,7 +87,7 @@ test("on the Skills list, a row's switch toggles in place: no confirm page, one 
   await shot(owner, "pdf-tools off on the list");
   let commit = lastCommit(world, world.knowledge);
   expect(commit.sha).not.toBe(before);
-  expect(commit.subject).toBe("Turn pdf-tools off for every agent in Atlas");
+  expect(commit.subject).toBe("Turn pdf-tools off for every agent in Mixtape");
   expect(commit.files).toEqual(["atlas/placements.toml"]);
   for (const id of ["claude-code", "codex", "pi"]) expect(tomlTable(placements(world), "global.pdf-tools")).toContain(`"${id}"`);
   expect(remoteHead(world, "Knowledge"), "the change was sent").toBe(commit.sha);
@@ -95,7 +95,7 @@ test("on the Skills list, a row's switch toggles in place: no confirm page, one 
   await press(owner, rowSwitch("pdf-tools"), /\/skills\?.*turned=on.*agent=all/);
   await expect(rowSwitch("pdf-tools")).toHaveAttribute("aria-checked", "true");
   commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Turn pdf-tools on for every agent in Atlas");
+  expect(commit.subject).toBe("Turn pdf-tools on for every agent in Mixtape");
   expect(tomlTable(placements(world), "global.pdf-tools")).toBe("");
 });
 
@@ -109,7 +109,7 @@ test("a per-agent switch in a Skills row's drawer toggles in place and keeps the
   await expect(sw(owner, "Codex", "deploy")).toHaveAttribute("aria-checked", "false");
   await expect(sw(owner, "Claude", "deploy")).toHaveAttribute("aria-checked", "true");
   await shot(owner, "deploy off for Codex on the list");
-  expect(lastCommit(world, world.knowledge).subject).toBe("Turn deploy off for Codex in Atlas");
+  expect(lastCommit(world, world.knowledge).subject).toBe("Turn deploy off for Codex in Mixtape");
   expect(tomlTable(placements(world), "global.deploy")).toMatch(/^off = \["codex"\]$/m);
 
   await press(owner, sw(owner, "Codex", "deploy"), /turned=on.*agent=codex/);
@@ -128,7 +128,7 @@ test("Use in… only these projects records them; Globally takes it back", async
   await expect(flash(owner)).toContainText("Now used only in the projects you chose");
   await shot(owner, "deploy only in notes");
   let commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Use deploy only in notes in Atlas");
+  expect(commit.subject).toBe("Use deploy only in notes in Mixtape");
   expect(commit.files).toEqual(["atlas/placements.toml"]);
   expect(tomlTable(placements(world), "global.deploy")).toMatch(/^only-projects = \["notes"\]$/m);
 
@@ -138,7 +138,7 @@ test("Use in… only these projects records them; Globally takes it back", async
   await press(owner, form.getByRole("button", { name: "Apply" }), /used=global/);
   await expect(flash(owner)).toContainText("Now used globally");
   commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Use deploy globally in Atlas");
+  expect(commit.subject).toBe("Use deploy globally in Mixtape");
   expect(tomlTable(placements(world), "global.deploy")).toBe("");
 });
 

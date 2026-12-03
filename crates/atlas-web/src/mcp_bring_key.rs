@@ -291,7 +291,7 @@ pub(crate) async fn confirm(
         &headers,
         field(&form, "csrf"),
         field(&form, "base"),
-        format!("Bring the MCP server {name} into Atlas, its key in the hub's keystore"),
+        format!("Bring the MCP server {name} into Mixtape, its key in the hub's keystore"),
         Box::new(move |text| {
             atlas_fs::mcp::add_gateway_server(text, &target, entry).map_err(|e| e.0)
         }),

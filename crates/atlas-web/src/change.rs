@@ -34,7 +34,7 @@ pub(crate) struct RepoChange {
     /// Files or folders, relative to `root`, that the change may write or remove. Paths
     /// the change leaves alone are fine (only changed ones are committed).
     pub paths: Vec<PathBuf>,
-    /// The commit message, such as "Turn pdf-tools off for Codex in Atlas".
+    /// The commit message, such as "Turn pdf-tools off for Codex in Mixtape".
     pub message: String,
 }
 
@@ -484,7 +484,7 @@ mod tests {
             kind,
             root: dir.to_path_buf(),
             paths: paths.iter().map(PathBuf::from).collect(),
-            message: "Move a in Atlas".to_owned(),
+            message: "Move a in Mixtape".to_owned(),
         }
     }
 
@@ -539,7 +539,7 @@ mod tests {
             "unsaved\n"
         );
         // The destination kept its commit.
-        assert!(git(dest.path(), &["log", "--oneline"]).contains("Move a in Atlas"));
+        assert!(git(dest.path(), &["log", "--oneline"]).contains("Move a in Mixtape"));
     }
 
     /// A removal git can't record (the folder holds only files git ignores) would be

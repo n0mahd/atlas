@@ -38,6 +38,9 @@ never the only way something is told apart, and never text colour.
 | problem | `#BA2A20` | `#FF6B60` | conflicts, drift, destructive actions |
 | cream | `#FFF4DC` | `#FFF4DC` | the cassette label, wordmark on dark |
 | tape | `#0A0A0C` | `#0A0A0C` | the brand banner and logo ground |
+| tape-text | `#D6D2DC` | `#D6D2DC` | the Home banner's line on tape |
+| diff-add, diff-del, diff-hunk | `#8FDCEB`, `#FF9C94`, `#A29DAA` | same | diff line text on `code-bg` (dark in both themes) |
+| diff-add-bg, diff-del-bg | cyan 18%, red 22% | same | added and removed line fills in a diff |
 
 Type: Inter (`--ui`, self-hosted variable) for everything in the working UI, IBM Plex Mono
 (`--mono`) for paths, counts and code. Alfa Slab One (`--display`) only for the wordmark

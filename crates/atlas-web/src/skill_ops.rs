@@ -64,7 +64,7 @@ pub(crate) async fn create_skill(
     let plan = blocking(move || {
         let at = home_at(&st, &home)?;
         let rel = format!("{}/{name}", at.dir);
-        let mut plan = Plan::new(format!("Create skill {name} in Atlas"));
+        let mut plan = Plan::new(format!("Create skill {name} in Mixtape"));
         plan.touch(&at.kind, &at.root, &rel);
         plan.writes.push(Write::NewTree {
             root: at.root.clone(),
@@ -138,7 +138,7 @@ pub(crate) async fn move_to_global_only_in(
         let mut plan = plan_move(&st, &[(from, name.clone())], &to)?;
         let names: Vec<&str> = projects.iter().map(Slug::as_str).collect();
         plan.retitle(format!(
-            "Move {name} to Global and use it only in {} in Atlas",
+            "Move {name} to Global and use it only in {} in Mixtape",
             list_names(&names)
         ));
         plan.placement(
@@ -694,7 +694,7 @@ fn plan_delete(s: &AppState, skills: &[(SkillHome, Slug)]) -> Result<Plan, Chang
         return Err(refused("Pick at least one skill."));
     }
     let names: Vec<&str> = skills.iter().map(|(_, n)| n.as_str()).collect();
-    let mut plan = Plan::new(format!("Delete {} in Atlas", list_names(&names)));
+    let mut plan = Plan::new(format!("Delete {} in Mixtape", list_names(&names)));
     let (placed, _) = library::read_placements(&s.sources.knowledge).unwrap_or_default();
     let mut locks = Locks::default();
     let mut entries = false;
@@ -774,7 +774,7 @@ fn plan_move(
     let dest = home_at(s, to)?;
     let names: Vec<&str> = skills.iter().map(|(_, n)| n.as_str()).collect();
     let mut plan = Plan::new(format!(
-        "Move {} to {} in Atlas",
+        "Move {} to {} in Mixtape",
         list_names(&names),
         home_words(to)
     ));

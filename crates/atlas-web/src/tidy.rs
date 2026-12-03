@@ -366,7 +366,7 @@ pub(crate) async fn run(
     }
     if !names.is_empty() {
         parts.push(format!(
-            "bring {} into Atlas",
+            "bring {} into Mixtape",
             plural(names.len(), "skill", "skills")
         ));
     }

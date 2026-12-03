@@ -269,7 +269,7 @@ pub(crate) async fn save(
                 kind: at.kind.clone(),
                 root: at.root.clone(),
                 paths: files::touched(&at.folder, &[&rel]),
-                message: format!("Edit {}/{rel} in Atlas", at.name),
+                message: format!("Edit {}/{rel} in Mixtape", at.name),
             }],
             apply,
         )
@@ -626,15 +626,15 @@ pub(crate) async fn change_files(
     let (paths, message) = match op {
         Op::Add => (
             files::touched(&folder, &[&path]),
-            format!("Add {}/{path} in Atlas", at.name),
+            format!("Add {}/{path} in Mixtape", at.name),
         ),
         Op::Rename => (
             files::touched(&folder, &[&path, &to]),
-            format!("Rename {}/{path} to {to} in Atlas", at.name),
+            format!("Rename {}/{path} to {to} in Mixtape", at.name),
         ),
         Op::Delete => (
             files::touched(&folder, &[&path]),
-            format!("Delete {}/{path} in Atlas", at.name),
+            format!("Delete {}/{path} in Mixtape", at.name),
         ),
     };
     let apply: Apply = Box::new(move || {

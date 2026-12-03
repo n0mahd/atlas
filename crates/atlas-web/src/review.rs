@@ -452,14 +452,20 @@ pub(crate) fn review(sources: &Sources, previous: Option<&Manifest>, next: &Mani
     out
 }
 
-/// Paths touched by commits Atlas didn't make: the hub's commits carry the
-/// `Atlas-Change` trailer (older ones a subject ending "in Atlas"). None when that can't
-/// be told cheaply.
+/// Whether a commit without the `Atlas-Change` trailer is still the hub's own: older ones
+/// carry only a subject ending "in Mixtape", or "in Atlas" from before the rename.
+fn hub_subject(subject: &str) -> bool {
+    subject.ends_with(" in Mixtape") || subject.ends_with(" in Atlas")
+}
+
+/// Paths touched by commits the hub didn't make: its commits carry the `Atlas-Change`
+/// trailer (older ones only a subject, see [`hub_subject`]). None when that can't be told
+/// cheaply.
 fn outside_paths(repo: &Repo, base: &str, head: &str) -> Option<BTreeSet<String>> {
     let commits = repo.commits_between(base, head).ok()?;
     let theirs: Vec<&String> = commits
         .iter()
-        .filter(|(_, subject, by_atlas)| !by_atlas && !subject.ends_with(" in Atlas"))
+        .filter(|(_, subject, by_atlas)| !by_atlas && !hub_subject(subject))
         .map(|(id, _, _)| id)
         .collect();
     if theirs.len() > COMMITS_MAX {
@@ -1039,6 +1045,14 @@ fn parse_diff(text: &str, dir: &str) -> Vec<DiffLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hub_commits_are_known_by_either_name() {
+        assert!(hub_subject("Edit skill deploy in Mixtape"));
+        assert!(hub_subject("Edit skill deploy in Atlas"));
+        assert!(!hub_subject("Edit skill deploy"));
+        assert!(!hub_subject("Notes from the Mixtape"));
+    }
 
     #[test]
     fn a_repo_whose_changes_cant_be_read_needs_a_look() {

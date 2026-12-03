@@ -64,7 +64,7 @@ test("saving the global file commits it to Knowledge and sends it", async ({ own
   await shot(owner, "global AGENTS.md saved");
 
   const commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Edit global AGENTS.md in Atlas");
+  expect(commit.subject).toBe("Edit global AGENTS.md in Mixtape");
   expect(commit.files).toEqual(["AGENTS.md"]);
   expect(atHead(world, world.knowledge, "AGENTS.md")).toContain("Read the strategy first.");
   expect(git(world, path.join(world.remotes, "Knowledge.git"), "rev-parse", "main")).toBe(commit.sha);
@@ -81,7 +81,7 @@ test("saving a project's file commits it to the project's main", async ({ owner,
   await expect(owner.locator("article.prose")).toContainText("Never touch the payments table.");
   await shot(owner, "shop AGENTS.md saved");
 
-  expect(commit.subject).toBe("Edit shop AGENTS.md in Atlas");
+  expect(commit.subject).toBe("Edit shop AGENTS.md in Mixtape");
   expect(commit.files).toEqual(["AGENTS.md"]);
   expect(atHead(world, shop, "AGENTS.md")).toContain("Never touch the payments table.");
 });

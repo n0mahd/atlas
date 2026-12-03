@@ -95,7 +95,7 @@ test("Outside Atlas lists what agents have that Atlas doesn't; Bring into Atlas 
   await shot(owner, "pr-review brought in");
 
   const commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Bring pr-review into Atlas from ~/.claude/skills/pr-review");
+  expect(commit.subject).toBe("Bring pr-review into Mixtape from ~/.claude/skills/pr-review");
   expect(commit.files).toEqual(["skills/pr-review/SKILL.md"]);
   expect(atHead(world, world.knowledge, "skills/pr-review/SKILL.md")).toBe(PR_REVIEW.trimEnd());
   expect(remoteHead(world, "Knowledge"), "sent").toBe(commit.sha);
@@ -235,7 +235,7 @@ test("bringing one hook in commits it as hook.toml and run.sh and stops at Check
     await shot(owner, "check before sending the hook");
 
     const commit = lastCommit(world, world.knowledge);
-    expect(commit.subject).toBe("Bring the hook fmt into Atlas from ~/.claude/settings.json");
+    expect(commit.subject).toBe("Bring the hook fmt into Mixtape from ~/.claude/settings.json");
     expect(commit.files.sort()).toEqual(["hooks/fmt/hook.toml", "hooks/fmt/run.sh"]);
     const toml = atHead(world, world.knowledge, "hooks/fmt/hook.toml");
     expect(toml).toMatch(/^event = "post-tool-use"$/m);

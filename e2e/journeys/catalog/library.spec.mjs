@@ -84,7 +84,7 @@ test("New skill in Global commits it to Knowledge and sends it", async ({ owner,
   await shot(owner, "weekly-report created");
 
   const commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Create skill weekly-report in Atlas");
+  expect(commit.subject).toBe("Create skill weekly-report in Mixtape");
   expect(commit.files).toEqual(["skills/weekly-report/SKILL.md"]);
   expect(atHead(world, world.knowledge, "skills/weekly-report/SKILL.md")).toMatch(/^---\nname: weekly-report\ndescription: "?Summarise the week's merged work"?\n---\n/);
   expect(remoteHead(world, "Knowledge")).toBe(commit.sha);
@@ -102,7 +102,7 @@ test("New skill in a project commits it to the project's .agents/skills", async 
   await shot(owner, "refund-policy created in shop");
 
   const commit = lastCommit(world, shop(world));
-  expect(commit.subject).toBe("Create skill refund-policy in Atlas");
+  expect(commit.subject).toBe("Create skill refund-policy in Mixtape");
   expect(commit.files).toEqual([".agents/skills/refund-policy/SKILL.md"]);
   expect(git(world, shop(world), "status", "--porcelain")).toBe("");
   expect(lastCommit(world, world.knowledge).sha, "Knowledge untouched").toBe(kBefore);
@@ -150,7 +150,7 @@ test("a skill's other files can be added, edited, renamed and deleted, one commi
   await shot(owner, "add confirmation");
   await press(owner, next(owner, "Add file"), /\/skills\/private\/files-kit\?saved=/);
   let commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Add files-kit/references/usage.md in Atlas");
+  expect(commit.subject).toBe("Add files-kit/references/usage.md in Mixtape");
   expect(commit.files).toEqual([`${KIT}/references/usage.md`]);
   expect(atHead(world, world.knowledge, `${KIT}/references/usage.md`)).toBe("# Usage\n\nRun it once.");
   expect(remoteHead(world, "Knowledge")).toBe(commit.sha);
@@ -163,7 +163,7 @@ test("a skill's other files can be added, edited, renamed and deleted, one commi
   await owner.getByLabel("File text").fill("# Usage\n\nRun it twice.\n");
   await press(owner, next(owner, "Save"), /\/skills\/private\/files-kit\?saved=/);
   commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Edit files-kit/references/usage.md in Atlas");
+  expect(commit.subject).toBe("Edit files-kit/references/usage.md in Mixtape");
   expect(commit.files).toEqual([`${KIT}/references/usage.md`]);
 
   // Rename the script: it stays executable.
@@ -175,7 +175,7 @@ test("a skill's other files can be added, edited, renamed and deleted, one commi
   await shot(owner, "rename confirmation");
   await press(owner, next(owner, "Rename"), /\/skills\/private\/files-kit\?saved=/);
   commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Rename files-kit/scripts/run.sh to bin/run.sh in Atlas");
+  expect(commit.subject).toBe("Rename files-kit/scripts/run.sh to bin/run.sh in Mixtape");
   expect(git(world, world.knowledge, "ls-files", "-s", `${KIT}/bin/run.sh`)).toMatch(/^100755 /);
   await expect(owner.locator(".file-tree")).toContainText("bin/run.sh");
 
@@ -185,7 +185,7 @@ test("a skill's other files can be added, edited, renamed and deleted, one commi
   await expect(owner.locator(".confirm-list")).toContainText(`Delete ~/Knowledge/${KIT}/references/usage.md`);
   await shot(owner, "delete confirmation");
   await press(owner, next(owner, "Delete file"), /\/skills\/private\/files-kit\?saved=/);
-  expect(lastCommit(world, world.knowledge).subject).toBe("Delete files-kit/references/usage.md in Atlas");
+  expect(lastCommit(world, world.knowledge).subject).toBe("Delete files-kit/references/usage.md in Mixtape");
   expect(fs.existsSync(path.join(world.knowledge, KIT, "references"))).toBe(false);
 
   // A path out of the skill is refused in place; nothing is committed.
@@ -226,7 +226,7 @@ test("Delete… asks first, then removes the folder in one commit", async ({ own
   await shot(owner, "weekly-report deleted");
 
   const commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Delete weekly-report in Atlas");
+  expect(commit.subject).toBe("Delete weekly-report in Mixtape");
   expect(commit.files).toEqual(["skills/weekly-report/SKILL.md"]);
   expect(fs.existsSync(path.join(world.knowledge, "skills/weekly-report"))).toBe(false);
   expect(remoteHead(world, "Knowledge")).toBe(commit.sha);
@@ -248,7 +248,7 @@ test("Select: turning several skills off for an agent asks first, then one commi
   await press(owner, owner.locator(".confirm-actions").getByRole("button", { name: "Turn off" }), /\/skills(\?|$)/);
 
   const commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Turn 2 skills off for Codex in Atlas");
+  expect(commit.subject).toBe("Turn 2 skills off for Codex in Mixtape");
   expect(commit.files).toEqual(["atlas/placements.toml"]);
   const toml = placements(world);
   for (const n of ["alpha", "beta"]) expect(tomlTable(toml, `global.${n}`)).toMatch(/^off = \["codex"\]$/m);
@@ -260,7 +260,7 @@ test("Select: turning several skills off for an agent asks first, then one commi
   await pick(owner, "beta").check();
   await owner.locator("#bulk-agent").selectOption("codex");
   await press(owner, owner.locator("#bulk").getByRole("button", { name: "Turn on" }), /\/skills(\?|$)/);
-  expect(lastCommit(world, world.knowledge).subject).toBe("Turn 2 skills on for Codex in Atlas");
+  expect(lastCommit(world, world.knowledge).subject).toBe("Turn 2 skills on for Codex in Mixtape");
   for (const n of ["alpha", "beta"]) expect(tomlTable(placements(world), `global.${n}`)).toBe("");
 });
 
@@ -310,7 +310,7 @@ test("Select: deleting skills asks first and removes them in one commit", async 
   await owner.locator("#bulk").getByRole("button", { name: "Delete" }).click();
   await press(owner, owner.locator(".confirm-actions").getByRole("button", { name: "Delete 2 skills" }), /\/skills(\?|$)/);
   const commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Delete alpha and delta in Atlas");
+  expect(commit.subject).toBe("Delete alpha and delta in Mixtape");
   expect(commit.files.sort()).toEqual(["skills/alpha/SKILL.md", "skills/delta/SKILL.md"]);
   for (const n of ["alpha", "delta"]) expect(fs.existsSync(path.join(world.knowledge, `skills/${n}`))).toBe(false);
   expect(fs.existsSync(path.join(world.knowledge, "skills/beta/SKILL.md"))).toBe(true);

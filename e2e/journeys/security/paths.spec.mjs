@@ -103,7 +103,7 @@ test("links to hidden files or out of the repo are not followed, and are flagged
   await owner.goto("/skills/private/kept");
   await expect(owner.locator("main")).toContainText("Kept in docs.");
   await owner.goto("/");
-  const needs = owner.locator("section", { has: owner.getByRole("heading", { name: "To Review" }) });
+  const needs = owner.locator("section", { has: owner.getByRole("heading", { name: "To review" }) });
   await expect(needs).toContainText("~/Knowledge/skills/outside");
   await expect(needs).toContainText("skipped: links to a hidden file");
   await shot(owner, "To Review lists the links it skipped");

@@ -1352,3 +1352,11 @@ and this feature doesn't add to the older one.
   not a new rule: `review::skill_change` already shows any change in such a skill's folder.
   Scripts in a skill without hooks are counted, as before, since an agent chooses to run
   them.
+
+## 00XX · 2026-12-03 · The hub's commits say Mixtape
+The hub's commit subjects now end "in Mixtape" (or "into Mixtape" for Bring in) rather than
+"in Atlas", so the knowledge repo's history uses the product's name. `Atlas-Change: hub`
+stays the trailer until the code rename, since machines and scripts rely on it. Review's
+"changed outside Mixtape" count (decision 0040) still leaves out older trailer-less commits
+by subject, and accepts both endings (`review::hub_subject`), so history written before the
+rename keeps counting as the hub's own.

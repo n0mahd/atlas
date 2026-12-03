@@ -72,10 +72,10 @@ pub(crate) async fn set_use(
     projects: Option<BTreeSet<Slug>>,
 ) -> Result<Outcome, ChangeError> {
     let message = match &projects {
-        None => format!("Use {name} globally in Atlas"),
+        None => format!("Use {name} globally in Mixtape"),
         Some(p) => {
             let names: Vec<&str> = p.iter().map(Slug::as_str).collect();
-            format!("Use {name} only in {} in Atlas", and_list(&names))
+            format!("Use {name} only in {} in Mixtape", and_list(&names))
         }
     };
     change::edit_placements(s, headers, csrf, message, move |p| {
@@ -102,7 +102,7 @@ fn agents_message(skills: &[(SkillHome, Slug)], agent: Option<HarnessKind>, on: 
     };
     let state = if on { "on" } else { "off" };
     let who = agent.map_or("every agent", short);
-    format!("Turn {what} {state} for {who} in Atlas")
+    format!("Turn {what} {state} for {who} in Mixtape")
 }
 
 // ---------------------------------------------------------------- reading
@@ -954,12 +954,12 @@ mod tests {
         let one = vec![(SkillHome::Private, Slug::new("pdf-tools").unwrap())];
         assert_eq!(
             agents_message(&one, Some(HarnessKind::Codex), false),
-            "Turn pdf-tools off for Codex in Atlas"
+            "Turn pdf-tools off for Codex in Mixtape"
         );
         let two = vec![one[0].clone(), (SkillHome::Public, Slug::new("x").unwrap())];
         assert_eq!(
             agents_message(&two, None, true),
-            "Turn 2 skills on for every agent in Atlas"
+            "Turn 2 skills on for every agent in Mixtape"
         );
     }
 

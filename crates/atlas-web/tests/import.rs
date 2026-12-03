@@ -295,7 +295,7 @@ async fn a_skill_is_copied_and_committed_without_the_links_inside() {
     assert_eq!(commits(k), before + 1);
     assert_eq!(
         last_message(k),
-        "Bring own into Atlas from ~/.claude/skills/own"
+        "Bring own into Mixtape from ~/.claude/skills/own"
     );
     assert_eq!(
         fs::read_to_string(k.join("skills/own/SKILL.md")).unwrap(),
@@ -765,7 +765,7 @@ async fn a_hook_is_deleted_only_safely() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert!(!k.join("hooks/guard").exists());
     assert_eq!(commits(k), k_before + 1);
-    assert_eq!(last_message(k), "Delete hook guard in Atlas");
+    assert_eq!(last_message(k), "Delete hook guard in Mixtape");
     let (status, _, body) = post(&hub, "/hooks/shop/lint/delete", &[]).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert!(!hub.shop.join(".agents/hooks/lint").exists());

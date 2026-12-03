@@ -148,9 +148,9 @@ pub(crate) fn plan_delete(
         rels.push(t.file.clone());
     }
     let message = if targets.len() == 1 {
-        format!("Delete memory {} in Atlas", targets[0].name)
+        format!("Delete memory {} in Mixtape", targets[0].name)
     } else {
-        format!("Delete {} memory notes in Atlas", targets.len())
+        format!("Delete {} memory notes in Mixtape", targets.len())
     };
     let repo = RepoChange {
         kind: RepoKind::Knowledge,

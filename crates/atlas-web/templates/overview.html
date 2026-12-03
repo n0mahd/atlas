@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block content %}
 <section class="banner">
-  <img class="banner-emblem" src="/static/emblem.svg" alt="Mixtape cassette emblem" width="112" height="73">
+  <img class="banner-emblem" src="/static/emblem.svg" alt="" width="112" height="73">
   <div class="banner-text">
     <h1 class="wordmark">MIXTAPE</h1>
-    <p class="lede">Skills, instructions, memory and hooks, kept once and carried to every agent.</p>
+    <p class="lede">Skills, instructions, memory, hooks and MCP servers, kept once and carried to every agent.</p>
   </div>
 </section>
 
@@ -18,7 +18,7 @@
 
 {% if waiting.is_some() || !v.notices.is_empty() || !v.problems.is_empty() || !v.repairs.is_empty() %}
 <section class="section" data-passkey data-next="/?sent=1" data-back="/">
-  <div class="section-head"><span class="num" aria-hidden="true">§</span><h2>To Review</h2><span class="count">{{ v.notices.len() + v.problems.len() + v.repairs.len() + waiting.iter().count() }}</span></div>
+  <div class="section-head"><span class="num" aria-hidden="true">§</span><h2>To review</h2><span class="count">{{ v.notices.len() + v.problems.len() + v.repairs.len() + waiting.iter().count() }}</span></div>
   <ul class="rows">
     {% if let Some(w) = waiting %}
     <li>{% if page.signed_in && can_send %}<form class="row static" method="post" action="/send/review"><input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="next" value="/?sent=1"><input type="hidden" name="back" value="/"><span class="row-main"><span class="row-name plain">{{ w }}</span></span><button class="button-ink" type="submit" data-action="send">Send</button></form>{% else %}<div class="row static"><span class="row-main"><span class="row-name plain">{{ w }}</span></span>{% if !page.signed_in && can_send %}<a class="link-cap" href="/signin?next=/">Sign in</a>{% endif %}</div>{% endif %}</li>
