@@ -10,6 +10,10 @@
 //! A child that exits is restarted after 1 s, doubling to at most 60 s, reset once one
 //! has run a minute. The supervisor starts only the servers [`Supervisor::sync`] is
 //! given, and `atlas-web` gives it only those in the latest signed update.
+//!
+//! Every child runs inside the walls of [`crate::sandbox`], or not at all. Stopping one
+//! kills its whole sandbox: bubblewrap is the hub's child, and with `--die-with-parent`
+//! and its own PID namespace every process inside, a daemon included, dies with it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -23,6 +27,8 @@ use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use atlas_core::catalog::mcp_gateway::EnvValue;
+
+use crate::sandbox::{Isolation, Walls};
 
 /// What the hub runs for one `kind = "hub"` server.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,15 +83,18 @@ struct Running {
     task: tokio::task::JoinHandle<()>,
 }
 
-/// The hub-run children, by server name.
 /// Checks a command just before it starts: Err says why it may not run.
 pub type Guard = Arc<dyn Fn(&HubCommand) -> Result<(), String> + Send + Sync>;
 
+/// The hub-run children, by server name.
 pub struct Supervisor {
     keystore: Keystore,
     home: PathBuf,
-    running: std::sync::Mutex<HashMap<String, Running>>,
+    /// `<state>/mcp-servers`: one folder per server, its own `home` and `work`.
+    folders: PathBuf,
+    running: Arc<std::sync::Mutex<HashMap<String, Running>>>,
     guard: std::sync::Mutex<Option<Guard>>,
+    walls: std::sync::Mutex<Arc<Walls>>,
 }
 
 /// What a supervised child is started with.
@@ -93,7 +102,10 @@ pub struct Supervisor {
 struct Start {
     keystore: Keystore,
     home: PathBuf,
+    /// This server's own folder.
+    folder: PathBuf,
     guard: Option<Guard>,
+    walls: Arc<Walls>,
 }
 
 impl std::fmt::Debug for Supervisor {
@@ -103,57 +115,171 @@ impl std::fmt::Debug for Supervisor {
 }
 
 impl Supervisor {
+    /// Children start walled off as [`Supervisor::set_walls`] says; until then, none does.
+    /// Each has a folder of its own under `state_dir`.
     #[must_use]
-    pub fn new(keystore: Keystore, home: PathBuf) -> Self {
+    pub fn new(keystore: Keystore, home: PathBuf, state_dir: &std::path::Path) -> Self {
         Self {
             keystore,
             home,
-            running: std::sync::Mutex::new(HashMap::new()),
+            folders: state_dir.join("mcp-servers"),
+            running: Arc::new(std::sync::Mutex::new(HashMap::new())),
             guard: std::sync::Mutex::new(None),
+            walls: std::sync::Mutex::new(Arc::new(Walls::default())),
         }
     }
 
     /// Makes the running children match `wanted`: starts new ones, restarts changed ones
-    /// and kills those no longer listed. Needs a tokio runtime.
+    /// and kills those no longer listed, whose folders go too once they have stopped. A
+    /// server whose command or arguments changed starts with an empty home, so nothing an
+    /// earlier version left there (a cache, an `.npmrc`) carries over. Needs a tokio
+    /// runtime.
     pub fn sync(&self, wanted: &BTreeMap<String, HubCommand>) {
         let mut running = self
             .running
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        running.retain(|name, r| {
-            let keep = wanted.get(name) == Some(&r.config);
-            if !keep {
-                // Dropping the child (kill_on_drop) when its task is aborted kills it.
+        let mut old = std::mem::take(&mut *running);
+        for (name, config) in wanted {
+            let fresh = match old.remove(name) {
+                Some(r) if r.config == *config => r,
+                Some(r) => {
+                    // Dropping the child (kill_on_drop) when its task is aborted kills it,
+                    // and with it the whole sandbox; the new one starts after.
+                    r.task.abort();
+                    let wipe = r.config.command != config.command || r.config.args != config.args;
+                    tracing::info!("hub server {name} restarts: its entry changed");
+                    self.start(name, config, Some(r.task), wipe)
+                }
+                None => self.start(name, config, None, false),
+            };
+            running.insert(name.clone(), fresh);
+        }
+        let stopped: Vec<tokio::task::JoinHandle<()>> = old
+            .into_iter()
+            .map(|(name, r)| {
                 r.task.abort();
                 tracing::info!("hub server {name} stopped");
+                r.task
+            })
+            .collect();
+        drop(running);
+        // The folders of servers no longer listed (their caches) go, once those have
+        // stopped, and only if no server of that name runs again by then.
+        let (running, folders) = (Arc::clone(&self.running), self.folders.clone());
+        tokio::spawn(async move {
+            for t in stopped {
+                let _ = t.await;
             }
-            keep
-        });
-        for (name, config) in wanted {
-            if running.contains_key(name) {
-                continue;
-            }
-            let (calls, rx) = mpsc::channel(64);
-            let (init_tx, init) = watch::channel(None);
-            let start = Start {
-                keystore: self.keystore.clone(),
-                home: self.home.clone(),
-                guard: self
-                    .guard
+            let trash: Vec<PathBuf> = {
+                let running = running
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone(),
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                std::fs::read_dir(&folders)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter(|e| {
+                        e.file_name()
+                            .to_str()
+                            .is_none_or(|n| !running.contains_key(n))
+                    })
+                    .filter_map(|e| set_aside(&e.path()))
+                    .collect()
             };
-            let task = tokio::spawn(supervise(name.clone(), config.clone(), start, rx, init_tx));
-            running.insert(
-                name.clone(),
-                Running {
-                    config: config.clone(),
-                    handle: Handle { calls, init },
-                    task,
-                },
-            );
+            let _ = tokio::task::spawn_blocking(move || {
+                for t in trash {
+                    let _ = std::fs::remove_dir_all(t);
+                }
+            })
+            .await;
+        });
+    }
+
+    /// Starts `name`'s supervisor, after `after` (the task it replaces) has ended.
+    fn start(
+        &self,
+        name: &str,
+        config: &HubCommand,
+        after: Option<tokio::task::JoinHandle<()>>,
+        wipe_home: bool,
+    ) -> Running {
+        let (calls, rx) = mpsc::channel(64);
+        let (init_tx, init) = watch::channel(None);
+        let start = Start {
+            keystore: self.keystore.clone(),
+            home: self.home.clone(),
+            folder: self.folders.join(name),
+            guard: self
+                .guard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+            walls: Arc::clone(
+                &self
+                    .walls
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            ),
+        };
+        let (owned_name, owned_config) = (name.to_owned(), config.clone());
+        let task = tokio::spawn(async move {
+            if let Some(prev) = after {
+                let _ = prev.await;
+            }
+            supervise(owned_name, owned_config, start, rx, init_tx, wipe_home).await;
+        });
+        Running {
+            config: config.clone(),
+            handle: Handle { calls, init },
+            task,
         }
+    }
+
+    /// Starts again every running server whose environment uses key `key`, so a replaced
+    /// key is used at once and a removed one stops them. Needs a tokio runtime.
+    pub fn restart_using(&self, key: &str) {
+        let mut running = self
+            .running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let using: Vec<(String, HubCommand)> = running
+            .iter()
+            .filter(|(_, r)| {
+                r.config
+                    .env
+                    .values()
+                    .any(|v| matches!(v, EnvValue::Secret(k) if k == key))
+            })
+            .map(|(n, r)| (n.clone(), r.config.clone()))
+            .collect();
+        for (name, config) in using {
+            let after = running.remove(&name).map(|old| {
+                old.task.abort();
+                old.task
+            });
+            tracing::info!("hub server {name} restarts: its key {key} changed");
+            let fresh = self.start(&name, &config, after, false);
+            running.insert(name, fresh);
+        }
+    }
+
+    /// How children are walled off from now on: found once when the hub starts.
+    pub fn set_walls(&self, walls: Walls) {
+        *self
+            .walls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(walls);
+    }
+
+    /// How children are walled off.
+    #[must_use]
+    pub fn isolation(&self) -> Isolation {
+        self.walls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .isolation
+            .clone()
     }
 
     /// The check every command passes again just before it starts (the caller's rules
@@ -177,7 +303,7 @@ impl Supervisor {
 
 impl Drop for Supervisor {
     fn drop(&mut self) {
-        if let Ok(running) = self.running.get_mut() {
+        if let Ok(running) = self.running.lock() {
             for r in running.values() {
                 r.task.abort();
             }
@@ -191,15 +317,14 @@ fn child_path() -> std::ffi::OsString {
 }
 
 /// Where `command` resolves for a hub-run child: itself when it names a path, else the
-/// first file of that name on the child's PATH.
+/// first executable of that name in an absolute folder of the child's PATH. The hub
+/// starts exactly this path.
 #[must_use]
 pub fn resolve(command: &str, home: &std::path::Path) -> Option<PathBuf> {
     if command.contains('/') {
         return Some(expand(home, command));
     }
-    std::env::split_paths(&child_path())
-        .map(|dir| dir.join(command))
-        .find(|p| p.is_file())
+    crate::sandbox::find(command, &child_path())
 }
 
 fn expand(home: &std::path::Path, p: &str) -> PathBuf {
@@ -207,25 +332,64 @@ fn expand(home: &std::path::Path, p: &str) -> PathBuf {
         .map_or_else(|| PathBuf::from(p), |rest| home.join(rest))
 }
 
-/// The command with a clean environment: PATH, HOME and the server's own `env`, keys
-/// read from the keystore now. None (and a log line naming only the key) when a key is
-/// missing.
-/// An empty folder only this user can open, which the child starts in.
-fn private_dir() -> Option<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt as _;
-    let dir = std::env::temp_dir().join(format!(
-        "atlas-hub-server-{}",
-        uuid::Uuid::new_v4().simple()
-    ));
-    std::fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
-    Some(dir)
+/// Renames `p` to a `.gone-<id>` folder beside it, so it can be deleted at leisure while
+/// a new folder of its name is made. None if there is nothing to move.
+fn set_aside(p: &std::path::Path) -> Option<PathBuf> {
+    let to = p.with_file_name(format!(".gone-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::rename(p, &to).ok().map(|()| to)
 }
 
+/// One start's folders: the server's `home` (kept between starts unless its command
+/// changed) and a `work-<id>` folder of this start's own, both 0700. Only this start's
+/// work folder is removed when the guard drops.
+struct Folders {
+    home: PathBuf,
+    work: PathBuf,
+}
+
+impl Folders {
+    fn make(folder: &std::path::Path) -> std::io::Result<Self> {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let home = folder.join("home");
+        let work = folder.join(format!("work-{}", uuid::Uuid::new_v4().simple()));
+        let mut b = std::fs::DirBuilder::new();
+        b.recursive(true).mode(0o700);
+        b.create(&home)?;
+        b.create(&work)?;
+        Ok(Self { home, work })
+    }
+}
+
+impl Drop for Folders {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.work);
+    }
+}
+
+/// Before a server's first start: with the task it replaces ended, what an earlier run
+/// left (work folders of a hub that died, folders set aside) goes, and with `wipe_home`
+/// its home too.
+async fn tidy(folder: PathBuf, wipe_home: bool) {
+    let _ = tokio::task::spawn_blocking(move || {
+        for e in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let n = e.file_name();
+            let n = n.to_string_lossy();
+            if n.starts_with("work-") || n.starts_with(".gone-") || (wipe_home && n == "home") {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    })
+    .await;
+}
+
+/// The walled-off command, its environment cleared to PATH, HOME (its own folder) and the
+/// server's own `env`, keys read from the keystore now. None (and a log line naming only
+/// the key) when a key is missing.
 fn command(
     name: &str,
     config: &HubCommand,
     start: &Start,
-    cwd: &std::path::Path,
+    folders: &Folders,
 ) -> Option<tokio::process::Command> {
     let (keystore, home) = (&start.keystore, &start.home);
     if let Some(guard) = &start.guard
@@ -234,12 +398,37 @@ fn command(
         tracing::warn!("hub server {name} not started: {why}");
         return None;
     }
-    let mut cmd = tokio::process::Command::new(expand(home, &config.command));
-    cmd.args(&config.args)
+    let crate::sandbox::Isolation::Bwrap(bwrap) = &start.walls.isolation else {
+        return None;
+    };
+    let Some(exe) = resolve(&config.command, home) else {
+        tracing::warn!(
+            "hub server {name} not started: {} isn't on the hub's PATH",
+            config.command
+        );
+        return None;
+    };
+    let path = child_path();
+    let mut hidden = start.walls.hidden.clone();
+    if let Some(state) = start.folder.parent().and_then(std::path::Path::parent) {
+        hidden.push(state.to_path_buf());
+    }
+    let (args, child_path) = crate::sandbox::bwrap_args(&crate::sandbox::Plan {
+        exe: &exe,
+        args: &config.args,
+        home,
+        own_home: &folders.home,
+        work: &folders.work,
+        path: &path,
+        hidden: &hidden,
+    });
+    let mut cmd = tokio::process::Command::new(bwrap);
+    // bubblewrap passes its own environment on, so the key is never in a command line.
+    cmd.args(args)
         .env_clear()
-        .env("HOME", home)
-        .env("PATH", child_path())
-        .current_dir(cwd)
+        .env("HOME", &folders.home)
+        .env("PATH", child_path)
+        .current_dir(&folders.work)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         // A server's log may echo what it was sent; the hub keeps none of it.
@@ -275,21 +464,34 @@ async fn supervise(
     start: Start,
     mut calls: mpsc::Receiver<Call>,
     init: watch::Sender<Option<Arc<Value>>>,
+    wipe_home: bool,
 ) {
+    if let Some(why) = start.walls.isolation.refusal() {
+        // Found once at start, so trying again won't help: say so to every caller.
+        tracing::warn!("hub server {name} not started: this hub can't isolate servers");
+        while let Some(c) = calls.recv().await {
+            let _ = c.reply.send(crate::rpc::error(
+                c.msg.get("id"),
+                crate::rpc::INTERNAL,
+                why,
+            ));
+        }
+        return;
+    }
+    tidy(start.folder.clone(), wipe_home).await;
     let mut backoff = Duration::from_secs(1);
     loop {
         let started = tokio::time::Instant::now();
-        let cwd = private_dir();
-        if let Some(dir) = &cwd
-            && let Some(cmd) = command(&name, &config, &start, dir)
-        {
-            match run_child(&name, cmd, &mut calls, &init).await {
-                Ok(()) => tracing::warn!("hub server {name} exited"),
-                Err(e) => tracing::warn!("hub server {name}: {e}"),
+        match Folders::make(&start.folder) {
+            Ok(folders) => {
+                if let Some(cmd) = command(&name, &config, &start, &folders) {
+                    match run_child(&name, cmd, &mut calls, &init).await {
+                        Ok(()) => tracing::warn!("hub server {name} exited"),
+                        Err(e) => tracing::warn!("hub server {name}: {e}"),
+                    }
+                }
             }
-        }
-        if let Some(dir) = cwd {
-            let _ = std::fs::remove_dir_all(dir);
+            Err(e) => tracing::warn!("hub server {name}: can't make its folder: {e}"),
         }
         init.send_replace(None);
         if started.elapsed() >= Duration::from_mins(1) {

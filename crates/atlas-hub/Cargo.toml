@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 atlas-fs = { path = "../atlas-fs" }
+atlas-gateway = { path = "../atlas-gateway" }
 atlas-keystore = { path = "../atlas-keystore" }
 atlas-signer = { path = "../atlas-signer" }
 rpassword = "7.5"

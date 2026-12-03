@@ -25,6 +25,13 @@ jobs:
           persist-credentials: false
       - name: Toolchain
         run: rustup show active-toolchain || rustup toolchain install
+      # Hub-run MCP servers run in a bubblewrap sandbox, and their tests start real ones.
+      # Ubuntu's AppArmor stops unprivileged user namespaces unless this is turned off.
+      - name: Bubblewrap
+        run: |
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --version
       - name: Format
         run: cargo fmt --all --check
       - name: Lint

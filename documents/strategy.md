@@ -50,6 +50,10 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   listed). Elsewhere convention.
 - The hub serves and runs MCP servers only from the latest signed update. Enforced by
   `the_hub_runs_a_command_only_from_the_signed_update` in `crates/atlas-web/src/gateway.rs`.
+- A hub-run MCP server runs only walled off, out of sight of the hub's keystore, state,
+  config, home and repos, and dies with its server; without a working bubblewrap none
+  runs. Enforced by `crates/atlas-gateway/tests/sandbox.rs` and
+  `e2e/journeys/security/hub-sandbox.spec.mjs`.
 - Project skills belong to their project repo; Mixtape commits edits there (to `main`).
   Enforced by tests in `crates/atlas-web`.
 - `atlas-core` stays pure. Enforced by
@@ -145,24 +149,46 @@ Then the standing items:
 - Frontmatter is parsed with `serde_yaml_ng`, which sits on `unsafe-libyaml`, now
   unmaintained (RUSTSEC-2024-0449, ignored in `deny.toml` with its reason). A YAML parser
   in safe Rust would remove the ignore.
-- Hub-run servers run as the hub's user with access to its files. Sandboxing them (a
-  separate user, or bwrap, landlock or `systemd-run` with the state folder out of reach,
-  and no network but what the server needs) would contain one that misbehaves.
+- Hub-run servers run walled off in bubblewrap (decision "Hub-run servers run walled
+  off"), but their network is the hub's own. Every service on the machine's loopback is in
+  reach (here: a Chromium remote-debugging port, which gives full control of that browser,
+  T3 Code's server, `sshd`, `adb`), as are the LAN and the tailnet; and a request from the
+  hub's own node through `tailscale serve` carries the owner's login, so a server can read
+  the hub's pages. A server can also listen on loopback, LAN and tailnet addresses and bind
+  abstract Unix sockets (it shares the hub's network namespace), and it shares the hub
+  user's kernel keyrings. Two fixes, each worth doing: a private network namespace whose
+  only way out is filtered, either an egress proxy in the hub (CONNECT over a socket in the
+  server's folder, refusing loopback, private, link-local, CGNAT/tailnet and the machine's
+  own addresses after resolving) or pasta with `--no-map-gw` where installed (which still
+  leaves the tailnet open); and, once `tailscale-whois` lands, the hub recognising a request
+  from its own node and asking for a passkey session before showing pages to it, which
+  closes "reads the hub's pages" for every local process, walled or not. There is no
+  seccomp filter beyond the hub unit's.
+- Hub-run servers share the hub unit's `TasksMax=512` and `MemoryMax=2G`, enough for
+  several node servers, but one that misbehaves can still starve the hub. A slice or
+  per-server limits would separate them.
+- A command found as a mise or asdf shim doesn't see the installs it leads to, and mise
+  then downloads the tool again into the server's own home (about 446 MB for `npx` or
+  `uvx` through a shim). The owner should name the install's own path; the MCP page could
+  say so when a command resolves to a shim.
+- A folder named in a hub server's arguments is shown whole; a socket inside it (not named
+  itself) stays reachable through the read-only mount.
+- The hub-run walls compare paths after following links, so they can't see a second mount
+  of the same folder, a hard link, or a case-folding filesystem. They also assume an
+  absolute `HOME` (systemd always sets one); a hub started by hand with a relative one
+  starts no hub server rather than a walled one. The hub keeps bubblewrap's path as
+  given, so a link to it is followed at every start; keeping the resolved path, and
+  moving a server's old home aside before wiping it, are one-line changes.
 - The gateway's message checks are spread across a few places; one strict validator (a
   string method, a reply carrying a result or an error and nothing else) would replace
   them. Until then a message without a string method passes as a reply, notifications
   pass with any params, a bodiless GET or DELETE carries the `Mcp-*` headers unchecked,
   integers wider than 64 bits are rewritten as floats, and a failing answer loses the
   server's own error text.
-- A hub-run server's command is checked where it resolves on PATH, but the hub then
-  starts it by name; starting the exact resolved path (and skipping relative PATH
-  entries) would make the check and the start agree. A child's private folder stays
-  behind when the server is stopped rather than exiting.
 - A JSON-RPC error inside a successful answer is passed on as the server wrote it; a
   server that repeats its key there would show it to the agent.
-- A hub-run server that uses a key keeps the old value until it restarts; replacing a key
-  should restart the servers that use it, and stopping one should end its whole process
-  group, not only the child.
+- A key set with `atlas-hub keystore set` while the hub runs reaches its hub-run servers
+  only at their next start; the MCP page's Set and Replace restart them at once.
 - The gateway has no per-token rate or concurrency limit and no upstream timeout beyond
   the connect timeout; the use log keeps the last 500 entries, so a flood can push older
   ones out. The stdio bridge has no limit on calls waiting for one child.

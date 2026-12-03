@@ -390,6 +390,7 @@ name = "atlas-hub"
 version = "0.1.0"
 dependencies = [
  "atlas-fs",
+ "atlas-gateway",
  "atlas-keystore",
  "atlas-signer",
  "atlas-web",

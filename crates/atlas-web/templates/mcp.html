@@ -7,7 +7,6 @@
     <li class="st warn">{{ v.st_warn|safe }}<span>Problem</span></li>
     <li class="st off">{{ v.st_off|safe }}<span>Not for this agent</span></li>
   </ul>
-  <a class="button-plain button-small" href="#keys">{{ v.lock|safe }}Keys</a>
 </div>
 {% for p in v.problems %}<p class="marginalia warn-note">{{ p }}</p>{% endfor %}
 <div class="sections">
@@ -154,7 +153,7 @@ tools = ["search"]</pre>
           <summary>
             <span class="row-main"><span class="row-name">{{ r.name }}</span>{% if !r.description.is_empty() %}<span class="row-desc">{{ r.description }}</span>{% endif %}</span>
             {% if !r.flag.is_empty() %}<span class="row-flag-icon" role="img" aria-label="{{ r.flag }}" title="{{ r.flag }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>{% endif %}
-            <span class="kind" title="{% if r.kind == "Hub" %}Runs on the hub{% else %}Reached through the hub{% endif %}">{{ r.kind_icon|safe }}<span>{{ r.kind }}</span></span>
+            <span class="kind" title="{% if r.kind == "Hub" %}{{ v.hub_reach }}{% else %}Reached through the hub{% endif %}">{{ r.kind_icon|safe }}<span>{{ r.kind }}</span></span>
             {% if r.mode == "only" %}<span class="marks">{% for m in r.marks %}<span class="mark" role="img" aria-label="{{ m.name }}" title="{{ m.name }}">{{ m.icon|safe }}</span>{% endfor %}</span>
             {% else %}<span class="marks all"><span class="mark" role="img" aria-label="{% if r.mode == "except" %}Every agent but some{% else %}Every agent{% endif %}" title="{% if r.mode == "except" %}Every agent but some{% else %}Every agent{% endif %}">{{ v.all_agents|safe }}</span></span>{% endif %}
             <span class="chev" aria-hidden="true"></span>
@@ -239,7 +238,7 @@ tools = ["search"]</pre>
             {% else if o.also_in_atlas %}
             <p class="drawer-note">A server of this name is already in Mixtape. Remove this copy in {{ o.agent.name }} to avoid duplicates.</p>
             {% else if page.signed_in %}
-            <p class="drawer-note">Brought in, it goes in mcp.toml for every agent, from an update you sign; this copy stays until you remove it.</p>
+            <p class="drawer-note">Goes to every agent in your next signed update; this copy stays.</p>
             <div class="row-actions">
               <form class="inline-form" method="post" action="/mcp/bring-in" data-send-on-save>
                 <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="base" value="{{ v.base }}">

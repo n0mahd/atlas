@@ -45,7 +45,6 @@ const ST_WARN: &str = r#"<svg class="st-icon" viewBox="0 0 12 12" aria-hidden="t
 const ST_OFF: &str = r#"<svg class="st-icon" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5.1" fill="none" stroke-width="1.2"/></svg>"#;
 const K_LOCAL: &str = r#"<svg class="kind-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="12" x="3" y="4" rx="1"/><path d="M2 20h20"/></svg>"#;
 const KEY: &str = r#"<svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>"#;
-const LOCK: &str = r#"<svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="1"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>"#;
 
 /// The agents atlasd can point at the hub's gateway: they read the gateway token from a
 /// file (Claude Code's `headersHelper`, `OpenCode`'s `{file:}`, Pi's `!cmd`). Codex and
@@ -173,8 +172,9 @@ pub(crate) struct McpView {
     pub st_warn: &'static str,
     pub st_off: &'static str,
     pub k_local: &'static str,
+    /// What a hub-run server can reach, on its "Hub" mark.
+    pub hub_reach: &'static str,
     pub key: &'static str,
-    pub lock: &'static str,
     pub all_agents: &'static str,
 }
 
@@ -467,8 +467,8 @@ pub(crate) fn view(
         st_warn: ST_WARN,
         st_off: ST_OFF,
         k_local: K_LOCAL,
+        hub_reach: crate::review::mcp::HUB_REACH,
         key: KEY,
-        lock: LOCK,
         all_agents: icons::ALL_AGENTS,
     }
 }
@@ -486,6 +486,13 @@ fn gateway_rows(
         .as_ref()
         .and_then(|gw| gw.keystore().names().ok())
         .unwrap_or_default();
+    // Hub-run servers start only walled off; on a hub that can't, none starts.
+    let refusal = s
+        .gateway
+        .as_ref()
+        .map_or(atlas_gateway::sandbox::Isolation::Missing.refusal(), |gw| {
+            gw.isolation().refusal()
+        });
     let rows = servers
         .iter()
         .map(|sv| {
@@ -549,10 +556,10 @@ fn gateway_rows(
                 machines: list(&sv.machines, "All paired"),
                 mode,
                 marks,
-                flag: if missing.is_empty() {
-                    String::new()
-                } else {
-                    format!("Key not set: {}", missing.join(", "))
+                flag: match (kind, refusal) {
+                    ("Hub", Some(why)) => why.to_owned(),
+                    _ if missing.is_empty() => String::new(),
+                    _ => format!("Key not set: {}", missing.join(", ")),
                 },
                 grid: grid(
                     sv.name.as_str(),

@@ -839,56 +839,6 @@ pub(crate) struct MachineNameForm {
     confirm: String,
 }
 
-/// Adds a machine name to the hub's tracked list.
-pub(crate) async fn add_machine_ui(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Form(f): Form<MachineNameForm>,
-) -> Result<Response, AppError> {
-    let w = writer(&s)?;
-    if !w.authorised(&headers, &f.csrf) {
-        return Ok(forbidden("Sign in again to add a machine.\n"));
-    }
-    let trimmed = f.name.trim();
-    if trimmed.eq_ignore_ascii_case(&s.hub) {
-        let result = SshResult {
-            ok: false,
-            message: format!("{trimmed} is already this hub."),
-            output: String::new(),
-            target: String::new(),
-        };
-        return crate::machines_page(
-            &s,
-            &headers,
-            crate::MachinesView {
-                ssh_result: Some(result),
-                ..Default::default()
-            },
-        )
-        .await;
-    }
-    match w.machines.add(trimmed) {
-        Ok(_) => Ok(Redirect::to("/machines").into_response()),
-        Err(message) => {
-            let result = SshResult {
-                ok: false,
-                message,
-                output: String::new(),
-                target: String::new(),
-            };
-            crate::machines_page(
-                &s,
-                &headers,
-                crate::MachinesView {
-                    ssh_result: Some(result),
-                    ..Default::default()
-                },
-            )
-            .await
-        }
-    }
-}
-
 /// Removes a tracked machine and unpairs any clients on it.
 /// Requires `confirm=1`; without it, re-renders `/machines` with that machine's
 /// confirmation open so nothing is forgotten in one stray click.
@@ -1935,8 +1885,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_machine_list_refreshes_without_the_pairing_forms() {
         let hub = SendHub::new();
-        let body = format!("csrf={}&name=workstation", hub.csrf);
-        call(&hub.app, post_form(&hub, "/machines/add", body)).await;
+        hub.writer().machines.add("workstation").unwrap();
         let (status, page) = call(&hub.app, hub.get("/machines")).await;
         assert_eq!(status, StatusCode::OK);
         assert!(page.contains(
@@ -1999,8 +1948,7 @@ pub(crate) mod tests {
     async fn with_no_builds_nothing_offers_an_install() {
         let hub = SendHub::new();
         let cli_token = mint_cli_token(&hub, "laptop");
-        let body = format!("csrf={}&name=workstation", hub.csrf);
-        call(&hub.app, post_form(&hub, "/machines/add", body)).await;
+        hub.writer().machines.add("workstation").unwrap();
         let (_, page) = call(&hub.app, hub.get("/machines")).await;
         assert!(page.contains("action=\"/machines/pair\""), "with a build");
 
@@ -2785,6 +2733,33 @@ pub(crate) mod tests {
         assert_eq!(page.matches("Starts with your agents").count(), 1, "{page}");
     }
 
+    /// A hub-run server's row says, in one line by its "!", what it can reach; inline code
+    /// in it is still pointed out, below.
+    #[tokio::test]
+    async fn a_hub_server_says_what_it_can_reach() {
+        let hub = SendHub::new();
+        write_mcp(
+            &hub.knowledge,
+            "version = 1\n[servers.tools]\nkind = \"hub\"\ncommand = \"sh\"\nargs = [\"-c\", \"exec x\"]\n",
+        );
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        let line = crate::review::mcp::HUB_REACH;
+        assert_eq!(
+            page.matches(&format!("<span class=\"row-flag\">{line}</span>"))
+                .count(),
+            1,
+            "{page}"
+        );
+        assert!(page.contains(&format!("title=\"{line}\"")), "{page}");
+        assert!(
+            page.contains(
+                "<p class=\"marginalia warn-note\">Runs shell code: check it yourself</p>"
+            ),
+            "{page}"
+        );
+    }
+
     #[tokio::test]
     async fn links_in_mcp_are_flagged() {
         use std::os::unix::fs::symlink;
@@ -2992,7 +2967,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn machines_ui_adds_pairs_and_forgets_machines() {
+    async fn machines_ui_pairs_and_forgets_machines() {
         let hub = SendHub::new();
 
         // Signed-out visitors see a prompt to sign in rather than a bare page.
@@ -3004,17 +2979,8 @@ pub(crate) mod tests {
         assert_eq!(status, StatusCode::OK);
         assert!(page.contains("href=\"/signin?next=/machines\""), "{page}");
 
-        // Add, pair-tailor, and forget a machine via the UI.
-        let (status, _) = call(
-            &hub.app,
-            post_form(
-                &hub,
-                "/machines/add",
-                format!("csrf={}&name=workstation", hub.csrf),
-            ),
-        )
-        .await;
-        assert_eq!(status, StatusCode::SEE_OTHER);
+        // Track a machine (as the CLI does), then pair-tailor and forget it via the UI.
+        hub.writer().machines.add("workstation").unwrap();
         let (_, page) = call(&hub.app, hub.get("/machines")).await;
         assert!(page.contains("workstation"), "{page}");
 
@@ -3124,15 +3090,7 @@ pub(crate) mod tests {
         assert!(page.contains("action=\"/machines/pair/ssh\""), "{page}");
 
         // Adding another machine pluralises the running head.
-        call(
-            &hub.app,
-            post_form(
-                &hub,
-                "/machines/add",
-                format!("csrf={}&name=laptop", hub.csrf),
-            ),
-        )
-        .await;
+        hub.writer().machines.add("laptop").unwrap();
         let (_, page) = call(&hub.app, hub.get("/machines")).await;
         assert!(page.contains("2 machines · 1 reporting"), "{page}");
     }
