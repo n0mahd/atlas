@@ -906,3 +906,339 @@ fn file_at_errors_when_a_listed_blob_is_missing() {
         Err(GitError::Command { .. })
     ));
 }
+
+/// The objects `git rev-list --objects` lists for `rev`, without names.
+fn objects(dir: &Path, rev: &str) -> std::collections::BTreeSet<String> {
+    sh(dir, &["rev-list", "--objects", "--no-object-names", rev])
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Every object a repo holds, packed or loose.
+fn all_objects(dir: &Path) -> std::collections::BTreeSet<String> {
+    sh(
+        dir,
+        &[
+            "cat-file",
+            "--batch-all-objects",
+            "--batch-check=%(objectname)",
+        ],
+    )
+    .lines()
+    .map(str::to_owned)
+    .collect()
+}
+
+#[test]
+fn a_tree_travels_as_a_pack_without_history() {
+    use std::io::Read as _;
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let src = fixture();
+    let p = src.path();
+    let older = sh(p, &["rev-parse", "HEAD"]).trim().to_owned();
+    fs::create_dir_all(p.join("hooks/guard")).unwrap();
+    fs::write(p.join("hooks/guard/run.sh"), "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(
+        p.join("hooks/guard/run.sh"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    symlink("a.md", p.join("link.md")).unwrap();
+    sh(p, &["add", "-A"]);
+    sh(p, &["commit", "--quiet", "-m", "second"]);
+    let tree = sh(p, &["rev-parse", "HEAD^{tree}"]).trim().to_owned();
+
+    let hub = Repo::open(p).unwrap();
+    assert!(hub.has_tree(&tree));
+    hub.validate_tree(&tree, mixtape_git::TreeLimits::DEFAULT)
+        .unwrap();
+    let mut pack = Vec::new();
+    hub.pack_tree(&tree, mixtape_git::MAX_PACK_BYTES)
+        .unwrap()
+        .read_to_end(&mut pack)
+        .unwrap();
+
+    // TreePack enforces its byte cap while streaming.
+    let mut too_small = Vec::new();
+    assert!(
+        hub.pack_tree(&tree, 16)
+            .unwrap()
+            .read_to_end(&mut too_small)
+            .is_err(),
+        "pack_tree stops past max_bytes"
+    );
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("copy");
+    let copy = Repo::init_or_open(&dir).unwrap();
+    assert!(!copy.has_tree(&tree));
+    assert!(
+        copy.import_pack(&mut &pack[..], 16).is_err(),
+        "over the limit"
+    );
+    copy.import_verified_pack(
+        &mut &pack[..],
+        &tree,
+        1 << 20,
+        mixtape_git::TreeLimits::DEFAULT,
+    )
+    .unwrap();
+    assert!(copy.has_tree(&tree));
+    // Exactly the tree: no commit, so neither the pinned commit nor an older one.
+    assert_eq!(all_objects(&dir), objects(p, &tree));
+    assert!(!copy.has_commit(&older));
+
+    let commit = copy.commit_for_tree(&tree).unwrap();
+    assert_eq!(
+        copy.commit_for_tree(&tree).unwrap(),
+        commit,
+        "same tree, same commit"
+    );
+    assert_eq!(copy.tree_of(&commit).unwrap(), tree);
+    copy.checkout_detached(&commit, |_| Ok(())).unwrap();
+    assert_eq!(
+        sh(&dir, &["ls-files", "-s", "hooks/guard/run.sh", "link.md"])
+            .lines()
+            .map(|l| l.split(' ').next().unwrap().to_owned())
+            .collect::<Vec<_>>(),
+        ["100755", "120000"]
+    );
+    let mode = fs::metadata(dir.join("hooks/guard/run.sh"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o111, 0o111, "the script is executable");
+    assert_eq!(mode & 0o222, 0, "the checked out copy is read-only");
+    assert_eq!(
+        fs::read_link(dir.join("link.md")).unwrap(),
+        Path::new("a.md")
+    );
+    assert_eq!(sh(&dir, &["status", "--porcelain"]), "");
+    assert_eq!(sh(&dir, &["remote"]), "", "no remote");
+    assert!(Repo::init_or_open(&dir).is_ok(), "opens again");
+}
+
+#[test]
+fn a_tree_with_missing_contents_does_not_count() {
+    let src = fixture();
+    let p = src.path();
+    let tree = sh(p, &["rev-parse", "HEAD^{tree}"]).trim().to_owned();
+    let raw = Command::new("git")
+        .current_dir(p)
+        .args(["cat-file", "tree", &tree])
+        .output()
+        .unwrap()
+        .stdout;
+    let tmp = tempfile::tempdir().unwrap();
+    let copy = Repo::init_or_open(&tmp.path().join("copy")).unwrap();
+    let mut hash = Command::new("git")
+        .current_dir(copy.root())
+        .args(["hash-object", "-t", "tree", "-w", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut hash.stdin.take().unwrap(), &raw).unwrap();
+    assert!(hash.wait().unwrap().success());
+    assert!(!copy.has_tree(&tree), "the tree alone, without its files");
+    assert!(!copy.has_tree("--all"));
+    let commit = sh(p, &["rev-parse", "HEAD"]).trim().to_owned();
+    assert!(
+        !Repo::open(p).unwrap().has_tree(&commit),
+        "a commit isn't a tree"
+    );
+}
+
+#[test]
+fn a_copy_without_a_remote_gets_one_added_later() {
+    let src = fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("copy");
+    let copy = Repo::init_or_open(&dir).unwrap();
+    let remote = src.path().to_str().unwrap();
+    let same = Repo::clone_or_open(remote, &dir).unwrap();
+    assert_eq!(sh(&dir, &["remote", "get-url", "origin"]).trim(), remote);
+    let head = sh(src.path(), &["rev-parse", "HEAD"]).trim().to_owned();
+    same.fetch_commit(&head).unwrap();
+    assert!(copy.has_commit(&head));
+    assert!(copy.set_origin("--upload-pack=x").is_err());
+}
+
+#[test]
+fn validate_tree_rejects_unsafe_symlinks_and_gitlinks() {
+    use mixtape_git::TreeLimits;
+    use std::os::unix::fs::symlink;
+
+    // 1. Absolute symlink target is rejected.
+    let src = fixture();
+    symlink("/etc/passwd", src.path().join("abs.md")).unwrap();
+    sh(src.path(), &["add", "-A"]);
+    sh(src.path(), &["commit", "-q", "-m", "abs symlink"]);
+    let tree = sh(src.path(), &["rev-parse", "HEAD^{tree}"])
+        .trim()
+        .to_owned();
+    let repo = Repo::open(src.path()).unwrap();
+    assert!(matches!(
+        repo.validate_tree(&tree, TreeLimits::DEFAULT),
+        Err(GitError::UnsafeTree(_))
+    ));
+
+    // 2. Relative symlink escaping the tree is rejected.
+    let src = fixture();
+    fs::create_dir_all(src.path().join("skills/a")).unwrap();
+    symlink("../../../etc/passwd", src.path().join("skills/a/leak.md")).unwrap();
+    sh(src.path(), &["add", "-A"]);
+    sh(src.path(), &["commit", "-q", "-m", "escape symlink"]);
+    let tree = sh(src.path(), &["rev-parse", "HEAD^{tree}"])
+        .trim()
+        .to_owned();
+    let repo = Repo::open(src.path()).unwrap();
+    assert!(matches!(
+        repo.validate_tree(&tree, TreeLimits::DEFAULT),
+        Err(GitError::UnsafeTree(_))
+    ));
+
+    // 3. Chained symlink escaping the tree is rejected.
+    let src = fixture();
+    fs::create_dir_all(src.path().join("a")).unwrap();
+    symlink("..", src.path().join("a/up")).unwrap();
+    symlink("a/up/../outside", src.path().join("chain")).unwrap();
+    sh(src.path(), &["add", "-A"]);
+    sh(src.path(), &["commit", "-q", "-m", "chained escape"]);
+    let tree = sh(src.path(), &["rev-parse", "HEAD^{tree}"])
+        .trim()
+        .to_owned();
+    let repo = Repo::open(src.path()).unwrap();
+    assert!(matches!(
+        repo.validate_tree(&tree, TreeLimits::DEFAULT),
+        Err(GitError::UnsafeTree(_))
+    ));
+
+    // 4. Symlink targeting `.git` is rejected.
+    let src = fixture();
+    symlink(".git/config", src.path().join("cfg")).unwrap();
+    sh(src.path(), &["add", "-A"]);
+    sh(src.path(), &["commit", "-q", "-m", "dotgit symlink"]);
+    let tree = sh(src.path(), &["rev-parse", "HEAD^{tree}"])
+        .trim()
+        .to_owned();
+    let repo = Repo::open(src.path()).unwrap();
+    assert!(matches!(
+        repo.validate_tree(&tree, TreeLimits::DEFAULT),
+        Err(GitError::UnsafeTree(_))
+    ));
+
+    // 5. Gitlink (submodule mode 160000) is rejected.
+    let src = fixture();
+    let sub_oid = sh(src.path(), &["rev-parse", "HEAD"]).trim().to_owned();
+    sh(
+        src.path(),
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{sub_oid},sub"),
+        ],
+    );
+    sh(src.path(), &["commit", "-q", "-m", "gitlink"]);
+    let tree = sh(src.path(), &["rev-parse", "HEAD^{tree}"])
+        .trim()
+        .to_owned();
+    let repo = Repo::open(src.path()).unwrap();
+    assert!(matches!(
+        repo.validate_tree(&tree, TreeLimits::DEFAULT),
+        Err(GitError::UnsafeTree(_))
+    ));
+}
+
+#[test]
+fn validate_tree_enforces_file_and_byte_caps() {
+    use mixtape_git::TreeLimits;
+    use std::os::unix::fs::symlink;
+
+    // File count and byte caps are enforced, while a valid relative symlink passes.
+    let src = fixture();
+    fs::create_dir_all(src.path().join("skills/a")).unwrap();
+    fs::write(src.path().join("skills/a/SKILL.md"), "0123456789abcdef").unwrap();
+    symlink("a/SKILL.md", src.path().join("skills/alias.md")).unwrap();
+    sh(src.path(), &["add", "-A"]);
+    sh(src.path(), &["commit", "-q", "-m", "valid tree"]);
+    let tree = sh(src.path(), &["rev-parse", "HEAD^{tree}"])
+        .trim()
+        .to_owned();
+    let repo = Repo::open(src.path()).unwrap();
+    repo.validate_tree(&tree, TreeLimits::DEFAULT).unwrap();
+    assert!(matches!(
+        repo.validate_tree(
+            &tree,
+            TreeLimits {
+                max_files: 2,
+                ..TreeLimits::DEFAULT
+            }
+        ),
+        Err(GitError::UnsafeTree(_))
+    ));
+    assert!(matches!(
+        repo.validate_tree(
+            &tree,
+            TreeLimits {
+                max_bytes: 8,
+                ..TreeLimits::DEFAULT
+            }
+        ),
+        Err(GitError::TooLarge(_, _))
+    ));
+}
+
+#[test]
+fn import_verified_pack_leaves_live_copy_untouched_on_refusal() {
+    use mixtape_git::TreeLimits;
+    use std::io::Read as _;
+    use std::os::unix::fs::symlink;
+
+    let src = fixture();
+    let good_tree = sh(src.path(), &["rev-parse", "HEAD^{tree}"])
+        .trim()
+        .to_owned();
+    symlink("/etc/passwd", src.path().join("bad.md")).unwrap();
+    sh(src.path(), &["add", "-A"]);
+    sh(src.path(), &["commit", "-q", "-m", "bad"]);
+    let bad_tree = sh(src.path(), &["rev-parse", "HEAD^{tree}"])
+        .trim()
+        .to_owned();
+
+    let hub = Repo::open(src.path()).unwrap();
+    let mut bad_pack = Vec::new();
+    hub.pack_tree(&bad_tree, mixtape_git::MAX_PACK_BYTES)
+        .unwrap()
+        .read_to_end(&mut bad_pack)
+        .unwrap();
+
+    let tmp = tempfile::tempdir().unwrap();
+    let copy_dir = tmp.path().join("knowledge");
+    let copy = Repo::init_or_open(&copy_dir).unwrap();
+
+    // Wrong tree hash -> WrongTree, zero packs installed, no staging dir left.
+    assert!(matches!(
+        copy.import_verified_pack(&mut &bad_pack[..], &good_tree, 1 << 20, TreeLimits::DEFAULT),
+        Err(GitError::WrongTree)
+    ));
+    // Matching tree hash, but contains escaping symlink -> UnsafeTree, zero packs installed.
+    assert!(matches!(
+        copy.import_verified_pack(&mut &bad_pack[..], &bad_tree, 1 << 20, TreeLimits::DEFAULT),
+        Err(GitError::UnsafeTree(_))
+    ));
+    assert_eq!(
+        fs::read_dir(copy_dir.join(".git/objects/pack"))
+            .unwrap()
+            .count(),
+        0
+    );
+    let siblings: Vec<_> = fs::read_dir(tmp.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(siblings, vec!["knowledge"], "staging dirs are cleaned up");
+}

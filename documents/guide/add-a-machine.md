@@ -9,8 +9,10 @@ you run agents there.
 - The machine runs Linux (x86_64 or ARM) with systemd, or macOS (Apple silicon or Intel).
 - It is on your Tailscale network (your tailnet), signed in as a login the hub allows.
   Devices with a Tailscale tag have no login, so the hub turns them away with a 403.
-- It has `git`, and can fetch your knowledge repo from its remote (for a private GitHub
-  repo, an SSH key or credentials that work for `git clone`).
+- It has `git`. It needs no access to your knowledge repo's remote: mixtaped fetches each
+  update's files from the hub. Memory notes your agents write on other machines still travel
+  through the knowledge repo's git remote, so those machines need the remote (and credentials
+  for it) to share memory.
 - The hub has mixtaped builds to hand out ([install the hub](install-hub.md)).
 
 ## Get the command

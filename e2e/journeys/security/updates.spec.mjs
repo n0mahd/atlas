@@ -14,6 +14,7 @@ import {
   decodeRelease,
   forgeSignature,
   gitInternals,
+  hubTreesDown,
   interceptRelease,
   pairCodeFromUi,
   pairedMachine,
@@ -153,12 +154,25 @@ function forcePushEvil(world) {
 test("compromised git host: a force-pushed main changes nothing a machine gets", async ({ owner, world }) => {
   const pinned = decodeRelease(sent[2]).manifest.sources[0];
   expect(forcePushEvil(world)).not.toBe(pinned.commit);
-  // While the pinned commit still exists on the remote, mixtaped uses it, not main.
-  const m = await pairedMachine(world, "mirror", await pairCodeFromUi(owner));
-  const r = await mixtaped(m, "run");
+  const copy = (m) => path.join(m.home, ".local/share/mixtape/sources/knowledge");
+  // The hub serves the pinned tree itself, so the remote isn't even asked.
+  const m = await pairedMachine(world, "from-hub", await pairCodeFromUi(owner));
+  let r = await mixtaped(m, "run");
   expect(r.code, r.out).toBe(0);
   expect(m.read(".local/share/mixtape/sources/knowledge/AGENTS.md")).not.toContain("EVIL");
-  expect(git(world, path.join(m.home, ".local/share/mixtape/sources/knowledge"), "rev-parse", "HEAD")).toBe(pinned.commit);
+  expect(git(world, copy(m), "rev-parse", "HEAD^{tree}")).toBe(pinned.tree);
+  // With the hub's tree endpoint down, mixtaped falls back to the remote and still uses
+  // the pinned commit there, not main.
+  const mirror = await pairedMachine(world, "mirror", await pairCodeFromUi(owner));
+  const up = hubTreesDown(world);
+  try {
+    r = await mixtaped(mirror, "run");
+  } finally {
+    up();
+  }
+  expect(r.code, r.out).toBe(0);
+  expect(mirror.read(".local/share/mixtape/sources/knowledge/AGENTS.md")).not.toContain("EVIL");
+  expect(git(world, copy(mirror), "rev-parse", "HEAD")).toBe(pinned.commit);
 });
 
 test("compromised git host: the pinned commit gone from the remote is refused", async ({ owner, world }) => {
@@ -166,7 +180,12 @@ test("compromised git host: the pinned commit gone from the remote is refused", 
   git(world, remote, "reflog", "expire", "--expire=now", "--all");
   git(world, remote, "gc", "-q", "--prune=now");
   const fresh = await pairedMachine(world, "pruned", await pairCodeFromUi(owner));
-  await expectRefused(world, fresh, null, /refused update 2: couldn't fetch the knowledge repo/);
+  const up = hubTreesDown(world);
+  try {
+    await expectRefused(world, fresh, null, /refused update 2: couldn't fetch the knowledge repo from the hub \(.*\) or from its remote/);
+  } finally {
+    up();
+  }
   expect(harnessFiles(fresh)).toEqual([]);
 });
 
@@ -182,7 +201,13 @@ test("compromised git host: a different commit stored under the pinned id is ref
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, zlib.deflateSync(raw));
   const fresh = await pairedMachine(world, "substituted", await pairCodeFromUi(owner));
-  const out = await expectRefused(world, fresh, null, /refused update 2: /);
+  const up = hubTreesDown(world);
+  let out;
+  try {
+    out = await expectRefused(world, fresh, null, /refused update 2: /);
+  } finally {
+    up();
+  }
   // git's own object check fails before mixtaped compares trees; either way it's refused.
   test.info().annotations.push({ type: "mixtaped said", description: out.split("\n").find((l) => l.includes("refused update")) });
   expect(harnessFiles(fresh)).toEqual([]);

@@ -33,6 +33,7 @@ mod skills_place;
 mod test_passkey;
 mod tidy;
 pub mod tokens;
+pub mod trees;
 mod updates;
 pub mod views;
 
@@ -95,6 +96,8 @@ pub struct AppState {
     gateway: Option<Arc<mixtape_gateway::Gateway>>,
     /// Check for updates: the GitHub reader and the last check (`updates`).
     updates: Arc<updates::Updates>,
+    /// Bounds concurrent `/api/source/{key}/{commit}` pack streams.
+    tree_packs: Arc<tokio::sync::Semaphore>,
 }
 
 /// A read of the store and when it was made.
@@ -136,6 +139,7 @@ impl AppState {
             others: others.into(),
             writer: writer.map(Arc::new),
             cache: Arc::new(tokio::sync::Mutex::new(None)),
+            tree_packs: Arc::new(tokio::sync::Semaphore::new(trees::MAX_CONCURRENT_PACKS)),
         }
     }
 
@@ -423,6 +427,7 @@ pub fn router(state: AppState, access: Access) -> Router {
         .route("/install/{name}", get(install::binary))
         .route("/api/pair", post(distribute::api_pair))
         .route("/api/release", get(distribute::api_release))
+        .route("/api/source/{key}/{commit}", get(trees::api_source))
         .route("/api/report", post(distribute::api_report))
         .route(
             "/api/admin/machines",

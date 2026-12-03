@@ -20,8 +20,8 @@ Mixtape is early software by one developer: expect breaking changes.
   change can be undone.
 - **Your passkey authorises changes.** Reading needs only your Tailscale login. Saving,
   sending and pairing need a passkey tap.
-- **Save sends.** One passkey tap saves your edit, pushes it and sends an update. Your
-  machines pick it up within a minute.
+- **Save sends.** One passkey tap saves your edit, pushes it if it has a remote, and sends
+  an update. Your machines pick it up within a minute.
 
 ## Pages
 

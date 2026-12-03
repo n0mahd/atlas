@@ -180,6 +180,13 @@ fn pair(
     Ok(ExitCode::SUCCESS)
 }
 
+fn trees(config: &Config) -> http::HubTrees {
+    http::HubTrees {
+        hub: config.hub.clone(),
+        token: config.token.clone(),
+    }
+}
+
 fn fetch(config: &Config) -> Fetched {
     match http::release(&config.hub, &config.token) {
         Ok(Some(r)) => Fetched::Release(Box::new(r)),
@@ -204,7 +211,15 @@ fn run(paths: &Paths, mode: Mode) -> Result<ExitCode, String> {
     let state = State::load(&paths.state)?;
     let fetched = fetch(&config);
     let reachable = !matches!(fetched, Fetched::Unreachable(_) | Fetched::Unpaired);
-    let pass = pass::run(paths, &config, &state, fetched, dry_run, now());
+    let pass = pass::run(
+        paths,
+        &config,
+        &state,
+        fetched,
+        &trees(&config),
+        dry_run,
+        now(),
+    );
     let summary = mode == Mode::Summary;
     let lines = if summary { &pass.summary } else { &pass.lines };
     for line in lines {
@@ -244,7 +259,15 @@ fn status(paths: &Paths) -> Result<ExitCode, String> {
     let names: Vec<&str> = state.owner_keys.iter().map(|k| k.name.as_str()).collect();
     println!("Trusted passkeys: {}", names.join(", "));
     println!("Plan for the hub's latest update:");
-    let pass = pass::run(paths, &config, &state, fetch(&config), true, now());
+    let pass = pass::run(
+        paths,
+        &config,
+        &state,
+        fetch(&config),
+        &trees(&config),
+        true,
+        now(),
+    );
     for line in &pass.lines {
         println!("  {line}");
     }

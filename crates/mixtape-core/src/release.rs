@@ -66,12 +66,41 @@ impl From<CommitId> for String {
     }
 }
 
-/// One repo pinned by a release: where to fetch it and exactly what must arrive.
+impl SourceId {
+    /// The name of a source in paths and URLs: its local copy's folder on a machine and
+    /// its segment in the hub's `/api/source/{key}/{commit}`.
+    #[must_use]
+    pub fn key(&self) -> String {
+        match self {
+            Self::Knowledge => "knowledge".to_owned(),
+            Self::PublicSkills => "public-skills".to_owned(),
+            Self::Project(slug) => format!("project-{slug}"),
+        }
+    }
+
+    /// The source a [`key`](Self::key) names.
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "knowledge" => Some(Self::Knowledge),
+            "public-skills" => Some(Self::PublicSkills),
+            _ => Slug::new(key.strip_prefix("project-")?)
+                .ok()
+                .map(Self::Project),
+        }
+    }
+}
+
+/// One repo pinned by a release: where else to fetch it and exactly what must arrive.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
     pub id: SourceId,
-    /// A git remote the client can fetch from. Untrusted: the tree hash is what counts.
-    pub remote: String,
+    /// A git remote the client may fetch from when the hub can't serve the tree. None
+    /// when the owner's repo has no remote: machines then fetch only from the hub. Left
+    /// out of the JSON when None, so manifests that have one read as before. Untrusted
+    /// either way: the tree hash is what counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
     pub commit: CommitId,
     pub tree: TreeHash,
 }
@@ -320,7 +349,7 @@ mod tests {
             hub: "https://hub.example".into(),
             sources: vec![Source {
                 id: SourceId::Knowledge,
-                remote: "https://git.example/k.git".into(),
+                remote: Some("https://git.example/k.git".into()),
                 commit: CommitId::new("a".repeat(40)).unwrap(),
                 tree: TreeHash::new("b".repeat(40)).unwrap(),
             }],
@@ -469,5 +498,33 @@ mod tests {
             r#"{"kind":"knowledge"}"#
         );
         assert!(CommitId::new("XYZ").is_err());
+        for id in [SourceId::Knowledge, SourceId::PublicSkills, p] {
+            assert_eq!(SourceId::from_key(&id.key()), Some(id));
+        }
+        assert_eq!(SourceId::from_key("project-"), None);
+        assert_eq!(SourceId::from_key("../knowledge"), None);
+    }
+
+    /// A manifest written before the remote became optional still reads, and one
+    /// without a remote leaves the field out.
+    #[test]
+    fn the_remote_is_optional_and_old_manifests_still_read() {
+        let old = r#"{"format":1,"number":3,"created":0,"hub":"https://hub.example",
+            "sources":[{"id":{"kind":"knowledge"},"remote":"https://git.example/k.git",
+            "commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tree":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}],
+            "owner_keys":[{"credential_id":"id","alg":"es256","public_key":"pk","name":"Laptop"}]}"#;
+        let m: Manifest = serde_json::from_str(old).unwrap();
+        assert_eq!(m, manifest(3));
+
+        let mut none = manifest(4);
+        none.sources[0].remote = None;
+        let json = serde_json::to_string(&none).unwrap();
+        assert!(!json.contains("remote"), "{json}");
+        assert_eq!(serde_json::from_str::<Manifest>(&json).unwrap(), none);
+
+        // What builds already out there read: with a remote, the same shape as before.
+        let with = serde_json::to_value(manifest(5)).unwrap();
+        assert_eq!(with["sources"][0]["remote"], "https://git.example/k.git");
     }
 }

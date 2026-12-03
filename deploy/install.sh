@@ -427,12 +427,14 @@ fi
 
 if ((starter)); then
   say
-  say "One thing left for the knowledge repo: machines fetch updates from its git remote, so"
-  say "give it one every machine can reach (a private GitHub repo, say) and push it:"
+  say "Machines fetch updates from this hub, so the knowledge repo needs no remote. One is still"
+  say "worth adding as a backup off this machine (a private GitHub repo, say); Mixtape then pushes"
+  say "to it when you send. Agents on other machines also need it to share the memory they write:"
   say "  git -C $knowledge remote add origin <url> && git -C $knowledge push -u origin main"
-elif [[ -d "$knowledge/.git" ]] && ! git -C "$knowledge" rev-parse --abbrev-ref '@{upstream}' >/dev/null 2>&1; then
+elif [[ -d "$knowledge/.git" ]] && [[ -n "$(git -C "$knowledge" remote)" ]] \
+  && ! git -C "$knowledge" rev-parse --abbrev-ref '@{upstream}' >/dev/null 2>&1; then
   say
-  say "Note: $knowledge has no upstream branch yet. Machines fetch from it, so add a remote and run: git -C $knowledge push -u origin main"
+  say "Note: $knowledge has a remote but its branch doesn't track it yet. Mixtape pushes to it when you send, so run: git -C $knowledge push -u origin main"
 fi
 
 say

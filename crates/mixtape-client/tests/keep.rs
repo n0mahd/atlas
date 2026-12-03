@@ -389,7 +389,12 @@ fn a_hook_file_changed_after_planning_its_removal_stays() {
         &w.config.hub,
     )
     .unwrap();
-    let synced = mixtape_client::sources::sync(&checked.release, &w.paths.sources, &keeper);
+    let synced = mixtape_client::sources::sync(
+        &checked.release,
+        &w.paths.sources,
+        &mixtape_client::sources::NoHub,
+        &keeper,
+    );
     assert_eq!(synced.refused, None);
     let plan = plan_now(&w);
     assert!(

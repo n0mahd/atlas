@@ -153,8 +153,8 @@ pub(crate) fn history(w: &Writer) -> Vec<UpdateRow> {
 pub(crate) enum Waiting {
     /// Knowledge has no commits yet: nothing to send, and nothing to say.
     Empty,
-    /// Knowledge has commits but no remote, so machines couldn't fetch an update.
-    NoRemote,
+    /// Knowledge has a remote, but its branch doesn't track an upstream yet.
+    NoUpstream,
     /// Nothing has ever been sent.
     NeverSent,
     /// Commits in Knowledge and public skills since the latest update's pins.
@@ -166,10 +166,9 @@ impl Waiting {
     pub(crate) fn text(&self) -> Option<String> {
         match self {
             Self::Empty | Self::Changes(0) => None,
-            Self::NoRemote => Some(
-                "Your machines can't get updates until Knowledge has a remote to push to"
-                    .to_owned(),
-            ),
+            Self::NoUpstream => {
+                Some("Knowledge has a remote, but its branch isn't pushed to it yet".to_owned())
+            }
             Self::NeverSent => Some("Nothing has been sent to your machines yet".to_owned()),
             Self::Changes(1) => Some("1 change isn't on your machines yet".to_owned()),
             Self::Changes(n) => Some(format!("{n} changes aren't on your machines yet")),
@@ -184,7 +183,7 @@ impl Waiting {
     }
 }
 
-/// Why Knowledge can't be sent at all (no commits, or no remote to push to), if so.
+/// Why Knowledge can't be sent at all (no commits, or a remote whose branch isn't pushed yet).
 fn unsendable(knowledge: &std::path::Path) -> Option<Waiting> {
     let Ok(repo) = mixtape_git::Repo::open(knowledge) else {
         return Some(Waiting::Empty);
@@ -192,10 +191,10 @@ fn unsendable(knowledge: &std::path::Path) -> Option<Waiting> {
     if repo.head().is_err() {
         return Some(Waiting::Empty);
     }
-    match repo.remote_url() {
-        Ok(Some(_)) => None,
-        _ => Some(Waiting::NoRemote),
+    if repo.remote_url().ok().flatten().is_some() && repo.upstream_head().ok().flatten().is_none() {
+        return Some(Waiting::NoUpstream);
     }
+    None
 }
 
 /// Counts what's waiting. None on a read-only hub.
@@ -230,10 +229,13 @@ async fn changes_since_sent(s: &AppState) -> Option<Waiting> {
                 let pin = latest.source(id)?;
                 let repo = mixtape_git::Repo::open(root).ok()?;
                 let since = repo.commits_since(pin.commit.as_str()).ok().flatten()?;
-                // Count only what Send can deliver: Send pushes Knowledge, but public
-                // skills reach machines only once the owner has pushed them.
+                // Count only what Send can deliver: Send pushes Knowledge (or serves it from
+                // the hub when it has no remote); public skills with a remote reach machines
+                // only once the owner has pushed them.
                 let held_back = match id {
-                    SourceId::PublicSkills => repo.unpushed().ok().flatten().unwrap_or(0),
+                    SourceId::PublicSkills if repo.remote_url().ok().flatten().is_some() => {
+                        repo.unpushed().ok().flatten().unwrap_or(0)
+                    }
                     _ => 0,
                 };
                 Some(since.saturating_sub(held_back))
@@ -330,7 +332,7 @@ fn next_or_settings(next: &str) -> String {
     }
 }
 
-fn rp_id(w: &Writer) -> String {
+pub(crate) fn rp_id(w: &Writer) -> String {
     mixtape_signer::Url::parse(w.origin())
         .ok()
         .and_then(|u| u.host_str().map(str::to_owned))
@@ -357,9 +359,12 @@ fn check_mcp_keys_at(knowledge: &std::path::Path, target: Option<&str>) -> Resul
         Some(c) => c.to_owned(),
         None => repo.head().map_err(|e| unreadable(e.to_string()))?.0,
     };
-    let commits = repo
-        .unpushed_touching_to(&tip, mixtape_core::catalog::MCP_FILE)
-        .map_err(|e| unreadable(e.to_string()))?;
+    let commits = if repo.remote_url().ok().flatten().is_some() {
+        repo.unpushed_touching_to(&tip, mixtape_core::catalog::MCP_FILE)
+            .map_err(|e| unreadable(e.to_string()))?
+    } else {
+        Vec::new()
+    };
     for commit in std::iter::once(&tip).chain(&commits) {
         let bytes = repo
             .file_at(commit, mixtape_core::catalog::MCP_FILE, u64::MAX)
@@ -396,6 +401,7 @@ fn prepare(
     let public_unpushed = sources.public_skills.as_ref().is_some_and(|p| {
         mixtape_git::Repo::open(p)
             .ok()
+            .filter(|r| r.remote_url().ok().flatten().is_some())
             .and_then(|r| r.unpushed().ok().flatten())
             .unwrap_or(0)
             > 0
@@ -616,21 +622,23 @@ fn finish_send(
     if writer.releases.get(release.number()).is_some() {
         return Err("Another update was sent first. Send again.".to_owned());
     }
-    if let Some(commit) = release
-        .manifest()
-        .source(&SourceId::Knowledge)
-        .map(|src| src.commit.as_str())
-    {
-        let push_failed =
-            |e: String| format!("Knowledge couldn't be pushed, so nothing was sent: {e}");
-        let repo = mixtape_git::Repo::open(knowledge).map_err(|e| push_failed(e.to_string()))?;
-        let already_pushed = repo
-            .is_pushed(commit)
-            .map_err(|e| push_failed(e.to_string()))?;
-        if already_pushed != Some(true) {
-            check_mcp_keys_at(knowledge, Some(commit))?;
-            repo.push_commit(commit)
+    if let Some(source) = release.manifest().source(&SourceId::Knowledge) {
+        let commit = source.commit.as_str();
+        if source.remote.is_some() {
+            let push_failed =
+                |e: String| format!("Knowledge couldn't be pushed, so nothing was sent: {e}");
+            let repo =
+                mixtape_git::Repo::open(knowledge).map_err(|e| push_failed(e.to_string()))?;
+            let already_pushed = repo
+                .is_pushed(commit)
                 .map_err(|e| push_failed(e.to_string()))?;
+            if already_pushed != Some(true) {
+                check_mcp_keys_at(knowledge, Some(commit))?;
+                repo.push_commit(commit)
+                    .map_err(|e| push_failed(e.to_string()))?;
+            }
+        } else {
+            check_mcp_keys_at(knowledge, Some(commit))?;
         }
     }
     writer.releases.save(release)
@@ -3515,6 +3523,427 @@ pub(crate) mod tests {
         assert!(
             page.contains("echo late") && !page.contains("echo guard"),
             "{page}"
+        );
+    }
+
+    // ------------------------------------------------------------ pinned trees from the hub
+
+    /// A hub whose store repos have no remote at all, with a hook script (100755) and a
+    /// link (120000) in Knowledge, after one update was sent. Returns it, a paired
+    /// machine's token and the commit before the sent one.
+    async fn hub_without_remotes() -> (SendHub, String, String) {
+        let hub = SendHub::new();
+        for repo in [&hub.knowledge, &hub.public] {
+            git(repo, &["remote", "remove", "origin"]);
+        }
+        let older = git(&hub.knowledge, &["rev-parse", "HEAD"]);
+        add_hook(&hub.knowledge, "guard", "#!/bin/sh\nexit 0\n");
+        std::fs::create_dir_all(hub.knowledge.join("skills/alpha")).unwrap();
+        std::fs::write(
+            hub.knowledge.join("skills/alpha/SKILL.md"),
+            "---\nname: alpha\n---\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("alpha/SKILL.md", hub.knowledge.join("skills/alias.md"))
+            .unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(
+            &hub.knowledge,
+            &["commit", "-q", "-m", "a skill and a link"],
+        );
+        hub.send_all().await;
+        let (_, token) = hub.writer().clients.pair("box", "me").unwrap();
+        (hub, token, older)
+    }
+
+    fn source_req(path: &str, token: &str) -> Request<Body> {
+        Request::get(path)
+            .header("tailscale-user-login", LOGIN)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap()
+    }
+
+    /// Reads `pack` into a fresh repo; returns the repo and each object's (type, id).
+    fn unpack(home: &Path, pack: &[u8]) -> (PathBuf, std::collections::BTreeSet<(String, String)>) {
+        use std::io::Write as _;
+        let dir = home.join("unpacked");
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q"]);
+        let mut child = std::process::Command::new("git")
+            .current_dir(&dir)
+            .args(["index-pack", "--stdin", "--strict"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(pack).unwrap();
+        assert!(child.wait_with_output().unwrap().status.success());
+        let listed = git(
+            &dir,
+            &[
+                "cat-file",
+                "--batch-all-objects",
+                "--batch-check=%(objecttype) %(objectname)",
+            ],
+        );
+        let objects = listed
+            .lines()
+            .map(|l| {
+                let (t, id) = l.split_once(' ').unwrap();
+                (t.to_owned(), id.to_owned())
+            })
+            .collect();
+        (dir, objects)
+    }
+
+    #[tokio::test]
+    async fn the_hub_serves_only_the_pinned_tree_with_no_history() {
+        let (hub, token, older) = hub_without_remotes().await;
+        let m = hub.latest_manifest();
+        let k = m.source(&SourceId::Knowledge).unwrap();
+        assert_eq!(k.remote, None, "no remote: machines fetch from the hub");
+        assert_eq!(
+            k.commit.as_str(),
+            git(&hub.knowledge, &["rev-parse", "HEAD"])
+        );
+
+        let res = hub
+            .app
+            .clone()
+            .oneshot(source_req(
+                &format!("/api/source/knowledge/{}", k.commit.as_str()),
+                &token,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers()[header::CONTENT_TYPE],
+            "application/x-git-packed-objects"
+        );
+        let pack = to_bytes(res.into_body(), 64 << 20).await.unwrap();
+        let (dir, objects) = unpack(&hub.home, &pack);
+        // Trees and blobs only: no commit, so neither the pinned one nor an older one.
+        assert!(
+            objects.iter().all(|(t, _)| t == "tree" || t == "blob"),
+            "{objects:?}"
+        );
+        let ids: std::collections::BTreeSet<String> =
+            objects.into_iter().map(|(_, id)| id).collect();
+        let want: std::collections::BTreeSet<String> = git(
+            &hub.knowledge,
+            &[
+                "rev-list",
+                "--objects",
+                "--no-object-names",
+                k.tree.as_str(),
+            ],
+        )
+        .lines()
+        .map(str::to_owned)
+        .collect();
+        assert_eq!(ids, want, "exactly the pinned tree");
+        let has = |rev: &str| {
+            std::process::Command::new("git")
+                .current_dir(&dir)
+                .args(["cat-file", "-e", rev])
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(!has(k.commit.as_str()) && !has(&older), "no commit at all");
+    }
+
+    #[tokio::test]
+    async fn the_hub_refuses_what_no_update_pins_and_wrong_auth() {
+        let (hub, token, older) = hub_without_remotes().await;
+        let pinned = hub.latest_manifest().sources[0].commit.as_str().to_owned();
+        commit(&hub.knowledge, "later.md");
+        let later = git(&hub.knowledge, &["rev-parse", "HEAD"]);
+        for (path, why) in [
+            (format!("/api/source/knowledge/{older}"), "an older commit"),
+            (
+                format!("/api/source/knowledge/{later}"),
+                "a commit not sent",
+            ),
+            (
+                format!("/api/source/public-skills/{pinned}"),
+                "another source's commit",
+            ),
+            (format!("/api/source/project-shop/{pinned}"), "a project"),
+            (format!("/api/source/elsewhere/{pinned}"), "no such source"),
+            ("/api/source/knowledge/HEAD".to_owned(), "not an id"),
+            (
+                format!("/api/source/knowledge/{}", pinned.to_uppercase()),
+                "not lowercase",
+            ),
+        ] {
+            let (status, body) = call(&hub.app, source_req(&path, &token)).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{why}: {body}");
+        }
+
+        let valid_path = format!("/api/source/knowledge/{pinned}");
+
+        // Missing Authorization header -> 401.
+        let unauth = Request::get(&valid_path)
+            .header("tailscale-user-login", LOGIN)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&hub.app, unauth).await.0, StatusCode::UNAUTHORIZED);
+
+        // Unknown token -> 401.
+        let (status, _) = call(&hub.app, source_req(&valid_path, &"0".repeat(64))).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        // CLI admin token -> 401 (never accepted on machine source endpoint).
+        let (_, cli_token) = hub.writer().tokens.create("admin").unwrap();
+        let (status, _) = call(&hub.app, source_req(&valid_path, &cli_token)).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "CLI admin token must be refused"
+        );
+
+        // MCP gateway token -> 401 (never accepted on machine source endpoint).
+        let gw_token = hub
+            .state
+            .gateway
+            .as_ref()
+            .unwrap()
+            .tokens
+            .issue("client-id", "box", "me")
+            .unwrap();
+        let (status, _) = call(&hub.app, source_req(&valid_path, &gw_token)).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "gateway token must be refused"
+        );
+
+        // Missing Tailscale login -> 403.
+        let no_login = Request::get(&valid_path)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&hub.app, no_login).await.0, StatusCode::FORBIDDEN);
+
+        // Valid machine token + Tailscale login -> 200.
+        let (status, body) = call(&hub.app, source_req(&valid_path, &token)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+
+        // After unpairing the machine, its token is rejected.
+        hub.writer().clients.remove_machine("box").unwrap();
+        let (status, _) = call(&hub.app, source_req(&valid_path, &token)).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "unpaired machine token must be refused"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_hub_refuses_unverified_releases_unsafe_trees_and_excess_concurrency() {
+        let (hub, token, _) = hub_without_remotes().await;
+
+        // 1. An unsigned / forged release file written directly into state/releases/ must
+        //    NEVER authorise serving its commit.
+        commit(&hub.knowledge, "unverified.md");
+        let forged_commit = git(&hub.knowledge, &["rev-parse", "HEAD"]);
+        let forged_tree = git(&hub.knowledge, &["rev-parse", "HEAD^{tree}"]);
+        let forged_manifest = Manifest {
+            format: mixtape_core::release::FORMAT,
+            number: 99,
+            created: 0,
+            hub: ORIGIN.to_owned(),
+            sources: vec![mixtape_core::release::Source {
+                id: SourceId::Knowledge,
+                remote: None,
+                commit: mixtape_core::release::CommitId::new(forged_commit.clone()).unwrap(),
+                tree: mixtape_core::kernel::TreeHash::new(forged_tree).unwrap(),
+            }],
+            owner_keys: hub.writer().signer.owner_keys(),
+            projects: Vec::new(),
+        };
+        let forged_signed = super::SignedRelease {
+            number: 99,
+            manifest: mixtape_signer::b64url(&serde_json::to_vec(&forged_manifest).unwrap()),
+            signature: super::Signature {
+                credential_id: mixtape_signer::b64url(CRED_ID),
+                authenticator_data: mixtape_signer::b64url(&[0u8; 37]),
+                client_data_json: mixtape_signer::b64url(b"{}"),
+                signature: mixtape_signer::b64url(&[0u8; 64]),
+            },
+        };
+        let forged_path = hub.writer().state_dir.join("releases/00000099.json");
+        std::fs::write(
+            &forged_path,
+            serde_json::to_vec_pretty(&forged_signed).unwrap(),
+        )
+        .unwrap();
+        let (status, body) = call(
+            &hub.app,
+            source_req(&format!("/api/source/knowledge/{forged_commit}"), &token),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "forged release must not be served: {body}"
+        );
+        let _ = std::fs::remove_file(&forged_path);
+
+        // 2. A pinned tree containing an escaping symlink is refused with 422.
+        std::os::unix::fs::symlink("/etc/passwd", hub.knowledge.join("skills/escape.md")).unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "escaping symlink"]);
+        let unsafe_commit = git(&hub.knowledge, &["rev-parse", "HEAD"]);
+        hub.send_all().await;
+        let (status, body) = call(
+            &hub.app,
+            source_req(&format!("/api/source/knowledge/{unsafe_commit}"), &token),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsafe tree must be refused: {body}"
+        );
+
+        // 3. Concurrency cap: exhausting all permits yields 503 Service Unavailable.
+        std::fs::remove_file(hub.knowledge.join("skills/escape.md")).unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "clean again"]);
+        let clean_commit = git(&hub.knowledge, &["rev-parse", "HEAD"]);
+        hub.send_all().await;
+
+        let mut permits = Vec::new();
+        for _ in 0..crate::trees::MAX_CONCURRENT_PACKS {
+            permits.push(
+                std::sync::Arc::clone(&hub.state.tree_packs)
+                    .try_acquire_owned()
+                    .unwrap(),
+            );
+        }
+        let (status, body) = call(
+            &hub.app,
+            source_req(&format!("/api/source/knowledge/{clean_commit}"), &token),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "saturated hub returns 503: {body}"
+        );
+        drop(permits);
+        let (status, body) = call(
+            &hub.app,
+            source_req(&format!("/api/source/knowledge/{clean_commit}"), &token),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "recovers once permit freed: {body}");
+    }
+
+    /// mixtaped itself, over real HTTP, on a machine that has no remote and no git
+    /// credentials for one: everything comes from the hub, copies stay read-only, and a
+    /// second run asks for nothing.
+    #[tokio::test]
+    async fn a_machine_with_no_remote_applies_an_update_from_the_hub() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (hub, token, _) = hub_without_remotes().await;
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&asked);
+        // `tailscale serve` adds the login header in front of the hub.
+        let app = hub.app.clone().layer(axum::middleware::map_request(
+            move |mut req: axum::extract::Request| {
+                let counter = Arc::clone(&counter);
+                async move {
+                    if req.uri().path().starts_with("/api/source/") {
+                        counter.fetch_add(1, Ordering::SeqCst);
+                    }
+                    req.headers_mut()
+                        .insert("tailscale-user-login", LOGIN.parse().unwrap());
+                    req
+                }
+            },
+        ));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let machine = hub.home.join("box");
+        std::fs::create_dir_all(machine.join(".claude")).unwrap();
+        let paths = mixtape_client::config::Paths::new(&machine);
+        let config = mixtape_client::config::Config {
+            hub: ORIGIN.into(),
+            client_id: "c1".into(),
+            token: token.clone(),
+            machine: "box".into(),
+            adopt: Vec::new(),
+            project_roots: Vec::new(),
+            memory_store: None,
+        };
+        let state = mixtape_client::config::State {
+            owner_keys: hub.writer().signer.owner_keys(),
+            ..mixtape_client::config::State::default()
+        };
+        let release = hub.writer().releases.latest().unwrap();
+        let trees = mixtape_client::http::HubTrees {
+            hub: format!("http://{addr}"),
+            token,
+        };
+        let run = move |state: mixtape_client::config::State| {
+            let (paths, config, release, trees) = (
+                paths.clone(),
+                config.clone(),
+                release.clone(),
+                trees.clone(),
+            );
+            tokio::task::spawn_blocking(move || {
+                mixtape_client::pass::run(
+                    &paths,
+                    &config,
+                    &state,
+                    mixtape_client::pass::Fetched::Release(Box::new(release)),
+                    &trees,
+                    false,
+                    1,
+                )
+            })
+        };
+        let pass = run(state).await.unwrap();
+        assert!(!pass.failed, "{:?}", pass.problems);
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            2,
+            "knowledge and public skills"
+        );
+        let copy = machine.join(".local/share/mixtape/sources/knowledge");
+        assert_eq!(
+            std::fs::read_link(machine.join(".claude/skills/alpha")).unwrap(),
+            copy.join("skills/alpha")
+        );
+        let settings = std::fs::read_to_string(machine.join(".claude/settings.json")).unwrap();
+        assert!(settings.contains("mixtape:guard"), "{settings}");
+        let modes = git(
+            &copy,
+            &["ls-files", "-s", "hooks/guard/run.sh", "skills/alias.md"],
+        );
+        let modes: Vec<&str> = modes
+            .lines()
+            .map(|l| l.split(' ').next().unwrap())
+            .collect();
+        assert_eq!(modes, ["100755", "120000"]);
+        assert_eq!(git(&copy, &["remote"]), "", "the copy has no remote");
+        assert_eq!(git(&copy, &["status", "--porcelain"]), "");
+
+        let again = run(pass.state).await.unwrap();
+        assert!(!again.failed, "{:?}", again.problems);
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            2,
+            "an idle run downloads nothing"
         );
     }
 }

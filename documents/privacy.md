@@ -40,7 +40,7 @@ All on the hub, under its state folder (default `~/.local/state/mixtape-hub`) un
 
 | Log | Contents | Personal data? | Where / readable by | Retention |
 | --- | --- | --- | --- | --- |
-| `mixtape-hub` (tracing to stderr) | Start-up, passkey enrolled (key name), CLI token created (name), update signed/sent, pairing (machine name, OS user), SSH install target and failure text, push/save failures | Machine names, OS user names, SSH targets. Never tokens, keys or passkey material | systemd user journal of the hub account | journald default |
+| `mixtape-hub` (tracing to stderr) | Start-up, passkey enrolled (key name), CLI token created (name), update signed/sent, pairing (machine name, OS user), a pinned tree sent to a machine (source, commit, machine name, OS user; never content), SSH install target and failure text, push/save failures | Machine names, OS user names, SSH targets. Never tokens, keys or passkey material | systemd user journal of the hub account | journald default |
 | `mixtape-hub` gateway lines | A hub server started, stopped or waiting for a named key; an upstream unreachable or refusing the hub's key (server name only) | No. Never arguments, results, headers or keys | systemd user journal of the hub account | journald default |
 | `mixtape-hub setup` / `pair` (terminal) | One-time setup link / QR code, SSH output | The setup link is a short-lived secret, shown only on the owner's terminal | Owner's terminal | Not stored |
 | `mixtaped` | What it linked or wrote, problems found | Local paths | systemd user journal on Linux; `~/Library/Logs/mixtaped.log` (0600) on macOS | journald default; the macOS file grows until deleted |
@@ -58,7 +58,7 @@ All on the hub, under its state folder (default `~/.local/state/mixtape-hub`) un
 | Service | Receives | Why | Self-hostable? |
 | --- | --- | --- | --- |
 | Tailscale | Hub traffic metadata, the viewer's login (`Tailscale-User-Login`) | Network access and identity for the hub | Headscale |
-| GitHub (owner's repos) | Pushed commits of the owner's knowledge and project repos | Storage and sync the owner chose | Any git host |
+| GitHub (owner's repos) | Pushed commits of the owner's knowledge and project repos, when the owner gives them a remote (optional for knowledge: machines fetch from the hub) | Storage and sync the owner chose | Any git host |
 | GitHub API (`api.github.com`, public site only) | The visitor's IP and user agent, from their browser | Star count on the landing page | n/a; could be removed |
 | GitHub API (`api.github.com`, from the hub) | The hub's IP address, the user agent `mixtape-hub-skill-updates`, and which `owner/repo` (and tree or file) it asks about: the GitHub sources of the owner's skills installed with `npx skills`. No credentials or tokens are sent (anonymous requests); redirects off GitHub's API origin are refused | **Check for updates**, the update preview and **Update**, only when the signed-in owner presses them; never automatic or scheduled. Off by not pressing it | n/a; the check is the only call |
 | Cloudflare (public site only) | Visitor requests to the static landing page | Hosting the site | Any static host |

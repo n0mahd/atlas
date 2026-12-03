@@ -1570,3 +1570,60 @@ markers (`mixtape-mcp`, `# mixtape:`, `mixtape:` JSON keys), web assets and sess
 identifiers (`/static/mixtape.css`, `/static/mixtape.js`, `__Host-mixtape`, `mixtape-csrf`,
 `X-Mixtape-CSRF`), deploy/CI workflows, E2E suite (`mixtape-verify`), and documentation now
 use Mixtape consistently throughout with zero legacy brand references remaining.
+
+## 00XX · 2026-12-03 · Machines fetch pinned trees from the hub
+Machines fetched each update's files from the git remote the update named, so every
+machine needed credentials for a private repo and the owner needed a remote at all. Now
+the hub serves them, and the remote is optional: a backup off the hub's machine and still
+the way memory written by agents on other machines comes back (decision 0008).
+
+- **The endpoint.** `GET /api/source/{key}/{commit}`, strictly authenticated with the
+  machine's token (`Clients::authenticate`, never unauthenticated, never accepting gateway
+  or CLI admin tokens), behind the hub's Tailscale peer-UID login middleware. `key` is
+  `knowledge` or `public-skills` and `commit` a full lowercase object id (`mixtape_git::check_oid`).
+  The hub answers only when a stored `VerifiedRelease` (signature verified against the hub's
+  enrolled owner keys for this hub's origin) pins that commit for that source, and only with
+  that update's tree: 200 with `application/x-git-packed-objects`, a git pack of the tree
+  and everything in it. Anything unpinned or unverified is 404, wrong/missing auth is 401,
+  a tree failing safety checks is 422, and excess concurrency returns 503. The hub logs the
+  source, commit, machine and OS user, never content.
+- **Why a pack, not a tar.** `git pack-objects --stdout --revs` fed the tree id sends the
+  tree, its subtrees and blobs, and no commit, so no history, no message and no other
+  tree is in it. Modes (`100644`, `100755`, `120000`) and link targets are part of the tree
+  objects, and git checks every object's hash as it reads the pack, so the tree hash
+  mixtaped compares is exactly git's own; `git archive` would apply `export-ignore`,
+  `export-subst` and line-ending attributes and lose that. The pack streams from git
+  through a four-chunk channel of 64 KiB, bounded by `MAX_CONCURRENT_PACKS` (4) and
+  `MAX_PACK_BYTES` (256 MiB), so hub memory and process count stay bounded.
+- **Tree safety checks.** Both the hub (before packing) and mixtaped (in an isolated staging
+  repo before moving the pack into the live copy) run `mixtape_git::Repo::validate_tree`:
+  enforcing file-count (20,000) and uncompressed total-byte (256 MiB) caps, allowing only
+  regular files (`100644`), executables (`100755`) and symlinks (`120000`) (rejecting
+  gitlinks/submodules `160000` and special/unknown modes), rejecting absolute, `..`, `.` and
+  `.git` path components, and rejecting symlinks (including chained symlinks) whose targets
+  escape the tree or point into `.git`.
+- **mixtaped.** For each source it first looks at the copy: the pinned commit already there
+  (from a remote) with the right tree, or HEAD at the pinned tree, means nothing is
+  downloaded, and 0042's pristine check still decides whether anything is written. Else it
+  asks the hub (never following redirects), unpacks the pack with
+  `git index-pack --stdin --strict --max-input-size=...` inside an isolated staging repo
+  beside the copy, verifies the complete signed `TreeHash` and `validate_tree`, and ONLY
+  THEN moves the verified `.pack`/`.idx` into the live copy's `.git/objects/pack/`. A bad
+  or unsafe pack never touches the live copy. A copy that came from the hub has no commit
+  of the owner's, so mixtaped checks out a fixed parentless commit of the tree (author
+  `Mixtape <mixtape@invalid>`, time 0), keeping mixtaped's existing keep-before-update
+  (`refs/mixtape/applied`) and read-only copy invariants intact. When the hub fails and the
+  update names a remote, mixtaped falls back to fetching the pinned commit from it, checks
+  its tree, and the copy gains that remote. With no remote, the update is refused for
+  knowledge and public skills.
+- **Sending.** A store repo without a remote is pinned at HEAD, its manifest entry leaves
+  `remote` out (read as `None`), and `finish_send` skips git push (still checking `mcp.toml`
+  for keys). A repo with a remote keeps push-after-tap (pinning HEAD when ahead of upstream
+  for Knowledge and pushing that exact commit after the tap, or upstream otherwise) and
+  keeps the "isn't pushed to its remote yet" refusal. Manifests with a remote are
+  byte-for-byte the old shape, so mixtaped builds already out there read them.
+- **Trust.** The hub joins GitHub as untrusted storage: what arrives must have the signed
+  tree hash and pass strict unpacking and tree validation. What a machine token can now
+  read that it couldn't: the files of every tree a stored `VerifiedRelease` pins, for
+  knowledge and public skills, never a commit, history, unverified release or anything
+  unpinned.

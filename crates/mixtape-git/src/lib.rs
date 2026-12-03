@@ -1,10 +1,12 @@
-//! Drives the `git` CLI so the hub can commit one edited file and push it.
+//! Drives the `git` CLI: the hub commits edits, pushes them and packs pinned trees;
+//! a client fetches or unpacks its copies and checks them out.
 //!
 //! Every command runs without hooks, without prompts and with literal pathspecs,
 //! because the repositories may hold hostile content.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::io;
+use std::io::{self, Read, Write as _};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -40,6 +42,29 @@ const CLEARED_ENV: &[&str] = &[
     "GIT_PREFIX",
 ];
 
+/// Maximum pack size accepted when streaming from or unpacking a hub tree pack (256 MiB).
+pub const MAX_PACK_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Bounds on a pinned tree served by the hub or unpacked by mixtaped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TreeLimits {
+    /// Maximum number of entries (files and symlinks) in the tree.
+    pub max_files: usize,
+    /// Maximum total uncompressed size of all blobs in the tree (bytes).
+    pub max_bytes: u64,
+    /// Maximum size of a single symlink target blob (bytes).
+    pub max_symlink_bytes: u64,
+}
+
+impl TreeLimits {
+    /// Default limits for hub-served trees: 20,000 files, 256 MiB uncompressed, 4 KiB per link.
+    pub const DEFAULT: Self = Self {
+        max_files: 20_000,
+        max_bytes: 256 * 1024 * 1024,
+        max_symlink_bytes: 4096,
+    };
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
     #[error("{0} is not the top level of a git repository")]
@@ -61,6 +86,10 @@ pub enum GitError {
     Command { args: Vec<String>, stderr: String },
     #[error("{0:?} is too large to read ({1} bytes)")]
     TooLarge(PathBuf, u64),
+    #[error("what it sent isn't the tree the update pins")]
+    WrongTree,
+    #[error("unsafe tree: {0}")]
+    UnsafeTree(String),
     #[error("git {0} timed out")]
     Timeout(String),
     #[error("{0}, so the copy was left as it is")]
@@ -412,9 +441,7 @@ impl Repo {
     /// # Errors
     /// A remote that looks like an option, a failed clone, or a `dir` that isn't a clone.
     pub fn clone_or_open(remote: &str, dir: &Path) -> Result<Repo, GitError> {
-        if remote.starts_with('-') || remote.contains(['\n', '\0']) || remote.starts_with("ext::") {
-            return Err(GitError::InvalidPath(PathBuf::from(remote)));
-        }
+        check_remote(remote)?;
         if !dir.join(".git").exists() {
             let parent = dir
                 .parent()
@@ -436,11 +463,44 @@ impl Repo {
             )?;
         }
         let repo = Repo::open(dir)?;
-        // Only when it changed: `set-url` rewrites the config file even when it's the same.
-        if repo.config("remote.origin.url")?.as_deref() != Some(remote) {
-            repo.git(&["remote", "set-url", "origin", remote], LOCAL_TIMEOUT)?;
-        }
+        repo.set_origin(remote)?;
         Ok(repo)
+    }
+
+    /// Points `origin` at `remote`, adding it when the repo has none (a copy that so far
+    /// came only from the hub). Writes nothing when it already points there.
+    ///
+    /// # Errors
+    /// A remote that looks like an option, or git fails.
+    pub fn set_origin(&self, remote: &str) -> Result<(), GitError> {
+        check_remote(remote)?;
+        // Only when it changed: `set-url` rewrites the config file even when it's the same.
+        match self.config("remote.origin.url")? {
+            Some(url) if url == remote => {}
+            Some(_) => {
+                self.git(&["remote", "set-url", "origin", remote], LOCAL_TIMEOUT)?;
+            }
+            None => {
+                self.git(&["remote", "add", "origin", remote], LOCAL_TIMEOUT)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Opens the repo at `dir`, or makes an empty one there the first time. For a client's
+    /// local copy of a source: its objects come from the hub, or from a remote added later.
+    ///
+    /// # Errors
+    /// `dir` can't be made, or it isn't a repo's top level.
+    pub fn init_or_open(dir: &Path) -> Result<Repo, GitError> {
+        if !dir.join(".git").exists() {
+            std::fs::create_dir_all(dir)?;
+            let at = Repo {
+                root: dir.to_path_buf(),
+            };
+            at.git(&["init", "--quiet"], LOCAL_TIMEOUT)?;
+        }
+        Repo::open(dir)
     }
 
     /// Fetches `commit` from `origin` unless it's already here.
@@ -1138,6 +1198,380 @@ impl Repo {
         Ok(trimmed(&out.stdout))
     }
 
+    /// Whether this repo holds `tree` and everything in it, so it can be checked out.
+    /// Reads only.
+    #[must_use]
+    pub fn has_tree(&self, tree: &str) -> bool {
+        if check_oid(tree).is_err() {
+            return false;
+        }
+        let is_tree = self
+            .run(&["cat-file", "-t", tree], LOCAL_TIMEOUT)
+            .is_ok_and(|o| o.status.success() && trimmed(&o.stdout) == "tree");
+        is_tree
+            && self
+                .run(&["rev-list", "--objects", "--quiet", tree], LOCAL_TIMEOUT)
+                .is_ok_and(|o| o.status.success())
+    }
+
+    /// Checks that `tree` is safe to serve or unpack:
+    /// - complete and within [`TreeLimits`] (file count, total uncompressed bytes, link size);
+    /// - every entry is a plain file (`100644`), executable (`100755`) or symlink (`120000`),
+    ///   never a gitlink (`160000`) or special/unknown mode;
+    /// - every path is relative, normalized, and contains no `..`, `.`, leading `/`, NUL or
+    ///   `.git` component;
+    /// - every symlink target (including chained symlinks) stays inside the tree and never
+    ///   targets `.git`.
+    ///
+    /// # Errors
+    /// `InvalidPath`, `TooLarge`, `UnsafeTree`, or git failures.
+    pub fn validate_tree(&self, tree: &str, limits: TreeLimits) -> Result<(), GitError> {
+        check_oid(tree)?;
+        if !self.has_tree(tree) {
+            return Err(GitError::WrongTree);
+        }
+        let out = self.git(&["ls-tree", "-r", "-l", "-z", tree], LOCAL_TIMEOUT)?;
+        let mut count: usize = 0;
+        let mut total_bytes: u64 = 0;
+        let mut symlinks: Vec<(Vec<Vec<u8>>, String)> = Vec::new();
+        for entry in out.stdout.split(|&b| b == 0).filter(|e| !e.is_empty()) {
+            count += 1;
+            if count > limits.max_files {
+                return Err(GitError::UnsafeTree(format!(
+                    "tree has more than {} files",
+                    limits.max_files
+                )));
+            }
+            let Some(tab) = entry.iter().position(|&b| b == b'\t') else {
+                return Err(GitError::UnsafeTree("malformed tree entry".to_owned()));
+            };
+            let meta = std::str::from_utf8(&entry[..tab])
+                .map_err(|_| GitError::UnsafeTree("non-UTF-8 tree metadata".to_owned()))?;
+            let path = &entry[tab + 1..];
+            let mut parts = meta.split_whitespace();
+            let (Some(mode), Some(kind), Some(oid), Some(size_str), None) = (
+                parts.next(),
+                parts.next(),
+                parts.next(),
+                parts.next(),
+                parts.next(),
+            ) else {
+                return Err(GitError::UnsafeTree("malformed tree metadata".to_owned()));
+            };
+            let components = validate_tree_path(path)?;
+            if !matches!(mode, "100644" | "100755" | "120000") || kind != "blob" {
+                return Err(GitError::UnsafeTree(format!(
+                    "disallowed entry mode {mode} ({kind}) at {}",
+                    String::from_utf8_lossy(path)
+                )));
+            }
+            check_oid(oid)?;
+            let size: u64 = size_str.parse().map_err(|_| {
+                GitError::UnsafeTree(format!(
+                    "unreadable blob size for {}",
+                    String::from_utf8_lossy(path)
+                ))
+            })?;
+            total_bytes = total_bytes.saturating_add(size);
+            if total_bytes > limits.max_bytes {
+                return Err(GitError::TooLarge(PathBuf::from(tree), total_bytes));
+            }
+            if mode == "120000" {
+                if size > limits.max_symlink_bytes {
+                    return Err(GitError::UnsafeTree(format!(
+                        "symlink target too large at {}",
+                        String::from_utf8_lossy(path)
+                    )));
+                }
+                symlinks.push((components, oid.to_owned()));
+            }
+        }
+        if !symlinks.is_empty() {
+            let oids: Vec<&str> = symlinks.iter().map(|(_, oid)| oid.as_str()).collect();
+            let targets = self.batch_blobs(&oids, limits.max_symlink_bytes)?;
+            let mut map: BTreeMap<Vec<Vec<u8>>, Vec<u8>> = BTreeMap::new();
+            for ((path, _), target) in symlinks.into_iter().zip(targets) {
+                map.insert(path, target);
+            }
+            validate_symlinks(&map)?;
+        }
+        Ok(())
+    }
+
+    /// Reads several blobs in one `git cat-file --batch` call, checking each against `max`.
+    fn batch_blobs(&self, oids: &[&str], max: u64) -> Result<Vec<Vec<u8>>, GitError> {
+        let mut input = String::new();
+        for oid in oids {
+            check_oid(oid)?;
+            input.push_str(oid);
+            input.push('\n');
+        }
+        let out = self.run_input(&["cat-file", "--batch"], input.as_bytes(), LOCAL_TIMEOUT)?;
+        if !out.status.success() {
+            return Err(command_error(&["cat-file", "--batch"], &out));
+        }
+        let bytes = &out.stdout;
+        let mut pos = 0usize;
+        let mut blobs = Vec::with_capacity(oids.len());
+        for _ in oids {
+            let Some(nl) = bytes[pos..].iter().position(|&b| b == b'\n') else {
+                return Err(GitError::UnsafeTree(
+                    "truncated cat-file --batch output".to_owned(),
+                ));
+            };
+            let header = std::str::from_utf8(&bytes[pos..pos + nl])
+                .map_err(|_| GitError::UnsafeTree("malformed cat-file header".to_owned()))?;
+            pos += nl + 1;
+            let mut parts = header.split(' ');
+            let (_oid, Some(kind), Some(size_str)) = (parts.next(), parts.next(), parts.next())
+            else {
+                return Err(GitError::UnsafeTree(
+                    "missing blob in cat-file --batch".to_owned(),
+                ));
+            };
+            if kind != "blob" {
+                return Err(GitError::UnsafeTree(format!(
+                    "expected blob for symlink, got {kind}"
+                )));
+            }
+            let size_u64: u64 = size_str
+                .parse()
+                .map_err(|_| GitError::UnsafeTree("malformed blob size".to_owned()))?;
+            if size_u64 > max {
+                return Err(GitError::TooLarge(PathBuf::from("symlink"), size_u64));
+            }
+            let size = usize::try_from(size_u64)
+                .map_err(|_| GitError::TooLarge(PathBuf::from("symlink"), size_u64))?;
+            if pos + size + 1 > bytes.len() || bytes[pos + size] != b'\n' {
+                return Err(GitError::UnsafeTree(
+                    "truncated blob in cat-file --batch".to_owned(),
+                ));
+            }
+            blobs.push(bytes[pos..pos + size].to_vec());
+            pos += size + 1;
+        }
+        Ok(blobs)
+    }
+
+    /// A commit of `tree` with no parent and a fixed, made-up author and date, so the
+    /// same tree always gives the same commit. For a copy whose objects came from the
+    /// hub, which sends trees but no commits. Written only when it isn't here yet.
+    ///
+    /// # Errors
+    /// Not a full object id, or git fails.
+    pub fn commit_for_tree(&self, tree: &str) -> Result<String, GitError> {
+        check_oid(tree)?;
+        let body = format!(
+            "tree {tree}\nauthor Mixtape <mixtape@invalid> 0 +0000\ncommitter Mixtape <mixtape@invalid> 0 +0000\n\nThe tree of a Mixtape update\n"
+        );
+        let hash = |write: bool| -> Result<String, GitError> {
+            let mut args = vec!["hash-object", "-t", "commit", "--stdin"];
+            if write {
+                args.insert(1, "-w");
+            }
+            let out = self.run_input(&args, body.as_bytes(), LOCAL_TIMEOUT)?;
+            if !out.status.success() {
+                return Err(command_error(&args, &out));
+            }
+            Ok(trimmed(&out.stdout))
+        };
+        let id = hash(false)?;
+        if self.has_commit(&id) {
+            return Ok(id);
+        }
+        hash(true)
+    }
+
+    /// Reads a git pack from `pack` into this repo with `git index-pack --strict`, refusing
+    /// more than `max` bytes; git checks every object's hash and structure as it goes.
+    /// Returns the pack's name, for [`Repo::drop_pack`].
+    ///
+    /// # Errors
+    /// `TooLarge` past `max`, `Timeout`, a read error, or git refuses the pack.
+    pub fn import_pack(&self, pack: &mut dyn Read, max: u64) -> Result<String, GitError> {
+        const PIPE_CAP: u64 = 64 * 1024;
+        let max_arg = format!("--max-input-size={max}");
+        let args = ["index-pack", "--stdin", "--strict", max_arg.as_str()];
+        let mut child = self
+            .command(&args, true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let stdin = child.stdin.take();
+
+        // Drain stdout and stderr concurrently so `git index-pack --strict` can never block
+        // on a full pipe while we write the pack to stdin.
+        let (copied, out_bytes, err_bytes) = std::thread::scope(|s| {
+            let out_h = s.spawn(move || {
+                let mut buf = Vec::new();
+                if let Some(r) = stdout {
+                    let _ = r.take(PIPE_CAP).read_to_end(&mut buf);
+                }
+                buf
+            });
+            let err_h = s.spawn(move || {
+                let mut buf = Vec::new();
+                if let Some(r) = stderr {
+                    let _ = r.take(PIPE_CAP).read_to_end(&mut buf);
+                }
+                buf
+            });
+            let copied = match stdin {
+                Some(mut stdin) => {
+                    let limit = max.saturating_add(1);
+                    io::copy(&mut pack.take(limit), &mut stdin)
+                }
+                None => Err(io::Error::other("git index-pack has no input")),
+            };
+            // `stdin` is dropped here, closing EOF before waiting on pipe readers.
+            let stop = |child: &mut std::process::Child| {
+                let _ = child.kill();
+                let _ = child.wait();
+            };
+            let copied = match copied {
+                Ok(n) if n > max => {
+                    stop(&mut child);
+                    Err(GitError::TooLarge(PathBuf::from("pack"), n))
+                }
+                Ok(n) => Ok(n),
+                Err(e) => {
+                    // If git exited early (e.g. strict fsck / max-input-size rejected the
+                    // pack before EOF), BrokenPipe is expected: let git's exit status speak.
+                    if e.kind() == io::ErrorKind::BrokenPipe {
+                        Ok(0)
+                    } else {
+                        stop(&mut child);
+                        Err(GitError::Io(e))
+                    }
+                }
+            };
+            let out_bytes = out_h.join().unwrap_or_default();
+            let err_bytes = err_h.join().unwrap_or_default();
+            (copied, out_bytes, err_bytes)
+        });
+        copied?;
+
+        // Wait for `git index-pack` to exit with a bounded timeout after EOF.
+        let deadline = std::time::Instant::now() + PUSH_TIMEOUT;
+        let status = loop {
+            match child.try_wait()? {
+                Some(status) => break status,
+                None if std::time::Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(GitError::Timeout(describe(&args)));
+                }
+                None => std::thread::sleep(Duration::from_millis(10)),
+            }
+        };
+        if !status.success() {
+            let stderr = String::from_utf8_lossy(&err_bytes).trim().to_owned();
+            if stderr.contains("maximum input size") || stderr.contains("too big") {
+                return Err(GitError::TooLarge(PathBuf::from("pack"), max));
+            }
+            return Err(GitError::Command {
+                args: args.iter().map(|a| (*a).to_owned()).collect(),
+                stderr,
+            });
+        }
+        let text = trimmed(&out_bytes);
+        let name = text
+            .strip_prefix("pack\t")
+            .or_else(|| text.strip_prefix("keep\t"))
+            .unwrap_or(&text);
+        check_oid(name)?;
+        Ok(name.to_owned())
+    }
+
+    /// Unpacks `pack` in an isolated staging repo beside this copy, verifies that it holds
+    /// `expected_tree` completely and passes [`Repo::validate_tree`], and ONLY THEN moves the
+    /// verified pack files into this copy's `.git/objects/pack/`.
+    ///
+    /// A tampered, malformed, oversized or unsafe pack never touches this copy's object store.
+    ///
+    /// # Errors
+    /// `WrongTree`, `UnsafeTree`, `TooLarge`, `Timeout`, or git/IO failures.
+    pub fn import_verified_pack(
+        &self,
+        pack: &mut dyn Read,
+        expected_tree: &str,
+        max_pack: u64,
+        limits: TreeLimits,
+    ) -> Result<(), GitError> {
+        check_oid(expected_tree)?;
+        let stage = StageRepo::new(&self.root)?;
+        let name = stage.repo.import_pack(pack, max_pack)?;
+        if !stage.repo.has_tree(expected_tree) {
+            return Err(GitError::WrongTree);
+        }
+        stage.repo.validate_tree(expected_tree, limits)?;
+
+        let src_dir = stage.repo.root.join(".git/objects/pack");
+        let dst_dir = self.root.join(".git/objects/pack");
+        std::fs::create_dir_all(&dst_dir)?;
+        // Move `.pack` before `.idx` so git never observes an index without its pack.
+        for ext in ["pack", "rev", "idx"] {
+            let file = format!("pack-{name}.{ext}");
+            let src = src_dir.join(&file);
+            if src.exists() {
+                std::fs::rename(&src, dst_dir.join(&file))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes a pack [`Repo::import_pack`] read, when what it held turned out wrong.
+    ///
+    /// # Errors
+    /// Not a pack name.
+    pub fn drop_pack(&self, name: &str) -> Result<(), GitError> {
+        check_oid(name)?;
+        let dir = self.root.join(".git/objects/pack");
+        for ext in ["pack", "idx", "rev", "keep"] {
+            let _ = std::fs::remove_file(dir.join(format!("pack-{name}.{ext}")));
+        }
+        Ok(())
+    }
+
+    /// Starts writing a git pack of `tree` and everything in it: trees and blobs only, no
+    /// commit, so no history. Read it from the returned [`TreePack`]; check
+    /// [`Repo::validate_tree`] first. Stops with an error if the pack exceeds `max_bytes`.
+    ///
+    /// # Errors
+    /// Not a full object id, or git can't start.
+    pub fn pack_tree(&self, tree: &str, max_bytes: u64) -> Result<TreePack, GitError> {
+        check_oid(tree)?;
+        let mut child = self
+            .command(&["pack-objects", "--stdout", "--revs", "-q"], true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        // A tree among `--revs` input stands for itself and everything it holds.
+        let fed = match child.stdin.take() {
+            Some(mut stdin) => stdin.write_all(format!("{tree}\n").as_bytes()),
+            None => Err(io::Error::other("git pack-objects has no input")),
+        };
+        let stdout = child.stdout.take();
+        let (Ok(()), Some(stdout)) = (fed, stdout) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(GitError::Io(io::Error::other(
+                "git pack-objects didn't start",
+            )));
+        };
+        Ok(TreePack {
+            child,
+            stdout,
+            sent: 0,
+            max_bytes,
+            done: false,
+        })
+    }
+
     /// How many commits HEAD is ahead of its upstream: `Some(0)` when pushed, None when
     /// the branch tracks nothing.
     ///
@@ -1656,15 +2090,39 @@ impl Repo {
         self.run_with(args, timeout, true, |_| {})
     }
 
-    /// `literal_pathspecs` is off only for commands that refuse it and take plain
-    /// pathnames, not pathspecs (`check-ignore`).
-    fn run_with<S: AsRef<OsStr>>(
+    /// Runs git with `input` on its standard input.
+    fn run_input<S: AsRef<OsStr>>(
         &self,
         args: &[S],
+        input: &[u8],
         timeout: Duration,
-        literal_pathspecs: bool,
-        extra: impl FnOnce(&mut Command),
     ) -> Result<Output, GitError> {
+        let mut cmd = tokio::process::Command::from(self.command(args, true));
+        cmd.stdin(Stdio::piped()).kill_on_drop(true);
+        let waited = RUNTIME.with(|rt| match rt {
+            Ok(rt) => Ok(rt.block_on(async {
+                tokio::time::timeout(timeout, async {
+                    use tokio::io::AsyncWriteExt as _;
+                    let mut child = cmd.spawn()?;
+                    if let Some(mut stdin) = child.stdin.take() {
+                        stdin.write_all(input).await?;
+                    }
+                    child.wait_with_output().await
+                })
+                .await
+            })),
+            Err(e) => Err(GitError::Io(io::Error::other(e.to_string()))),
+        })?;
+        match waited {
+            Ok(output) => Ok(output?),
+            Err(_) => Err(GitError::Timeout(describe(args))),
+        }
+    }
+
+    /// git in this repo, with hooks, prompts and other repos shut out; output piped.
+    /// `literal_pathspecs` is off only for commands that refuse it and take plain
+    /// pathnames, not pathspecs (`check-ignore`).
+    fn command<S: AsRef<OsStr>>(&self, args: &[S], literal_pathspecs: bool) -> Command {
         let mut cmd = Command::new("git");
         cmd.current_dir(&self.root);
         if literal_pathspecs {
@@ -1691,6 +2149,19 @@ impl Repo {
         for var in CLEARED_ENV {
             cmd.env_remove(var);
         }
+        cmd
+    }
+
+    /// `literal_pathspecs` is off only for commands that refuse it and take plain
+    /// pathnames, not pathspecs (`check-ignore`).
+    fn run_with<S: AsRef<OsStr>>(
+        &self,
+        args: &[S],
+        timeout: Duration,
+        literal_pathspecs: bool,
+        extra: impl FnOnce(&mut Command),
+    ) -> Result<Output, GitError> {
+        let mut cmd = self.command(args, literal_pathspecs);
         extra(&mut cmd);
         // Wait for git on a small per-thread runtime: the kernel tells us when it exits and
         // both pipes are read without extra threads; on timeout git is killed with it.
@@ -2070,8 +2541,213 @@ thread_local! {
         tokio::runtime::Builder::new_current_thread().enable_io().enable_time().build();
 }
 
+/// A pack of one tree being written by `git pack-objects`. Reading it streams the pack;
+/// a git that failed or exceeds `max_bytes` shows as a read error. Dropping it stops git.
+#[derive(Debug)]
+pub struct TreePack {
+    child: std::process::Child,
+    stdout: std::process::ChildStdout,
+    sent: u64,
+    max_bytes: u64,
+    done: bool,
+}
+
+impl Read for TreePack {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.done {
+            return Ok(0);
+        }
+        let n = self.stdout.read(buf)?;
+        if n == 0 && !buf.is_empty() {
+            self.done = true;
+            let status = self.child.wait()?;
+            if !status.success() {
+                return Err(io::Error::other(format!(
+                    "git pack-objects failed: {status}"
+                )));
+            }
+            return Ok(0);
+        }
+        self.sent = self.sent.saturating_add(n as u64);
+        if self.sent > self.max_bytes {
+            self.done = true;
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            return Err(io::Error::other(format!(
+                "tree pack exceeds limit of {} bytes",
+                self.max_bytes
+            )));
+        }
+        Ok(n)
+    }
+}
+
+impl Drop for TreePack {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+/// An isolated temporary git repository beside a copy, used to unpack and verify a hub
+/// pack before moving its `.pack`/`.idx` into the live copy. Always removed on drop.
+/// Its name uses `.stage-` rather than `.mixtape-`, so [`Repo::recover`] never mistakes it
+/// for a moved-aside copy.
+struct StageRepo {
+    dir: PathBuf,
+    repo: Repo,
+}
+
+impl StageRepo {
+    fn new(copy_root: &Path) -> Result<Self, GitError> {
+        use std::os::unix::fs::DirBuilderExt as _;
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let (Some(parent), Some(name)) = (copy_root.parent(), copy_root.file_name()) else {
+            return Err(GitError::InvalidPath(copy_root.to_path_buf()));
+        };
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = parent.join(format!(
+            ".{}.stage-{}-{n}",
+            name.to_string_lossy(),
+            std::process::id()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let repo = Repo { root: dir.clone() };
+        if let Err(e) = repo.git(&["init", "--quiet"], LOCAL_TIMEOUT) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+        Ok(Self { dir, repo })
+    }
+}
+
+impl Drop for StageRepo {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Checks a git tree entry path: non-empty, relative, no NUL, no `.` / `..` / empty
+/// segments, and no `.git` component (case-insensitive). Returns its segments.
+fn validate_tree_path(path: &[u8]) -> Result<Vec<Vec<u8>>, GitError> {
+    if path.is_empty()
+        || path.contains(&0)
+        || path.starts_with(b"/")
+        || path.starts_with(b"\\")
+        || path.ends_with(b"/")
+    {
+        return Err(GitError::UnsafeTree(format!(
+            "unsafe path {:?}",
+            String::from_utf8_lossy(path)
+        )));
+    }
+    let mut parts = Vec::new();
+    for seg in path.split(|&b| b == b'/') {
+        if seg.is_empty()
+            || seg == b"."
+            || seg == b".."
+            || seg.eq_ignore_ascii_case(b".git")
+            || seg.contains(&b'\\')
+        {
+            return Err(GitError::UnsafeTree(format!(
+                "unsafe path {:?}",
+                String::from_utf8_lossy(path)
+            )));
+        }
+        parts.push(seg.to_vec());
+    }
+    Ok(parts)
+}
+
+/// Checks that every symlink in `symlinks` stays inside the tree (no absolute targets, no
+/// NUL, no `.git` component, no escaping via `..` even through chained symlinks, no loops).
+fn validate_symlinks(symlinks: &BTreeMap<Vec<Vec<u8>>, Vec<u8>>) -> Result<(), GitError> {
+    const MAX_HOPS: usize = 40;
+    for (link_path, initial_target) in symlinks {
+        let mut stack: Vec<Vec<u8>> = link_path[..link_path.len() - 1].to_vec();
+        let mut queue: std::collections::VecDeque<Vec<u8>> =
+            parse_symlink_target(link_path, initial_target)?;
+        let mut hops = 0usize;
+        while let Some(seg) = queue.pop_front() {
+            if seg.is_empty() || seg == b"." {
+                continue;
+            }
+            if seg == b".." {
+                if stack.pop().is_none() {
+                    return Err(GitError::UnsafeTree(format!(
+                        "symlink {} escapes the tree",
+                        join_path(link_path)
+                    )));
+                }
+                continue;
+            }
+            if seg.eq_ignore_ascii_case(b".git") {
+                return Err(GitError::UnsafeTree(format!(
+                    "symlink {} points into .git",
+                    join_path(link_path)
+                )));
+            }
+            stack.push(seg);
+            if let Some(chained) = symlinks.get(&stack) {
+                hops += 1;
+                if hops > MAX_HOPS {
+                    return Err(GitError::UnsafeTree(format!(
+                        "symlink loop at {}",
+                        join_path(link_path)
+                    )));
+                }
+                let next_segs = parse_symlink_target(&stack, chained)?;
+                stack.pop();
+                for s in next_segs.into_iter().rev() {
+                    queue.push_front(s);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn parse_symlink_target(
+    link_path: &[Vec<u8>],
+    target: &[u8],
+) -> Result<std::collections::VecDeque<Vec<u8>>, GitError> {
+    if target.is_empty()
+        || target.contains(&0)
+        || target.starts_with(b"/")
+        || target.starts_with(b"\\")
+        || target.contains(&b'\\')
+    {
+        return Err(GitError::UnsafeTree(format!(
+            "symlink {} has an absolute or invalid target",
+            join_path(link_path)
+        )));
+    }
+    Ok(target.split(|&b| b == b'/').map(<[u8]>::to_vec).collect())
+}
+
+fn join_path(parts: &[Vec<u8>]) -> String {
+    parts
+        .iter()
+        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Refuses a remote git could take for an option or a command.
+fn check_remote(remote: &str) -> Result<(), GitError> {
+    if remote.starts_with('-') || remote.contains(['\n', '\0']) || remote.starts_with("ext::") {
+        return Err(GitError::InvalidPath(PathBuf::from(remote)));
+    }
+    Ok(())
+}
+
 /// Accepts only full lowercase hex object ids, so nothing reaches git as an option.
-fn check_oid(oid: &str) -> Result<(), GitError> {
+///
+/// # Errors
+/// `InvalidPath` for anything else.
+pub fn check_oid(oid: &str) -> Result<(), GitError> {
     let hex = oid
         .bytes()
         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));

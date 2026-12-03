@@ -12,8 +12,9 @@ machine that is usually on. You do this once.
   over HTTPS.
 - `git`, with a name and email set (`git config --global user.name …` and `user.email`):
   every save is a commit.
-- A git remote for your knowledge repo that every machine can fetch from, such as a
-  private GitHub repo. Your machines fetch updates from there, not from the hub.
+- Optional: a git remote for your knowledge repo, such as a private GitHub repo. Machines
+  fetch updates from the hub, so they don't need one, but it is a backup off the hub's
+  machine and the way memory from other machines comes back.
 - `curl` (and `tar`, `sha256sum`) to download prebuilt releases. The Rust toolchain
   ([rustup](https://rustup.rs)) is only needed if you want to build from source; the repo
   pins the version in `rust-toolchain.toml`.
@@ -26,7 +27,7 @@ machine that is usually on. You do this once.
 ## The knowledge repo
 
 Your setup lives in one git repo, usually `~/Knowledge`. The hub reads and commits to
-it; machines fetch it from its remote. Everything in it is plain files:
+it; machines fetch what each update pins from the hub. Everything in it is plain files:
 
 | Path | What it holds |
 |---|---|
@@ -38,17 +39,23 @@ it; machines fetch it from its remote. Everything in it is plain files:
 | `mixtape/placements.toml` | Written by Mixtape: which agents get which skills, where that differs from the default |
 
 Any of these can be missing. If you have no knowledge repo yet, the install script makes
-a starter one in `~/Knowledge`, on branch `main`, with one commit. Then give it a remote
-and push it, once:
+a starter one in `~/Knowledge`, on branch `main`, with one commit. That is enough: with
+no remote, an update names your latest commit and machines fetch it from the hub.
+
+A remote is still recommended, as a backup that doesn't live on the hub's machine. Add one
+and push once:
 
 ```sh
 git -C ~/Knowledge remote add origin git@github.com:you/knowledge.git
 git -C ~/Knowledge push -u origin main
 ```
 
-The `-u` matters: an update names the commit your branch's upstream points at, and
-machines fetch exactly that. Keep the repo private; it holds your memory and
-instructions.
+With a remote, each Send pushes to it after your passkey tap and the update names the
+pinned commit (the `-u` sets the upstream branch). Machines still fetch from the hub, and
+fall back to the remote only when the hub can't serve an update's files. Memory notes your
+agents write on other machines still travel through the knowledge repo's git remote, so
+those machines need the remote (and credentials for it) to share memory. Keep the repo
+private; it holds your memory and instructions.
 
 ## The quick way
 

@@ -77,6 +77,65 @@ pub fn release(hub: &str, token: &str) -> Result<Option<SignedRelease>, ReleaseE
     }
 }
 
+/// The hub's `/api/source/{key}/{commit}`: the pinned trees a copy lacks, as git packs.
+#[derive(Clone)]
+pub struct HubTrees {
+    /// The hub's origin, such as `https://hub.example.ts.net`.
+    pub hub: String,
+    pub token: String,
+}
+
+impl std::fmt::Debug for HubTrees {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HubTrees")
+            .field("hub", &self.hub)
+            .field("token", &"<hidden>")
+            .finish()
+    }
+}
+
+impl crate::sources::Hub for HubTrees {
+    fn tree(&self, key: &str, commit: &str) -> Result<Box<dyn std::io::Read>, String> {
+        use mixtape_core::release::SourceId;
+        if !matches!(
+            SourceId::from_key(key),
+            Some(SourceId::Knowledge | SourceId::PublicSkills)
+        ) {
+            return Err(format!("invalid source key {key:?}"));
+        }
+        if mixtape_git::check_oid(commit).is_err() {
+            return Err(format!("invalid commit id {commit:?}"));
+        }
+        // A large tree on a slow link takes longer than the other calls' 30 seconds.
+        // Never follow redirects, so bearer tokens and requests stay on the paired hub.
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(30))
+            .timeout(Duration::from_mins(10))
+            .user_agent(concat!("mixtaped/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let resp = client
+            .get(format!("{}/api/source/{key}/{commit}", self.hub))
+            .bearer_auth(&self.token)
+            .send()
+            .map_err(|e| e.to_string())?;
+        if resp.status() != StatusCode::OK {
+            return Err(refused(resp));
+        }
+        if resp
+            .content_length()
+            .is_some_and(|n| n > mixtape_git::MAX_PACK_BYTES)
+        {
+            return Err(format!(
+                "the hub's tree pack exceeds the {} byte limit",
+                mixtape_git::MAX_PACK_BYTES
+            ));
+        }
+        Ok(Box::new(resp))
+    }
+}
+
 /// Why the hub gave no gateway token.
 #[derive(Debug)]
 pub enum GatewayTokenError {

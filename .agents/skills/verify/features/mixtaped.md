@@ -2,10 +2,15 @@
 
 mixtaped pulls the latest signed update, checks it, fetches the pinned trees and writes only
 the entries it manages in each present harness (decisions 0020, 0023, 0026, 0028).
+Each tree an update pins comes from the hub as a git pack of that tree alone
+(`/api/source/{key}/{commit}`, machine token only, `VerifiedRelease`-pinned commits only,
+validated for size/file caps and safe paths/symlinks), and from the source's remote when
+the hub can't serve it and the update names one (decision 00XX).
 
 ## Routes
 - `POST /api/pair`
 - `GET /api/release`
+- `GET /api/source/{key}/{commit}`
 - `POST /api/report`
 - `GET /machines`
 

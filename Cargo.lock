@@ -2540,6 +2540,8 @@ dependencies = [
  "base64 0.23.1",
  "diffy",
  "form_urlencoded",
+ "http-body",
+ "mixtape-client",
  "mixtape-core",
  "mixtape-fs",
  "mixtape-gateway",

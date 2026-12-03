@@ -51,11 +51,20 @@ Each machine learns your passkeys when it pairs. On every run, mixtaped:
 - checks every repo it downloads against the exact contents the update names, before
   using it.
 
-## GitHub is treated as untrusted
+## Where the files come from
 
-Machines fetch your repos from their git remotes, such as GitHub. Mixtape doesn't trust
-that copy: if anything there differs from what your signed update names, mixtaped refuses
-it. Keep the knowledge repo private anyway; it holds your memory and instructions.
+Machines fetch the files an update names from the hub, and from the repo's git remote
+(such as GitHub) only when the hub can't serve them. Mixtape trusts neither copy: packs
+from the hub are unpacked with strict checks in an isolated staging area, checked against
+the signed tree hash and tree safety rules (size/file caps, safe paths, no escaping
+symlinks or special entries) before moving into place, so a hub or a remote can't change
+what your agents get.
+
+A machine's token (never a gateway or CLI admin token) lets it download exactly the files
+of the commits your verified updates named, for your knowledge and public skills repos:
+the files as they are at that commit, with no history, no other commit and no other repo.
+Removing a machine on the Machines page ends its token. Keep the knowledge repo private
+anyway; it holds your memory and instructions.
 
 ## mixtaped stays in its lane
 
