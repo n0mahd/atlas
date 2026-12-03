@@ -75,6 +75,9 @@ pub(crate) struct Entry {
     #[serde(rename = "type")]
     pub kind: String,
     pub sha: String,
+    /// Byte size reported by GitHub for `blob` entries, when present.
+    #[serde(default)]
+    pub size: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

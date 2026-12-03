@@ -31,6 +31,10 @@ pub(crate) struct Upstream {
     pub side: Side,
     /// It holds links, submodules or names Mixtape won't write.
     pub unsupported: bool,
+    /// Sum of blob sizes declared in the tree listing (0 when sizes were omitted).
+    pub declared_bytes: u64,
+    /// True if any declared blob size already exceeds `MAX_BLOB_BYTES`.
+    pub oversized_blob: bool,
 }
 
 /// The folder a record's skill is in, with its tree SHA. With no path in the record (older
@@ -100,6 +104,8 @@ pub(crate) fn upstream_of(entries: &[Entry], folder: &str, sha: &str) -> Upstrea
     };
     let mut files = BTreeMap::new();
     let mut unsupported = false;
+    let mut declared_bytes = 0_u64;
+    let mut oversized_blob = false;
     for e in entries.iter().filter(|e| e.kind != "tree") {
         let Some(rel) = e.path.strip_prefix(&prefix) else {
             continue;
@@ -111,6 +117,12 @@ pub(crate) fn upstream_of(entries: &[Entry], folder: &str, sha: &str) -> Upstrea
         if !regular || !is_safe_rel(rel) || !super::github::is_sha(&e.sha) {
             unsupported = true;
             continue;
+        }
+        if let Some(sz) = e.size {
+            if sz > super::github::MAX_BLOB_BYTES as u64 {
+                oversized_blob = true;
+            }
+            declared_bytes = declared_bytes.saturating_add(sz);
         }
         files.insert(
             rel.to_owned(),
@@ -130,6 +142,14 @@ pub(crate) fn upstream_of(entries: &[Entry], folder: &str, sha: &str) -> Upstrea
             && is_safe_rel(rel)
             && super::github::is_sha(&e.sha)
         {
+            if !mixtape_fs::lock::is_unhashed_path(rel)
+                && let Some(sz) = e.size
+            {
+                if sz > super::github::MAX_BLOB_BYTES as u64 {
+                    oversized_blob = true;
+                }
+                declared_bytes = declared_bytes.saturating_add(sz);
+            }
             files.insert(
                 rel.to_owned(),
                 UpFile {
@@ -149,6 +169,8 @@ pub(crate) fn upstream_of(entries: &[Entry], folder: &str, sha: &str) -> Upstrea
         files,
         side,
         unsupported,
+        declared_bytes,
+        oversized_blob,
     }
 }
 
@@ -587,6 +609,7 @@ mod tests {
             mode: mode.to_owned(),
             kind: kind.to_owned(),
             sha: "a".repeat(40),
+            size: None,
         }
     }
 

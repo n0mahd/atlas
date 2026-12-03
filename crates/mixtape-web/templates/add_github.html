@@ -32,6 +32,7 @@
       <ul class="rows">
         {% for sk in skills %}
         <li><div class="row static">
+          <input type="hidden" name="pin" value="{{ sk.tree_sha }}:{{ sk.folder }}">
           <label>
             <input type="checkbox" name="skill" value="{{ sk.folder }}"{% if sk.already_exists %} disabled{% endif %}>
             <span class="row-name">{{ sk.slug }}</span>

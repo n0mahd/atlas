@@ -216,6 +216,12 @@ async fn inspect_candidate(
     if up.side.len() > MAX_FILES || up.files.len() > MAX_FILES {
         return Err(format!("Too many files (over {MAX_FILES})."));
     }
+    if up.oversized_blob {
+        return Err("Contains a file over the 5 MB per-file limit.".to_owned());
+    }
+    if up.declared_bytes > MAX_BYTES {
+        return Err("Skill exceeds the 20 MB size limit.".to_owned());
+    }
     let skill_md_key = up
         .side
         .keys()
@@ -316,6 +322,15 @@ pub(crate) async fn discover_skills(
     spec: &GitHubRepoSpec,
     existing: &BTreeSet<Slug>,
 ) -> Result<DiscoveryResult, String> {
+    discover_folders(github, spec, existing, None).await
+}
+
+async fn discover_folders(
+    github: &GitHub,
+    spec: &GitHubRepoSpec,
+    existing: &BTreeSet<Slug>,
+    only_folders: Option<&BTreeSet<&str>>,
+) -> Result<DiscoveryResult, String> {
     let tree = github
         .list_tree(&spec.owner, &spec.repo, spec.git_ref.as_deref())
         .await
@@ -331,6 +346,11 @@ pub(crate) async fn discover_skills(
             None if e.path.eq_ignore_ascii_case("skill.md") => String::new(),
             _ => continue,
         };
+        if let Some(wanted) = only_folders
+            && !wanted.contains(folder.as_str())
+        {
+            continue;
+        }
         folders.insert(folder);
     }
 
@@ -565,8 +585,9 @@ fn build_install_plan(
 }
 
 /// Plans and commits installing `selected_folders` from `spec` into `target` in one atomic
-/// change, updating project `skills-lock.json` inside the commit or global `.skill-lock.json`
-/// atomically after the commit succeeds.
+/// change, verifying each selected folder's pinned `tree_sha` from the discovery step before
+/// writing, and updating project `skills-lock.json` inside the commit or global
+/// `.skill-lock.json` atomically after the commit succeeds.
 pub(crate) async fn install_selected(
     s: &AppState,
     headers: &axum::http::HeaderMap,
@@ -574,12 +595,25 @@ pub(crate) async fn install_selected(
     spec: &GitHubRepoSpec,
     target: &str,
     selected_folders: &[String],
+    pins: &BTreeMap<String, String>,
 ) -> Result<change::Outcome, change::ChangeError> {
     change::authorise(s, headers, csrf)?;
     if selected_folders.is_empty() {
         return Err(change::ChangeError::Refused(
             "Select at least one skill to install; nothing changed.".to_owned(),
         ));
+    }
+    let wanted: BTreeSet<&str> = selected_folders.iter().map(String::as_str).collect();
+    for folder in &wanted {
+        match pins.get(*folder) {
+            Some(sha) if crate::updates::github::is_sha(sha) => {}
+            _ => {
+                return Err(change::ChangeError::Refused(
+                    "Missing discovery pin for one or more selected skills; discover again."
+                        .to_owned(),
+                ));
+            }
+        }
     }
     let (home, kind, root, prefix) = resolve_target(s, target).map_err(|e| match e {
         AppError::Bad(m) => change::ChangeError::Refused(m),
@@ -590,14 +624,20 @@ pub(crate) async fn install_selected(
         .await
         .map_err(|_| change::ChangeError::Refused("Could not read the store.".to_owned()))?;
     let existing = existing_slugs_in(&snap.catalog.skills, &home);
-    let discovered = discover_skills(&s.updates.github, spec, &existing)
+    let discovered = discover_folders(&s.updates.github, spec, &existing, Some(&wanted))
         .await
         .map_err(change::ChangeError::Refused)?;
 
-    let wanted: BTreeSet<&str> = selected_folders.iter().map(String::as_str).collect();
     let mut picked: Vec<DiscoveredSkill> = Vec::new();
     for skill in discovered.skills {
         if wanted.contains(skill.folder.as_str()) {
+            let expected = pins.get(skill.folder.as_str()).map(String::as_str);
+            if expected != Some(skill.tree_sha.as_str()) {
+                return Err(change::ChangeError::Refused(format!(
+                    "'{}' changed on GitHub since you looked; discover again to review the new version.",
+                    skill.slug
+                )));
+            }
             if skill.already_exists {
                 return Err(change::ChangeError::Refused(format!(
                     "A skill named '{}' already exists there; nothing changed.",
@@ -609,7 +649,7 @@ pub(crate) async fn install_selected(
     }
     if picked.len() != wanted.len() {
         return Err(change::ChangeError::Refused(
-            "One or more selected skills could not be verified from GitHub; nothing changed."
+            "One or more selected skills changed or could not be verified from GitHub; discover again."
                 .to_owned(),
         ));
     }

@@ -498,12 +498,13 @@ pub fn read_or_fresh(path: &Path, kind: LockKind) -> Result<LockFile, LockError>
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Atomically writes the global `skills` CLI lock file (temp file + rename), creating its
-/// parent directory (`0700`) if missing and refusing symlinks on either the parent
-/// directory or the target file itself.
+/// parent directory (`0700`) if missing and refusing symlinks on either the immediate
+/// parent directory or the target file itself.
 ///
 /// # Errors
-/// `LockError::Link` if the parent directory or target file is a symlink, `Invalid` if the
-/// path has no parent/filename or points to a non-file, or `Io` on filesystem failure.
+/// `LockError::Link` if the immediate parent directory or target file is a symlink,
+/// `Invalid` if the path has no parent/filename or points to a non-file, or `Io` on
+/// filesystem failure.
 pub fn write_global_lock(path: &Path, text: &str) -> Result<(), LockError> {
     let parent = path
         .parent()

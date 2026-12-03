@@ -1767,7 +1767,47 @@ async fn add_from_github_discovers_validates_and_installs_global_and_project() {
         "unsafe slug must be refused: {page}"
     );
 
-    // Install socratic-tutor into Global.
+    let tutor_pin = format!("{}:socratic-tutor", tree_sha(tutor_files));
+    assert!(
+        page.contains(&format!(r#"name="pin" value="{tutor_pin}""#)),
+        "discover page must pin each discovered skill's tree SHA: {page}"
+    );
+
+    // Missing discovery pin is refused (409).
+    let (status, _, body) = hub
+        .post(
+            "/skills/add-github/install",
+            &[
+                ("repo", "janestreet/agent_skills"),
+                ("target", "global"),
+                ("skill", "socratic-tutor"),
+            ],
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("Missing discovery pin"), "{body}");
+
+    // Stale discovery pin (upstream changed since discover) is refused (409).
+    let stale_pin = format!("{}:socratic-tutor", "0".repeat(40));
+    let (status, _, body) = hub
+        .post(
+            "/skills/add-github/install",
+            &[
+                ("repo", "janestreet/agent_skills"),
+                ("target", "global"),
+                ("skill", "socratic-tutor"),
+                ("pin", stale_pin.as_str()),
+            ],
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("changed on GitHub since you looked"),
+        "{body}"
+    );
+    assert!(!hub.knowledge.join("skills/socratic-tutor").exists());
+
+    // Install socratic-tutor into Global with matching pin.
     let (status, location, body) = hub
         .post(
             "/skills/add-github/install",
@@ -1775,6 +1815,7 @@ async fn add_from_github_discovers_validates_and_installs_global_and_project() {
                 ("repo", "janestreet/agent_skills"),
                 ("target", "global"),
                 ("skill", "socratic-tutor"),
+                ("pin", tutor_pin.as_str()),
             ],
         )
         .await;
@@ -1821,6 +1862,7 @@ async fn add_from_github_discovers_validates_and_installs_global_and_project() {
                 ("repo", "janestreet/agent_skills"),
                 ("target", "global"),
                 ("skill", "socratic-tutor"),
+                ("pin", tutor_pin.as_str()),
             ],
         )
         .await;
@@ -1835,6 +1877,7 @@ async fn add_from_github_discovers_validates_and_installs_global_and_project() {
                 ("repo", "janestreet/agent_skills"),
                 ("target", "shop"),
                 ("skill", "socratic-tutor"),
+                ("pin", tutor_pin.as_str()),
             ],
         )
         .await;
@@ -1868,6 +1911,7 @@ async fn add_from_github_discovers_validates_and_installs_global_and_project() {
         .await;
     assert_eq!(status, StatusCode::OK, "{root_page}");
     assert!(root_page.contains("solo-skill"), "{root_page}");
+    let root_pin = format!("{}:", tree_sha(&[("SKILL.md", root_md, false)]));
     let (status, _, body) = hub
         .post(
             "/skills/add-github/install",
@@ -1876,6 +1920,7 @@ async fn add_from_github_discovers_validates_and_installs_global_and_project() {
                 ("git_ref", "v2"),
                 ("target", "global"),
                 ("skill", ""),
+                ("pin", root_pin.as_str()),
             ],
         )
         .await;

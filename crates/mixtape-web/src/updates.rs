@@ -1723,6 +1723,7 @@ struct DiscoveredView {
     slug: String,
     description: String,
     folder: String,
+    tree_sha: String,
     file_count: usize,
     flags: Vec<String>,
     already_exists: bool,
@@ -1853,6 +1854,7 @@ fn to_discovered_views(
             slug: sk.slug.to_string(),
             description: sk.description,
             folder: sk.folder,
+            tree_sha: sk.tree_sha,
             file_count: sk.files.len(),
             flags: sk.scan.reasons(),
             already_exists: sk.already_exists,
@@ -1985,7 +1987,16 @@ pub(crate) async fn add_github_install(
         .filter(|(k, _)| k == "skill")
         .map(|(_, v)| v.clone())
         .collect();
-    match discover::install_selected(&s, &headers, &csrf, &spec, target, &selected).await {
+    let mut pins: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    for (k, v) in &fields {
+        if k == "pin"
+            && let Some((sha, folder)) = v.split_once(':')
+            && github::is_sha(sha)
+        {
+            pins.insert(folder.to_owned(), sha.to_owned());
+        }
+    }
+    match discover::install_selected(&s, &headers, &csrf, &spec, target, &selected, &pins).await {
         Ok(outcome) => {
             let next = if target.is_empty() || target == "global" || target == "private" {
                 "/skills".to_owned()
