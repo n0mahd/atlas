@@ -47,9 +47,10 @@ pub struct Pass {
     pub report: Report,
 }
 
-/// This login's gateway token, fetched from the hub when it is missing and some hub or
-/// remote server is meant for this machine. Without one, the gateway entries Mixtape wrote
-/// before stay as they are, and the reason is reported.
+/// This login's gateway token: fetched from the hub when it is missing and some hub or
+/// remote server is meant for this machine, and always exposed as `mcp.access` when the
+/// token files are present so agents automatically get the built-in `mixtape` MCP server.
+/// Without a token, gateway entries Mixtape wrote before stay as they are.
 fn gateway_access(
     paths: &Paths,
     config: &Config,
@@ -58,14 +59,11 @@ fn gateway_access(
     out: &mut Outcome,
 ) {
     config.machine.clone_into(&mut mcp.machine);
-    if !mcp
+    let needs_gateway = mcp
         .gateway
         .iter()
-        .any(|s| s.allows_machine(&config.machine))
-    {
-        return;
-    }
-    if !crate::gateway::present(&paths.home) && !dry_run {
+        .any(|s| s.allows_machine(&config.machine));
+    if needs_gateway && !crate::gateway::present(&paths.home) && !dry_run {
         match crate::http::gateway_token(&config.hub, &config.token) {
             Ok(token) => {
                 if let Err(e) = crate::gateway::store(&paths.home, &token) {

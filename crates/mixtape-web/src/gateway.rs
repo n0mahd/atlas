@@ -181,6 +181,7 @@ pub(crate) async fn reload(s: &AppState) {
 // ---------------------------------------------------------------- routes
 
 /// `/gateway/<server>`: Streamable HTTP for agents, with their machine's gateway token.
+/// `/gateway/mixtape` serves the built-in Core Mixtape MCP server.
 pub(crate) async fn serve(
     State(s): State<AppState>,
     Path(server): Path<String>,
@@ -188,6 +189,9 @@ pub(crate) async fn serve(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    if server == mixtape_core::catalog::mcp::BUILTIN_SERVER {
+        return crate::core_mcp::handle(&s, method, headers, body).await;
+    }
     match &s.gateway {
         Some(gw) => gw.handle(&server, method, headers, body).await,
         None => StatusCode::NOT_FOUND.into_response(),

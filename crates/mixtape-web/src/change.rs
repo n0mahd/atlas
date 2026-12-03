@@ -156,6 +156,34 @@ pub(crate) async fn commit_change(
     outcome
 }
 
+/// Runs `apply` and commits `repos` for an authenticated built-in MCP tool call.
+///
+/// Always carries the `Mixtape-Change: mcp` trailer, never pushes automatically, and
+/// never signs or stores a release (changes reach machines only after the owner reviews
+/// and taps their passkey on the hub). Callers must have already authenticated the
+/// machine's gateway token.
+pub(crate) async fn commit_mcp(
+    s: &AppState,
+    machine: &str,
+    mut repos: Vec<RepoChange>,
+    apply: Apply,
+) -> Result<Outcome, ChangeError> {
+    let w = Arc::clone(s.writer.as_ref().ok_or(ChangeError::ReadOnly)?);
+    for r in &mut repos {
+        r.message = mixtape_git::with_mcp_trailer(&r.message, machine);
+    }
+    let writer = Arc::clone(&w);
+    let outcome = tokio::task::spawn_blocking(move || run(&writer.git, false, &repos, apply))
+        .await
+        .unwrap_or_else(|_| {
+            Err(ChangeError::Refused(
+                "The change stopped unexpectedly.".to_owned(),
+            ))
+        });
+    s.invalidate().await;
+    outcome
+}
+
 /// Changes `mixtape/placements.toml` alone, as one commit in the knowledge repo: the file
 /// is read and written inside the change, under the git lock (see [`rewrite_placements`]).
 pub(crate) async fn edit_placements(

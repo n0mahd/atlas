@@ -27,6 +27,9 @@ use crate::kernel::{HarnessKind, Slug};
 /// The file's path inside the knowledge repo.
 pub const MCP_FILE: &str = "mcp.toml";
 
+/// The reserved server name for the hub's built-in Mixtape MCP server (`/gateway/mixtape`).
+pub const BUILTIN_SERVER: &str = "mixtape";
+
 /// The largest `mcp.toml` Mixtape reads, on the hub's check before sending and on every
 /// machine alike, so a machine never runs servers the owner wasn't shown.
 pub const MCP_MAX_BYTES: u64 = 256 * 1024;
@@ -192,6 +195,11 @@ impl LocalServer {
                     .to_owned(),
             )
         })?;
+        if name.as_str() == BUILTIN_SERVER {
+            return Err(McpError::Invalid(format!(
+                "the name {BUILTIN_SERVER:?} is reserved for Mixtape's built-in MCP server"
+            )));
+        }
         if looks_secret(name.as_str()) {
             return Err(McpError::Secret("its name".to_owned()));
         }
@@ -605,5 +613,11 @@ mod tests {
         d.harnesses = Some(HarnessFilter::Except(BTreeSet::from([HarnessKind::Pi])));
         let s = LocalServer::new("x", d).unwrap();
         assert!(s.wants(HarnessKind::Codex) && !s.wants(HarnessKind::Pi));
+    }
+
+    #[test]
+    fn builtin_mixtape_name_is_reserved() {
+        let err = LocalServer::new(BUILTIN_SERVER, def("x")).unwrap_err();
+        assert!(err.to_string().contains("reserved"), "{err}");
     }
 }

@@ -101,6 +101,18 @@ pub(crate) async fn delete_skills(
     plan.commit(s, headers, csrf).await
 }
 
+/// Deletes skills via an authenticated built-in MCP tool call, reusing [`plan_delete`]
+/// and committing with `Mixtape-Change: mcp`.
+pub(crate) async fn delete_skills_mcp(
+    s: &AppState,
+    machine: &str,
+    skills: Vec<(SkillHome, Slug)>,
+) -> Result<Outcome, ChangeError> {
+    let st = s.clone();
+    let plan = blocking(move || plan_delete(&st, &skills)).await?;
+    plan.commit_mcp(s, machine).await
+}
+
 /// Moves skills' folders to another home (Global ↔ a project, private ↔ public),
 /// carrying each placement (per-agent `off` stays; `only-projects` is dropped when it
 /// becomes a project skill) and the `skills` CLI's lock record when there is one. Never
@@ -551,6 +563,20 @@ impl Plan {
             Ok(())
         });
         commit_change(s, headers, csrf, self.repos, apply).await
+    }
+
+    async fn commit_mcp(self, s: &AppState, machine: &str) -> Result<Outcome, ChangeError> {
+        if self.repos.is_empty() {
+            return Ok(Outcome::Unchanged);
+        }
+        let writes = self.writes;
+        let apply: Apply = Box::new(move || {
+            for w in writes {
+                w.run()?;
+            }
+            Ok(())
+        });
+        crate::change::commit_mcp(s, machine, self.repos, apply).await
     }
 }
 
