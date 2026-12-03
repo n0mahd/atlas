@@ -25,6 +25,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | Deleting memory notes and hooks | `crates/mixtape-web/src/memory_ops.rs`, `crates/mixtape-web/src/import.rs` (`delete_hook`) |
 | Editing, adding, renaming a skill's files | `crates/mixtape-fs/src/skill_files.rs`, `crates/mixtape-web/src/skill_files.rs` |
 | The look: design system, theme switch, folding | `documents/design.md`, `crates/mixtape-web/static/mixtape.css`, `crates/mixtape-web/static/mixtape.js`, `crates/mixtape-web/templates/base.html` |
+| Home: Get started, tiles, To review | `crates/mixtape-web/src/home.rs` (Get started), `crates/mixtape-web/src/views.rs` (`overview`), `crates/mixtape-web/templates/overview.html` |
 | Bringing things into Mixtape, Tidy up | `crates/mixtape-fs/src/outside.rs`, `crates/mixtape-web/src/import.rs`, `crates/mixtape-web/src/tidy.rs` |
 | A hook's command and the script it carries | `crates/mixtape-core/src/catalog/hook_command.rs` (reading the line), `crates/mixtape-fs/src/hook_carry.rs` (copying the script), `crates/mixtape-web/src/hook_repair.rs` (Home's one-time repair), `crates/mixtape-client/src/desired.rs` (`keep_what_runs_here`) |
 | Instruction files | `crates/mixtape-harness/src/readers.rs`, `crates/mixtape-harness/src/instructions.rs`, `crates/mixtape-web/src/instructions_manage.rs` |

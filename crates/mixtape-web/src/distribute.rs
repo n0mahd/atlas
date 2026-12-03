@@ -150,6 +150,7 @@ pub(crate) fn history(w: &Writer) -> Vec<UpdateRow> {
 }
 
 /// Saved changes that aren't on the machines yet.
+#[derive(Debug)]
 pub(crate) enum Waiting {
     /// Knowledge has no commits yet: nothing to send, and nothing to say.
     Empty,
@@ -1805,11 +1806,14 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_change_is_pushed_signed_and_sent_once() {
         let hub = SendHub::new();
+        // Before the first update, Get started's last step is where Home sends.
         let (_, home) = call(&hub.app, hub.get("/")).await;
         assert!(
-            home.contains("Nothing has been sent to your machines yet"),
+            home.contains("Send your first update") && home.contains("One passkey tap signs it"),
             "{home}"
         );
+        assert_eq!(home.matches(r#"data-action="send""#).count(), 1, "{home}");
+        assert!(!home.contains("Nothing has been sent"), "{home}");
 
         // A saved but unpushed change in each store repo.
         let bare = hub.home.join("Knowledge.git");
@@ -1909,7 +1913,12 @@ pub(crate) mod tests {
             home.contains("1 change isn&#39;t on your machines yet"),
             "{home}"
         );
-        assert!(home.contains(r#"data-action="send""#));
+        assert_eq!(home.matches(r#"data-action="send""#).count(), 1, "{home}");
+        // Sent, but no machine paired: Get started stays, with that one step left.
+        assert!(
+            home.contains("Update 1 sent") && home.contains("3 of 4"),
+            "{home}"
+        );
     }
 
     #[tokio::test]

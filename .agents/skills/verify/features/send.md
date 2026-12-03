@@ -15,7 +15,8 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
 - `POST /memory/{name}/edit`
 
 ## Sub-features
-- Send on Home ("To Review" row with **Send**) when changes are waiting, and **Send now**
+- Send on Home when changes are waiting (Get started's "Send your first update" before the
+  first update, a To review row with **Send** after it; see `home.md`), and **Send now**
   in Settings → Updates; one passkey tap signs update N.
 - Send pushes Knowledge first when it has unpushed commits; public skills are never pushed.
 - Save sends: with "Send changes to my machines when I save" on, Save on an edit page saves
@@ -47,7 +48,7 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
 - `/releases` redirects to Settings → Updates.
 
 ## How to get to it (owner's view)
-Home → To Review → Send. Or Settings → Updates → Send now. Or any Knowledge edit page
+Home → Get started's step 4, or To review → Send. Or Settings → Updates → Send now. Or any Knowledge edit page
 (Memory → a note → Edit) → Save.
 
 ## Journeys

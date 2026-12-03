@@ -900,10 +900,11 @@ async fn nothing_is_flagged_missing_before_an_update_reaches_this_machine() {
         attention.body
     );
     let home = get(&hub, "/").await;
-    // This Knowledge has no remote, so Home says so and offers no Send that would fail.
+    // This Knowledge has no remote, so Get started says so (with how to add one) and
+    // offers no Send that would fail.
     assert!(
-        home.body
-            .contains("get updates until Knowledge has a remote"),
+        home.body.contains("Knowledge needs a git remote first")
+            && home.body.contains("remote add origin"),
         "{}",
         home.body
     );

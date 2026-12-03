@@ -61,7 +61,7 @@ test.use({ worldOptions: { tag: "harnesses" } });
 
 test("the owner sends and a laptop with every harness applies it", async ({ owner, world }) => {
   await owner.goto("/");
-  await expect(owner.getByText("Nothing has been sent to your machines yet")).toBeVisible();
+  await expect(owner.locator("section.get-started")).toContainText("Send your first update");
   await shot(owner, "front page before Send");
   await sendFromFrontPage(owner);
   await shot(owner, "sent");

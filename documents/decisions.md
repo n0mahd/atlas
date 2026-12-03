@@ -1570,3 +1570,25 @@ markers (`mixtape-mcp`, `# mixtape:`, `mixtape:` JSON keys), web assets and sess
 identifiers (`/static/mixtape.css`, `/static/mixtape.js`, `__Host-mixtape`, `mixtape-csrf`,
 `X-Mixtape-CSRF`), deploy/CI workflows, E2E suite (`mixtape-verify`), and documentation now
 use Mixtape consistently throughout with zero legacy brand references remaining.
+
+## 00XX · 2026-12-03 · Guided first-run on Home
+A new hub's owner had no thread to follow: Home said "Nothing has been sent", Tidy up
+offered outside skills, and nothing mentioned the passkey or pairing a machine. Home now
+shows **Get started**, a four-step checklist in one sheet under the banner: add your
+passkey, bring in what's here, add a machine, send your first update. The first step left
+with an action has the one solid button; done steps are ticked and muted. Once all four
+are done the sheet is gone and Home is the banner, the tiles and To review.
+
+Every step is read from what the hub holds (`mixtape-web::home`: passkeys, the catalog and
+the outside scan, paired clients, the release store), not from a "done" marker, so it can't
+drift from the truth. Passkeys and sent updates stay, so in practice it comes back only if
+every machine is removed, showing that one step. This replaces the parked `first-run`
+branch's marker file and its separate Needs a look page: Mixtape's To review on Home stays
+the one list of what waits, and Get started takes over its rows only where they would say
+the same thing twice (the first Send, and bringing in while Mixtape holds nothing).
+
+To review also lists outside notes and the owner's own outside hooks not yet decided on,
+each one row leading to that page's Outside Mixtape (tool-owned hooks don't count). Home's
+tiles are now five, one per stripe, adding MCP servers. The fix that a hook already brought
+in stops showing as outside (`mixtape-fs::outside`, `already_in_mixtape`) was already on
+`main`.

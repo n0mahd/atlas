@@ -61,6 +61,8 @@ extra text behind an intentional expand or click.
   Phones get a top bar.
 - Home opens with one dark brand banner (tape ground, faint scanlines, emblem, wordmark, one
   line of what Mixtape does) in both themes. No other page has a banner, glow or scanlines.
+  Below it: on a new hub only, a Get started sheet (four numbered steps, done ones ticked
+  and muted, one solid button); then five count tiles in stripe order; then To review.
 - Masthead is one clean row: optional back button on sub-pages, 22px `h1`, quiet count, scope
   picker.
 - Sections sit in rounded sheets (`8px` radius, `1px` borders, subtle header bar) with pill

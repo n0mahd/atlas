@@ -1,9 +1,18 @@
 MIXTAPE
 Skills, instructions, memory, hooks and MCP servers, kept once and carried to every agent.
+Get started2 of 4
+Add your passkeyAdded
+Bring in what's here5 skills, 3 notes and 1 hook in Mixtape
+3
+Add a machineEach one takes every update you send
+Add
+4
+Send your first updateOne passkey tap signs it
+Send
 5Skills3 global, 2 in projects
 2Instructionsfiles
 3Memorynotes in Mixtape
 1Hooks0 outside Mixtape
-§To review2
-Nothing has been sent to your machines yetSend
+0MCP servers0 local, 0 through the hub
+§To review1
 1 project skillTidy up

@@ -17,8 +17,9 @@ test("Send on the front page pushes Knowledge and signs the next update", async 
   expect(remoteHead(world, "Knowledge"), "not pushed yet").not.toBe(head);
 
   await owner.goto("/");
+  // Before the first update, Send is Get started's last step; after it, To review's.
   const needs = owner.locator("section[data-passkey]");
-  await expect(needs).toContainText(/Nothing has been sent to your machines yet|aren't on your machines yet|isn't on your machines yet/);
+  await expect(needs).toContainText(/Send your first update|aren't on your machines yet|isn't on your machines yet/);
   await shot(owner, "home with changes waiting");
   const taps = await signCount(auth);
   await needs.getByRole("button", { name: "Send" }).click();

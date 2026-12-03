@@ -403,12 +403,43 @@ pub struct Notice {
     pub action: &'static str,
 }
 
+/// Home's tiles and To review. `bringing_in`: Get started's second step is open and
+/// leads to what is outside Mixtape, so To review doesn't list it too.
 #[must_use]
 pub fn overview(
     snap: &Snapshot,
     paired: &[String],
     this_machine: &Result<String, String>,
+    bringing_in: bool,
 ) -> Overview {
+    let c = &snap.catalog;
+    // A machine limit that holds a paired machine is the owner's choice working (the Hooks
+    // page shows it); only one that holds none is something to review.
+    let hook_problems = c.hooks.iter().filter_map(|h| {
+        let why = machines_problem(h.manifest.machines.as_deref()?, paired)?;
+        Some(ProblemRow {
+            path: h.path.clone(),
+            message: format!("{} {why}", h.name),
+        })
+    });
+    Overview {
+        repairs: crate::hook_repair::rows(&snap.outside, this_machine),
+        tiles: tiles(snap),
+        problems: c
+            .problems
+            .iter()
+            .map(|p| ProblemRow {
+                path: p.path.clone(),
+                message: p.message.clone(),
+            })
+            .chain(hook_problems)
+            .collect(),
+        notices: notices(snap, bringing_in),
+    }
+}
+
+/// One tile per stripe, in the logo's order; none while the hub holds and finds nothing.
+fn tiles(snap: &Snapshot) -> Vec<Tile> {
     let c = &snap.catalog;
     let global = c
         .skills
@@ -417,21 +448,96 @@ pub fn overview(
         .count();
     let store_memory = c.memory.iter().filter(|m| m.scope == Scope::Global).count();
     let found_hooks: usize = snap.harnesses.iter().map(|h| h.hooks.len()).sum();
+    let servers = c.mcp_servers.len() + c.mcp_gateway.len();
+    let empty = c.skills.is_empty()
+        && c.instructions.is_empty()
+        && c.memory.is_empty()
+        && c.hooks.is_empty()
+        && found_hooks == 0
+        && servers == 0;
+    if empty {
+        return Vec::new();
+    }
+    vec![
+        Tile {
+            label: "Skills",
+            count: c.skills.len(),
+            detail: format!("{global} global, {} in projects", c.skills.len() - global),
+            href: "/skills",
+            stripe: stripe("/skills"),
+        },
+        Tile {
+            label: "Instructions",
+            count: c.instructions.len(),
+            detail: "files".to_owned(),
+            href: "/instructions",
+            stripe: stripe("/instructions"),
+        },
+        Tile {
+            label: "Memory",
+            count: store_memory,
+            detail: "notes in Mixtape".to_owned(),
+            href: "/memory",
+            stripe: stripe("/memory"),
+        },
+        Tile {
+            label: "Hooks",
+            count: c.hooks.len() + found_hooks,
+            detail: format!("{found_hooks} outside Mixtape"),
+            href: "/hooks",
+            stripe: stripe("/hooks"),
+        },
+        Tile {
+            label: "MCP servers",
+            count: servers,
+            detail: format!(
+                "{} local, {} through the hub",
+                c.mcp_servers.len(),
+                c.mcp_gateway.len()
+            ),
+            href: "/mcp",
+            stripe: stripe("/mcp"),
+        },
+    ]
+}
+
+/// To review's links: what waits outside Mixtape (unless Get started leads there) and
+/// project skills Claude can't use.
+fn notices(snap: &Snapshot, bringing_in: bool) -> Vec<Notice> {
     let mut notices = Vec::new();
-    // A new hub's first step: bring in what this machine already has.
-    let fresh = c.skills.is_empty() && c.instructions.is_empty() && c.memory.is_empty();
-    if fresh && crate::import::outside_count(snap) > 0 {
-        notices.push(Notice {
-            text: "Bring in the skills already on this machine".to_owned(),
-            href: "/skills/tidy".to_owned(),
-            action: "Bring in",
-        });
-    } else if let Some(text) = crate::tidy::offer(snap) {
-        notices.push(Notice {
-            text,
-            href: "/skills/tidy".to_owned(),
-            action: "Tidy up",
-        });
+    if !bringing_in {
+        if let Some(text) = crate::tidy::offer(snap) {
+            notices.push(Notice {
+                text,
+                href: "/skills/tidy".to_owned(),
+                action: "Tidy up",
+            });
+        }
+        // Outside notes and the owner's own hooks wait for a decision: bring in or leave.
+        let found = crate::home::Found::of(snap);
+        let outside = [
+            (
+                found.notes,
+                "outside note",
+                "outside notes",
+                "/memory#outside",
+            ),
+            (
+                found.hooks,
+                "outside hook",
+                "outside hooks",
+                "/hooks#outside",
+            ),
+        ];
+        for (n, one, many, href) in outside {
+            if n > 0 {
+                notices.push(Notice {
+                    text: crate::import::plural(n, one, many),
+                    href: href.to_owned(),
+                    action: "Review",
+                });
+            }
+        }
     }
     for p in &snap.projects {
         let n = claude_missing(snap, p);
@@ -443,67 +549,7 @@ pub fn overview(
             });
         }
     }
-    // A machine limit that holds a paired machine is the owner's choice working (the Hooks
-    // page shows it); only one that holds none is something to review.
-    let hook_problems: Vec<ProblemRow> = c
-        .hooks
-        .iter()
-        .filter_map(|h| {
-            let why = machines_problem(h.manifest.machines.as_deref()?, paired)?;
-            Some(ProblemRow {
-                path: h.path.clone(),
-                message: format!("{} {why}", h.name),
-            })
-        })
-        .collect();
-    let empty = fresh && c.hooks.is_empty() && found_hooks == 0;
-    Overview {
-        repairs: crate::hook_repair::rows(&snap.outside, this_machine),
-        tiles: if empty {
-            Vec::new()
-        } else {
-            vec![
-                Tile {
-                    label: "Skills",
-                    count: c.skills.len(),
-                    detail: format!("{global} global, {} in projects", c.skills.len() - global),
-                    href: "/skills",
-                    stripe: stripe("/skills"),
-                },
-                Tile {
-                    label: "Instructions",
-                    count: c.instructions.len(),
-                    detail: "files".to_owned(),
-                    href: "/instructions",
-                    stripe: stripe("/instructions"),
-                },
-                Tile {
-                    label: "Memory",
-                    count: store_memory,
-                    detail: "notes in Mixtape".to_owned(),
-                    href: "/memory",
-                    stripe: stripe("/memory"),
-                },
-                Tile {
-                    label: "Hooks",
-                    count: c.hooks.len() + found_hooks,
-                    detail: format!("{found_hooks} outside Mixtape"),
-                    href: "/hooks",
-                    stripe: stripe("/hooks"),
-                },
-            ]
-        },
-        problems: c
-            .problems
-            .iter()
-            .map(|p| ProblemRow {
-                path: p.path.clone(),
-                message: p.message.clone(),
-            })
-            .chain(hook_problems)
-            .collect(),
-        notices,
-    }
+    notices
 }
 
 // ---------------------------------------------------------------- skills

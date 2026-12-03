@@ -4,6 +4,7 @@
 
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, shot } from "../../lib/owner.mjs";
+import { createWorld, destroyWorld } from "../../lib/world.mjs";
 import { SCHEMES, SCREENS, settle, strangerPage, screensSeed } from "../../lib/screens.mjs";
 
 test.use({ worldOptions: { purpose: "a11y", seedWith: screensSeed } });
@@ -85,6 +86,28 @@ for (const scheme of SCHEMES) {
       verdict(found);
     } finally {
       await s.context.close();
+    }
+  });
+
+  // A new hub with no passkey: Home's Get started, signed out.
+  test(`axe: front, first run (${scheme})`, async ({ browser }, info) => {
+    const fresh = await createWorld(`${info.project.name}-axe-first-run-${scheme}`, { firstRunMinutes: 30 });
+    const s = await strangerPage(browser, fresh, info);
+    try {
+      await s.page.emulateMedia({ colorScheme: scheme });
+      const found = [];
+      for (const width of WIDTHS[info.project.name]) {
+        await s.page.setViewportSize({ width, height: info.project.use.viewport.height });
+        await s.page.goto("/");
+        await expect(s.page.getByRole("heading", { name: "Get started" })).toBeVisible();
+        await settle(s.page);
+        await shot(s.page, `front, first run (${scheme}) at ${width}px`);
+        found.push(...(await audit(s.page, `front, first run (${scheme}) at ${width}px`)));
+      }
+      verdict(found);
+    } finally {
+      await s.context.close();
+      await destroyWorld(fresh);
     }
   });
 }

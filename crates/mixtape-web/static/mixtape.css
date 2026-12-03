@@ -524,7 +524,7 @@ details[open] > summary .chev::before { transform: rotate(45deg); }
 .lede { margin: 4px 0 0; font-size: 14.5px; color: var(--ink-soft); }
 .banner .lede { margin: 0; font-size: 15px; color: var(--tape-text); }
 .tiles {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px;
   margin-bottom: 18px;
 }
 .tile {
@@ -538,6 +538,19 @@ details[open] > summary .chev::before { transform: rotate(45deg); }
 .tile .count { font-family: var(--ui); font-weight: 600; font-size: 28px; line-height: 1.15; letter-spacing: -0.02em; }
 .tile .label { font-family: var(--ui); font-weight: 600; font-size: 14.5px; color: var(--ink); }
 .tile .detail { font-size: 13px; color: var(--muted); }
+
+/* Get started: a numbered checklist in a sheet, gone once the hub is set up. */
+.get-started { margin-bottom: 18px; }
+.steps .step { gap: 12px; }
+.step-mark {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border-radius: 50%;
+  border: 1px solid var(--hair-strong); color: var(--muted);
+  font-family: var(--mono); font-size: 11.5px;
+}
+.step.done .step-mark { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.step.done .row-name { color: var(--muted); }
+.steps .info { margin-left: 0; }
 
 /* ------------------------------------------------------------ reading pages */
 
@@ -970,6 +983,7 @@ form.row.static { margin: 0; }
 /* ------------------------------------------------------------ responsive */
 
 @media (max-width: 1000px) {
+  .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .split { grid-template-columns: 1fr; }
   .aside { position: static; }
 }
@@ -996,6 +1010,7 @@ form.row.static { margin: 0; }
   main { padding: 14px 16px 40px; }
   .tiles { grid-template-columns: 1fr 1fr; gap: 10px; }
   .tile { padding: 14px; }
+  .tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .banner { gap: 16px; padding: 18px; }
   .banner-emblem { width: 76px; }
   .wordmark { font-size: 32px; }

@@ -26,7 +26,8 @@ the rail picks between them.
 - `GET /static/{*path}`
 
 ## Sub-features
-- Each screen in light and dark: front, skills list, skills with a drawer open, skill
+- Each screen in light and dark: front (Get started at 2 of 4), front on a new hub with no
+  passkey (`front-first-run`), skills list, skills with a drawer open, skill
   detail, instructions list and detail, memory list, memory with Select on, the memory
   confirm page (two notes), memory detail, hooks, MCP, machines, machines with a pairing
   command, settings, the edit page, Tidy up (shop's copy of pdf-tools).

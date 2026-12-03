@@ -114,6 +114,24 @@ for (const scheme of SCHEMES) {
     await s.context.close();
   });
 
+  // A new hub, no passkey yet: Home's Get started leads with it (signed out, first-run window).
+  test(`front: first run (${scheme})`, async ({ browser }, info) => {
+    const fresh = await createWorld(`${info.project.name}-front-first-run-${scheme}`, { firstRunMinutes: 30 });
+    try {
+      const s = await strangerPage(browser, fresh, info);
+      await s.page.emulateMedia({ colorScheme: scheme });
+      await s.page.goto("/");
+      await expect(s.page.getByRole("link", { name: "Create passkey" })).toBeVisible();
+      await settle(s.page);
+      await snap(s.page, `front-first-run-${scheme}.png`);
+      if (scheme === "light") await words(s.page, "front-first-run");
+      expect(s.problems).toEqual([]);
+      await s.context.close();
+    } finally {
+      await destroyWorld(fresh);
+    }
+  });
+
   for (const [mode, opts, handle] of [
     ["first run", { firstRunMinutes: 30 }, "Create passkey"],
     ["closed", { firstRunMinutes: 0 }, null],

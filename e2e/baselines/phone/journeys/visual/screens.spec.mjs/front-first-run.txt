@@ -1,0 +1,17 @@
+MIXTAPE
+Skills, instructions, memory, hooks and MCP servers, kept once and carried to every agent.
+Get started1 of 4
+1
+Add your passkeyIt signs every update you send
+Create passkey
+Bring in what's here4 skills, 3 notes and 1 hook in Mixtape
+3
+Add a machineEach one takes every update you send
+Add
+4
+Send your first updateNeeds your passkey
+4Skills3 global, 1 in projects
+2Instructionsfiles
+3Memorynotes in Mixtape
+1Hooks0 outside Mixtape
+0MCP servers0 local, 0 through the hub

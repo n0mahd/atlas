@@ -11,6 +11,7 @@ pub mod clients;
 mod distribute;
 mod edit;
 mod gateway;
+mod home;
 mod hook_repair;
 mod icons;
 mod import;
@@ -565,7 +566,10 @@ async fn not_found() -> AppError {
 struct OverviewPage {
     page: Page,
     v: views::Overview,
-    /// "3 changes aren't on your machines yet", when some are waiting.
+    /// Get started, until the hub is set up (`home`).
+    start: Option<home::GetStarted>,
+    /// "3 changes aren't on your machines yet", when some are waiting and Get started
+    /// isn't offering the first Send itself.
     waiting: Option<String>,
     /// Send can deliver something (offered only then).
     can_send: bool,
@@ -820,11 +824,18 @@ async fn overview(
     q.apply(&mut page, &s);
     let waiting = distribute::waiting(&s).await;
     let can_send = waiting.as_ref().is_some_and(distribute::Waiting::sendable);
-    let waiting = waiting.and_then(|w| w.text());
+    let text = waiting.as_ref().and_then(distribute::Waiting::text);
+    let start = home::facts(&s, &snap, page.signed_in, waiting)
+        .as_ref()
+        .and_then(home::get_started);
+    // Until the first update is sent, Get started's last step is where Send lives.
+    let waiting = text.filter(|_| start.as_ref().is_none_or(|g| g.sent));
+    let bringing_in = start.as_ref().is_some_and(|g| g.bringing_in);
     Ok(Html(
         OverviewPage {
             page,
-            v: views::overview(&snap, &s.paired_machines(), &s.this_machine()),
+            v: views::overview(&snap, &s.paired_machines(), &s.this_machine(), bringing_in),
+            start,
             waiting,
             can_send,
         }
