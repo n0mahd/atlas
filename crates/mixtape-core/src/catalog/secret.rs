@@ -661,6 +661,14 @@ pub fn secret_in_script(text: &str) -> bool {
 /// on, so a refusal can say where without repeating the line.
 #[must_use]
 pub fn secret_line(text: &str) -> Option<usize> {
+    secret_lines(text).first().copied()
+}
+
+/// Every line (counting from 1, in order, each once) that [`secret_in_script`] would find
+/// a secret on. The content scanner (`crate::scan`) flags each of them, so a file's
+/// secrets are judged by this one detector wherever they show.
+#[must_use]
+pub fn secret_lines(text: &str) -> Vec<usize> {
     // In a shell script, `$name` inside double quotes is an expansion, not a literal.
     let shell = text.lines().next().is_some_and(|l| {
         l.starts_with("#!")
@@ -669,17 +677,19 @@ pub fn secret_line(text: &str) -> Option<usize> {
                 .any(|s| l.split(['/', ' ']).any(|w| w == *s))
     });
     let lines: Vec<&str> = text.lines().collect();
-    let key_block = (0..lines.len())
-        .find(|&i| private_key_block(lines[i], lines.get(i + 1).copied()))
-        .map(|i| i + 1);
-    let other = logical_lines(text)
-        .into_iter()
-        .find(|(_, l)| secret_in_line(l, shell))
-        .map(|(n, _)| n);
-    match (key_block, other) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    }
+    let mut found: Vec<usize> = (0..lines.len())
+        .filter(|&i| private_key_block(lines[i], lines.get(i + 1).copied()))
+        .map(|i| i + 1)
+        .collect();
+    found.extend(
+        logical_lines(text)
+            .into_iter()
+            .filter(|(_, l)| secret_in_line(l, shell))
+            .map(|(n, _)| n),
+    );
+    found.sort_unstable();
+    found.dedup();
+    found
 }
 
 /// A literal default in a shell expansion under a key name: `${PUSHOVER_TOKEN:-x}`,
@@ -861,8 +871,17 @@ fn known_token(word: &str) -> bool {
             .windows(3)
             .any(|w| w.iter().all(u8::is_ascii_digit));
         let random = digit_run || rest.bytes().any(|b| b.is_ascii_uppercase()) || rest.len() >= 24;
-        rest.len() >= 12 && random && rest.matches('_').count() <= 1
+        rest.len() >= 12 && random && rest.matches('_').count() <= 1 && !filler(rest)
     })
+}
+
+/// Filler such as `xxxxxxxxxxxx` or `000000000000`: too few distinct characters to be a
+/// real token (`ghp_xxxx…` in a README).
+fn filler(rest: &str) -> bool {
+    let mut seen: Vec<u8> = rest.bytes().map(|b| b.to_ascii_lowercase()).collect();
+    seen.sort_unstable();
+    seen.dedup();
+    seen.len() < 6
 }
 
 /// `scheme://user:password@host` with a literal password.

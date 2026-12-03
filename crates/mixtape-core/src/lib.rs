@@ -7,4 +7,5 @@ pub mod catalog;
 pub mod distribution;
 pub mod kernel;
 pub mod release;
+pub mod scan;
 pub mod untrusted;

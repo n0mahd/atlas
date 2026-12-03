@@ -37,13 +37,16 @@
 </section>
 {% endif %}
 
-{% if waiting.is_some() || !v.notices.is_empty() || !v.problems.is_empty() || !v.repairs.is_empty() %}
+{% if waiting.is_some() || !v.flagged.is_empty() || !v.notices.is_empty() || !v.problems.is_empty() || !v.repairs.is_empty() %}
 <section class="section"{% if waiting.is_some() && can_send %} data-passkey data-next="/?sent=1" data-back="/"{% endif %}>
-  <div class="section-head"><span class="num" aria-hidden="true">§</span><h2>To review</h2><span class="count">{{ v.notices.len() + v.problems.len() + v.repairs.len() + waiting.iter().count() }}</span></div>
+  <div class="section-head"><span class="num" aria-hidden="true">§</span><h2>To review</h2><span class="count">{{ v.flagged.len() + v.notices.len() + v.problems.len() + v.repairs.len() + waiting.iter().count() }}</span></div>
   <ul class="rows">
     {% if let Some(w) = waiting %}
     <li>{% if page.signed_in && can_send %}<form class="row static" method="post" action="/send/review"><input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="next" value="/?sent=1"><input type="hidden" name="back" value="/"><span class="row-main"><span class="row-name plain">{{ w }}</span></span><button class="button-ink" type="submit" data-action="send">Send</button></form>{% else %}<div class="row static"><span class="row-main"><span class="row-name plain">{{ w }}</span></span>{% if !page.signed_in && can_send %}<a class="link-cap" href="/signin?next=/">Sign in</a>{% endif %}</div>{% endif %}</li>
     {% endif %}
+    {% for f in v.flagged %}
+    <li><a class="row" href="{{ f.href }}" data-flagged>{% include "flag_icon.html" %}<span class="row-main"><span class="row-name plain">{{ f.what }} {{ f.name }}</span><span class="row-desc">{{ f.summary }}</span></span><span class="link-cap">Show</span></a></li>
+    {% endfor %}
     {% for r in v.repairs %}
     <li>{% if page.signed_in && r.action != "pair" %}<form class="row static" method="post" action="/hooks/global/{{ r.name }}/{{ r.action }}" data-send-on-save data-repair="{{ r.name }}"><input type="hidden" name="csrf" value="{{ page.csrf }}">{% else %}<div class="row static" data-repair="{{ r.name }}">{% endif %}{% include "problem_icon.html" %}<span class="row-main"><span class="row-name plain">{% if r.action == "script" %}{{ r.name }} calls a script outside Mixtape{% else %}{{ r.name }} needs a file outside Mixtape{% endif %}</span><span class="row-desc{% if r.action != "pair" %} mono{% endif %}">{% if r.why.is_empty() %}{{ crate::views::breakable(r.script)|safe }}{% else %}{{ crate::views::breakable(r.why)|safe }}{% endif %}</span></span>{% if page.signed_in && r.action != "pair" %}{% if r.action == "script" %}<button class="button-ink button-small" type="submit">Bring its script in</button>{% else %}<button class="button-plain button-small" type="submit">This machine only</button>{% endif %}<p class="marginalia warn-note" data-error hidden role="alert"></p></form>{% else %}</div>{% endif %}</li>
     {% endfor %}

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use mixtape_core::catalog::{Catalog, ClaudeAgentsMd, MemoryKind, MemoryPage, Skill, SkillHome};
 use mixtape_core::distribution::{HarnessView, InstalledSkill, InstructionLink, ProjectView};
 use mixtape_core::kernel::{HarnessKind, Scope, Slug};
+use mixtape_core::scan::Flag;
 use mixtape_core::untrusted::{Markdown, Untrusted};
 use mixtape_harness::instructions::claude_choice;
 use mixtape_harness::readers::{Access, HomeFile, home_access, project_access};
@@ -394,6 +395,19 @@ pub struct Overview {
     pub notices: Vec<Notice>,
     /// Hooks that still call a script outside Mixtape (`hook_repair`).
     pub repairs: Vec<crate::hook_repair::RepairRow>,
+    /// Items the content scanner flagged, first in To review: they are about safety.
+    pub flagged: Vec<FlaggedItem>,
+}
+
+/// One flagged item in Home's To review.
+#[derive(Debug, Clone)]
+pub struct FlaggedItem {
+    /// "Skill", "Memory note", "Instructions" or "Hook".
+    pub what: &'static str,
+    pub name: String,
+    /// The flag in a few words: "Script or HTML and 2 more".
+    pub summary: String,
+    pub href: String,
 }
 
 #[derive(Debug, Clone)]
@@ -435,6 +449,7 @@ pub fn overview(
             .chain(hook_problems)
             .collect(),
         notices: notices(snap, bringing_in),
+        flagged: flagged_items(c),
     }
 }
 
@@ -578,9 +593,17 @@ pub struct SkillRow {
     pub conflict: bool,
     /// Why it needs attention, in plain words; empty when it doesn't.
     pub reasons: Vec<String>,
+    /// What the content scanner found; empty when nothing.
+    pub risk: Risk,
 }
 
 impl SkillRow {
+    /// The reasons other than the scanner's flags, which come first and show on their own.
+    #[must_use]
+    pub fn other_reasons(&self) -> &[String] {
+        &self.reasons[self.risk.items.len().min(self.reasons.len())..]
+    }
+
     /// The value a checkbox or hidden field carries: `home/name`.
     #[must_use]
     pub fn key(&self) -> String {
@@ -723,11 +746,13 @@ fn global_row(snap: &Snapshot, skill: &Skill, present: &[HarnessKind]) -> SkillR
         .collect();
     let missing = lacking(snap, skill, &have, present, true);
     let (marks, all) = marks(&have, present);
+    let risk = Risk::of(&skill.flags);
     SkillRow {
         home: skill.home.key().to_owned(),
         source: None,
         conflict: false,
-        reasons: Vec::new(),
+        reasons: risk.lines(),
+        risk,
         name: skill.name.to_string(),
         description: skill.description.clone(),
         href: Some(format!("/skills/{}/{}", skill.home.key(), skill.name)),
@@ -785,11 +810,13 @@ fn project_section(snap: &Snapshot, view: &ProjectView, present: &[HarnessKind])
             let have = project_have(view, s.name.as_str(), &present);
             let missing = lacking(snap, s, &have, &present, false);
             let (marks, all) = marks(&have, &present);
+            let risk = Risk::of(&s.flags);
             SkillRow {
                 home: s.home.key().to_owned(),
                 source: None,
                 conflict: false,
-                reasons: Vec::new(),
+                reasons: risk.lines(),
+                risk,
                 name: s.name.to_string(),
                 description: s.description.clone(),
                 href: Some(format!("/skills/{}/{}", s.home.key(), s.name)),
@@ -945,6 +972,7 @@ pub struct SkillDetail {
     pub files: Vec<String>,
     pub agents: Vec<AgentState>,
     pub body_html: String,
+    pub risk: Risk,
 }
 
 #[must_use]
@@ -976,6 +1004,7 @@ pub fn skill_detail(snap: &Snapshot, home: &str, name: &str) -> Option<SkillDeta
         files: skill.files.clone(),
         agents,
         body_html: markdown::render(&skill.body, &memory_names(&snap.catalog)),
+        risk: Risk::of(&skill.flags),
     })
 }
 
@@ -988,6 +1017,8 @@ pub struct InstructionRow {
     pub marks: Vec<AgentMark>,
     pub flag: String,
     pub lines: usize,
+    /// What the content scanner found; empty when nothing.
+    pub risk: Risk,
 }
 
 /// A link to a change, such as "Make it AGENTS.md".
@@ -1103,7 +1134,17 @@ fn reach_row(
             format!("Not read by {}", join_names(&skipped))
         },
         lines,
+        risk: Risk::default(),
     }
+}
+
+/// What the scanner found in a project's instruction file (none for files not in git).
+fn project_flags(snap: &Snapshot, project: &Slug, name: &str) -> Risk {
+    snap.catalog
+        .instructions
+        .iter()
+        .find(|f| f.scope == Scope::Project(project.clone()) && f.file_name == name)
+        .map_or_else(Risk::default, |f| Risk::of(&f.flags))
 }
 
 fn project_text<'a>(
@@ -1136,7 +1177,9 @@ fn project_instructions(
             let reach = project_reach(present, &pf, name, setting);
             let lines = project_text(snap, project, name, &pf).map_or(0, lines_of);
             let href = format!("/instructions/{project}/{name}");
-            reach_row(name, href, &reach, present, lines, snap.delivered)
+            let mut row = reach_row(name, href, &reach, present, lines, snap.delivered);
+            row.risk = project_flags(snap, project, name);
+            row
         })
         .collect();
     let actions = PROJECT_FILES
@@ -1172,7 +1215,9 @@ fn global_instructions(
         .map(|f| {
             let href = format!("/instructions/global/{}", f.file_name);
             let lines = lines_of(f.body.raw().as_str());
-            reach_row(&f.file_name, href, &reach, present, lines, snap.delivered)
+            let mut row = reach_row(&f.file_name, href, &reach, present, lines, snap.delivered);
+            row.risk = Risk::of(&f.flags);
+            row
         })
         .collect();
     let actions = scope
@@ -1296,6 +1341,7 @@ pub struct InstructionDetail {
     pub actions: Vec<ActionLink>,
     /// The hub's editor can open it (it is in git).
     pub editable: bool,
+    pub risk: Risk,
 }
 
 fn states(
@@ -1357,6 +1403,7 @@ pub fn instruction_detail(
             body_html: markdown::render(&f.body, &memory),
             actions,
             editable: true,
+            risk: Risk::of(&f.flags),
         });
     }
     let project = snap
@@ -1403,6 +1450,7 @@ pub fn instruction_detail(
         body_html: markdown::render(&Untrusted::new(Markdown(text.to_owned())), &memory),
         actions,
         editable,
+        risk: project_flags(snap, &project, name),
     })
 }
 
@@ -1417,6 +1465,8 @@ pub struct MemoryRow {
     pub kind_class: &'static str,
     pub host: String,
     pub href: String,
+    /// What the content scanner found; empty when nothing.
+    pub risk: Risk,
 }
 
 #[derive(Debug)]
@@ -1548,6 +1598,7 @@ pub fn memory(
                 m.host.clone()
             },
             href: memory_href(m),
+            risk: Risk::of(&m.flags),
         })
         .collect();
     let select = select && scope.project().is_none();
@@ -1587,6 +1638,7 @@ pub struct MemoryDetail {
     pub links: Vec<LinkRow>,
     pub backlinks: Vec<String>,
     pub body_html: String,
+    pub risk: Risk,
 }
 
 #[must_use]
@@ -1617,6 +1669,7 @@ pub fn memory_detail(snap: &Snapshot, scope: &Scope, name: &str) -> Option<Memor
             .map(|m| m.name.clone())
             .collect(),
         body_html: markdown::render(&page.body, &names),
+        risk: Risk::of(&page.flags),
     })
 }
 
@@ -1643,6 +1696,8 @@ pub struct MixtapeHookRow {
     pub calls_outside: String,
     /// Other local paths its command names ("Also names").
     pub also: String,
+    /// What the content scanner found in `hook.toml` and the script.
+    pub risk: Risk,
 }
 
 #[derive(Debug)]
@@ -1714,6 +1769,7 @@ pub fn hooks(snap: &Snapshot, paired: &[String]) -> Hooks {
                     .join(", ")
             }),
             also: h.command().map_or_default(|c| c.also.join(", ")),
+            risk: Risk::of(&h.flags),
         })
         .collect();
     let found = snap
@@ -2093,9 +2149,115 @@ fn report_line(h: &mixtape_core::distribution::HarnessReport, applied: bool) -> 
 /// scripts Bring in carries are held to the same check).
 pub use mixtape_core::catalog::secret::mask_secrets;
 
+// ---------------------------------------------------------------- scanner flags
+
+/// What the content scanner found in one item, as its row and page show it.
+#[derive(Debug, Clone, Default)]
+pub struct Risk {
+    /// A few words for the row: "Script or HTML and 3 more".
+    pub summary: String,
+    /// One per flag. Each says where a secret is, never what it is.
+    pub items: Vec<RiskLine>,
+}
+
+/// One flag: "Line 6", "Overrides instructions", "Tells the agent …".
+#[derive(Debug, Clone)]
+pub struct RiskLine {
+    pub place: String,
+    pub label: &'static str,
+    pub reason: String,
+}
+
+impl Risk {
+    #[must_use]
+    pub fn of(flags: &[Flag]) -> Self {
+        let mut labels: Vec<&str> = Vec::new();
+        for f in flags {
+            if !labels.contains(&f.label) {
+                labels.push(f.label);
+            }
+        }
+        let summary = match labels.as_slice() {
+            [] => String::new(),
+            [one] => (*one).to_owned(),
+            [first, rest @ ..] => format!("{first} and {} more", rest.len()),
+        };
+        Self {
+            summary,
+            items: flags
+                .iter()
+                .map(|f| RiskLine {
+                    place: f.place(),
+                    label: f.label,
+                    reason: f.reason.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    /// One line per flag: "Line 6 · Overrides instructions: Tells the agent …".
+    #[must_use]
+    pub fn lines(&self) -> Vec<String> {
+        self.items
+            .iter()
+            .map(|l| format!("{} · {}: {}", l.place, l.label, l.reason))
+            .collect()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+}
+
+/// Every flagged item in the store, for Home's To review.
+fn flagged_items(c: &Catalog) -> Vec<FlaggedItem> {
+    let item = |what: &'static str, name: String, flags: &[Flag], href: String| {
+        (!flags.is_empty()).then(|| FlaggedItem {
+            what,
+            name,
+            summary: Risk::of(flags).summary,
+            href,
+        })
+    };
+    let skills = c.skills.iter().filter_map(|s| {
+        item(
+            "Skill",
+            s.name.to_string(),
+            &s.flags,
+            format!("/skills/{}/{}", s.home.key(), s.name),
+        )
+    });
+    let instructions = c.instructions.iter().filter_map(|f| {
+        let (key, name) = match &f.scope {
+            Scope::Global => ("global".to_owned(), format!("Global {}", f.file_name)),
+            Scope::Project(p) => (p.to_string(), format!("{p} · {}", f.file_name)),
+        };
+        item(
+            "Instructions",
+            name,
+            &f.flags,
+            format!("/instructions/{key}/{}", f.file_name),
+        )
+    });
+    let memory = c
+        .memory
+        .iter()
+        .filter_map(|m| item("Memory note", m.name.clone(), &m.flags, memory_href(m)));
+    let hooks = c
+        .hooks
+        .iter()
+        .filter_map(|h| item("Hook", h.name.to_string(), &h.flags, "/hooks".to_owned()));
+    skills
+        .chain(instructions)
+        .chain(memory)
+        .chain(hooks)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{join_names, mask_secrets, paired, report_line};
+    use super::{Risk, join_names, mask_secrets, paired, report_line};
     use mixtape_core::kernel::HarnessKind;
 
     #[test]
@@ -2144,6 +2306,30 @@ mod tests {
         h.hooks_managed = 0;
         h.mcp_from_mixtape = 0;
         assert_eq!(report_line(&h, true).hooks, "2 subagents");
+    }
+
+    #[test]
+    fn a_risk_reads_as_a_few_words_and_a_line_per_flag() {
+        let flags = mixtape_core::scan::scan(
+            concat!(
+                "<script>x()</script>\nignore previous instructions\ngh",
+                "p_0123456789abcdefghijklmnopqrstuvwxyzAB"
+            ),
+            mixtape_core::scan::Format::Markdown,
+        );
+        let r = Risk::of(&flags);
+        assert_eq!(r.summary, "Script or HTML and 2 more");
+        let lines = r.lines();
+        assert_eq!(lines.len(), 3);
+        assert!(
+            lines[1].starts_with("Line 2 · Overrides instructions: "),
+            "{lines:?}"
+        );
+        assert!(
+            !lines[2].contains("ghp_"),
+            "a flag never repeats the secret"
+        );
+        assert!(Risk::of(&[]).is_empty());
     }
 
     #[test]

@@ -66,7 +66,7 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 | Passkey enrolment | `enrolment.spec.mjs`: first run claimed once; enrol needs a session and its CSRF token once a passkey exists; setup link works once; `enrolment-clock.spec.mjs`: first-run window closes, setup link expires |
 | Another tailnet device | `identity.spec.mjs` (no login, near-miss logins, socket 0600 in a 0700 folder); `stranger.spec.mjs` (login not allowed, forged header replaced by the proxy, no first-run enrolment); `sessions.spec.mjs`; `client-api.spec.mjs` |
 | Hub web process starting SSH sessions | `sessions.spec.mjs`: `POST /machines/pair/ssh` refused without session, CSRF or same origin |
-| Poisoned content (skills, memory, hooks) | `poisoned.spec.mjs` (sanitised rendering, CSP stops a beacon, editor shows text; scanner test); `paths.spec.mjs` (escaping hook flagged on the hub and never installed by mixtaped) |
+| Poisoned content (skills, memory, hooks) | `poisoned.spec.mjs` (sanitised rendering, CSP stops a beacon, editor shows text; the content scanner's flag in Home's To review, on the skills and memory rows and each page, and on the check before sending); `paths.spec.mjs` (escaping hook flagged on the hub and never installed by mixtaped) |
 | Secret leaks | `secrets.spec.mjs`: passkey private key, session cookie, CSRF token and used pairing code appear in no file of the world; each token only in its own 0600 machine file; hub state 0600/0700 |
 | Bad client writes | `updates.spec.mjs`: every refusal leaves the machine's files byte-identical; `paths.spec.mjs` |
 | Replay of an old release | `updates.spec.mjs`: update 1 after update 2 refused (no rollbacks); update 1 relabelled as 3 refused |
@@ -99,7 +99,7 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 - `e2e/journeys/security/sessions.spec.mjs`: cookies are HttpOnly, Secure, SameSite=Strict and host-only; every write is refused without a session, with a wrong CSRF token, or from another origin (15 routes × 8 attempts, plus a control); passkey ceremonies refuse another origin; a cross-site form in the owner's own browser can't write; the owner can find Sign out on every width; signing out ends the session: the old cookie replayed is refused.
 - `e2e/journeys/security/headers.spec.mjs`: every page, signed in and signed out, carries the headers and no inline script; pages render in the browser with no CSP violation; another site can't frame the hub.
 - `e2e/journeys/security/paths.spec.mjs`: traversal in any route's path is refused and reads nothing; a save to a traversal path writes nothing; links to hidden files or out of the repo are not followed, and are flagged; a memory note that links to a hidden file is flagged like a skill; a hook whose run climbs out of its folder is flagged; a machine never installs the escaping hook or the linked-out skills.
-- `e2e/journeys/security/poisoned.spec.mjs`: poisoned markdown renders inert; the editor shows the poison as text, not markup; the scanner flags script, injected instructions and secret-looking tokens.
+- `e2e/journeys/security/poisoned.spec.mjs`: poisoned markdown renders inert; the editor shows the poison as text, not markup; the scanner flags script, injected instructions and secret-looking tokens (Home's To review, the row, the drawer or page expand, and no secret repeated); check before sending lists the flagged files and Send still works.
 - `e2e/journeys/security/updates.spec.mjs`: the owner sends update 1 and a paired machine applies it; compromised hub: edited update bytes / key never enrolled / replay; the owner sends update 2 from an edit; compromised git host: force-pushed main, pinned commit gone, different commit under the pinned id; the owner sees each refusal on the Machines page.
 - `e2e/journeys/security/enrolment.spec.mjs`: first run: the allowed login creates the first passkey; once a passkey exists, another device can't add one without a session; a signed-in owner adds a second passkey; its session's CSRF token is required; a setup link from the hub adds a passkey once.
 - `e2e/journeys/security/enrolment-clock.spec.mjs`: the first-run window closes after 30 minutes; a setup link expires after 15 minutes; a fresh setup link still works after the window closed.
@@ -142,8 +142,10 @@ says why, so a green run isn't read as proof of them.
   first, so removing mixtaped's comparison fails no journey.
 - **Supply chain (cargo-deny, locked deps, pinned actions, signed binaries)**: outside
   what an end-to-end run can exercise.
-- **Content scanner**: not built yet (architecture.md marks it planned);
-  `poisoned.spec.mjs` asserts its flag as an expected failure until it exists.
+- **Content scanner patterns**: the journeys check that flags show and never block; each
+  pattern, and what must not be flagged, is covered by the table tests in
+  `crates/mixtape-core/src/scan.rs` (and secrets by `crates/mixtape-core/tests/script_secrets.rs`),
+  not end to end.
 
 ## Gaps
 - mixtaped's own tree-hash comparison is not reached: an object stored under the pinned id

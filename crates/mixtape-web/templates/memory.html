@@ -61,6 +61,7 @@
             <span class="row-main">
               <span class="row-name">{{ r.name }}</span>
             </span>
+            {% if !r.risk.is_empty() %}<span class="row-flag risk-flag" title="{{ r.risk.summary }}">{% include "flag_icon.html" %}<span class="risk-text">{{ r.risk.summary }}</span></span>{% endif %}
             {% if !r.host.is_empty() %}<span class="row-meta">{{ r.host }}</span>{% endif %}
             <span class="row-kind {{ r.kind_class }}">{{ r.kind }}</span>
             <span class="chev right" aria-hidden="true"></span>

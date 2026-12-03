@@ -68,6 +68,20 @@
       {% endfor %}
     </ul>
     {% endif %}
+    {% if !flagged.is_empty() %}
+    <div class="section-head"><span class="num">{{ flagged_num }}</span><h2>Flagged</h2><span class="count">{{ flagged.len() }}</span></div>
+    <p class="section-note">Read these before you send. A flag never stops the update.</p>
+    <ul class="rows flagged">
+      {% for f in flagged %}
+      <li>
+        <details class="row">
+          <summary>{% include "flag_icon.html" %}<span class="row-main"><span class="row-name mono-name">{{ crate::views::breakable(f.name)|safe }}</span></span><span class="row-flag">{{ f.risk.summary }}</span><span class="chev" aria-hidden="true"></span></summary>
+          <div class="drawer"><ul class="risk-lines">{% for l in f.risk.items %}<li><span class="risk-place">{{ l.place }}</span><span class="risk-label">{{ l.label }}</span><span class="risk-why">{{ l.reason }}</span></li>{% endfor %}</ul></div>
+        </details>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
     {% if let Some(o) = others %}
     <details class="row help others">
       <summary><span class="row-main"><span class="row-name plain">{{ o.line }}</span></span><span class="chev" aria-hidden="true"></span></summary>

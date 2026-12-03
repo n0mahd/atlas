@@ -64,6 +64,8 @@ pub struct HookDef {
     /// The one command its script runs, when the script only wraps a command (what Bring
     /// in writes; [`super::hook_command::wrapper_line`]).
     pub script_line: Option<String>,
+    /// What the content scanner found in `hook.toml` and the script.
+    pub flags: Vec<crate::scan::Flag>,
 }
 
 impl HookDef {

@@ -12,6 +12,10 @@
 - `POST /send/finish`
 
 ## Sub-features
+- Content scanner (decision "Content scanner flags risky text without blocking"): a flagged
+  instruction file shows the red `!` and a few words on its row in place of
+  the reach flag, and its page has the flag at the top of the margin with its lines behind
+  an expand. Clean ones show nothing.
 - List: Global section (`~/Knowledge/AGENTS.md`, marks for agents reading it, and once
   the hub's machine has applied every update a "Not read by <agents>" flag for installed
   agents that don't); with a project picked,

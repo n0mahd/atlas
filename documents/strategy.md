@@ -90,8 +90,7 @@ skills work about to land):
 5. `mixtape-hub` has one test (where its state folder is); configuration, the socket and
    first run have none, and the passkey
    ceremonies are tested only through the hub's pages.
-6. Planned protections the architecture page lists as not built: a content scanner,
-   signed binaries. (Tailscale WhoIs is no longer planned: it can't tie a request to a
+6. Planned protections the architecture page lists as not built: signed binaries. (Tailscale WhoIs is no longer planned: it can't tie a request to a
    peer over a Unix socket. The hub checks the socket peer's user id instead.)
 
 Then the standing items:
@@ -153,7 +152,16 @@ Then the standing items:
   overlaps (OpenCode reads both `~/.claude/skills` and `~/.agents/skills`, as before
   0027); harnesses show the copy once by name, but it is untidy. `mixtape/placements.toml`
   is rewritten by Mixtape, so comments in it are lost.
-- The check before sending (decision 0040) covers hooks and trusted passkeys. Phase 4's
+- The content scanner (decision "Content scanner flags risky text without blocking") uses
+  short pattern lists, so a reworded injection passes unflagged, and it reads only what
+  Mixtape holds (not agents' own files outside it). Its secrets come from
+  `mixtape_core::catalog::secret`, which is tuned for scripts: in prose it misses a key
+  without a known shape written as `name = value` with spaces and no quotes, and a long
+  random string with no known prefix. Mixtape's own install command
+  (`curl <hub>/install | sh`) is flagged wherever a note or skill quotes it; that is the
+  pattern working, not a false flag.
+- The check before sending (decision 0040) covers hooks, trusted passkeys and files the
+  content scanner flags. Phase 4's
   local MCP servers (`mcp.toml`) run by themselves too and must join the "runs by itself"
   group in `mixtape-web::review` when they land.
 - Frontmatter is parsed with `serde_yaml_ng`, which sits on `unsafe-libyaml`, now
