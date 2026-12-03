@@ -11,10 +11,12 @@ use std::time::Duration;
 use atlas_core::catalog::HookEvent;
 use atlas_core::kernel::{HarnessKind, Slug};
 use atlas_fs::{Project, Sources};
-use atlas_web::{Access, AppState, Writer, router};
+use atlas_web::{AppState, Writer};
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use tower::ServiceExt;
+
+mod serve;
 
 const ORIGIN: &str = "https://hub.test";
 const LOGIN: &str = "owner@github";
@@ -173,7 +175,7 @@ fn hub_with(public: bool) -> Hub {
     let state = AppState::new(sources, "test-hub", Vec::new(), Some(writer));
     Hub {
         _tmp: tmp,
-        app: router(state, Access::new(vec![LOGIN.to_owned()])),
+        app: serve::hub(state, LOGIN),
         home,
         knowledge,
         shop,

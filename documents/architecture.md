@@ -11,7 +11,7 @@ when this page and the code disagree about which crates exist or which paths it 
 |---|---|
 | A page or form in the hub | `crates/atlas-web/src/lib.rs` (routes), then the handler's module and `crates/atlas-web/templates/` |
 | Saving an edit as a commit | `crates/atlas-web/src/edit.rs`, `crates/atlas-web/src/change.rs`, `crates/atlas-git/src/lib.rs` |
-| Sign-in, sessions, passkeys | `crates/atlas-web/src/auth.rs`, `crates/atlas-signer/src/lib.rs` |
+| Sign-in, sessions, passkeys | `crates/atlas-web/src/auth.rs`, `crates/atlas-signer/src/lib.rs`; who a request is from: `crates/atlas-tailscale/src/lib.rs` |
 | Sending an update | `crates/atlas-web/src/distribute.rs`, `crates/atlas-web/src/release.rs`, `crates/atlas-core/src/release.rs` |
 | Pairing and installing on a machine | `crates/atlas-web/src/distribute.rs`, `crates/atlas-web/src/install.rs`, `crates/atlas-web/src/remote.rs` |
 | What atlasd does on a machine | `crates/atlas-client/src/pass.rs` (one run), `crates/atlas-client/src/plan.rs`, `crates/atlas-client/src/apply.rs` |
@@ -55,6 +55,7 @@ Built:
 | `atlas-verify` | Checks an update's passkey signature and returns a `VerifiedRelease`, the only form the hub stores; atlasd applies one, or the update it applied before. Pure, like the core. |
 | `atlas-web` | The hub's UI and API (axum + askama + htmx). It also holds the write logic (saving, sending, pairing, tokens, sessions), which the target design puts behind ports in the core. |
 | `atlas-client` | `atlasd`: fetch, verify, plan, apply, report; and the `atlasd machines` workstation commands. |
+| `atlas-tailscale` | Who a request is from: the login `tailscale serve` sets, believed only on a connection whose user id, as the kernel reports it (`SO_PEERCRED`), is tailscaled's. It doesn't call Tailscale's WhoIs: over a Unix socket the peer's address is only another header. |
 | `atlas-hub` | The hub binary: configuration, the Unix socket, first run. |
 | `atlas-keystore` | MCP keys on the hub: one age file per key (X25519, to the hub's own identity), read only into `Secret<T>`; export and restore of an encrypted backup. No serde, no web types. |
 | `atlas-gateway` | The MCP gateway: agents speak Streamable HTTP to it with their machine's gateway token; it checks the token and the server's scope and tool allowlist, adds the key from the keystore and forwards (remote servers) or bridges to a stdio child it runs (hub servers). It reads only `method`, the tool name and `tools/list` results, and logs machine, server, tool and verdict, never arguments or results. |
@@ -63,7 +64,6 @@ Planned (none of these exists, and nothing below may assume they do):
 
 | Crate | Role |
 |---|---|
-| `atlas-tailscale` | Identifies peers through Tailscale WhoIs, replacing trust in the header `tailscale serve` sets. |
 | `atlas-testkit` | Fakes for every port plus a contract suite each adapter must pass. Waits on the ports. |
 
 Phase 2 editing is live (decision 0016). Phase 3 is the client (`atlasd`, decision 0023).
@@ -147,6 +147,13 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
 - Who can act is guarded by a tap too: once a passkey exists, adding another, removing
   one and creating a CLI token each need a fresh tap from an enrolled passkey, and an
   enrolment finishes only under the authority it started with (decision 0038).
+- The hub trusts its own machine's Tailscale login: the installer puts it in
+  `allowed_logins`. The peer-credential check stops a local process sending a made-up
+  login to the hub's socket; it doesn't stop any local process on the hub machine (another
+  local user included) opening the hub's own Tailscale address, where `tailscale serve`
+  attaches that login. Such a process can read the hub, and in the first-run window enrol
+  the first passkey. The mitigations are a hub machine only the owner uses, or a Tailscale
+  tag or separate login for the hub machine that isn't in `allowed_logins`.
 - GitHub is untrusted storage. The hub also reads public GitHub repos (no sign-in) when the
   owner checks skills installed with `npx skills` for updates; every file is checked
   against its git SHA and nothing fetched is run (decision 0030).
@@ -201,8 +208,11 @@ Planned: `ScopedPath`,
   (passkeys require HTTPS). The hub listens on a Unix socket; `tailscale serve` fronts it
   (`deploy/`).
 - Reading: only Tailscale logins listed in the hub's config, taken from the
-  `Tailscale-User-Login` header that `tailscale serve` sets (decision 0012). Writing: a
-  passkey session as well (decision 0016).
+  `Tailscale-User-Login` header that `tailscale serve` sets (decision 0012), and only on
+  connections from tailscaled's user id (`serve_uid`, root by default). A process of the
+  hub's own user that sends the header itself gets a 403 (`atlas-tailscale`, decision
+  "The login header counts only on tailscaled's connections"). Writing: a passkey session
+  as well (decision 0016).
 - Strict CSP with no inline script, CSRF tokens, `SameSite=Strict` cookies.
 - Markdown is sanitised; askama auto-escapes everything else.
 - Pairing: the Machines page (or `atlas-hub pair-code`) issues a one-time code such as
@@ -249,7 +259,8 @@ signatures/attestations automatically in the installers.
 | Threat | Mitigation |
 |---|---|
 | Hub compromise | Not solved. An update needs a tap from the owner's passkey, which stops an attacker who only reads the hub's files or holds a session; but a hub that is taken over serves the page that asks for the tap and can misuse the next one, can withhold updates, and is trusted by any machine paired afterwards. MCP keys are in the hub's keystore, which no page shows and no session can read. Planned: signing in Local Mixtape, signed atlasd builds. |
-| Another tailnet device | Only listed Tailscale logins can read; changes need a passkey session; each machine has its own token. Planned: Tailscale WhoIs instead of the header. |
+| Another tailnet device | Only listed Tailscale logins can read; changes need a passkey session; each machine has its own token. tailscaled replaces any login header a client sends. |
+| Another process on the hub machine | The login header counts only on connections from tailscaled's user id (root or the hub's own user; nothing else can open the socket), so a process of the hub's user can't claim the owner's login on the socket. Not solved: any local process, another user's included, can open the hub's own Tailscale address, where `tailscale serve` attaches the hub machine's login, which the installer allows; it can read the hub and, in the first-run window, enrol the first passkey (mitigation: a hub machine only the owner uses, or a tag or separate login for it outside `allowed_logins`). Also, the hub's user can edit `hub.toml` (say, `serve_uid`) or the hub binary and restart the hub, and can write to the repos directly. The hub warns at start when `serve_uid` is its own user id. |
 | Hub web process starting SSH sessions | Only behind a passkey session and CSRF; the target is checked strictly and passed after `--`, never through a shell (decision 0025). |
 | Poisoned content (skills, memory, hooks) | `Untrusted<Markdown>` and sanitised rendering keep it from running in the hub's pages. Nothing yet checks what the text tells an agent to do. Planned: a scanner that flags it. |
 | Secret leaks | Tokens are stored as hashes; secret-looking values in hook commands are masked on screen (`mask_secrets`). MCP keys are age-encrypted, read only into `Secret<T>`, never logged or returned, and reach only their own server. Nothing yet stops a secret being typed into a file that goes to git. |

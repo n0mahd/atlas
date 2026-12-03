@@ -1266,9 +1266,9 @@ pub(crate) mod tests {
         let state = home.join("state");
         let writer =
             crate::Writer::open("https://hub.test", &state, std::time::Duration::ZERO).unwrap();
-        let app = crate::router(
+        let app = crate::test_router(
             crate::AppState::new(sources, "hub", vec!["laptop".into()], Some(writer)),
-            crate::Access::new(vec!["owner@github".into()]),
+            &["owner@github"],
         );
         (tmp, state, app)
     }
@@ -1418,9 +1418,9 @@ pub(crate) mod tests {
         let state = home.join("state");
         let writer =
             crate::Writer::open("https://hub.test", &state, std::time::Duration::ZERO).unwrap();
-        let app = crate::router(
+        let app = crate::test_router(
             crate::AppState::new(sources, "hub", vec!["laptop".into()], Some(writer)),
-            crate::Access::new(vec!["owner@github".into()]),
+            &["owner@github"],
         );
         let json = |path: &str, body: String, token: Option<&str>| {
             let mut r = Request::post(path)
@@ -1663,7 +1663,7 @@ pub(crate) mod tests {
                 }],
             };
             let state = crate::AppState::new(sources, "hub", Vec::new(), Some(writer));
-            let app = crate::router(state.clone(), crate::Access::new(vec![LOGIN.into()]));
+            let app = crate::test_router(state.clone(), &[LOGIN]);
             Self {
                 _tmp: tmp,
                 home,
@@ -1758,7 +1758,7 @@ pub(crate) mod tests {
                 projects: Vec::new(),
             };
             let state = crate::AppState::new(sources, "hub", Vec::new(), Some(writer));
-            let app = crate::router(state.clone(), crate::Access::new(vec![LOGIN.into()]));
+            let app = crate::test_router(state.clone(), &[LOGIN]);
             Self { state, app, ..self }
         }
 

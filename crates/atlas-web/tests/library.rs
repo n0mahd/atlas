@@ -7,12 +7,13 @@ use std::process::Command;
 
 use atlas_core::kernel::Slug;
 use atlas_fs::{Project, Sources};
-use atlas_web::{Access, AppState, Writer, router};
+use atlas_web::{AppState, Writer};
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use tower::ServiceExt;
 
 mod common;
+mod serve;
 
 const ORIGIN: &str = "https://hub.test";
 const LOGIN: &str = "owner@github";
@@ -166,7 +167,7 @@ fn hub_with(applied: bool) -> Hub {
     let csrf = writer.auth.session(&h).unwrap().csrf;
     let state = AppState::new(sources, "test-hub", Vec::new(), Some(writer))
         .with_github_stand_in("http://127.0.0.1:9", global_lock.clone());
-    let app = router(state, Access::new(vec![LOGIN.to_owned()]));
+    let app = serve::hub(state, LOGIN);
     Hub {
         _tmp: tmp,
         home,
@@ -546,10 +547,10 @@ async fn a_lock_outside_git_is_left_alone_and_the_confirmation_says_so() {
         format!("{COOKIE}={cookie}").parse().unwrap(),
     );
     let csrf = writer.auth.session(&h).unwrap().csrf;
-    let app = router(
+    let app = serve::hub(
         AppState::new(sources, "test-hub", Vec::new(), Some(writer))
             .with_github_stand_in("http://127.0.0.1:9", outside.clone()),
-        Access::new(vec![LOGIN.to_owned()]),
+        LOGIN,
     );
     let hub2 = Hub {
         _tmp: tempfile::tempdir().unwrap(),

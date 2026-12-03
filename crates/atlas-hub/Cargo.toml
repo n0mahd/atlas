@@ -12,6 +12,7 @@ atlas-keystore = { path = "../atlas-keystore" }
 atlas-signer = { path = "../atlas-signer" }
 rpassword = "7.5"
 qrcode = { version = "0.14", default-features = false }
+atlas-tailscale = { path = "../atlas-tailscale" }
 atlas-web = { path = "../atlas-web" }
 axum.workspace = true
 serde.workspace = true

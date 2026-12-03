@@ -1,5 +1,6 @@
 // Identity: the hub answers only requests that carry an allowed Tailscale login, and only
-// `tailscale serve` (the proxy here) can put one there. The socket is the trust boundary.
+// `tailscale serve` (the proxy here) can put one there. The socket is the trust boundary;
+// socket.spec.mjs shows a login sent straight to it by another process is refused.
 
 import fs from "node:fs";
 import path from "node:path";

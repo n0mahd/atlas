@@ -54,6 +54,8 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   `the_hub_runs_a_command_only_from_the_signed_update` in `crates/atlas-web/src/gateway.rs`.
 - Project skills belong to their project repo; Mixtape commits edits there (to `main`).
   Enforced by tests in `crates/atlas-web`.
+- The `Tailscale-User-Login` header counts only on connections from tailscaled's user id.
+  Enforced by `crates/atlas-web/tests/peer.rs` and `e2e/journeys/security/socket.spec.mjs`.
 - `atlas-core` stays pure. Enforced by
   `crates/atlas-core/tests/dependency_allowlist.rs`.
 - The docs describe the code. `crates/atlas-core/tests/architecture_map.rs` checks the
@@ -85,7 +87,8 @@ skills work about to land):
    first run have none, and the passkey
    ceremonies are tested only through the hub's pages.
 6. Planned protections the architecture page lists as not built: a content scanner,
-   Tailscale WhoIs, signed binaries.
+   signed binaries. (Tailscale WhoIs is no longer planned: it can't tie a request to a
+   peer over a Unix socket. The hub checks the socket peer's user id instead.)
 
 Then the standing items:
 - The rename to Mixtape is half done (decision 0064): the hub's
@@ -96,8 +99,18 @@ Then the standing items:
 - atlasd runs every minute (decision 0042). An idle run prints nothing, but a problem it
   reports (an unreachable hub, a file left alone) repeats every minute: in the journal on
   Linux, and in `~/Library/Logs/atlasd.log` on a Mac, which nothing rotates.
-- Reading trusts the `Tailscale-User-Login` header from `tailscale serve` (decision 0012);
-  writes need a passkey (0016). Any process running as the hub's user can reach the socket.
+- Reading trusts the `Tailscale-User-Login` header from `tailscale serve` (decision 0012),
+  but only on connections from tailscaled's user id (`serve_uid`, root by default); writes
+  need a passkey (0016). A process running as the hub's user can still reach the socket,
+  but it can't claim a login there. It can still edit `hub.toml` or the hub binary and
+  restart the hub, or write to the repos directly, so that account is still trusted. When
+  tailscaled runs as the hub's own user, the check can't tell them apart (the hub warns
+  at start). The check doesn't stop any process on the hub machine, another local user's
+  included, from opening the hub's own Tailscale address: `tailscale serve` attaches the
+  hub machine's login, which the installer puts in `allowed_logins`, so that process can
+  read the hub and, in the first-run window, enrol the first passkey. Mitigations: a hub
+  machine only the owner uses, or a Tailscale tag or separate login for it that isn't in
+  `allowed_logins`.
 - Passkey ceremonies, confirmation grants and a just-created CLI token waiting to be
   shown live in memory, so a hub restart in the middle of one means starting it again.
   Sessions are kept on disk (decision 0034) and name the passkey that opened them (decision 0038).

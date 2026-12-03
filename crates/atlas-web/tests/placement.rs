@@ -8,10 +8,12 @@ use std::time::Duration;
 
 use atlas_core::kernel::Slug;
 use atlas_fs::{Project, Sources};
-use atlas_web::{Access, AppState, Writer, router};
+use atlas_web::{AppState, Writer};
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use tower::ServiceExt;
+
+mod serve;
 
 const ORIGIN: &str = "https://hub.test";
 const LOGIN: &str = "owner@github";
@@ -128,9 +130,9 @@ async fn hub_with(agents: &[&str], extra: usize) -> Hub {
     };
     let writer = Writer::open(ORIGIN, &home.join("state"), Duration::from_mins(30)).unwrap();
     let cookie = writer.auth.sign_in("test-key", None);
-    let app = router(
+    let app = serve::hub(
         AppState::new(sources, "test-hub", Vec::new(), Some(writer)),
-        Access::new(vec![LOGIN.to_owned()]),
+        LOGIN,
     );
     let mut hub = Hub {
         _tmp: tmp,
