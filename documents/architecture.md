@@ -23,6 +23,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | Per-agent skill switches | `crates/atlas-harness/src/switches.rs`, `crates/atlas-harness/HARNESSES.md` |
 | Creating, moving, deleting skills | `crates/atlas-web/src/skill_ops.rs`, `crates/atlas-web/src/library_pages.rs` |
 | Deleting memory notes and hooks | `crates/atlas-web/src/memory_ops.rs`, `crates/atlas-web/src/import.rs` (`delete_hook`) |
+| Editing, adding, renaming a skill's files | `crates/atlas-fs/src/skill_files.rs`, `crates/atlas-web/src/skill_files.rs` |
 | The look: design system, theme switch, folding | `documents/design.md`, `crates/atlas-web/static/atlas.css`, `crates/atlas-web/static/atlas.js`, `crates/atlas-web/templates/base.html` |
 | Bringing things into Mixtape, Tidy up | `crates/atlas-fs/src/outside.rs`, `crates/atlas-web/src/import.rs`, `crates/atlas-web/src/tidy.rs` |
 | A hook's command and the script it carries | `crates/atlas-core/src/catalog/hook_command.rs` (reading the line), `crates/atlas-fs/src/hook_carry.rs` (copying the script), `crates/atlas-web/src/hook_repair.rs` (Home's one-time repair), `crates/atlas-client/src/desired.rs` (`keep_what_runs_here`) |

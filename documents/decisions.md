@@ -1308,3 +1308,40 @@ the hub shows (machine reports from atlasd, some MCP and import notices) still s
 crates, the `atlasd` and `atlas-hub` binaries and services, config and state paths, the
 repository and the site's domain, with a migration for machines already paired. Until
 then, user-facing text says Mixtape while commands and paths still say atlas.
+
+## 00XX · 2026-11-28 · Editing a skill's other files in the hub
+A signed-in owner can edit any text file of a skill, and add, rename or delete one, not only
+`SKILL.md`. The rules live in `atlas_fs::skill_files` (no HTTP or git types); the handlers
+in `atlas-web::skill_files` are thin, and every change is one commit through
+`atlas-web::change`, so the git lock, `main` for projects, dirty-path refusal, byte restore
+on failure and the `Atlas-Change` trailer are the same as for every other change.
+`SKILL.md` keeps its own editor (`edit.rs`), so the two-pipeline debt stays where it was
+and this feature doesn't add to the older one.
+- **Paths.** Only inside the skill's own folder: plain names joined by `/`, no `..`, no
+  absolute path, no NUL or `\`, and no hidden name. Hidden names are refused outright
+  (which covers `.git`) because the catalog never lists them, so a file Atlas made there
+  could not be opened again. Every component, the skill's folder included, is checked for
+  a link before anything is read or written; nothing goes through or onto one.
+- **Text only, 256 KiB.** UTF-8 without NUL, at most `MAX_FILE_BYTES` (256 KiB, the same
+  limit the read-only viewer already had). Text is normalised as the SKILL.md editor does
+  (LF line ends, one final newline).
+- **Execute bits.** A save keeps the file's bit (the temporary file is made `0755` before
+  it replaces the old one), a rename moves the same file, and a new file is never
+  executable: making something runnable stays a deliberate act outside the browser.
+  The catalog now records each skill file's bit (`Skill::executables`), so the "has
+  scripts" note follows real executables as well as names.
+- **Installable stays installable.** A skill `library::installable_folder` accepted before
+  the change must still pass after it; otherwise the change is refused and put back. A
+  skill already flagged can still have its files edited.
+- **SKILL.md** is never renamed or deleted here.
+- **Pages.** The file page's pencil opens the editor and its aside offers Rename… and
+  Delete…; the skill page offers Add a file…. Every one of these sub-pages has the
+  masthead's back button to the page it came from (editor → file, confirmation → file or
+  skill, file → skill). They use the Mixtape sheets and tokens already in `atlas.css`; the
+  only new rules are the `.file-form` textarea and the rename's from-line.
+- **Confirmation.** Add and rename ask for the path, then show a confirmation; delete shows
+  one. The confirmation states where it commits and, for a store skill whose `SKILL.md`
+  declares hooks, that the change will be shown on the check before sending. That check is
+  not a new rule: `review::skill_change` already shows any change in such a skill's folder.
+  Scripts in a skill without hooks are counted, as before, since an agent chooses to run
+  them.

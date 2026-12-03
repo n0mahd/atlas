@@ -25,6 +25,7 @@ mod memory_ops;
 pub mod release;
 pub mod remote;
 mod review;
+mod skill_files;
 mod skill_ops;
 mod skills_place;
 #[cfg(test)]
@@ -284,6 +285,23 @@ fn catalog_routes() -> Router<AppState> {
             post(skills_place::post_agents),
         )
         .route("/skills/{home}/{name}/use", post(skills_place::post_use))
+        .route(
+            "/skills/{home}/{name}/edit/{*path}",
+            get(skill_files::edit_page).post(skill_files::save),
+        )
+        .route("/skills/{home}/{name}/add", get(skill_files::add_page))
+        .route(
+            "/skills/{home}/{name}/rename/{*path}",
+            get(skill_files::rename_page),
+        )
+        .route(
+            "/skills/{home}/{name}/delete/{*path}",
+            get(skill_files::delete_page),
+        )
+        .route(
+            "/skills/{home}/{name}/files",
+            post(skill_files::change_files),
+        )
         .route("/skills/updates", get(updates::list))
         .route("/skills/updates/check", post(updates::check))
         .route(

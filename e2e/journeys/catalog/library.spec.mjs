@@ -1,10 +1,12 @@
 // The skill library (documents/skills.md, "The skill library"): New skill, Delete…, the
 // Select bar's bulk turn on/off, move and delete (each through a confirmation listing what
-// changes), and the read-only file viewer. Every change is one commit per repo, the
-// destination first; Knowledge changes are sent with a passkey tap.
+// changes), the file viewer, and editing, adding, renaming and deleting a skill's other
+// files. Every change is one commit per repo, the destination first; Knowledge changes are
+// sent with a passkey tap.
 //
-// Seed: Claude Code and Codex set up on the hub's machine, and four throwaway private
-// skills (alpha, beta, gamma, delta) for the bulk journeys.
+// Seed: Claude Code and Codex set up on the hub's machine, four throwaway private skills
+// (alpha, beta, gamma, delta) for the bulk journeys, and files-kit with a runnable script
+// for the file journeys.
 
 import http from "node:http";
 import fs from "node:fs";
@@ -26,6 +28,7 @@ import {
 } from "../../lib/library.mjs";
 
 const BULK = ["alpha", "beta", "gamma", "delta"];
+const KIT = "skills/files-kit";
 
 test.use({
   worldOptions: {
@@ -33,6 +36,8 @@ test.use({
     seedWith: (world) => {
       agentsOnHub(world, ".claude", ".codex");
       for (const n of BULK) write(path.join(world.knowledge, `skills/${n}/SKILL.md`), skillMd(n, `The ${n} skill`));
+      write(path.join(world.knowledge, `${KIT}/SKILL.md`), skillMd("files-kit", "Keeps helper files", "Use the helper script."));
+      write(path.join(world.knowledge, `${KIT}/scripts/run.sh`), "#!/bin/sh\necho kit\n", 0o755);
       commitSeed(world, world.knowledge, "Add skills for the bulk journeys");
     },
   },
@@ -125,6 +130,89 @@ test("the file viewer shows a skill's files read only; paths outside the folder 
     const res = await rawGet(world, `/skills/private/deploy/files/${p}`, owner);
     expect(res.status, p).toBe(404);
     expect(res.body, p).not.toContain("Global agent instructions");
+  }
+});
+
+test("a skill's other files can be added, edited, renamed and deleted, one commit each", async ({ owner, world }) => {
+  const next = (page, name) => page.getByRole("button", { name, exact: true });
+  await owner.goto("/skills/private/files-kit");
+  await expect(owner.locator(".aside .warn-note")).toContainText("It has scripts (scripts/run.sh)");
+  await shot(owner, "file list with Add a file");
+
+  // Add: a path and text, then a confirmation, then one commit, sent.
+  await owner.getByRole("link", { name: "Add a file…" }).click();
+  await expect(title(owner)).toHaveText("Add a file to files-kit");
+  await owner.getByLabel("Path in the skill").fill("references/usage.md");
+  await owner.getByLabel("Text").fill("# Usage\n\nRun it once.");
+  await press(owner, next(owner, "Next"), /\/skills\/private\/files-kit\/files$/);
+  await expect(owner.locator(".confirm-list")).toContainText(`Add ~/Knowledge/${KIT}/references/usage.md`);
+  await expect(owner.locator(".confirm-list")).toContainText("not executable");
+  await shot(owner, "add confirmation");
+  await press(owner, next(owner, "Add file"), /\/skills\/private\/files-kit\?saved=/);
+  let commit = lastCommit(world, world.knowledge);
+  expect(commit.subject).toBe("Add files-kit/references/usage.md in Atlas");
+  expect(commit.files).toEqual([`${KIT}/references/usage.md`]);
+  expect(atHead(world, world.knowledge, `${KIT}/references/usage.md`)).toBe("# Usage\n\nRun it once.");
+  expect(remoteHead(world, "Knowledge")).toBe(commit.sha);
+
+  // Edit it from its page.
+  await owner.locator('.file-tree a[title="references/usage.md"]').click();
+  await owner.getByRole("link", { name: "Edit references/usage.md" }).click();
+  await expect(owner.getByLabel("File text")).toHaveValue(/Run it once\./);
+  await shot(owner, "editing a file");
+  await owner.getByLabel("File text").fill("# Usage\n\nRun it twice.\n");
+  await press(owner, next(owner, "Save"), /\/skills\/private\/files-kit\?saved=/);
+  commit = lastCommit(world, world.knowledge);
+  expect(commit.subject).toBe("Edit files-kit/references/usage.md in Atlas");
+  expect(commit.files).toEqual([`${KIT}/references/usage.md`]);
+
+  // Rename the script: it stays executable.
+  await owner.locator('.file-tree a[title="scripts/run.sh"]').click();
+  await owner.getByRole("link", { name: "Rename…" }).click();
+  await owner.getByLabel("New path in the skill").fill("bin/run.sh");
+  await press(owner, next(owner, "Next"), /\/files$/);
+  await expect(owner.locator(".confirm-list")).toContainText("It stays executable.");
+  await shot(owner, "rename confirmation");
+  await press(owner, next(owner, "Rename"), /\/skills\/private\/files-kit\?saved=/);
+  commit = lastCommit(world, world.knowledge);
+  expect(commit.subject).toBe("Rename files-kit/scripts/run.sh to bin/run.sh in Atlas");
+  expect(git(world, world.knowledge, "ls-files", "-s", `${KIT}/bin/run.sh`)).toMatch(/^100755 /);
+  await expect(owner.locator(".file-tree")).toContainText("bin/run.sh");
+
+  // Delete the notes.
+  await owner.locator('.file-tree a[title="references/usage.md"]').click();
+  await owner.getByRole("link", { name: "Delete…" }).click();
+  await expect(owner.locator(".confirm-list")).toContainText(`Delete ~/Knowledge/${KIT}/references/usage.md`);
+  await shot(owner, "delete confirmation");
+  await press(owner, next(owner, "Delete file"), /\/skills\/private\/files-kit\?saved=/);
+  expect(lastCommit(world, world.knowledge).subject).toBe("Delete files-kit/references/usage.md in Atlas");
+  expect(fs.existsSync(path.join(world.knowledge, KIT, "references"))).toBe(false);
+
+  // A path out of the skill is refused in place; nothing is committed.
+  allowConsole(owner, REFUSED);
+  const before = lastCommit(world, world.knowledge).sha;
+  await owner.goto("/skills/private/files-kit/add");
+  await owner.getByLabel("Path in the skill").fill("../escape.md");
+  await owner.getByLabel("Text").fill("nope");
+  await press(owner, next(owner, "Next"), /\/files$/);
+  await expect(owner.getByRole("alert")).toContainText("isn't an allowed path");
+  await expect(owner.getByLabel("Path in the skill")).toHaveValue("../escape.md");
+  await shot(owner, "refused path");
+  expect(lastCommit(world, world.knowledge).sha).toBe(before);
+  expect(fs.existsSync(path.join(world.knowledge, "skills/escape.md"))).toBe(false);
+
+  // SKILL.md can't be deleted: the page says so and offers no button.
+  await owner.goto("/skills/private/files-kit/delete/SKILL.md");
+  await expect(owner.getByRole("alert")).toContainText("SKILL.md can't be renamed or deleted");
+  await expect(next(owner, "Delete file")).toHaveCount(0);
+
+  // The editor and the confirmations never reach outside the folder, however written.
+  for (const route of ["edit", "rename", "delete"]) {
+    for (const p of ["../../../AGENTS.md", "..%2f..%2f..%2fAGENTS.md", "%2e%2e/%2e%2e/%2e%2e/AGENTS.md"]) {
+      const res = await rawGet(world, `/skills/private/files-kit/${route}/${p}`, owner);
+      expect(res.status, `${route} ${p}`).not.toBe(200);
+      expect(res.body, `${route} ${p}`).not.toContain("Global agent instructions");
+    }
   }
 });
 

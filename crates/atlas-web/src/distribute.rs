@@ -2907,6 +2907,52 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_file_changed_in_the_hub_in_a_skill_with_hooks_gets_a_look() {
+        let hub = SendHub::new();
+        let skill = hub.knowledge.join("skills/pdf");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), SKILL_HOOKS).unwrap();
+        let plain = hub.knowledge.join("skills/plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        std::fs::write(plain.join("SKILL.md"), "---\nname: plain\n---\nHi.\n").unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "skills"]);
+        hub.send_all().await;
+
+        // The owner adds the script the hook runs, through the hub's own Add a file.
+        let form = format!(
+            "csrf={}&op=add&path=check.sh&text=echo+checked&confirmed=1",
+            hub.csrf
+        );
+        let (status, body) =
+            call(&hub.app, post_form(&hub, "/skills/private/pdf/files", form)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+        let opts = hub.start("").await;
+        let (id, page) = review_page(&hub, &opts).await;
+        assert!(page.contains("Hooks in the skill pdf"), "{page}");
+        assert!(
+            page.contains(r#"<span class="d-add">+echo checked</span>"#),
+            "{page}"
+        );
+        hub.start(&id).await;
+        assert_eq!(hub.sign(&id).await.0, StatusCode::OK);
+
+        // The same change in a skill without hooks is only counted: no page first.
+        let form = format!(
+            "csrf={}&op=add&path=notes.md&text=More&confirmed=1",
+            hub.csrf
+        );
+        let (status, body) = call(
+            &hub.app,
+            post_form(&hub, "/skills/private/plain/files", form),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+        let opts = hub.start("").await;
+        assert!(opts["review"].is_null(), "{opts}");
+    }
+
+    #[tokio::test]
     async fn a_script_change_in_a_skill_with_hooks_gets_a_look() {
         let hub = SendHub::new();
         let skill = hub.knowledge.join("skills/pdf");

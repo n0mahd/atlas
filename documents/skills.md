@@ -275,7 +275,13 @@ How it works (`atlas-web::skill_ops`, `library`, `library_pages`):
   (`library::Index`): conflicts compare exact folder fingerprints of same-named copies in
   the store and in agents' own folders.
 - The file viewer opens only a file the catalog listed for that skill, refuses links, shows
-  at most 256 KB, and renders `.md` through the sanitiser; scripts are flagged, never run.
+  at most 256 KB, and renders `.md` through the sanitiser; scripts are flagged (by name or
+  execute bit), never run.
+- Signed in, any other text file can be edited, and files added, renamed or deleted
+  (`atlas_fs::skill_files`, `atlas-web::skill_files`): one commit each, only inside the
+  skill's folder, never through a link or into a hidden name, text up to 256 KiB, execute
+  bits kept (new files are not executable), `SKILL.md` never renamed or deleted, and a skill
+  machines would install stays installable.
 
 ## Updates
 

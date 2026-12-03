@@ -51,7 +51,7 @@ impl From<io::Error> for LibraryError {
 }
 
 /// A plain relative path inside a repo that never names `.git`.
-fn check_rel(rel: &str) -> Result<&Path, LibraryError> {
+pub(crate) fn check_rel(rel: &str) -> Result<&Path, LibraryError> {
     let p = Path::new(rel);
     let plain = p
         .components()
@@ -62,7 +62,7 @@ fn check_rel(rel: &str) -> Result<&Path, LibraryError> {
     Ok(p)
 }
 
-fn open(root: &Path) -> Result<Dir, LibraryError> {
+pub(crate) fn open(root: &Path) -> Result<Dir, LibraryError> {
     Ok(Dir::open_ambient_dir(root, ambient_authority())?)
 }
 
@@ -373,7 +373,7 @@ fn remove_stale(dir: &Dir, tmp: &Path) -> Result<(), LibraryError> {
 }
 
 /// Fails if any component of `rel` (the last one included) is a link.
-fn refuse_links_on_the_way(dir: &Dir, rel: &Path) -> Result<(), LibraryError> {
+pub(crate) fn refuse_links_on_the_way(dir: &Dir, rel: &Path) -> Result<(), LibraryError> {
     let mut at = PathBuf::new();
     for c in rel.components() {
         at.push(c);
@@ -438,13 +438,7 @@ pub fn put_back(root: &Path, rel: &str, saved: &Saved) -> Result<(), LibraryErro
     }
     match saved {
         Saved::Missing => Ok(()),
-        Saved::File { bytes, executable } => {
-            write_file(root, rel, bytes)?;
-            if *executable {
-                dir.set_permissions(rel_p, Permissions::from_mode(0o755))?;
-            }
-            Ok(())
-        }
+        Saved::File { bytes, executable } => write_file_mode(root, rel, bytes, *executable),
         Saved::Folder(tree) => write_tree(root, rel, tree),
     }
 }
@@ -495,6 +489,21 @@ pub fn remove_file(root: &Path, rel: &str) -> Result<(), LibraryError> {
 /// `rel` escapes, passes through a link, or the write fails (the temporary file is
 /// removed).
 pub fn write_file(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), LibraryError> {
+    write_file_mode(root, rel, bytes, false)
+}
+
+/// [`write_file`], and with `executable` the new file is `0o755` before it takes the old
+/// one's place, so a script never stops being runnable, even for a moment. Without it the
+/// file gets the usual mode for a new file (not executable).
+///
+/// # Errors
+/// As [`write_file`].
+pub fn write_file_mode(
+    root: &Path,
+    rel: &str,
+    bytes: &[u8],
+    executable: bool,
+) -> Result<(), LibraryError> {
     let rel_p = check_rel(rel)?;
     let dir = open(root)?;
     refuse_links_on_the_way(&dir, rel_p)?;
@@ -513,6 +522,9 @@ pub fn write_file(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), LibraryErr
         options.write(true).create_new(true);
         let mut file = dir.open_with(&tmp, &options)?;
         file.write_all(bytes)?;
+        if executable {
+            file.set_permissions(Permissions::from_mode(0o755))?;
+        }
         file.sync_all()?;
         drop(file);
         dir.rename(&tmp, &dir, rel_p)?;

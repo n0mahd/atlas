@@ -901,6 +901,15 @@ fieldset.choice-row > legend { float: left; padding: 0; margin-right: 12px; }
 .new-place { border: 0; margin: 0; padding: 0; gap: 6px; }
 .new-place legend { padding: 0 0 4px; font-weight: 500; font-size: 12.5px; color: var(--ink-soft); }
 .new-skill .editor-actions { margin-top: 4px; }
+.file-form { max-width: 46em; }
+.file-form textarea {
+  width: 100%; min-height: 260px; padding: 12px 14px; resize: vertical;
+  background: var(--field); color: var(--ink); border: 1px solid var(--hair); border-radius: var(--rad-sm);
+  font-family: var(--mono); font-size: 13px; line-height: 1.6; tab-size: 2;
+}
+.file-form textarea:focus { border-color: var(--accent); outline: none; }
+.file-from { margin: 0; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.file-actions { margin-top: 4px; }
 
 .file-tree { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-family: var(--mono); font-size: 12px; }
 .file-tree a { text-decoration: none; overflow-wrap: break-word; }
