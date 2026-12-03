@@ -1,0 +1,11 @@
+reviewer
+Subagent · Claude Code
+Reviews a diff for bugs
+Review the diff.
+AgentsClaude Code
+Fileagents/reviewer.md
+Links~/.claude/agents/reviewer.md
+Delete subagent
+Delete reviewer? Git keeps the history, and mixtaped removes its link from your machines.
+Delete
+All subagents

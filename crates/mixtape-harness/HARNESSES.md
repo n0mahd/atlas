@@ -98,14 +98,19 @@ otherwise. Home folders, in the harness's own order.
 | Kiro | none separate: `/` menu aggregates skills, steering files and agents · docs (kiro.dev/docs) | not written yet; `~/.kiro/agents/` and repo `.kiro/agents/` (`*.json` or `*.md` custom agent definitions) · docs (kiro.dev/docs) |
 | T3 Code, Herdr | none: hosts | none: hosts |
 
-What Mixtape does with these (decision 0078):
+What Mixtape does with these (decisions 0078 and 0079):
 
 - A command or subagent is kept once, in Claude Code's format, at
   `<knowledge>/commands/<name>.md` and `<knowledge>/agents/<name>.md`. Where a harness reads
   that format (Claude Code, Grok Build, and Pi for commands), mixtaped links the store file.
   Otherwise `mixtape_harness::commands` renders the harness's own file, mixtaped writes it to
   its own folder (`~/.local/share/mixtape/sources/rendered/`) and links that, so every entry
-  Mixtape makes in a harness folder is a link into its own folders, as for skills.
+  Mixtape makes in a harness folder is a link into its own folders, as for skills. An own
+  file that holds the exact bytes of Mixtape's copy becomes the link; one that differs stays
+  and is reported.
+- The hub saves a subagent definition only when its frontmatter parses, its `name` equals the
+  file's name and it has a `description` (`mixtape_fs::subagents::check`). Other keys
+  (`tools`, `model`, `color`, `hooks`, …) are kept as written and shown.
 - Rendering keeps only what carries over exactly. OpenCode gets `description` and the
   body; Codex gets `name`, `description` and the body as `developer_instructions`. A
   subagent whose `tools` limit it isn't rendered for OpenCode or Codex (their tool names

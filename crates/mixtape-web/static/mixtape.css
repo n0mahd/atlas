@@ -1154,3 +1154,36 @@ a.button-ink, a.button-plain { text-decoration: none; }
 .key-row { flex-wrap: wrap; }
 .key-row .row-actions { margin-left: auto; }
 .key-row:has(.confirm-remove[open]) .row-actions { flex-basis: 100%; }
+
+/* Hook editor and Subagents: forms in sheets, a toolbar note beside the page's one action. */
+.toolbar-end { justify-content: space-between; }
+.toolbar-note { margin: 0; flex: 1 1 260px; font-size: 13px; color: var(--muted); }
+.toolbar-end .tools { margin-left: auto; }
+.hook-form { display: flex; flex-direction: column; gap: 14px; max-width: 760px; }
+.hook-form > .marginalia { margin: 0; }
+.form-body { display: flex; flex-direction: column; gap: 12px; padding: 14px; }
+.form-body > p { margin: 0; }
+.plain-set { border: 0; margin: 0; padding: 0; gap: 6px; }
+.plain-set legend { padding: 0 0 6px; }
+.plain-set .tabs, .agents-pick .tabs { align-self: flex-start; }
+.field-row { display: flex; flex-wrap: wrap; gap: 12px 16px; }
+.field-group { display: flex; flex-direction: column; gap: 5px; flex: 1 1 240px; min-width: 0; }
+.field-group .field-hint { margin-top: 0; }
+.field-group.timeout-field { flex: 0 1 200px; }
+.hook-form input.mono { font-family: var(--mono); font-size: 13px; }
+.script-text {
+  width: 100%; min-height: 18em; padding: 12px 14px; resize: vertical;
+  background: var(--field); color: var(--ink); border: 1px solid var(--hair); border-radius: var(--rad-sm);
+  font-family: var(--mono); font-size: 13px; font-weight: 400; line-height: 1.6; tab-size: 2;
+}
+.script-text:focus { border-color: var(--accent); outline: none; }
+.hook-form:not(:has(input[name="event"][value$="tool-use"]:checked)) .matcher-field { display: none; }
+.hook-form:has(input[name="mode"][value="all"]:checked) .agent-picks { display: none; }
+.ok-line { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 13px; color: var(--ink-soft); }
+.ok-line svg { flex: none; margin-top: 1px; color: var(--accent); }
+.hook-preview .compare-label { margin-bottom: -6px; }
+.form-actions { flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .field-group.timeout-field { flex-basis: 100%; }
+  .toolbar-end .tools { margin-left: 0; }
+}

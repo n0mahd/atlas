@@ -176,6 +176,8 @@
   document.addEventListener("submit", function (event) {
     var form = event.target;
     if (!form.matches("form[data-send-on-save]") || form.dataset.plain || !window.PublicKeyCredential || !window.fetch) return;
+    // A button that only shows something (the hook editor's Preview) posts the plain way.
+    if (event.submitter && event.submitter.hasAttribute("data-no-send")) return;
     event.preventDefault();
     // A form with several actions (the Skills bulk bar and its group "All on/All off")
     // names them on its buttons; carry the pressed one, which FormData(form) and

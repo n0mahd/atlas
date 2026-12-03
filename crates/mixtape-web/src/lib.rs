@@ -13,6 +13,8 @@ mod distribute;
 mod edit;
 mod gateway;
 mod home;
+mod hook_ops;
+mod hook_pages;
 mod hook_repair;
 mod icons;
 mod import;
@@ -31,8 +33,12 @@ mod review;
 mod skill_files;
 mod skill_ops;
 mod skills_place;
+mod subagent_ops;
+mod subagent_pages;
 #[cfg(test)]
 mod test_passkey;
+#[cfg(test)]
+mod test_repo;
 mod tidy;
 pub mod tokens;
 pub mod trees;
@@ -356,6 +362,43 @@ fn catalog_routes() -> Router<AppState> {
         .route("/import/keep", post(import::keep))
         .route("/import/compare", get(import::compare))
         .route("/import/compare-copies", get(tidy::compare_copies))
+        .route("/import/subagent", post(subagent_pages::bring_in))
+        .route("/import/subagent/keep", post(subagent_pages::keep))
+        .route("/import/subagent/compare", get(subagent_pages::compare))
+        .route("/subagents", get(subagent_pages::list))
+        .route(
+            "/subagents/new",
+            get(subagent_pages::new_form).post(subagent_pages::create),
+        )
+        .route("/subagents/{name}", get(subagent_pages::detail))
+        .route(
+            "/subagents/{name}/edit",
+            get(subagent_pages::edit_form).post(subagent_pages::save),
+        )
+        .route("/subagents/{name}/delete", post(subagent_pages::delete))
+}
+
+/// The Hooks page, its editor and Home's one-time repairs.
+fn hook_routes() -> Router<AppState> {
+    Router::new()
+        .route("/hooks", get(hooks))
+        .route(
+            "/hooks/new",
+            get(hook_pages::new_form).post(hook_pages::create),
+        )
+        .route(
+            "/hooks/{scope}/{name}/edit",
+            get(hook_pages::edit_form).post(hook_pages::save),
+        )
+        .route("/hooks/{scope}/{name}/delete", post(import::delete_hook))
+        .route(
+            "/hooks/{scope}/{name}/script",
+            post(hook_repair::bring_script),
+        )
+        .route(
+            "/hooks/{scope}/{name}/machine",
+            post(hook_repair::this_machine),
+        )
 }
 
 /// Builds the hub's router.
@@ -369,7 +412,6 @@ pub fn router(state: AppState, access: Access) -> Router {
         .route("/memory/bulk", post(memory_ops::bulk))
         .route("/memory/{name}", get(memory_detail))
         .route("/memory/{name}/delete", post(memory_ops::delete_one))
-        .route("/hooks", get(hooks))
         .route("/mcp", get(mcp::page))
         .route("/mcp/new", get(mcp::new_form))
         .route("/mcp/save", post(mcp::save))
@@ -382,15 +424,7 @@ pub fn router(state: AppState, access: Access) -> Router {
         .route("/mcp/keys/{name}/remove", post(mcp_keys::remove))
         .route("/mcp/{name}/edit", get(mcp::edit_form))
         .route("/mcp/{name}/remove", post(mcp::remove))
-        .route("/hooks/{scope}/{name}/delete", post(import::delete_hook))
-        .route(
-            "/hooks/{scope}/{name}/script",
-            post(hook_repair::bring_script),
-        )
-        .route(
-            "/hooks/{scope}/{name}/machine",
-            post(hook_repair::this_machine),
-        )
+        .merge(hook_routes())
         .route("/machines", get(machines))
         .route("/machines/list", get(machines_list))
         .route("/signin", get(edit::signin_page))
@@ -588,6 +622,8 @@ struct SkillsPage {
     v: views::SkillsList,
     outside: import::SkillsOutside,
     place: skills_place::ListPlace,
+    /// Subagent definitions in Mixtape, for the Subagents link.
+    subagents: usize,
 }
 
 #[derive(Template)]
@@ -873,12 +909,14 @@ async fn skills(
     q.apply(&mut page, &s);
     let outside = import::skills_outside(&snap, &scope, &q.q);
     let place = skills_place::list(&s, &snap, &scope, &page, &q.open);
+    let subagents = subagent_pages::count(&s);
     Ok(Html(
         SkillsPage {
             page,
             v,
             outside,
             place,
+            subagents,
         }
         .render()?,
     ))

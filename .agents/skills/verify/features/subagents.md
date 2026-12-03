@@ -1,11 +1,20 @@
 # Slash commands and subagents
 
 ## Routes
-None. No hub page shows slash commands or subagents yet.
+- `GET /subagents`
+- `GET /subagents/new`
+- `POST /subagents/new`
+- `GET /subagents/{name}`
+- `GET /subagents/{name}/edit`
+- `POST /subagents/{name}/edit`
+- `POST /subagents/{name}/delete`
+- `POST /import/subagent` (Bring into Mixtape; with `theirs=1`, Take this machine's after Compare)
+- `POST /import/subagent/keep` (Leave it outside)
+- `GET /import/subagent/compare`
 
 ## Sub-features
 - Store: `<knowledge>/commands/<name>.md` and `<knowledge>/agents/<name>.md` in Claude
-  Code's format (decision 0028 and "Slash commands and cross-agent subagents").
+  Code's format (decisions 0028, 0078, 0079).
 - Placement by mixtaped (`crates/mixtape-client/src/defs.rs`, `crates/mixtape-harness/src/commands.rs`):
   - Slash commands: Claude Code (`~/.claude/commands`, shared by Grok Build), Grok Build
     (`~/.grok/commands` when Claude Code is off/absent), Pi (`~/.pi/agent/prompts`), and
@@ -14,38 +23,45 @@ None. No hub page shows slash commands or subagents yet.
   - Subagents: Claude Code (`~/.claude/agents`, shared by Grok Build), Grok Build
     (`~/.grok/agents` when Claude Code is off/absent), OpenCode
     (`~/.config/opencode/agents`, rendered), and Codex (`~/.codex/agents/<name>.toml`,
-    rendered).
+    rendered). An own file that holds Mixtape's exact bytes becomes the link (`FileToLink`
+    without a copy); one that differs stays and is reported.
   - Per-agent `off` exceptions live in `[command.<name>]` and `[agent.<name>]` in
     `mixtape/placements.toml`. Definitions that set keys another agent cannot carry over
     (e.g. `tools`, `permissionMode`, `hooks`, `context: fork`) are skipped for that agent
     and reported.
   - Both commands and subagents must pass `installable_text` (<= 256 KiB, UTF-8, no
     external symlink), match the pinned bytes in the signed commit, and parse.
-- Outside scan: `mixtape_fs::outside::scan` reports commands and subagents outside Mixtape
-  (`Outside::defs`, `command:` and `agent:` keys in `[keep]`) with `to_store` conversion
-  and clash detection.
-- The hub shows subagents only as a count in a machine's report line on the Machines page
-  ("2 subagents"), from what mixtaped reports.
+- **Skills → Subagents**: the Skills toolbar's **Subagents N** link opens a sub-page of
+  Skills (back button, no stripe; the rail keeps its five stripes). **In Mixtape** lists
+  each definition with its description, or its problem with the red "!"; **Outside Mixtape**
+  lists regular `*.md` files in agents' folders on the hub's machine (New, Same, Differs,
+  Blocked), with Bring into Mixtape, Compare, and Leave it outside.
+- **Detail, New, Edit, Delete**: rendered sanitised prompt + facts panel; New creates a
+  starter file; Edit checks frontmatter (`name` + `description`, <= 256 KB, UTF-8) and
+  refuses stale saves (409); every change is one Knowledge commit through `mixtape-web::change`.
 
 ## How to get to it (owner's view)
-Not reachable in the hub UI yet: there is no Commands or Subagents section, list, page or
-editor. Placed on machines by `mixtaped run`.
+Rail **Skills** → toolbar **Subagents** → **New subagent**, a row, or an outside row's
+drawer. Slash commands are placed on machines by `mixtaped run` (no hub page yet).
 
 ## Journeys
-None yet (covered by Rust unit/integration/golden tests in `mixtape-core`,
-`mixtape-harness`, `mixtape-fs` and `mixtape-client`).
+- `e2e/journeys/catalog/subagents.spec.mjs`: list, create, view, edit, delete, bring in, compare and take theirs, leave outside.
+- Rust tests: `crates/mixtape-web/tests/hooks_subagents.rs`, `crates/mixtape-client/tests/commands.rs`, `crates/mixtape-client/tests/run.rs`.
 
 ## Evidence
-None.
+Screenshots of the list (both sections), a definition's page, New subagent and the editor,
+light and dark, desktop and phone. Commits "Create subagent <name> in Mixtape", "Edit
+subagent …", "Delete subagent …", "Bring subagent <name> into Mixtape from
+~/.claude/agents/<file>", "Leave ~/.claude/agents/<file> outside Mixtape".
 
 ## Gaps
-- No UI to list, read, edit, switch agents for, or bring in slash commands or subagents;
-  `agents/reviewer.md` and `commands/*.md` appear nowhere in the catalog screens. The
-  Machines page's report count belongs to the machines/client area.
+- No hub UI yet for slash commands (`commands/*.md`) or per-agent switches for commands/subagents.
 - The check before sending does not yet list commands/subagents that can run something by
   itself (`Definition::runs_by_itself` is ready).
+- Outside Mixtape reads only the hub's machine.
 - End-to-end journeys for rendered Codex/OpenCode subagents and Pi/OpenCode commands are
   not yet in `e2e/journeys/harnesses/`.
 
 ## Gotchas
-None.
+- `/subagents/new` shadows a definition named `new`, so New subagent refuses that name.
+- The list reads the store directly (not the 3-second snapshot), so a change shows at once.

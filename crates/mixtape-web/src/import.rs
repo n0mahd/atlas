@@ -53,6 +53,7 @@ pub(crate) fn done_text(code: &str) -> Option<String> {
             "kept" => "It stays outside Mixtape and isn't offered again.",
             "hook" => "After the next update, mixtaped's own entry takes the hand-made one's place.",
             "hook-deleted" => "Removed from Mixtape; mixtaped takes it off your machines with the next update.",
+            "subagent-deleted" => "Removed from Mixtape; mixtaped takes its link off your machines with the next update.",
             "script" => "Its script is in Mixtape now, so the next update carries it to your machines.",
             "machine" => "From the next update it runs on this machine only.",
             "notes" => "Once every note there is in Mixtape, mixtaped links Claude Code's folder to Mixtape's.",
@@ -1351,8 +1352,10 @@ pub struct Compare {
     pub right: String,
     pub files: Vec<FileLine>,
     pub texts: Vec<TextPair>,
-    /// For an outside skill: the key Take theirs posts.
+    /// For an outside skill or subagent: the key Take theirs posts.
     pub key: Option<String>,
+    /// Where Take this machine's posts.
+    pub take: String,
     pub back: String,
 }
 
@@ -1457,6 +1460,7 @@ pub(crate) async fn compare(
         files,
         texts,
         key: Some(item.key.clone()),
+        take: "/import/skill/theirs".to_owned(),
         back: "/skills".to_owned(),
     };
     Ok(Html(ComparePage { page, v }.render()?))
@@ -1506,6 +1510,7 @@ pub(crate) async fn compare_copies(
             .collect(),
         texts,
         key: None,
+        take: String::new(),
         back: "/skills/tidy".to_owned(),
     };
     Ok(Html(ComparePage { page, v }.render()?))

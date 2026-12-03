@@ -915,6 +915,63 @@ fn a_dry_run_shows_subagent_links() {
 }
 
 #[test]
+fn an_own_subagent_file_identical_to_mixtapes_becomes_its_link() {
+    // Brought into Mixtape from this machine: the file now holds exactly what Mixtape holds,
+    // so the link takes its place, with nothing to keep. One that differs stays.
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let h = w.home().to_path_buf();
+    write(
+        &h.join(".claude/agents/reviewer.md"),
+        "---\nname: reviewer\ndescription: Reviews code.\n---\nReview.\n",
+    );
+    write(
+        &h.join(".claude/agents/planner.md"),
+        "---\nname: planner\n---\nMine.\n",
+    );
+
+    let dry = w.run(&signed(&w.manifest(1, &[&key]), &key), true);
+    assert!(
+        dry.lines
+            .iter()
+            .any(|l| l.starts_with("would replace ~/.claude/agents/reviewer.md with a link")),
+        "{:?}",
+        dry.lines
+    );
+    assert!(
+        fs::symlink_metadata(h.join(".claude/agents/reviewer.md"))
+            .unwrap()
+            .is_file()
+    );
+
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert_eq!(
+        link(&h.join(".claude/agents/reviewer.md")),
+        w.copy("knowledge/agents/reviewer.md")
+    );
+    assert_eq!(
+        fs::read_to_string(h.join(".claude/agents/planner.md")).unwrap(),
+        "---\nname: planner\n---\nMine.\n",
+        "a file that differs is never replaced"
+    );
+    assert!(
+        pass.problems.iter().any(|p| p.contains(
+            "~/.claude/agents/planner.md is your own folder or file, so Mixtape didn't link its subagent planner.md"
+        )),
+        "{:?}",
+        pass.problems
+    );
+    assert!(pass.report.kept.is_empty(), "{:?}", pass.report.kept);
+    assert!(
+        pass.summary
+            .iter()
+            .any(|l| l.contains("~/.claude/agents/reviewer.md (a copy of Mixtape's)")),
+        "{:?}",
+        pass.summary
+    );
+}
+
+#[test]
 fn own_subagent_files_stay_and_adopted_links_move() {
     let key = Key::new(1, "Laptop");
     let mut w = World::new(&key);

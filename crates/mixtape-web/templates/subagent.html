@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="split">
+  <article class="prose">
+    {% if !v.problem.is_empty() %}
+    <p class="problem-line">{% include "problem_icon.html" %}<span>{{ v.problem }}</span></p>
+    {% if !v.raw.is_empty() %}<pre class="ink-block wrap">{{ v.raw }}</pre>{% endif %}
+    {% else %}
+    {% if !v.description.is_empty() %}<p class="lede">{{ v.description }}</p>{% endif %}
+    {{ v.body_html|safe }}
+    {% endif %}
+  </article>
+  <aside class="aside">
+    <dl class="facts">
+      <dt>Agents</dt><dd>Claude Code</dd>
+      {% for (k, val) in v.fields %}<dt>{{ k }}</dt><dd>{{ val }}</dd>{% endfor %}
+      <dt>File</dt><dd class="mono">{{ crate::views::breakable(v.file)|safe }}</dd>
+      <dt>Links</dt><dd class="mono">~/.claude/agents/{{ v.name }}.md</dd>
+    </dl>
+    {% if page.signed_in %}
+    <details class="confirm-remove aside-remove">
+      <summary class="button-plain button-small warn-btn">Delete subagent</summary>
+      <form method="post" action="/subagents/{{ v.name }}/delete" class="confirm-box" data-send-on-save>
+        <input type="hidden" name="csrf" value="{{ page.csrf }}">
+        <span class="confirm-text">Delete <strong>{{ v.name }}</strong>? Git keeps the history, and mixtaped removes its link from your machines.</span>
+        <button class="button-ink button-small danger" type="submit">Delete</button>
+        <p class="marginalia warn-note" data-error hidden role="alert"></p>
+      </form>
+    </details>
+    {% endif %}
+    <a class="link-cap" href="/subagents">All subagents</a>
+  </aside>
+</div>
+{% endblock %}

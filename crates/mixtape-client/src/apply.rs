@@ -152,6 +152,11 @@ fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) ->
             if !still(path, Some(was))? {
                 return Err(changed());
             }
+            // Planned without a copy only because the target held these very bytes, so it
+            // still must (a subagent definition identical to Mixtape's).
+            if !*keep && read_small_bytes(target)? != *was {
+                return Err(changed());
+            }
             if !contained(&String::from_utf8_lossy(was), &read_small(target)?, |_| {
                 false
             }) {
