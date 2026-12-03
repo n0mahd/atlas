@@ -7,6 +7,7 @@
 {% if files.truncated %}<p class="editor-note">Only the first 200 files are listed.</p>{% endif %}
 <div class="skill-menu">
   <button class="button-plain copy" type="button" data-copy="{{ files.folder }}" hidden>Copy path</button>
+  {% if let Some(a) = files.add_href %}<a class="link-cap" href="{{ a }}">Add a file…</a>{% endif %}
   {% if let Some(d) = files.delete_href %}<a class="link-cap warn" href="{{ d }}">Delete…</a>{% endif %}
 </div>
 {% endif %}

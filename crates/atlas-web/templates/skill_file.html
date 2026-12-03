@@ -13,6 +13,12 @@
       <dt>File</dt><dd class="mono">{{ crate::views::breakable(shown)|safe }}</dd>
     </dl>
     <button class="button-plain copy" type="button" data-copy="{{ shown }}" hidden>Copy path</button>
+    {% if rename_href.is_some() || delete_href.is_some() %}
+    <div class="skill-menu file-actions">
+      {% if let Some(h) = rename_href %}<a class="link-cap" href="{{ h }}">Rename…</a>{% endif %}
+      {% if let Some(h) = delete_href %}<a class="link-cap warn" href="{{ h }}">Delete…</a>{% endif %}
+    </div>
+    {% endif %}
     <a class="link-cap" href="{{ skill_href }}">Back to the skill</a>
   </aside>
 </div>

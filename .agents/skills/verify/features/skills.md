@@ -11,6 +11,12 @@
 - `GET /skills/confirm`
 - `POST /skills/bulk`
 - `GET /skills/{home}/{name}/files/{*path}`
+- `GET /skills/{home}/{name}/edit/{*path}`
+- `POST /skills/{home}/{name}/edit/{*path}`
+- `GET /skills/{home}/{name}/add`
+- `GET /skills/{home}/{name}/rename/{*path}`
+- `GET /skills/{home}/{name}/delete/{*path}`
+- `POST /skills/{home}/{name}/files`
 - `POST /send/start`
 - `POST /send/finish`
 - `GET /static/{*path}`
@@ -42,6 +48,16 @@
   "Not linked for every agent") with atlasd's reason.
 - File viewer: the skill page lists its files; a text file opens read only (bounded,
   escaped); only files the catalog listed open, so `..`, links and made-up paths are 404.
+- Skill files (signed in): **Edit** any other text file (the pencil beside its
+  title); saving follows the SKILL.md rules (one commit `Edit <skill>/<path> in
+  Atlas`, dirty and changed-since-opened refusals, the same text commits nothing) and keeps
+  the execute bit. **Add a file…** (skill page) and **Rename…** ask for a path, then
+  confirm; **Delete…** confirms. Each is one commit. Refused: `..`, absolute paths, hidden
+  names (`.git`), a path through or onto a link, NUL or invalid UTF-8, over 256 KiB,
+  renaming onto a file, renaming or deleting SKILL.md. New files aren't executable; a
+  renamed one stays so, and the "has scripts" note follows execute bits. In a store skill
+  whose SKILL.md declares hooks, the confirmation says the change shows on the check before
+  sending, and it does.
 
 ## How to get to it (owner's view)
 Front page → rail **Skills** (or the Skills tile) → expand a row → **Read the skill** →
@@ -66,6 +82,9 @@ throwaway private skills):
 - New skill in Global commits it to Knowledge and sends it
 - New skill in a project commits it to the project's .agents/skills
 - the file viewer shows a skill's files read only; paths outside the folder are 404
+- a skill's other files can be added, edited, renamed and deleted, one commit each (the
+  script stays executable; a path out of the skill and deleting SKILL.md are refused;
+  raw `../` paths on the editor and confirmations never reach outside the folder)
 - Delete… asks first, then removes the folder in one commit
 - Select: turning several skills off for an agent asks first, then one commit
 - Select: moving skills into a project asks first; the project commits first

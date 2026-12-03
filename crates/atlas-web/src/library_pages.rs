@@ -20,8 +20,8 @@ use crate::edit::{wants_json, writer};
 use crate::views::{Page, Snapshot};
 use crate::{AppError, AppState, markdown, skill_ops, skills_place};
 
-/// The biggest file the viewer shows.
-const MAX_VIEW_BYTES: u64 = 256 * 1024;
+/// The biggest file the viewer shows: the most the editor opens, too.
+const MAX_VIEW_BYTES: u64 = atlas_fs::skill_files::MAX_FILE_BYTES;
 /// The most skills one bulk change takes.
 const MAX_BULK: usize = 500;
 
@@ -60,7 +60,7 @@ fn safe_back(back: &str) -> String {
 
 use crate::library::pct;
 
-fn pct_path(s: &str) -> String {
+pub(crate) fn pct_path(s: &str) -> String {
     s.split('/').map(pct).collect::<Vec<_>>().join("/")
 }
 
@@ -564,6 +564,8 @@ pub struct FileTree {
     pub scripts: Vec<String>,
     /// The Delete confirmation, when the skill can be deleted here.
     pub delete_href: Option<String>,
+    /// The Add a file page, when signed in.
+    pub add_href: Option<String>,
     /// The catalog stopped listing at its limit.
     pub truncated: bool,
 }
@@ -573,7 +575,7 @@ const SCRIPT_EXTENSIONS: [&str; 16] = [
     "cmd", "exe",
 ];
 
-fn is_script(rel: &str) -> bool {
+pub(crate) fn is_script(rel: &str) -> bool {
     let ext = std::path::Path::new(rel)
         .extension()
         .and_then(|e| e.to_str())
@@ -606,7 +608,7 @@ pub(crate) fn file_tree(snap: &Snapshot, home: &str, name: &str, can_delete: boo
                 .rsplit_once('/')
                 .map_or_else(String::new, |(d, _)| format!("{d}/")),
             href: format!("{base}{}", pct_path(rel)),
-            script: is_script(rel),
+            script: is_script(rel) || skill.executables.iter().any(|e| e == rel),
         })
         .collect::<Vec<_>>();
     let scripts = entries
@@ -629,6 +631,7 @@ pub(crate) fn file_tree(snap: &Snapshot, home: &str, name: &str, can_delete: boo
                 pct(&back)
             )
         }),
+        add_href: can_delete.then(|| format!("/skills/{}/{}/add", pct(home), pct(name))),
         truncated: skill.files.len() >= 199,
     }
 }
@@ -644,6 +647,9 @@ struct FilePage {
     text: String,
     notice: &'static str,
     script: bool,
+    /// Rename and Delete for a signed-in owner (never for SKILL.md); Edit is the masthead's.
+    rename_href: Option<String>,
+    delete_href: Option<String>,
 }
 
 /// GET /skills/{home}/{name}/files/{*path}: one file of a skill, read-only. Only a file
@@ -708,13 +714,29 @@ pub(crate) async fn file_view(
         Err(atlas_fs::skill_folder::ViewError::Missing) => return Err(AppError::NotFound),
     }
     let scope = crate::views::resolve_scope(&snap, &home);
-    let page = s.page(&headers, "/skills", file.clone(), &snap, &scope, false);
+    let mut page = s.page(&headers, "/skills", file.clone(), &snap, &scope, false);
+    let at = format!("/skills/{}/{}", pct(&home), pct(&name));
+    // The editor opens text files only; SKILL.md keeps its own editor.
+    let editable = s.writer.is_some() && notice.is_empty();
+    page.edit_href = editable.then(|| {
+        if file == "SKILL.md" {
+            format!("{at}/edit")
+        } else {
+            format!("{at}/edit/{}", pct_path(&file))
+        }
+    });
+    page.back_href = Some(at.clone());
+    let changeable = page.signed_in && file != "SKILL.md";
+    let rename_href = changeable.then(|| format!("{at}/rename/{}", pct_path(&file)));
+    let delete_href = changeable.then(|| format!("{at}/delete/{}", pct_path(&file)));
     Ok(Html(
         FilePage {
             page,
             skill_href: format!("/skills/{}/{}", pct(&home), pct(&name)),
             skill: name.clone(),
-            script: is_script(&file),
+            script: is_script(&file) || skill.executables.contains(&file),
+            rename_href,
+            delete_href,
             shown,
             html,
             text,
