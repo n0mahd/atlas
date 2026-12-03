@@ -1571,7 +1571,7 @@ identifiers (`/static/mixtape.css`, `/static/mixtape.js`, `__Host-mixtape`, `mix
 `X-Mixtape-CSRF`), deploy/CI workflows, E2E suite (`mixtape-verify`), and documentation now
 use Mixtape consistently throughout with zero legacy brand references remaining.
 
-## 00XX · 2026-12-03 · Guided first-run on Home
+## 0073 · 2026-12-03 · Guided first-run on Home
 A new hub's owner had no thread to follow: Home said "Nothing has been sent", Tidy up
 offered outside skills, and nothing mentioned the passkey or pairing a machine. Home now
 shows **Get started**, a four-step checklist in one sheet under the banner: add your
