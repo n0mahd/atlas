@@ -73,6 +73,12 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
 - `e2e/journeys/distribute/install.spec.mjs`: before a build is published, /install says so ·
   the script carries the hub's address and the build's checksum · running the script
   installs, pairs and sets up the timer on a fresh machine
+- `e2e/journeys/security/install.spec.mjs`: a hub with a build for another architecture only
+  says so ("This hub has no mixtaped build for linux on <arch>."), installs nothing and leaves
+  the code unspent · a tampered `mixtaped-linux-<arch>` download (swapped at the proxy) is
+  refused: non-zero exit, no `~/.local/bin/mixtaped`, no client.toml, no units, no
+  systemctl/loginctl calls, the binary never runs, and the same code then pairs with the
+  genuine build
 - `e2e/journeys/distribute/ssh.spec.mjs`: Install over SSH from the Machines page (Add a
   machine → Other ways) · A failed SSH install explains itself and offers the command to
   run by hand · mixtape-hub add-machine installs over SSH from the hub's terminal
@@ -85,7 +91,8 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
 - Screenshots: machines before pairing, pairing command (and with other ways open), two
   machines paired, laptop remove asked / forgotten, spare paired / unpair asked /
   unpaired, installed over ssh, ssh install failed, bad ssh address refused, cli token created / revoked, machines: fresh
-  installed by the script.
+  installed by the script; nothing paired after the refused / tampered install, paired with
+  the genuine build.
 - Files on the fake machine: `~/.local/bin/mixtaped` (mode 755, same SHA-256 as the build),
   `~/.config/mixtape/client.toml` (mode 600, `machine`, `hub`, `adopt`),
   `~/.config/systemd/user/mixtaped.{service,timer}` equal to `deploy/`, the shim logs

@@ -181,11 +181,19 @@ exec env -i PATH="${shims}:/usr/local/bin:/usr/bin:/bin" HOME="$home" USER=verif
  */
 export function run(program, args, { env, timeout = 90000 } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(program, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+    // detached: true starts a new session without a controlling /dev/tty, so the install
+    // script's interactive prompt never hangs when Playwright itself runs under a PTY.
+    const child = spawn(program, args, { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (out += d));
-    const timer = setTimeout(() => child.kill("SIGKILL"), timeout);
+    const timer = setTimeout(() => {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL");
+      }
+    }, timeout);
     child.on("error", reject);
     child.on("close", (code) => {
       clearTimeout(timer);

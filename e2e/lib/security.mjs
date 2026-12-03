@@ -210,14 +210,16 @@ function buildShim() {
 
 /**
  * Restarts the hub with a clock the test can move (lib/clock-shim.c), so expiries can
- * be driven without waiting. A restart drops sessions: sign in again afterwards.
+ * be driven without waiting. The clock starts at the real time again unless `keepClock`,
+ * which restarts the hub at the time the test has moved it to. Sessions outlive a restart
+ * (decision 0034); passkey ceremonies and a pending Send don't.
  */
-export async function restartHubWithClock(world) {
+export async function restartHubWithClock(world, { keepClock = false } = {}) {
   const shim = buildShim();
   await stopHub(world);
   fs.rmSync(world.socket, { force: true });
   world.clockFile = path.join(world.root, "clock-offset");
-  fs.writeFileSync(world.clockFile, "0");
+  if (!keepClock || !fs.existsSync(world.clockFile)) fs.writeFileSync(world.clockFile, "0");
   const log = fs.openSync(world.hubLog, "a");
   const hub = spawn(path.join(BIN, "mixtape-hub"), [], {
     env: sandboxEnv(world.home, { MIXTAPE_HUB_CONFIG: world.config, RUST_LOG: "info", LD_PRELOAD: shim, MIXTAPE_CLOCK_FILE: world.clockFile }),

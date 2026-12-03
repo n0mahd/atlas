@@ -72,6 +72,8 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 | Replay of an old release | `updates.spec.mjs`: update 1 after update 2 refused (no rollbacks); update 1 relabelled as 3 refused |
 | Tampering in transit, at the hub's tree endpoint or at GitHub | `updates.spec.mjs`: force-pushed main ignored (the hub serves the pinned tree; with its tree endpoint down, the remote's pinned commit is used); with the tree endpoint down, pinned commit pruned from the remote refused and another commit stored under the pinned id refused. A hub serving a wrong or unsafe tree is covered by `crates/mixtape-client/tests/run.rs` (`a_tree_the_hub_changed_is_refused`, `a_hub_tree_with_an_escaping_symlink_is_refused`) and `crates/mixtape-web/src/distribute.rs` (`the_hub_refuses_what_no_update_pins_and_wrong_auth`, `the_hub_refuses_unverified_releases_unsafe_trees_and_excess_concurrency`) |
 | Strict CSP, CSRF tokens, SameSite=Strict cookies | `headers.spec.mjs`; `sessions.spec.mjs` |
+| Sessions last 12 hours; passkey ceremonies 5 minutes; an unsigned Send 10 minutes | `expiry.spec.mjs`: a session survives a hub restart at 11 h 50 and writes, then is refused (403, pages signed out) after 12 h and stays refused after another restart; a sign-in and an added passkey finished after 5 minutes are refused with a clear message, a Send signed after 10 minutes is refused and stores nothing; each has a just-inside-the-window control that works |
+| Install script checks the download | `install.spec.mjs`: a tampered mixtaped download is refused: non-zero exit, nothing installed, no pairing, no units, the binary never runs, and the same pairing code still works with the genuine build; a hub with only another architecture's build says so and spends nothing |
 | One-time pairing codes, 15 minutes | `pairing.spec.mjs`: single use, wrong codes, wrong hub address doesn't spend a code, expiry (with a 14-minute control) |
 | Per-machine tokens, removable | `client-api.spec.mjs` (missing/malformed/unknown/cross-kind tokens refused; unpaired machine loses access); `secrets.spec.mjs` (revoked CLI token) |
 | Socket open to others | `socket.spec.mjs`: the hub exits for folders 0755, 0770, 0701, 0707 |
@@ -108,6 +110,8 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 - `e2e/journeys/security/secrets.spec.mjs`: full path (send, pair, run, CLI token); no secret is written where it shouldn't be; a CLI token revoked in Settings stops working.
 - `e2e/journeys/security/client-api.spec.mjs`: missing, malformed and unknown tokens are refused on every API route; a token works only for its own API; pairing refuses a made-up code and a wrong hub address doesn't spend a real one; a machine the owner unpairs loses access at once.
 - `e2e/journeys/security/socket.spec.mjs`: an open socket folder stops the hub from starting; a local process can't claim the owner's login on the socket.
+- `e2e/journeys/security/expiry.spec.mjs`: a session survives a restart within 12 hours and is refused after; a sign-in finished after 5 minutes is refused, a fresh one works; a Send signed after 10 minutes is refused and stores nothing, Send again works; adding a passkey finished after 5 minutes is refused, a fresh attempt adds it.
+- `e2e/journeys/security/install.spec.mjs`: a hub with a build for another architecture only says so, and spends nothing; the script refuses a tampered mixtaped download and leaves the machine and its code untouched.
 
 ## Evidence
 - Screenshots per step in `target/verify/<run>/results/journeys-security-*/NN-*.png`: Send
@@ -150,12 +154,13 @@ says why, so a green run isn't read as proof of them.
 ## Gaps
 - mixtaped's own tree-hash comparison is not reached: an object stored under the pinned id
   is refused earlier by git's object hash check. Reaching it needs a SHA-1 collision.
-- Session expiry (12 hours), passkey-flow expiry (5 minutes) and pending-update expiry
-  (10 minutes) aren't driven yet; the clock shim could drive them.
 - `POST /machines/pair/ssh` is only checked for refusal; a real SSH install needs a host.
-- `/install/{name}` binaries aren't seeded in the world, so their SHA-256 check isn't
-  driven (and builds aren't signed yet, per the debt register).
-- MCP keys and the keystore don't exist yet.
+- Install builds aren't signed yet (debt register): the checksum arrives in the script
+  over the same connection as the binary, so the journey covers a swapped download, not a
+  swapped script.
+- Expiry is driven through sign-in, adding a passkey from Settings and Send; first-run and
+  setup-link enrolment finish through the same ceremony timer but aren't expired
+  separately.
 
 ## Gotchas
 - mixtaped must run asynchronously: the proxy runs in the test's own event loop, so a
@@ -175,5 +180,13 @@ says why, so a green run isn't read as proof of them.
   excludeCredentials); add a fresh authenticator, as the owner would use another device.
 - The clock shim moves the wall clock and the monotonic clock. Run `mixtape-hub setup`
   through `hubCliWithClock` so the link is issued on the hub's clock.
+- To expire a ceremony, hold the browser's finish request with `page.route` and move the
+  hub's clock inside the handler (`lateFinish` in `expiry.spec.mjs`); `restartHubWithClock`
+  resets the clock unless given `{ keepClock: true }`.
+- The browser keeps an expired session's cookie (its Max-Age runs on the browser's real
+  clock); the hub is what refuses it.
+- `owner.goto("/settings#x")` while on `/settings` is a same-page jump with no reload, so
+  the page shows stale content. Go to `/settings` instead.
+- Creating a CLI token answers 200 with Settings showing it "(shown once)", not a redirect.
 - Header values are trimmed by HTTP, so `"owner@github "` is the allowed login, not a
   near miss.

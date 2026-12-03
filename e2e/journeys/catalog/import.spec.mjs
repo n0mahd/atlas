@@ -244,12 +244,13 @@ test("bringing one hook in commits it as hook.toml and run.sh and stops at Check
     expect(toml).toMatch(/^harnesses = \["claude-code"\]$/m);
     expect(atHead(world, world.knowledge, "hooks/fmt/run.sh")).toBe(`#!/bin/sh\n# Brought into Mixtape from ~/.claude/settings.json (PostToolUse).\n${HOOK_CMD}`);
     expect(git(world, world.knowledge, "ls-files", "-s", "hooks/fmt/run.sh")).toMatch(/^100755 /);
-    // Decision 0040: Knowledge is pushed so the update can pin it, but nothing is signed
-    // for the machines until the owner has looked and pressed Send.
-    expect(remoteHead(world, "Knowledge")).toBe(commit.sha);
+    // Decision 0040 & 0068: nothing is pushed or signed for the machines until the owner
+    // has looked and tapped their passkey on Check before sending.
+    expect(remoteHead(world, "Knowledge"), "not pushed before the passkey tap").not.toBe(commit.sha);
     expect(signed(world), "no update signed before the owner looks").toBe(updates);
 
     await press(owner, owner.locator("section[data-pending] [data-action='send']"), /\/hooks\?done=hook&.*sent=1/);
+    expect(remoteHead(world, "Knowledge"), "pushed after the passkey tap").toBe(commit.sha);
     expect(signed(world), "one update signed after the check").toBe(updates + 1);
     await shot(owner, "hook sent");
   } finally {

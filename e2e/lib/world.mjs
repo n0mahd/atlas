@@ -95,6 +95,8 @@ export async function createWorld(name, opts = {}) {
     state: path.join(home, ".local/state/mixtape-hub"),
     procs: [],
     servers: [],
+    // Per-path answers the proxy gives instead of the hub's (see `overrideResponse`).
+    overrides: new Map(),
     login: opts.login === undefined ? OWNER : opts.login,
   };
   seed(world);
@@ -188,6 +190,8 @@ export async function stopHub(world) {
 
 function startProxy(world) {
   const server = http.createServer((req, res) => {
+    const override = world.overrides.get(req.url);
+    if (override) return override(req, res);
     const headers = { ...req.headers };
     // tailscale serve replaces any identity the client sent with the real one.
     delete headers["tailscale-user-login"];
@@ -206,6 +210,16 @@ function startProxy(world) {
     req.pipe(up);
   });
   return new Promise((resolve) => server.listen(world.port, "127.0.0.1", () => resolve(server)));
+}
+
+/**
+ * Plays someone between a machine and the hub: while active, the proxy answers requests
+ * for exactly `urlPath` with `answer(req, res)` instead of passing them to the hub. Every
+ * other path still reaches the hub. Returns a function that puts the honest path back.
+ */
+export function overrideResponse(world, urlPath, answer) {
+  world.overrides.set(urlPath, answer);
+  return () => world.overrides.delete(urlPath);
 }
 
 /** A raw request straight to the hub socket, bypassing the proxy (no identity added). */
