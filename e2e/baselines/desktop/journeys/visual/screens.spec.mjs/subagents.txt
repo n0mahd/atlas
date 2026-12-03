@@ -1,0 +1,8 @@
+Subagents
+1 in Mixtape · 0 outside
+Claude Code's subagents, linked into ~/.claude/agents on every machine.
+New subagent
+IIn Mixtape1
+reviewerReviews a diff for bugs
+IIOutside Mixtape0
+No agent on this machine has subagents of its own.

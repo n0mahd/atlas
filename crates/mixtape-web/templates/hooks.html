@@ -1,5 +1,11 @@
 {% extends "base.html" %}
 {% block content %}
+{% if page.signed_in %}
+<div class="toolbar toolbar-end">
+  <p class="toolbar-note">Global hooks run for every project. A project's own live in its repo.</p>
+  <span class="tools"><a class="tool tool-primary" href="/hooks/new">New hook</a></span>
+</div>
+{% endif %}
 <div class="sections">
   <section class="section" data-fold="hooks-mixtape">
     <div class="section-head is-collapsible">
@@ -13,6 +19,7 @@
     <details class="row help">
       <summary><span class="row-main"><span class="row-name">No hooks in Mixtape yet</span><span class="row-desc">How to add one</span></span><span class="chev" aria-hidden="true"></span></summary>
       <div class="drawer">
+        {% if page.signed_in %}<p class="drawer-note">Use <a href="/hooks/new">New hook</a>, bring one in from Outside Mixtape below, or add a folder by hand:</p>{% endif %}
         <pre class="ink-block">hooks/no-worktrees/hook.toml
 description = "Keep git worktrees out of project folders"
 event = "pre-tool-use"   # session-start, user-prompt, pre-tool-use, post-tool-use, stop
@@ -25,7 +32,7 @@ harnesses = ["claude-code"]</pre>
     {% else %}
     <ul class="rows">
       {% for h in v.mixtape %}
-      <li>
+      <li id="hook-{{ h.scope_key }}-{{ h.name }}">
         <details class="row">
           <summary>
             <span class="row-main"><span class="row-name">{{ h.name }}</span></span>
@@ -48,6 +55,7 @@ harnesses = ["claude-code"]</pre>
             {% if !h.calls_outside.is_empty() %}<p class="problem-line">{% include "problem_icon.html" %}<span>Calls <span class="mono">{{ crate::views::breakable(h.calls_outside)|safe }}</span>, outside Mixtape; see To review on Home.</span></p>{% endif %}
             {% if page.signed_in %}
             <div class="drawer-foot">
+              {% if h.scope_key == "global" %}<a class="button-plain button-small" href="/hooks/global/{{ h.name }}/edit">Edit hook</a>{% endif %}
               <details class="confirm-remove">
                 <summary class="button-plain button-small warn-btn">Delete hook</summary>
                 <form method="post" action="/hooks/{{ h.scope_key }}/{{ h.name }}/delete" class="confirm-box" data-send-on-save>

@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar toolbar-end">
+  <p class="toolbar-note">Claude Code's subagents, linked into <span class="mono">~/.claude/agents</span> on every machine.</p>
+  {% if page.signed_in %}<span class="tools"><a class="tool tool-primary" href="/subagents/new">New subagent</a></span>{% endif %}
+</div>
+<div class="sections">
+  <section class="section" id="in-mixtape" data-fold="subagents-mixtape">
+    <div class="section-head is-collapsible">
+      <button class="section-toggle" type="button" data-fold-toggle aria-expanded="true">
+        <span class="num" aria-hidden="true">I</span><h2>In Mixtape</h2><span class="count">{{ v.stored.len() }}</span>
+      </button>
+      <button class="section-chev-btn" type="button" data-fold-toggle aria-expanded="true" aria-label="Collapse or expand In Mixtape"><span class="chev" aria-hidden="true"></span></button>
+    </div>
+    <div class="section-body">
+    {% if v.stored.is_empty() %}
+    <p class="empty">No subagents in Mixtape yet.{% if page.signed_in %} Start one with New subagent, or bring one in below.{% endif %}</p>
+    {% else %}
+    <ul class="rows">
+      {% for d in v.stored %}
+      <li><a class="row" id="subagent-{{ d.name }}" href="/subagents/{{ d.name }}">
+        <span class="row-main"><span class="row-name">{{ d.name }}</span>{% if d.problem.is_empty() %}<span class="row-desc">{{ d.description }}</span>{% else %}<span class="row-desc warn">{{ d.problem }}</span>{% endif %}</span>
+        {% if !d.problem.is_empty() %}{% include "problem_icon.html" %}{% endif %}
+        <span class="chev right" aria-hidden="true"></span>
+      </a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    </div>
+  </section>
+
+  <section class="section" id="outside" data-fold="subagents-outside">
+    <div class="section-head is-collapsible">
+      <button class="section-toggle" type="button" data-fold-toggle aria-expanded="true">
+        <span class="num" aria-hidden="true">II</span><h2>Outside Mixtape</h2><span class="count">{{ v.outside.len() }}</span>
+      </button>
+      <button class="section-chev-btn" type="button" data-fold-toggle aria-expanded="true" aria-label="Collapse or expand Outside Mixtape"><span class="chev" aria-hidden="true"></span></button>
+    </div>
+    <div class="section-body">
+    {% if v.outside.is_empty() %}
+    <p class="empty">No agent on this machine has subagents of its own.{% if v.kept > 0 %} {{ v.kept }} left outside by choice.{% endif %}</p>
+    {% else %}
+    <ul class="rows">
+      {% for o in v.outside %}
+      <li>
+        <details class="row" data-state="{{ o.state }}">
+          <summary>
+            <span class="mark lead" role="img" aria-label="{{ o.agent }}" title="{{ o.agent }}">{{ o.icon|safe }}</span>
+            <span class="row-main"><span class="row-name">{{ o.name }}</span><span class="row-desc mono">{{ o.shown }}</span></span>
+            {% if o.state == "differs" %}<span class="row-flag">Differs</span>{% else if o.state == "same" %}<span class="row-meta">Same</span>{% else if o.state == "blocked" %}{% include "problem_icon.html" %}{% endif %}
+            <span class="chev" aria-hidden="true"></span>
+          </summary>
+          <div class="drawer">
+            {% if o.state == "blocked" %}<p class="problem-line">{% include "problem_icon.html" %}<span>{{ o.note }}</span></p>
+            {% else if !o.note.is_empty() %}<p class="drawer-note">{{ o.note }}</p>
+            {% else %}<p class="drawer-note">Brought in, Mixtape keeps a copy byte for byte; mixtaped then puts Mixtape's link in this file's place.</p>{% endif %}
+            {% if page.signed_in && o.state != "same" %}
+            <div class="row-actions">
+              {% if o.state == "new" %}
+              <form class="inline-form" method="post" action="/import/subagent" data-send-on-save>
+                <input type="hidden" name="csrf" value="{{ page.csrf }}">
+                <input type="hidden" name="key" value="{{ o.key }}">
+                <button class="button-ink button-small" type="submit">Bring into Mixtape</button>
+              </form>
+              {% else if o.state == "differs" %}
+              <a class="button-ink button-small" href="/import/subagent/compare?key={{ o.key|urlencode }}">Compare</a>
+              {% endif %}
+              <form class="inline-form" method="post" action="/import/subagent/keep" data-send-on-save>
+                <input type="hidden" name="csrf" value="{{ page.csrf }}">
+                <input type="hidden" name="key" value="{{ o.key }}">
+                <button class="button-plain button-small" type="submit">Leave it outside</button>
+              </form>
+            </div>
+            {% else if !page.signed_in && page.can_sign_in && o.state == "new" %}
+            <a class="link-cap" href="/signin?next=/subagents">Sign in to bring it in</a>
+            {% endif %}
+          </div>
+        </details>
+      </li>
+      {% endfor %}
+    </ul>
+    {% if v.kept > 0 %}<p class="marginalia">{{ v.kept }} more left outside by choice.</p>{% endif %}
+    {% endif %}
+    </div>
+  </section>
+</div>
+{% endblock %}

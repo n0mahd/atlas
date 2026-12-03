@@ -70,7 +70,7 @@ pub(crate) struct Agent {
     pub icon: &'static str,
 }
 
-fn agent(kind: HarnessKind) -> Agent {
+pub(crate) fn agent(kind: HarnessKind) -> Agent {
     Agent {
         id: kind.id(),
         name: kind.display_name(),

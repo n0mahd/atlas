@@ -87,6 +87,8 @@ pub enum KeepKind {
     Instruction,
     Memory,
     Hook,
+    /// A subagent definition in an agent's own folder (`~/.claude/agents/<name>.md`).
+    Subagent,
 }
 
 impl Keep {
@@ -99,6 +101,7 @@ impl Keep {
             KeepKind::Instruction => "instruction",
             KeepKind::Memory => "memory",
             KeepKind::Hook => "hook",
+            KeepKind::Subagent => "subagent",
         };
         format!("{kind}:{shown}")
     }

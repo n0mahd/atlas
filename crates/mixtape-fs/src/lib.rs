@@ -11,6 +11,7 @@ pub mod edit;
 pub mod gitconfig;
 mod harness;
 pub mod hook_carry;
+pub mod hook_files;
 pub mod library;
 pub mod lock;
 pub mod mcp;
@@ -18,6 +19,7 @@ pub mod outside;
 mod paths;
 pub mod skill_files;
 pub mod skill_folder;
+pub mod subagents;
 
 pub use catalog::load_catalog;
 pub use harness::{scan_harnesses, scan_projects};

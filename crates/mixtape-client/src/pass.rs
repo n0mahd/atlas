@@ -765,6 +765,11 @@ fn summarise(
                 }
                 replaced.push(format!("{} (a copy of Mixtape's)", display(home, path)));
             }
+            // A subagent definition that was an exact copy of Mixtape's, now its link.
+            Action::FileToLink { path, .. } if in_one(path, &agent_dirs) => {
+                subagents.insert(name(path));
+                replaced.push(format!("{} (a copy of Mixtape's)", display(home, path)));
+            }
             // An agent's own instruction file, all of it in Global, now its link.
             Action::FileToLink { path, .. } => {
                 instructions = true;

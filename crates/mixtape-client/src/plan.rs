@@ -914,6 +914,20 @@ fn link_dir(
         });
     }
     for c in planned.conflicts {
+        // A file (a subagent definition) that holds exactly what Mixtape holds becomes the
+        // link, as an exact copy of a skill's folder does; apply checks the bytes again.
+        if let SkillConflict::NotALink { name } = &c
+            && let Some(source) = wanted.get(name)
+            && let Some(was) = same_file(&dir.join(name), source)
+        {
+            plan.actions.push(Action::FileToLink {
+                path: dir.join(name),
+                was,
+                target: source.clone(),
+                keep: false,
+            });
+            continue;
+        }
         plan.conflicts.push(match c {
             SkillConflict::NotALink { name } => format!(
                 "{shown}/{name} is your own folder or file, so Mixtape didn't link its {noun} {name} there"
@@ -928,6 +942,22 @@ fn link_dir(
             ),
         });
     }
+}
+
+/// The bytes of `path` when it is a regular file (not a link) of at most [`MAX_FILE`]
+/// holding exactly what `source` holds; None otherwise.
+fn same_file(path: &Path, source: &Path) -> Option<Vec<u8>> {
+    let small = |p: &Path, follow: bool| {
+        let m = if follow {
+            fs::metadata(p)
+        } else {
+            fs::symlink_metadata(p)
+        }
+        .ok()?;
+        (m.is_file() && m.len() <= MAX_FILE).then(|| fs::read(p).ok())?
+    };
+    let was = small(path, false)?;
+    (small(source, true)? == was).then_some(was)
 }
 
 /// Removes every link into `own` from a folder Mixtape no longer places skills in. Nothing

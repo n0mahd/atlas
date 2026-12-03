@@ -231,6 +231,18 @@ tool's folder: "Added by <tool>"), events Mixtape has no name for (Notification,
 Grok Build's and Muse's hooks (Mixtape keeps Grok's in a file of its own, so the hand-made
 one would still run; it doesn't write Muse's yet).
 
+### Subagents
+
+Claude Code's own `~/.claude/agents/*.md` files (regular files only; links there are
+Mixtape's or left alone) are compared with `<knowledge>/agents/`
+(`mixtape_fs::subagents::outside`) on the Subagents page (Skills → Subagents): new ones come
+in byte for byte, an identical one needs nothing (mixtaped swaps it for Mixtape's link with
+the next update), a different one is compared first and the owner keeps Mixtape's or takes
+this machine's, and Leave it outside records `subagent:~/.claude/agents/<file>` in
+`[keep]`. A file is offered only when its frontmatter would pass the hub's check (name
+equals the file's name, a description). Code: `crates/mixtape-web/src/subagent_ops.rs` (the
+changes) and `crates/mixtape-web/src/subagent_pages.rs` (the pages).
+
 ### Tidy up
 
 Adapted from T3 Code's: bring outside skills in or leave them outside; for a skill that is

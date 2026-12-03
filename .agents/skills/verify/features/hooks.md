@@ -2,6 +2,10 @@
 
 ## Routes
 - `GET /hooks`
+- `GET /hooks/new`
+- `POST /hooks/new`
+- `GET /hooks/{scope}/{name}/edit`
+- `POST /hooks/{scope}/{name}/edit`
 - `POST /hooks/{scope}/{name}/delete`
 - `POST /hooks/{scope}/{name}/script` (Home's **Bring its script in**)
 - `POST /hooks/{scope}/{name}/machine` (Home's **This machine only**)
@@ -29,10 +33,23 @@
   and in the hook's drawer; with the hub's machine not paired under the hub's name, Bring
   in and **This machine only** refuse to add a limit.
 - Both sections fold from their header and stay folded for the visit.
-- No editor.
+- **New hook** (signed in, the toolbar) and **Edit hook** (a Global hook's drawer): one form
+  in sheets: name (new only), description; When it runs (a segmented control of the five
+  events; Tools shows only for Before a tool and After a tool), timeout in seconds; Agents
+  (Every agent, or Only with the agents Mixtape writes hooks for); the script (file name
+  for a new hook, `run.sh` by default; text starting with `#!`, saved executable). An edit
+  keeps the script's file name and the manifest's `replaces` and `machines` (shown, never
+  typed). **Preview** saves nothing: it shows the `hook.toml` that would be written and the
+  secret check (the script detector Bring in uses, over the script and `hook.toml`), or
+  each problem with the red "!". **Create**/**Save** refuses with the same reasons, a
+  name already taken, a hook holding a link, or a change made meanwhile; otherwise one
+  Knowledge commit ("Create hook <name> in Mixtape", "Edit hook <name> in Mixtape") and,
+  with Save sends on, an update in the same tap through Check before sending. Project
+  hooks have no Edit button; `/hooks/<project>/<name>/edit` is a 404.
 
 ## How to get to it (owner's view)
 Rail **Hooks** → expand a row → **Delete hook** → **Delete** (signed in).
+Rail **Hooks** → **New hook**; or expand a Global row → **Edit hook**.
 
 ## Journeys
 `e2e/journeys/catalog/hooks.spec.mjs`:
@@ -63,8 +80,11 @@ that commit (sent), the flash "Removed from Mixtape…" and "0 in Mixtape".
   outside the home, unclear commands, other paths, a secret in the script, key files, files
   beside it) and limits holding no paired machine are driven in
   `crates/mixtape-web/tests/hook_scripts.rs`, not in a browser journey.
-- Editing hooks, project hooks (`.agents/hooks`) and the "Script missing" flag aren't
-  driven (no seeded broken hook). **Bring into Mixtape** and **Bring all in** are driven in
+- New hook and Edit hook are driven over HTTP in `crates/mixtape-web/tests/hooks_subagents.rs`
+  (create, preview, secret refusal, edit keeping `replaces`/`machines`, stale edit,
+  project scope 404, signed-out and CSRF refusals), not yet in a browser journey.
+- Project hooks (`.agents/hooks`) and the "Script missing" flag aren't driven (no seeded
+  broken hook). **Bring into Mixtape** and **Bring all in** are driven in
   `import.md`.
 - What mixtaped installs from a hook is the client area's journey.
 

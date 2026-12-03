@@ -33,7 +33,13 @@ used, so their rows are `docs`.
 | Every other harness | not handled yet: Mixtape writes no subagents for them until each one's format is checked |
 
 mixtaped links `<knowledge>/agents/<name>.md` into `.claude/agents` with the same rules as
-skill links (decision 0028).
+skill links (decision 0028). An own file there that holds exactly the bytes of Mixtape's
+copy is replaced by the link; one that differs stays and is reported. The hub saves a
+definition only when its frontmatter parses, its `name` equals the file's name and it has
+a `description` (`mixtape_fs::subagents::check`); those two fields are what Claude Code's
+docs require. Other keys (`tools`, `model`, `color`, `hooks`, ...) are kept as written and
+shown, not checked. Another harness joins by setting `agent_dir` in its layout once its
+format is checked here.
 
 ## MCP servers
 

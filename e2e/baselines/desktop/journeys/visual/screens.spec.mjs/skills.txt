@@ -8,6 +8,7 @@ Machine
 verify-hublaptop (not paired)
 <button type="submit">Go</button>
 Filter skills
+Subagents 1
 Needs attention 0
 Select
 New skill

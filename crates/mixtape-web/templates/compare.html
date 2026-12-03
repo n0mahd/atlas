@@ -21,9 +21,10 @@
   <div class="tidy-bar">
     {% if let Some(key) = v.key %}
     {% if page.signed_in %}
-    <form class="inline-form" method="post" action="/import/skill/theirs" data-send-on-save>
+    <form class="inline-form" method="post" action="{{ v.take }}" data-send-on-save>
       <input type="hidden" name="csrf" value="{{ page.csrf }}">
       <input type="hidden" name="key" value="{{ key }}">
+      <input type="hidden" name="theirs" value="1">
       <button class="button-ink" type="submit">Take this machine's</button>
     </form>
     {% endif %}

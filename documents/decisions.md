@@ -1570,3 +1570,46 @@ markers (`mixtape-mcp`, `# mixtape:`, `mixtape:` JSON keys), web assets and sess
 identifiers (`/static/mixtape.css`, `/static/mixtape.js`, `__Host-mixtape`, `mixtape-csrf`,
 `X-Mixtape-CSRF`), deploy/CI workflows, E2E suite (`mixtape-verify`), and documentation now
 use Mixtape consistently throughout with zero legacy brand references remaining.
+
+## 00XX · 2026-12-03 · Hooks and subagents edited in the hub
+The hub creates and edits Global hooks and Claude Code's subagents the way it does skills:
+each change is one Knowledge commit through `mixtape-web::change` (passkey session and
+CSRF, the git lock, clean paths, bytes put back on failure, the `Mixtape-Change` trailer),
+and with Save sends on, an update in the same tap. The logic lives in functions that take
+no axum or `AppState` types (`mixtape-web::hook_ops`, `mixtape-web::subagent_ops`, with the
+file rules in `mixtape-fs::hook_files` and `mixtape-fs::subagents`); the pages
+(`hook_pages`, `subagent_pages`) only check the session, call them and render.
+
+- **Hooks.** New hook (the Hooks page's toolbar) and Edit hook (a Global hook's drawer)
+  write the manifest from fields: description, event, matcher for the tool events only
+  (hidden, and dropped, for the others), timeout 1–3600 s, Every agent or Only the
+  harnesses Mixtape writes hooks for. The result must read back as `HookManifest`. The
+  script must start with `#!`, is at most 64 KB, has no NUL and is saved executable. The
+  secret check is the script detector Bring in uses (`secret::secret_line`), over the
+  script and `hook.toml`; a refusal names the line, never repeats it. An edit keeps the
+  script's file name and the manifest's `replaces` and `machines` (shown, never typed), so
+  the form can't move a hook's script, drop what it replaces or widen where it runs. A hook
+  whose folder holds a link isn't opened for editing, since machines skip it (0040).
+  **Preview** shows the `hook.toml` that would be written and the checks' results and saves
+  nothing; it posts the plain way (`data-no-send`), outside the save-and-send tap. A new or
+  edited hook needs no extra step for the check before sending: `review` reads hooks from
+  the commits the update pins, so it lists it with its script or diff. Project hooks are
+  edited in their repo; their rows have no Edit button.
+- **Subagents.** A sub-page of Skills (`/subagents`, reached from the Skills toolbar),
+  not a sixth rail item: the rail stays the five stripes of `documents/design.md`, and
+  subagents are Claude Code's, carried like skills. `<knowledge>/agents/<name>.md` is saved
+  only when its frontmatter parses, its `name` is the file's name and it has a description
+  (256 KB, UTF-8); `new` is refused as a name (it is the New page's address). mixtaped stays
+  more lenient (any slug-named regular `*.md`, 0028), so a file made outside Mixtape still
+  links; the hub lists it with its problem. Bring in works like skills' (0027): a
+  byte-for-byte copy committed to Knowledge, an identical file skipped, a different one
+  compared before the owner takes this machine's copy, and Leave outside recorded in
+  `[keep]` as `subagent:~/.claude/agents/<file>` (`KeepKind::Subagent`). Only regular files
+  in an agent's folder are offered; links there are Mixtape's or left alone by mixtaped. The
+  scan takes each layout's `agent_dir`, so another harness's subagents join by adding its
+  folder there once its format is checked.
+- **mixtaped.** An own file at a wanted subagent's name that holds exactly the bytes of
+  Mixtape's copy becomes the link (`FileToLink` without a copy, as an exact skill folder is
+  adopted), so after Bring in the original goes and Claude Code reads Mixtape's copy. The
+  bytes are checked again when applied, and a file that differs in any byte stays and is
+  reported as before, so nothing is lost and there is nothing to keep under `replaced/`.
