@@ -19,5 +19,6 @@ It has scripts (scripts/run.sh). An agent using it may run them, so read them fi
 Files
 SKILL.mdscripts/run.sh script
 Copy path
+Add a file…
 Delete…
 All skills
