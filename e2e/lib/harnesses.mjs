@@ -23,7 +23,11 @@ export const HARNESSES = {
   amp: { bin: "amp", marker: ".config/amp" },
   muse: { bin: "muse", marker: ".config/muse" },
   grok: { bin: "grok", marker: ".grok" },
-  antigravity: { bin: "agy", marker: ".gemini" },
+  antigravity: { bin: "agy", marker: ".gemini/config" },
+  cursor: { bin: "cursor-agent", marker: ".cursor" },
+  gemini: { bin: "gemini", marker: ".gemini/tmp" },
+  copilot: { bin: "copilot", marker: ".copilot" },
+  kiro: { bin: "kiro-cli", marker: ".kiro" },
 };
 
 // The markers are `Layout::marker` in crates/mixtape-harness/src/lib.rs: mixtaped treats a
@@ -92,7 +96,7 @@ export function harnessBins() {
       return null;
     }
   };
-  // OpenCode and Amp are node scripts, so node goes in the bin dir too.
+  // OpenCode, Amp and Gemini CLI are node scripts, so node goes in the bin dir too.
   for (const bin of [...Object.values(HARNESSES).map((h) => h.bin), "node"]) {
     // mise shims re-download under a sandbox HOME, so resolve the real file with the real HOME.
     let real = which("mise", ["which", bin]) ?? which("which", [bin]);
@@ -561,7 +565,47 @@ async function antigravity({ home, cwd }) {
   };
 }
 
-const PROBES = { "claude-code": claudeCode, codex, "open-code": openCode, pi, amp, muse, grok, antigravity };
+async function gemini({ home, cwd, trust }) {
+  // `gemini skills list` reads the settings and every skill folder without a sign-in;
+  // GEMINI_CLI_TRUST_WORKSPACE trusts the cwd for this run only, as the trust prompt would.
+  const r = await run(["gemini", "skills", "list"], { home, cwd, env: { NO_COLOR: "1", ...(trust ? { GEMINI_CLI_TRUST_WORKSPACE: "true" } : {}) } });
+  const rows = [...r.out.matchAll(/^(\S+) \[(Enabled|Disabled)\](?! \[Built-in\])/gm)];
+  return {
+    skills: rows.map((m) => m[1]),
+    off: rows.filter((m) => m[2] === "Disabled").map((m) => m[1]),
+    instructions: null,
+    hooks: null,
+    agents: null,
+    gaps: ["Gemini CLI says which GEMINI.md files and hooks it loaded only inside a signed-in session."],
+    raw: `$ ${r.cmd}\n${r.out}${r.err}`,
+  };
+}
+
+async function copilot({ home, cwd }) {
+  // Both commands are offline and need no sign-in; Copilot lists a project's skills
+  // without asking for trust.
+  const r = await run(["copilot", "skill", "list", "--json"], { home, cwd, env: { NO_COLOR: "1" } });
+  const i = await run(["copilot", "instruction", "list"], { home, cwd, env: { NO_COLOR: "1" } });
+  const skills = (parse(r.out) ?? []).filter((s) => !String(s.source ?? "").startsWith("builtin"));
+  return {
+    skills: skills.map((s) => s.name),
+    off: skills.filter((s) => s.enabled === false).map((s) => s.name),
+    instructions: [...i.out.matchAll(/^\s+from (\S.*)$/gm)].map((m) => m[1].trim()),
+    hooks: null,
+    agents: null,
+    gaps: ["Copilot CLI shows its hooks only in a signed-in session (/env)."],
+    raw: `$ ${r.cmd}\n${r.out}${r.err}\n\n$ ${i.cmd}\n${i.out}${i.err}`,
+  };
+}
+
+/** Cursor's CLI and Kiro's lists need a signed-in session: the probe only records that. */
+function unprobed(gap) {
+  return async () => ({ skills: null, off: [], instructions: null, hooks: null, agents: null, gaps: [gap], raw: "" });
+}
+const cursor = unprobed("cursor-agent has no offline command that lists the skills or rules it loaded.");
+const kiro = unprobed("kiro-cli lists agents, skills and steering only after a sign-in.");
+
+const PROBES = { "claude-code": claudeCode, codex, "open-code": openCode, pi, amp, muse, grok, antigravity, cursor, gemini, copilot, kiro };
 
 /**
  * Asks harness `name` what it loaded for `home`, run in `cwd`. `marker` is a line of the

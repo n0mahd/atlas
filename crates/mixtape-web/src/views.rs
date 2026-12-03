@@ -60,6 +60,10 @@ pub(crate) const fn short(kind: HarnessKind) -> &'static str {
         HarnessKind::Amp => "Amp",
         HarnessKind::Muse => "Muse",
         HarnessKind::Grok => "Grok",
+        HarnessKind::Cursor => "Cursor",
+        HarnessKind::Gemini => "Gemini",
+        HarnessKind::Copilot => "Copilot",
+        HarnessKind::Kiro => "Kiro",
         HarnessKind::T3 => "T3 Code",
         HarnessKind::Herdr => "Herdr",
     }
@@ -1807,10 +1811,11 @@ fn hub_machine(snap: &Snapshot, hub: &str, applied: bool) -> Machine {
                 "Own instructions file".to_owned(),
                 if applied { "warn" } else { "" },
             ),
-            Some(InstructionLink::Missing) | None => (
+            Some(InstructionLink::Missing) => (
                 "No global instructions".to_owned(),
                 if applied { "warn" } else { "" },
             ),
+            None => ("No global file".to_owned(), ""),
         };
         lines.push(HarnessLine {
             icon: icons::icon(k),
@@ -2001,6 +2006,10 @@ fn report_line(h: &mixtape_core::distribution::HarnessReport, applied: bool) -> 
     if h.broken > 0 {
         parts.push(format!("{} broken", h.broken));
     }
+    let has_home_instructions = mixtape_harness::layouts()
+        .iter()
+        .find(|l| l.kind == h.kind)
+        .is_some_and(|l| !l.instruction_files.is_empty());
     let (instructions, instructions_class) = match h.instructions.as_str() {
         "linked" => ("Global AGENTS.md linked".to_owned(), "ok"),
         "imports" => ("Global AGENTS.md imported".to_owned(), "ok"),
@@ -2008,6 +2017,8 @@ fn report_line(h: &mixtape_core::distribution::HarnessReport, applied: bool) -> 
             "Own instructions file".to_owned(),
             if applied { "warn" } else { "" },
         ),
+        "none" => ("No global file".to_owned(), ""),
+        _ if !has_home_instructions => ("No global file".to_owned(), ""),
         _ => (
             "No global instructions".to_owned(),
             if applied { "warn" } else { "" },

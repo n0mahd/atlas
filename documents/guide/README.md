@@ -3,7 +3,7 @@
 Mixtape keeps your whole agent setup in one place: skills, instruction files, memory and
 hooks, with MCP servers to follow. You edit it once, on your hub, and Mixtape carries it to
 every machine and every agent you use there: Claude Code, Codex, OpenCode, Pi,
-Antigravity, Amp, Muse and Grok Build. It also recognises T3 Code and Herdr, which run
+Antigravity, Amp, Muse, Grok Build, Cursor, Gemini CLI, Copilot CLI and Kiro. It also recognises T3 Code and Herdr, which run
 those agents, and shows them on the Machines page; they need nothing installed of their
 own.
 

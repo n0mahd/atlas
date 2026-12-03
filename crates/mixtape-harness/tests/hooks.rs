@@ -9,7 +9,8 @@ use std::path::PathBuf;
 use mixtape_core::catalog::HookEvent;
 use mixtape_core::kernel::Slug;
 use mixtape_harness::hooks::{
-    ManagedHook, antigravity_hooks, claude_settings, codex_hooks, replaced_handlers,
+    ManagedHook, antigravity_hooks, claude_settings, codex_hooks, copilot_hooks, gemini_settings,
+    replaced_handlers,
 };
 use mixtape_harness::{Change, FormatError};
 use serde_json::Value;
@@ -379,4 +380,171 @@ fn a_group_emptied_by_an_imported_hook_goes() {
     );
     let out = json(&written(claude_settings(Some(before), &[plain]).unwrap()));
     assert_eq!(out["hooks"]["PreToolUse"].as_array().unwrap().len(), 2);
+}
+
+// ---------------------------------------------------------------- Gemini CLI
+
+fn gemini_text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+#[test]
+fn gemini_settings_golden_keeps_the_owners_comments_and_hooks() {
+    let out = golden(
+        gemini_settings,
+        "gemini/settings.before.json",
+        "gemini/settings.after.json",
+        &desired(),
+    );
+    let text = gemini_text(&out);
+    // The owner's comments and hook stay where they were; the stale Mixtape hook goes.
+    assert!(text.contains("// Set up by hand. Gemini CLI keeps these comments when it saves."));
+    assert!(text.contains("\"command\": \"$HOME/bin/no-force-push.sh\", // mine"));
+    assert!(!text.contains("old-guard"));
+    // Gemini's names, tool names and milliseconds.
+    assert!(
+        text.contains("\"matcher\": \"replace|write_file\""),
+        "{text}"
+    );
+    assert!(text.contains("\"timeout\": 30000"));
+    assert!(text.contains("\"BeforeAgent\""));
+    // No trailing comma anywhere: Gemini refuses one.
+    let strict = mixtape_harness::jsonc::to_value(&text).unwrap();
+    assert!(strict.get("hooks").is_some());
+    assert!(!text.contains(",\n}") && !text.contains(",\n  }") && !text.contains(",\n    ]"));
+}
+
+#[test]
+fn gemini_is_idempotent_and_removing_restores_the_owners_hooks() {
+    let after = read("gemini/settings.after.json");
+    assert_eq!(
+        gemini_settings(Some(&after), &desired()).unwrap(),
+        Change::Unchanged
+    );
+    let gone = written(gemini_settings(Some(&after), &[]).unwrap());
+    let text = gemini_text(&gone);
+    assert!(
+        text.contains("no-force-push") && !text.contains("mixtape:"),
+        "{text}"
+    );
+    // The owner's own empty list stays; only what Mixtape emptied goes.
+    assert!(text.contains("\"AfterAgent\": []"), "{text}");
+    assert!(text.contains("// mine"));
+}
+
+#[test]
+fn gemini_reads_its_own_rewrite_as_unchanged() {
+    // Gemini saves the file again in its own layout (`comment-json`, two spaces): the same
+    // values in other bytes are still Mixtape's hooks, not new ones.
+    let after = gemini_text(&read("gemini/settings.after.json"));
+    let value = mixtape_harness::jsonc::to_value(&after).unwrap();
+    let rewritten = serde_json::to_vec_pretty(&value).unwrap();
+    assert_eq!(
+        gemini_settings(Some(&rewritten), &desired()).unwrap(),
+        Change::Unchanged
+    );
+}
+
+#[test]
+fn gemini_missing_file_is_created_then_removed() {
+    let made = written(gemini_settings(None, &desired()).unwrap());
+    let text = gemini_text(&made);
+    assert!(text.starts_with("{\n  \"hooks\": {"), "{text}");
+    assert_eq!(gemini_settings(Some(&made), &[]).unwrap(), Change::Remove);
+    assert_eq!(gemini_settings(None, &[]).unwrap(), Change::Unchanged);
+}
+
+#[test]
+fn gemini_takes_its_handler_out_of_an_owners_group() {
+    let text = r#"{
+  "hooks": {
+    "BeforeTool": [
+      {
+        "hooks": [
+          {"type": "command", "command": "mine.sh"},
+          {"type": "command", "command": "/x/run.sh # mixtape:guard"}
+        ]
+      }
+    ]
+  }
+}
+"#;
+    let out = gemini_text(&written(
+        gemini_settings(Some(text.as_bytes()), &[]).unwrap(),
+    ));
+    assert!(
+        out.contains("mine.sh") && !out.contains("mixtape:"),
+        "{out}"
+    );
+    assert!(mixtape_harness::jsonc::to_value(&out).is_ok());
+}
+
+#[test]
+fn gemini_keeps_hooks_disabled_list() {
+    let before = br#"{
+  // Owner disabled one hook by name.
+  "hooks": {
+    "disabled": ["catch-all-debug"]
+  }
+}
+"#;
+    let added = gemini_text(&written(gemini_settings(Some(before), &desired()).unwrap()));
+    assert!(
+        added.contains("\"disabled\": [\"catch-all-debug\"]"),
+        "{added}"
+    );
+    assert!(added.contains("# mixtape:guard"), "{added}");
+    let back = gemini_text(&written(
+        gemini_settings(Some(added.as_bytes()), &[]).unwrap(),
+    ));
+    assert_eq!(back, std::str::from_utf8(before).unwrap());
+}
+
+#[test]
+fn gemini_refuses_hooks_it_cannot_read() {
+    for bad in [
+        "{\"hooks\": []}",
+        "{\"hooks\": {\"BeforeTool\": {}}}",
+        "{ nope",
+    ] {
+        assert!(
+            gemini_settings(Some(bad.as_bytes()), &desired()).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------- Copilot CLI
+
+#[test]
+fn copilot_hooks_golden_and_idempotent() {
+    let out = golden(
+        copilot_hooks,
+        "copilot/mixtape.before.json",
+        "copilot/mixtape.after.json",
+        &desired(),
+    );
+    let v = json(&out);
+    assert_eq!(v["version"], 1);
+    // Claude Code's event names and tool names, timeout in seconds.
+    assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], "Bash");
+    assert_eq!(v["hooks"]["PreToolUse"][0]["timeoutSec"], 20);
+    // Someone's own entry in the file stays.
+    assert_eq!(v["hooks"]["sessionStart"][0]["bash"], "echo added by hand");
+    assert!(!commands(&v).iter().any(|c| c.contains("old-guard")));
+    assert_eq!(
+        copilot_hooks(Some(&out), &desired()).unwrap(),
+        Change::Unchanged
+    );
+}
+
+#[test]
+fn copilot_file_mixtape_made_goes_with_its_hooks() {
+    let made = written(copilot_hooks(None, &desired()).unwrap());
+    assert_eq!(json(&made)["version"], 1);
+    assert_eq!(copilot_hooks(Some(&made), &[]).unwrap(), Change::Remove);
+    let kept = written(copilot_hooks(Some(&read("copilot/mixtape.after.json")), &[]).unwrap());
+    let v = json(&kept);
+    assert_eq!(v["hooks"]["sessionStart"][0]["bash"], "echo added by hand");
+    assert!(v["hooks"].get("PreToolUse").is_none());
 }

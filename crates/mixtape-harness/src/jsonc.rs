@@ -1,9 +1,11 @@
-//! A small JSONC reader and in-place editor, for `OpenCode`'s config files.
+//! A small JSONC reader and in-place editor, for config files that allow comments:
+//! `OpenCode`'s (`jsonc-parser`: `//` and `/* */` comments and trailing commas), Gemini
+//! CLI's `settings.json` (comments, no trailing commas) and Copilot CLI's `settings.json`.
 //!
-//! `OpenCode` reads `opencode.json` and `opencode.jsonc` with `jsonc-parser`, allowing `//`
-//! and `/* */` comments and trailing commas. Mixtape must keep the owner's comments, so it
-//! doesn't re-serialise the file: it parses it into a tree of byte spans and splices only
-//! the members it adds or removes. Everything else stays byte for byte.
+//! Mixtape must keep the owner's comments, so it doesn't re-serialise the file: it parses it
+//! into a tree of byte spans and splices only the members or array items it adds or
+//! removes. Everything else stays byte for byte. An array's items are [`Member`]s with an
+//! empty key, so the same splicing serves both.
 //!
 //! Bounded: one pass over the text, nesting capped at [`MAX_DEPTH`].
 
@@ -22,8 +24,10 @@ pub(crate) struct Value {
 #[derive(Debug)]
 pub(crate) enum Kind {
     Object(Object),
+    /// Its items, each a [`Member`] with an empty key; `open` and `close` are the brackets.
+    Array(Object),
     String(String),
-    /// Arrays, numbers, `true`, `false`, `null`: never edited, only stepped over.
+    /// Numbers, `true`, `false`, `null`: never edited, only stepped over.
     Other,
 }
 
@@ -52,6 +56,13 @@ impl Value {
     pub fn as_object(&self) -> Option<&Object> {
         match &self.kind {
             Kind::Object(o) => Some(o),
+            _ => None,
+        }
+    }
+
+    pub fn as_array(&self) -> Option<&Object> {
+        match &self.kind {
+            Kind::Array(a) => Some(a),
             _ => None,
         }
     }
@@ -169,6 +180,20 @@ pub(crate) fn strip(text: &str) -> String {
     out
 }
 
+/// A whole JSONC document as a `serde_json` value.
+///
+/// # Errors
+/// The text isn't JSONC.
+pub fn to_value(text: &str) -> Result<serde_json::Value, FormatError> {
+    parse(text)?;
+    Ok(serde_json::from_str(&strip(text))?)
+}
+
+/// The value at `v`'s span as a `serde_json` value.
+pub(crate) fn value_of(text: &str, start: usize, v: &Value) -> Option<serde_json::Value> {
+    serde_json::from_str(&strip(&text[start..v.end])).ok()
+}
+
 /// Parses JSONC text whose top level is any value.
 ///
 /// # Errors
@@ -237,10 +262,7 @@ impl Parser<'_> {
     fn value(&mut self) -> Result<Value, FormatError> {
         let kind = match self.peek() {
             Some(b'{') => Kind::Object(self.object()?),
-            Some(b'[') => {
-                self.array()?;
-                Kind::Other
-            }
+            Some(b'[') => Kind::Array(self.array()?),
             Some(b'"') => Kind::String(self.string()?),
             Some(b'-' | b'0'..=b'9') => {
                 self.number()?;
@@ -310,25 +332,43 @@ impl Parser<'_> {
         })
     }
 
-    fn array(&mut self) -> Result<(), FormatError> {
+    fn array(&mut self) -> Result<Object, FormatError> {
         self.enter()?;
+        let open = self.i;
         self.i += 1;
+        let mut members = Vec::new();
         loop {
             self.trivia()?;
             if self.peek() == Some(b']') {
                 break;
             }
-            self.value()?;
+            let start = self.i;
+            let value = self.value()?;
+            let after = self.i;
             self.trivia()?;
+            let comma = (self.peek() == Some(b',')).then_some(self.i);
+            let note = same_line_note(self.text, after);
+            members.push(Member {
+                key: String::new(),
+                start,
+                value,
+                comma,
+                note,
+            });
             match self.peek() {
                 Some(b',') => self.i += 1,
                 Some(b']') => break,
                 _ => return Err(self.error("',' or ']'")),
             }
         }
+        let close = self.i;
         self.i += 1;
         self.depth -= 1;
-        Ok(())
+        Ok(Object {
+            open,
+            close,
+            members,
+        })
     }
 
     fn literal(&mut self, word: &'static str) -> Result<Kind, FormatError> {

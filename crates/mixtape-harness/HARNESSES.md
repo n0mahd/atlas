@@ -9,31 +9,85 @@ fact comes from. Home paths are relative to `$HOME`.
 
 Checked 2026-11-27 against Claude Code 2.1.332, Codex CLI 0.172.0, Antigravity CLI
 1.5.18, Muse Code 1.4.25 (decision 0021) and Grok Build 1.0.92 (decision 0022). Amp needs a
-sign-in to run, so its rows are `docs`. OpenCode and Pi were not installed on the machine
-used, so their rows are `docs`.
+sign-in to run, so its rows are `docs`. Checked 2026-11-28 (decision 00XX) against OpenCode
+2.4.2 and Pi 1.7.0, which correct and verify the rows that were `docs`, and against Gemini CLI 0.71.1,
+Copilot CLI 1.0.117 and the `cursor-agent` CLI 2026.11.22-e9042b2, each run with a
+throwaway home and no network (or read from its bundled JavaScript). Kiro's agent engine
+arrives only after a sign-in, so its rows are `docs` (kiro.dev), with the few facts its
+3.7.0 binary shows. The Cursor and Kiro editors were not installed; their rows are `docs`.
 
 | Harness | Skills | Instruction file | Hooks |
 |---|---|---|---|
 | Claude Code | `.claude/skills` · verified | `.claude/CLAUDE.md`, with `@<path>` imports · verified | `.claude/settings.json` key `hooks` · verified |
 | Codex | `.agents/skills`, `.codex/skills` · verified | `.codex/AGENTS.md` · verified | `.codex/hooks.json` · verified (file); format and events · docs |
-| OpenCode | `.config/opencode/skills`, `.claude/skills`, `.agents/skills` · docs | `.config/opencode/AGENTS.md` · docs | none in a config file: JS/TS plugins in `.config/opencode/plugins/` · docs |
-| Pi | `.pi/agent/skills` · docs | `.pi/agent/AGENTS.md` · docs | none in a config file: TypeScript extensions in `.pi/agent/extensions/` · docs |
+| OpenCode | `.config/opencode/skills`, `.claude/skills`, `.agents/skills` (also `.config/opencode/skill`, `.opencode/skills`, `.opencode/skill`, which Mixtape doesn't use) · verified | `.config/opencode/AGENTS.md`, else `.claude/CLAUDE.md` · verified | none in a config file: JS/TS plugins in `.config/opencode/plugins/` · docs |
+| Pi | `.pi/agent/skills`, `.agents/skills` · verified | `.pi/agent/AGENTS.md` · verified (bundled docs) | none in a config file: TypeScript extensions in `.pi/agent/extensions/` · docs |
 | Antigravity | `.gemini/config/skills`, `.gemini/antigravity-cli/skills` · verified (first), T3 driver (second) | `.gemini/config/AGENTS.md` · verified | `.gemini/config/hooks.json` · verified |
 | Amp | `.config/agents/skills`, `.agents/skills`, `.config/amp/skills`, `.claude/skills` · docs | `.config/amp/AGENTS.md` and `.config/AGENTS.md` · docs | none in a config file: TypeScript plugins in `.config/amp/plugins/` · docs |
 | Muse | `.config/muse/skills`, `.agents/skills`, `.claude/skills`, `.codex/skills` · verified | `.config/muse/AGENTS.md` · verified | `.config/muse/settings.json` key `hooks`, Claude Code's shape · verified |
 | Grok Build | `.grok/skills`, `.agents/skills`, `.claude/skills`, `.cursor/skills` · verified | `.grok/AGENTS.md` (also `.grok/Agents.md`, `.grok/CLAUDE.md`, `.grok/rules/*.md`, `.claude/CLAUDE.md`, `.claude/rules/*.md`) · verified | `.grok/hooks`, a folder of `*.json` files in Claude Code's shape; also runs `.claude/settings.json` hooks · verified |
+| Cursor | `.cursor/skills`, `.claude/skills`, `.codex/skills`, `.grok/skills`, `.agents/skills` · verified (CLI); the editor reads the middle three only with Third-Party Imports on · docs | none: User Rules live in the editor's settings, not a file · docs; the CLI has no home file · verified | `.cursor/hooks.json` · verified (CLI); not written by Mixtape (below) |
+| Gemini CLI | `.gemini/skills`, `.agents/skills` · verified | `.gemini/GEMINI.md` (the name `context.fileName` sets; `GEMINI.md` by default) · verified | `.gemini/settings.json` key `hooks` · verified |
+| Copilot CLI | `.copilot/skills`, `.agents/skills` · verified | `.copilot/copilot-instructions.md` (also `.copilot/instructions/*.instructions.md`) · verified (its help) | `.copilot/hooks`, a folder of `*.json` files; also `hooks` in `.copilot/settings.json` · verified (its help) |
+| Kiro | `.kiro/skills` · docs; no other folder's name is in the 3.7.0 binary · verified | `.kiro/steering/AGENTS.md`, beside every `*.md` steering file there · docs | `.kiro/hooks/*.json` · docs; not written by Mixtape (below) |
 | T3 Code | none: runs the harnesses above and reads their files | none | none |
 | Herdr | none: a terminal workspace that runs other harnesses | none | none of its own; `herdr integration install` adds status hooks to other harnesses · verified |
 
-## Subagents
+Notes behind the table:
 
-| Harness | Subagent definitions |
-|---|---|
-| Claude Code | `.claude/agents`, one `<name>.md` (YAML frontmatter + prompt) per subagent · docs (code.claude.com/docs/en/sub-agents) |
-| Every other harness | not handled yet: Mixtape writes no subagents for them until each one's format is checked |
+- OpenCode 2.4.2, with a throwaway home: `opencode serve` listed probe skills from the
+  folders above (a linked skill folder included) and none from `.config/agents/skills`;
+  its `debug config` run watched the same folders. The instruction rule is the binary's
+  `opencode.config.instruction`: the first of `<config>/AGENTS.md` and
+  `~/.claude/CLAUDE.md` that is a file.
+- Pi 1.7.0, with a throwaway home and `pi --mode rpc` (`get_commands`): home skills load
+  from `.pi/agent/skills` and `.agents/skills` (linked folders too), not `.claude/skills`
+  or `.config/agents/skills`. Before this check Mixtape listed only the first, so it linked
+  every skill into both folders on a machine with Codex, and Pi saw each one twice. A
+  project's `.pi/skills` and `.agents/skills` load only once the project is trusted.
+- Gemini CLI shares `~/.gemini` with Antigravity (`~/.gemini/config`,
+  `~/.gemini/antigravity-cli`), so Mixtape takes Gemini CLI as set up when
+  `~/.gemini/tmp` exists, which every Gemini CLI run makes and Antigravity doesn't.
+  Antigravity's marker is now `~/.gemini/config`, where all its files are (verified on
+  1.5.18); before, a login with only Gemini CLI counted as having Antigravity too. A project's skills load only in a trusted folder
+  (`~/.gemini/trustedFolders.json`). Gemini expands `@<path>` imports in `GEMINI.md`.
+  Two things a person should know (geminicli.com/docs): `context.fileName` renames the home
+  file too, so with `["AGENTS.md"]` set Gemini never reads Mixtape's `GEMINI.md` link; and its
+  memory tool saves personal memories into `~/.gemini/GEMINI.md`, which through Mixtape's link
+  edits the local copy of the global file (mixtaped puts the copy back on its next run, so
+  such a memory is lost) or replaces the link with a file of its own (then reported as the
+  owner's). A change to `skills.disabled` takes effect at Gemini's next start.
+- Copilot CLI keeps its files in `$COPILOT_HOME` (default `~/.copilot`; Mixtape uses the
+  default). It reads a project's `.claude/skills`, `.claude/agents`, `.claude/commands`
+  and `CLAUDE.md` but none of Claude Code's home files.
+- Cursor: the CLI reads Claude Code's, Codex's and Grok Build's folders always; the
+  editor only with Settings → Agents → Third-Party Imports, which is on by default
+  (cursor.com/docs/reference/third-party-hooks). `.grok/skills` is in the CLI's bundle,
+  not in the docs. With Cursor's Sync Skills on, it moves what is in `~/.cursor/skills`
+  into its synced storage, so Mixtape's links there would leave the machine; Mixtape links into
+  that folder only when no other agent's links already reach Cursor (with Claude Code,
+  Codex or Grok Build set up, it gets none). It loads a skill reached
+  through two folders once (by real path), and goes by its folder name. With
+  `XDG_CONFIG_HOME` set, the CLI keeps its config there instead of `~/.cursor`, so a
+  login with only the CLI may have no `~/.cursor`.
+- Kiro: the IDE and `kiro-cli` share `~/.kiro` (`KIRO_HOME` moves it). Whether it follows
+  a linked skill folder or steering file isn't documented; skills in an untrusted
+  workspace don't load.
 
-mixtaped links `<knowledge>/agents/<name>.md` into `.claude/agents` with the same rules as
-skill links (decision 0028).
+## Subagents and custom commands
+
+Mixtape writes subagents for Claude Code only (`<knowledge>/agents/<name>.md` linked into
+`~/.claude/agents`, decision 0028) and does not manage custom commands yet. Formats seen
+for the four added agents are recorded here for the branches that handle them.
+
+| Harness | Subagent definitions | Custom commands |
+|---|---|---|
+| Claude Code | `.claude/agents/<name>.md` (YAML frontmatter + prompt) · docs (code.claude.com/docs/en/sub-agents) | `.claude/commands/` (legacy; skills replace them) · docs |
+| Cursor | `~/.cursor/agents/<name>.md` and repo `.cursor/agents/<name>.md` (YAML frontmatter: `name`, `description`, `model`, `readonly`, `is_background` + prompt); also `~/.claude/agents/`, `.claude/agents/` and `.grok/agents/`, so the subagents Mixtape links for Claude Code reach the editor too; the `cursor-agent` CLI reads no home ones · docs (cursor.com/docs/subagents) / verified (CLI) | `~/.cursor/commands/*.md` and repo `.cursor/commands/*.md`, read by editor and CLI; also `.claude/commands` · docs (cursor.com/docs) / verified (CLI) |
+| Gemini CLI | `~/.gemini/agents/<name>.md` and repo `.gemini/agents/<name>.md` (YAML frontmatter + system prompt) · docs (geminicli.com/docs) | `~/.gemini/commands/*.toml` and repo `.gemini/commands/*.toml` (`description`, `prompt` with `{{args}}` and `!{...}`; nested `dir/cmd.toml` → `/dir:cmd`) · docs (geminicli.com/docs) |
+| Copilot CLI | `~/.copilot/agents/<name>.md` (or `.agent.md`) and repo `.github/agents/` (YAML frontmatter: `name`, `description`, `tools`, `disable-model-invocation`, `user-invocable` + prompt; `infer` is retired); also reads repo `.claude/agents/` · docs (docs.github.com/en/copilot) / verified (`copilot help config`) | repo `.claude/commands/*.md` only · docs / verified (`copilot help config`) |
+| Kiro | `~/.kiro/agents/` and repo `.kiro/agents/` (`*.json` or `*.md` custom agent definitions controlling tools, permissions and context) · docs (kiro.dev/docs) | none separate: `/` menu aggregates skills, steering files and agents · docs (kiro.dev/docs) |
+| Every other harness | not handled yet: Mixtape writes no subagents for them until each one's format is checked | not handled yet |
 
 ## MCP servers
 
@@ -91,6 +145,9 @@ Notes behind the table:
 | Muse | same as Claude Code | same as Claude Code | same names as Claude Code |
 | Grok Build | same as Claude Code, one or more files per folder; `type` may also be `http` with a `url` | `.grok/hooks/mixtape.json`, holding only hooks Claude Code's copy doesn't already bring (decision 0026) | Claude Code's names plus `SessionEnd`, `PostToolUseFailure`, `PermissionDenied`, `StopFailure`, `Notification`, `SubagentStart`/`Stop`, `PreCompact`/`PostCompact` |
 | Antigravity | `{"<hook name>": {Event: [...]}}`; tool events use matcher groups, others list handlers directly | top-level key `mixtape:<name>` | session-start, pre-tool-use, post-tool-use, stop; user-prompt has no equivalent and is skipped |
+| Gemini CLI | Claude Code's shape under `hooks` in `settings.json`, which allows comments; `timeout` in milliseconds | same marker as Claude Code; the file is edited in place, so the owner's comments stay | session-start → `SessionStart`, user-prompt → `BeforeAgent`, pre-tool-use → `BeforeTool`, post-tool-use → `AfterTool`, stop → `AfterAgent` |
+| Copilot CLI | `{"version": 1, "hooks": {Event: [{type, command, matcher, timeoutSec}]}}`, one or more files per folder | `.copilot/hooks/mixtape.json`, Mixtape's own file, with Claude Code's marker | Claude Code's names, which Copilot accepts as aliases of its own (`preToolUse`, …) |
+| Cursor, Kiro | see the notes | none: Mixtape writes no hooks for them yet | — |
 
 Notes behind the table:
 
@@ -132,8 +189,10 @@ the owner's T3 Code (`apps/server/src/skills/*SkillSettings.ts`, branch
 | Claude Code | home `.claude/settings.json`; repo `.claude/settings.local.json` | `"skillOverrides": {"<folder name>": "off"}` | names listed under top-level `"mixtape:skillOverrides"` | verified: `claude doctor` on 2.1.332 accepts the extra key, reads the repo's local file and rejects a value outside `on`, `name-only`, `user-invocable-only`, `off`; docs (skills, settings); T3 |
 | Codex | home `.codex/config.toml`, for home and project skills alike | `[[skills.config]]` with `path = "<dir>/SKILL.md"` (or, home only, `name = "<name>"`) and `enabled = false` | header line ends `# mixtape:<name>` | verified: 0.172.0 app-server `skills/list` with a throwaway `CODEX_HOME` |
 | OpenCode | home `.config/opencode/opencode.jsonc`, else `.config/opencode/opencode.json`; no repo file | `"permission": {"skill": {"<name>": "deny"}}` | entry line ends `// mixtape:<name>` | verified: `opencode debug config` on 2.4.2 with a throwaway home reads Mixtape's edited `.jsonc` golden file and a `.json` Mixtape created, comments and all, with the rules in file order, and leaves both files as they were; OpenCode source (`config/config.ts`, `config/paths.ts`, `config/parse.ts` at 4ac0d9c3d1); docs (opencode.ai/docs/skills); T3 checked opencode 1.18.31 |
-| Pi | home `.pi/agent/settings.json`; no repo file | `"skills": ["-skills/<name>/SKILL.md"]` | names listed under top-level `"mixtape:skills"` | Pi source (`core/package-manager.ts`, `core/settings-manager.ts` at 43d3763991); docs (pi.dev/docs/latest/settings); T3. Not run: Pi isn't installed here |
-| Antigravity, Amp, Muse, Grok Build | none | no per-skill setting in their docs (T3 found the same for Antigravity and Grok) | reported as `stuck_on` | docs; T3 |
+| Pi | home `.pi/agent/settings.json`; no repo file | `"skills": ["-skills/<name>/SKILL.md"]` | names listed under top-level `"mixtape:skills"` | verified: `pi --mode rpc` (`get_commands`) on 1.7.0 with a throwaway home disables skills in both `~/.pi/agent/skills` and `~/.agents/skills` and accepts `"mixtape:skills"`; Pi source (`core/package-manager.ts`, `core/settings-manager.ts` at 43d3763991); docs (pi.dev/docs/latest/settings); T3 |
+| Gemini CLI | home `.gemini/settings.json`; no repo file | `"skills": {"disabled": ["<name>"]}`, any letter case (`setDisabledSkills` lowercases) | names listed under top-level `"mixtape:skills"` | verified: `gemini skills list` on 0.71.1 with a throwaway home marks a listed name `[Disabled]` (by the `name` in its header, not its folder) and accepts the extra key; `gemini skills disable --scope user` and `enable` keep the key and the owner's comments |
+| Copilot CLI | home `.copilot/settings.json`; no repo file | `"disabledSkills": ["<name>"]}`, any letter case | names listed under top-level `"mixtape:disabledSkills"` | verified: `copilot skill list` on 1.0.117 with a throwaway home marks a listed name `(disabled)` and reads a file with comments and trailing commas; `copilot skill disable` and `enable` keep the extra key but drop comments and sort the keys |
+| Antigravity, Amp, Muse, Grok Build, Cursor, Kiro | none | no per-skill setting in their docs (T3 found the same for Antigravity and Grok); Cursor's bundle has none (its editor's skill toggles aren't in a file); Kiro's `permissions.yaml` has a `skill` capability whose matching isn't documented | reported as `stuck_on` | docs; T3; Cursor's bundle |
 
 Every format marks Mixtape's entries in the file itself, so mixtaped needs no record of its
 own of what it switched off, and an owner's entry made before Mixtape wanted the same skill
@@ -175,12 +234,60 @@ Notes behind the table:
   already has it, after a comment saying Mixtape made it. The rule key is the `name` in
   the skill's header, not its folder (T3). A repo's `opencode.json` is usually tracked
   and shared, so Mixtape writes no repo file.
+- Gemini CLI and Copilot CLI both rewrite their `settings.json` when the owner switches a
+  skill in their own UI. Gemini keeps comments but moves a comment on a list item to
+  another item; Copilot drops them all. So Mixtape can't mark its list entries with a
+  comment, and lists them under its own key, as for Pi. Mixtape edits the file in place
+  (`src/jsonc.rs`), so the owner's comments survive Mixtape's own edits. Gemini's workspace
+  `.gemini/settings.json` and Copilot's `.github/copilot/settings.json` are usually
+  committed, so Mixtape has no repo switch for either.
 - Pi applies the global `skills` list to skills found in `~/.pi/agent/skills` and
   `~/.agents/skills`, matching an exact `-`/`+` entry against the skill's `SKILL.md` or
   folder, relative to either base or absolute; `-` beats `+`. It reads the file with
   `JSON.parse` and, when saving, rewrites only the fields it changed, keeping other keys.
   `PI_CODING_AGENT_DIR` moves the folder (not handled by Mixtape). A repo's
   `.pi/settings.json` is usually committed, so Mixtape has no repo switch for Pi.
+
+- Gemini CLI, checked on 0.71.1 with a throwaway home: `gemini hooks migrate --from-claude`
+  wrote what it makes of Claude Code's hooks, which is the map above, `timeout` × 1000, and
+  Claude tool names in a `matcher` replaced word by word from its `TOOL_NAME_MAPPING`
+  (`Bash` → `run_shell_command`, `Edit` → `replace`, `Read` → `read_file`, `Write` →
+  `write_file`, `Glob` → `glob`, `Grep` → `grep`, `LS` → `ls`). Mixtape applies the same
+  table except the last two, which name no Gemini tool: the bundle's `GREP_TOOL_NAME` is
+  `grep_search` and `LS_TOOL_NAME` is `list_directory`, so Mixtape maps to those. It
+  runs a `command` with `bash -c` (`getShellConfiguration` in its bundle), so the trailing
+  comment is safe. It doesn't read Claude Code's settings itself. `settings.json` is read
+  with comments stripped but no trailing commas (a trailing comma is a startup error), and
+  Gemini rewrites it with `comment-json`, keeping comments and unknown keys. Hooks are on
+  unless `hooksConfig.enabled` is false; a project's hooks run only in a trusted folder.
+- Copilot CLI, from `copilot help hooks` and `copilot help config` on 1.0.117 and
+  docs.github.com/en/copilot/reference/hooks-configuration: hook files are any `*.json` in
+  `~/.copilot/hooks/`, and Claude Code's event names are accepted as aliases. A command
+  runs in `bash` on Linux and macOS, so the trailing comment is safe. `timeoutSec` is in
+  seconds, default 30. It reads a repo's `.claude/settings.json` hooks but not
+  `~/.claude/settings.json`, so the home copy doesn't run twice. Not run: hooks fire only
+  in a signed-in session. A hook written for Claude Code is not guaranteed to behave the
+  same there (debt, as for Antigravity's tool names): Claude's tool names in a matcher are
+  documented only for `PreToolUse` (`postToolUse` matches `^(?:pattern)$` against Copilot's
+  own names, such as `bash|edit`, so `Edit|Write` may never match); the payload under
+  Claude's names is the "VS Code compatible" one, not Claude's exactly; a decision is read
+  from a top-level `permissionDecision`; and a `UserPromptSubmit` command hook's output is
+  dropped. Exit code 2 blocks in both. `mixtape:disabledSkills` shows as one entry under
+  Problems in Copilot's `/settings`, as a key it doesn't know.
+- Cursor: the CLI's bundle validates `{"version": 1, "hooks": {event: [{command, matcher,
+  timeout}]}}` with its own event names (`sessionStart`, `beforeSubmitPrompt`,
+  `preToolUse`, `postToolUse`, `stop`, …), and also runs the hooks in `~/.claude/settings.json`,
+  dropping one only when its command string equals a Cursor hook's; its docs say the editor
+  loads Claude Code's hooks as well, and that "all matching hooks from every source run".
+  Mixtape writes none there, as for Grok Build at first (decision 0022): Cursor already runs
+  the hooks Mixtape writes for Claude Code, a second copy would run twice, and the bundle can also run a command as `<command> <<'EOF'`,
+  where Mixtape's trailing `# mixtape:` comment would comment out the input; which form the
+  editor uses isn't known. Its comment stripping also cuts any `//` inside a string.
+- Kiro: `{"version": "v1", "hooks": [{name, trigger, matcher, action: {type: "command",
+  command}, timeout}]}` in `~/.kiro/hooks/*.json`, any file name (kiro.dev/docs/hooks).
+  Mixtape could keep its own `mixtape.json` there and mark its hooks by `name`, but global hooks
+  are documented only for Kiro CLI V3, Kiro's tool ids differ (`execute_bash`,
+  `read_file`), and which shell runs a command isn't documented, so Mixtape writes none yet.
 
 ## Who reads which instruction file
 
@@ -197,11 +304,15 @@ agent's docs and source; marked here as `T3 table` with that source.
 |---|---|---|---|---|
 | Claude Code | All: `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`; `AGENTS.md` and `.claude/AGENTS.md` only as its AGENTS.md setting says | `.claude/CLAUDE.md` | import | code.claude.com/docs/en/memory (T3 table); the setting verified in the 2.1.332 binary (below) |
 | Codex | First: `AGENTS.override.md`, `AGENTS.md` | First non-empty: `.codex/AGENTS.override.md`, `.codex/AGENTS.md` | link | learn.chatgpt.com/docs/agent-configuration/agents-md and codex `core/src/agents_md.rs` (T3 table) |
-| OpenCode | First: `AGENTS.md`, then `CLAUDE.md` | `.config/opencode/AGENTS.md`; without it, `.claude/CLAUDE.md` (imports not followed) | link | opencode.ai/docs/rules and `session/instruction.ts` (T3 table) |
+| OpenCode | First: `AGENTS.md`, then `CLAUDE.md` | `.config/opencode/AGENTS.md`; without it, `.claude/CLAUDE.md` (imports not followed) | link | opencode.ai/docs/rules and `session/instruction.ts` (T3 table); the 2.4.2 binary's `opencode.config.instruction` (verified) |
 | Pi | First: `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD` | the same five names in `.pi/agent/` | link | pi `docs/configuration.md` and `core/resource-loader.ts` (T3 table) |
 | Antigravity | All: `AGENTS.md`, `GEMINI.md`, `.agents/AGENTS.md`, `.agents/GEMINI.md` | `.gemini/config/AGENTS.md` | link | antigravity.google/docs/rules (T3 table); home file verified (above) |
 | Amp | First: `AGENTS.md`, `AGENT.md`, `CLAUDE.md` | All: `.config/amp/AGENTS.md`, `.config/AGENTS.md` | link | ampcode.com/docs (AGENTS.md) · docs |
 | Muse | First: `AGENTS.md`, `CLAUDE.md` | `.config/muse/AGENTS.md` | link | Muse Code 1.4.25 (names verified; that it picks the first is from its layout, not checked) |
+| Cursor | All: `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` (and `.cursor/rules/*.mdc`), in every folder from the project up | none: User Rules are in the editor's settings | none | the `cursor-agent` 2026.11.22 bundle (verified); cursor.com/docs/rules · docs |
+| Gemini CLI | All: `GEMINI.md` (or the names in `context.fileName`), from the project up to its root, and below it | `.gemini/GEMINI.md` | link | its bundled `docs/reference/configuration.md` and `DEFAULT_CONTEXT_FILENAME` in 0.71.1 (verified) |
+| Copilot CLI | All: `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` (and `.claude/rules/`, `.github/instructions/`) | `.copilot/copilot-instructions.md` | link | `copilot help config` on 1.0.117 (verified) |
+| Kiro | All: `AGENTS.md` (and `.kiro/steering/*.md`) | `.kiro/steering/AGENTS.md`, with every other `*.md` there | link | kiro.dev/docs/steering · docs |
 | Grok Build | All, except files git ignores: `Agents.md`, `Claude.md`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENT.md`, `AGENTS.md`, `.claude/CLAUDE.md`, `.claude/CLAUDE.local.md` | All: `.grok/AGENTS.md`, `.grok/Agents.md`, `.grok/CLAUDE.md`, and always `.claude/CLAUDE.md` | link | `grok inspect` on 1.0.92 (verified, above) and grok-build `xai-grok-config/src/compat.rs` (T3 table) |
 
 Claude Code's AGENTS.md setting: `pluginConfigs["cc-plugin-agents-md@builtin"].options.instructionFiles`

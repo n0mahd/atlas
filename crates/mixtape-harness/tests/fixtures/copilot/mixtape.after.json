@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "type": "command",
+        "bash": "echo added by hand"
+      }
+    ],
+    "PostToolUse": [
+      {
+        "type": "command",
+        "command": "/opt/mixtape/store/hooks/format-on-save/run.sh # mixtape:format-on-save",
+        "matcher": "Edit|Write",
+        "timeoutSec": 30
+      }
+    ],
+    "PreToolUse": [
+      {
+        "type": "command",
+        "command": "/opt/mixtape/store/hooks/guard/run.sh # mixtape:guard",
+        "matcher": "Bash",
+        "timeoutSec": 20
+      }
+    ],
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "/opt/mixtape/store/hooks/session-note/run.sh # mixtape:session-note"
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "type": "command",
+        "command": "/opt/mixtape/store/hooks/prompt-log/run.sh # mixtape:prompt-log",
+        "timeoutSec": 5
+      }
+    ]
+  }
+}

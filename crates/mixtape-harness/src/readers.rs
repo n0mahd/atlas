@@ -92,7 +92,7 @@ const fn governed(name: &'static str) -> ProjectFile {
     }
 }
 
-const READERS: [Readers; 8] = [
+const READERS: [Readers; 12] = [
     Readers {
         kind: HarnessKind::ClaudeCode,
         project: Some(ProjectRules {
@@ -249,6 +249,68 @@ const READERS: [Readers; 8] = [
                 file: ".claude/CLAUDE.md",
                 only_without_own: false,
             }],
+        }),
+    },
+    // Cursor loads every one of these in each folder from the project up, and has no
+    // home file: User Rules live in the editor's settings.
+    Readers {
+        kind: HarnessKind::Cursor,
+        project: Some(ProjectRules {
+            files: &[f("AGENTS.md"), f("CLAUDE.md"), f("CLAUDE.local.md")],
+            selection: Selection::All,
+            skips_ignored: false,
+        }),
+        home: None,
+    },
+    Readers {
+        kind: HarnessKind::Gemini,
+        project: Some(ProjectRules {
+            files: &[f("GEMINI.md")],
+            selection: Selection::All,
+            skips_ignored: false,
+        }),
+        home: Some(HomeRules {
+            files: &[".gemini/GEMINI.md"],
+            selection: Selection::All,
+            shared: ".gemini/GEMINI.md",
+            join: Join::Link,
+            also_reads: &[],
+        }),
+    },
+    Readers {
+        kind: HarnessKind::Copilot,
+        project: Some(ProjectRules {
+            files: &[
+                f("AGENTS.md"),
+                f("CLAUDE.md"),
+                f(".claude/CLAUDE.md"),
+                f("GEMINI.md"),
+                f(".github/copilot-instructions.md"),
+            ],
+            selection: Selection::All,
+            skips_ignored: false,
+        }),
+        home: Some(HomeRules {
+            files: &[".copilot/copilot-instructions.md"],
+            selection: Selection::All,
+            shared: ".copilot/copilot-instructions.md",
+            join: Join::Link,
+            also_reads: &[],
+        }),
+    },
+    Readers {
+        kind: HarnessKind::Kiro,
+        project: Some(ProjectRules {
+            files: &[f("AGENTS.md")],
+            selection: Selection::All,
+            skips_ignored: false,
+        }),
+        home: Some(HomeRules {
+            files: &[".kiro/steering/AGENTS.md"],
+            selection: Selection::All,
+            shared: ".kiro/steering/AGENTS.md",
+            join: Join::Link,
+            also_reads: &[],
         }),
     },
 ];
@@ -486,12 +548,21 @@ mod tests {
     fn every_agent_with_instructions_has_readers_matching_its_layout() {
         for l in layouts() {
             let r = readers_of(l.kind);
-            assert_eq!(r.is_some(), !l.instruction_files.is_empty(), "{}", l.kind);
+            let reads_any = !l.instruction_files.is_empty() || !l.project_instructions.is_empty();
+            assert_eq!(r.is_some(), reads_any, "{}", l.kind);
             let Some(r) = r else { continue };
-            let home = r.home.unwrap();
-            // mixtaped links or imports into exactly the file the table says.
-            assert_eq!(l.instruction_files[0], home.shared, "{}", l.kind);
-            assert!(home.files.contains(&home.shared));
+            // mixtaped links or imports into exactly the file the table says; Cursor has no
+            // home file at all.
+            assert_eq!(
+                r.home.is_some(),
+                !l.instruction_files.is_empty(),
+                "{}",
+                l.kind
+            );
+            if let Some(home) = r.home {
+                assert_eq!(l.instruction_files[0], home.shared, "{}", l.kind);
+                assert!(home.files.contains(&home.shared));
+            }
             for p in l.project_instructions {
                 assert!(
                     r.project.unwrap().files.iter().any(|f| f.name == *p),

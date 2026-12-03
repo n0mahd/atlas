@@ -294,14 +294,11 @@ mod tests {
     fn everyone_wanted_matches_the_old_plan() {
         let p = present(&[ClaudeCode, Codex, OpenCode, Pi, Antigravity]);
         let got = solve(&p, &all_of(&p), Reach::Home, &[], |_| false);
+        // Pi reads Codex's `~/.agents/skills` too (checked on Pi 1.7.0), so it needs no
+        // link of its own and doesn't see every skill twice.
         assert_eq!(
             got.folders,
-            [
-                ".claude/skills",
-                ".agents/skills",
-                ".pi/agent/skills",
-                ".gemini/config/skills"
-            ]
+            [".claude/skills", ".agents/skills", ".gemini/config/skills"]
         );
         assert!(got.switch_off.is_empty() && got.stuck_on.is_empty());
     }

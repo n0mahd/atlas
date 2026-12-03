@@ -16,6 +16,10 @@ pub enum HarnessKind {
     Amp,
     Muse,
     Grok,
+    Cursor,
+    Gemini,
+    Copilot,
+    Kiro,
     T3,
     Herdr,
 }
@@ -25,7 +29,7 @@ pub enum HarnessKind {
 pub struct UnknownHarness(String);
 
 impl HarnessKind {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 14] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::OpenCode,
@@ -34,6 +38,10 @@ impl HarnessKind {
         Self::Amp,
         Self::Muse,
         Self::Grok,
+        Self::Cursor,
+        Self::Gemini,
+        Self::Copilot,
+        Self::Kiro,
         Self::T3,
         Self::Herdr,
     ];
@@ -50,6 +58,10 @@ impl HarnessKind {
             Self::Amp => "amp",
             Self::Muse => "muse",
             Self::Grok => "grok",
+            Self::Cursor => "cursor",
+            Self::Gemini => "gemini",
+            Self::Copilot => "copilot",
+            Self::Kiro => "kiro",
             Self::T3 => "t3",
             Self::Herdr => "herdr",
         }
@@ -79,6 +91,10 @@ impl HarnessKind {
             Self::Amp => "Amp",
             Self::Muse => "Muse",
             Self::Grok => "Grok Build",
+            Self::Cursor => "Cursor",
+            Self::Gemini => "Gemini CLI",
+            Self::Copilot => "Copilot CLI",
+            Self::Kiro => "Kiro",
             Self::T3 => "T3 Code",
             Self::Herdr => "Herdr",
         }

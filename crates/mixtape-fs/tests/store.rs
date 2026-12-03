@@ -744,3 +744,60 @@ fn reads_mcp_servers_and_reports_bad_ones() {
         catalog.problems
     );
 }
+
+/// Gemini CLI's `settings.json` holds comments, as Gemini 0.71.1 allows and keeps; Copilot
+/// CLI 1.0.117 lists handlers straight under each event in `~/.copilot/hooks/*.json`.
+#[test]
+fn reads_gemini_and_copilot_hooks() {
+    let (_tmp, sources) = fixture();
+    let home = &sources.home;
+    fs::create_dir_all(home.join(".gemini/tmp")).unwrap();
+    write(
+        &home.join(".gemini/settings.json"),
+        "{\n  // mine\n  \"hooks\": {\n    \"BeforeTool\": [\n      {\n        \"matcher\": \"run_shell_command\",\n        \"hooks\": [{\"type\": \"command\", \"command\": \"guard.sh\", \"timeout\": 5000}]\n      }\n    ]\n  }\n}\n",
+    );
+    write(
+        &home.join(".copilot/hooks/mine.json"),
+        r#"{"version":1,"hooks":{"preToolUse":[{"type":"command","bash":"check.sh","matcher":"bash","timeoutSec":10}]}}"#,
+    );
+    symlink(
+        sources.knowledge.join("AGENTS.md"),
+        home.join(".copilot/copilot-instructions.md"),
+    )
+    .unwrap();
+
+    let views = scan_harnesses(&sources);
+    let view = |k| views.iter().find(|v| v.kind == k).unwrap();
+    let gemini = view(HarnessKind::Gemini);
+    assert!(gemini.present);
+    let found: Vec<_> = gemini
+        .hooks
+        .iter()
+        .map(|h| (h.event.as_str(), h.matcher.as_deref(), h.command.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        vec![("BeforeTool", Some("run_shell_command"), "guard.sh")]
+    );
+    let copilot = view(HarnessKind::Copilot);
+    assert_eq!(copilot.hook_config.as_deref(), Some("~/.copilot/hooks"));
+    let found: Vec<_> = copilot
+        .hooks
+        .iter()
+        .map(|h| {
+            (
+                h.event.as_str(),
+                h.matcher.as_deref(),
+                h.command.as_str(),
+                h.timeout,
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        vec![("preToolUse", Some("bash"), "check.sh", Some(10))]
+    );
+    assert_eq!(copilot.instructions[0].link, InstructionLink::Linked);
+    // Kiro and Cursor aren't set up in this home.
+    assert!(!view(HarnessKind::Kiro).present && !view(HarnessKind::Cursor).present);
+}

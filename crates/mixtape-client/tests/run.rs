@@ -2075,3 +2075,200 @@ fn without_a_gateway_token_gateway_servers_wait() {
     assert!(!h.join(".claude/skills/mixtape-mcp/.mcp.json").exists());
     assert!(!h.join(mixtape_client::gateway::DIR).exists());
 }
+
+fn report_of(pass: &Pass, kind: HarnessKind) -> &mixtape_core::distribution::HarnessReport {
+    pass.report
+        .harnesses
+        .iter()
+        .find(|r| r.kind == kind)
+        .unwrap()
+}
+
+#[test]
+fn gemini_cli_gets_its_instructions_and_hooks_and_keeps_the_owners_comments() {
+    // Gemini CLI reads ~/.agents/skills, which Codex's links fill, and `GEMINI.md`, not
+    // `AGENTS.md`. Its settings file allows comments, so Mixtape edits it in place.
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let h = w.home().to_path_buf();
+    fs::create_dir_all(h.join(".gemini/tmp")).unwrap();
+    let mine = "{\n  // mine\n  \"general\": {\"vimMode\": true}\n}\n";
+    write(&h.join(".gemini/settings.json"), mine);
+    let release = signed(&w.manifest(1, &[&key]), &key);
+
+    let pass = w.run(&release, false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert_eq!(
+        link(&h.join(".gemini/GEMINI.md")),
+        w.copy("knowledge/AGENTS.md")
+    );
+    assert!(
+        !h.join(".gemini/skills").exists(),
+        "it reads ~/.agents/skills"
+    );
+    let settings = fs::read_to_string(h.join(".gemini/settings.json")).unwrap();
+    assert!(
+        settings.starts_with("{\n  // mine\n  \"general\": {\"vimMode\": true},\n"),
+        "{settings}"
+    );
+    let json = mixtape_harness::jsonc::to_value(&settings).unwrap();
+    let group = &json["hooks"]["BeforeTool"][0];
+    assert_eq!(group["matcher"], "run_shell_command", "{settings}");
+    assert!(
+        group["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .ends_with("# mixtape:guard")
+    );
+    let gemini = report_of(&pass, HarnessKind::Gemini);
+    assert_eq!(
+        (gemini.instructions.as_str(), gemini.hooks_managed),
+        ("linked", 1)
+    );
+
+    let again = w.run(&release, false);
+    assert!(!again.failed, "{:?}", again.problems);
+    assert_eq!(
+        fs::read_to_string(h.join(".gemini/settings.json")).unwrap(),
+        settings
+    );
+}
+
+#[test]
+fn copilot_cli_gets_mixtape_hooks_in_its_own_file_beside_the_owners() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let h = w.home().to_path_buf();
+    let mine = r#"{"version":1,"hooks":{"sessionStart":[{"type":"command","bash":"mine.sh"}]}}"#;
+    write(&h.join(".copilot/hooks/mine.json"), mine);
+    let release = signed(&w.manifest(1, &[&key]), &key);
+
+    let pass = w.run(&release, false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert_eq!(
+        link(&h.join(".copilot/copilot-instructions.md")),
+        w.copy("knowledge/AGENTS.md")
+    );
+    assert!(
+        !h.join(".copilot/skills").exists(),
+        "it reads ~/.agents/skills"
+    );
+    let mixtape = fs::read_to_string(h.join(".copilot/hooks/mixtape.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&mixtape).unwrap();
+    assert_eq!(json["version"], 1);
+    assert_eq!(
+        json["hooks"]["PreToolUse"][0]["matcher"], "Bash",
+        "{mixtape}"
+    );
+    assert!(
+        json["hooks"]["PreToolUse"][0]["command"]
+            .as_str()
+            .unwrap()
+            .ends_with("# mixtape:guard")
+    );
+    assert_eq!(
+        fs::read_to_string(h.join(".copilot/hooks/mine.json")).unwrap(),
+        mine
+    );
+    assert_eq!(report_of(&pass, HarnessKind::Copilot).hooks_managed, 1);
+}
+
+#[test]
+fn cursor_and_kiro_get_skills_and_kiro_its_steering_file() {
+    // Cursor reads Claude Code's folder, so Claude's links reach it; it has no home
+    // instruction file and Mixtape writes no Cursor hooks. Kiro reads only its own folder.
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let h = w.home().to_path_buf();
+    fs::create_dir_all(h.join(".cursor")).unwrap();
+    fs::create_dir_all(h.join(".kiro")).unwrap();
+    let release = signed(&w.manifest(1, &[&key]), &key);
+
+    let pass = w.run(&release, false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert!(
+        !h.join(".cursor/skills").exists(),
+        "it reads ~/.claude/skills"
+    );
+    assert!(!h.join(".cursor/hooks.json").exists());
+    assert_eq!(
+        link(&h.join(".kiro/skills/alpha")),
+        w.copy("knowledge/skills/alpha")
+    );
+    assert_eq!(
+        link(&h.join(".kiro/steering/AGENTS.md")),
+        w.copy("knowledge/AGENTS.md")
+    );
+    let cursor = report_of(&pass, HarnessKind::Cursor);
+    assert!(
+        cursor.present && cursor.skills_from_mixtape > 0,
+        "{cursor:?}"
+    );
+    assert_eq!(cursor.instructions, "none");
+    assert_eq!(report_of(&pass, HarnessKind::Kiro).instructions, "linked");
+}
+
+#[test]
+fn gemini_cli_hooks_and_skill_switches_share_one_in_place_write() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let k = PathBuf::from(&w.sources[0].remote);
+    write(
+        &k.join("mixtape/placements.toml"),
+        "[global.alpha]\noff = [\"gemini\"]\n",
+    );
+    git(&k, &["add", "-A"]);
+    git(
+        &k,
+        &["commit", "--quiet", "-m", "switch alpha off for gemini"],
+    );
+    w.sources[0] = source(&k, SourceId::Knowledge);
+    let h = w.home().to_path_buf();
+    fs::create_dir_all(h.join(".gemini/tmp")).unwrap();
+    let mine = "{\n  // mine\n  \"general\": {\"vimMode\": true},\n  \"skills\": {\n    \"disabled\": [\n      \"mine\", // keep\n      \"stale\"\n    ]\n  },\n  \"mixtape:skills\": [\"stale\"]\n}\n";
+    write(&h.join(".gemini/settings.json"), mine);
+    let release = signed(&w.manifest(1, &[&key]), &key);
+
+    let pass = w.run(&release, false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    // Solver avoids ~/.agents/skills for alpha (links ~/.codex/skills instead) so Gemini
+    // never sees it, while cleaning up Mixtape's stale switch and adding the hook in one write.
+    assert!(h.join(".codex/skills/alpha").exists());
+    assert!(!h.join(".agents/skills/alpha").exists());
+    assert!(!h.join(".gemini/skills/alpha").exists());
+    let settings = fs::read_to_string(h.join(".gemini/settings.json")).unwrap();
+    assert!(settings.contains("// mine"), "{settings}");
+    assert!(settings.contains("\"mine\" // keep"), "{settings}");
+    let json = mixtape_harness::jsonc::to_value(&settings).unwrap();
+    assert!(
+        json["hooks"]["BeforeTool"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .ends_with("# mixtape:guard"),
+        "{settings}"
+    );
+    assert_eq!(json["skills"]["disabled"], serde_json::json!(["mine"]));
+    assert!(json.get("mixtape:skills").is_none(), "{settings}");
+    assert!(
+        !settings.contains(",\n}") && !settings.contains(",\n]"),
+        "Gemini refuses trailing commas:\n{settings}"
+    );
+    assert_eq!(report_of(&pass, HarnessKind::Gemini).hooks_managed, 1);
+}
+
+#[test]
+fn pi_reads_codexs_folder_so_it_gets_no_second_link() {
+    // Checked on Pi 1.7.0: it loads ~/.agents/skills as well as its own folder.
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let h = w.home().to_path_buf();
+    fs::create_dir_all(h.join(".pi/agent")).unwrap();
+    let release = signed(&w.manifest(1, &[&key]), &key);
+    let pass = w.run(&release, false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert!(h.join(".agents/skills/alpha").exists());
+    assert!(
+        !h.join(".pi/agent/skills").exists(),
+        "Pi would see it twice"
+    );
+}

@@ -144,9 +144,13 @@ Then the standing items:
   3 minutes, with no progress until it ends. A Tailscale SSH policy in `check` mode wants
   a browser sign-in that BatchMode can't give, so it only times out. A background job with
   streamed output would fix both if it matters.
-- Harness folder paths in `mixtape-harness` for Claude Code, Codex, OpenCode and Pi come from
-  the existing `link-agents` script, not from each harness's docs (Amp, Muse and Herdr were
-  checked, decision 0021; Grok Build, 0022). Check them when phase 3 writes to them.
+- Harness folder paths in `mixtape-harness` for Claude Code and Codex come from the existing
+  `link-agents` script, not from each harness's docs (Amp, Muse and Herdr were checked,
+  decision 0021; Grok Build, 0022; OpenCode, Pi, Cursor, Gemini CLI, Copilot CLI and Kiro,
+  00XX). Kiro's rows are documentation only: its agent engine needs a sign-in to run.
+- The placement search (`placement::search`) tries every set of folders and gives up past
+  16 distinct ones; the home layouts now name 15. The next agent with its own folder needs
+  the search bounded another way, or the simple pass decides alone.
 - Skill placements (decision 0027): bringing in items seen only on other machines needs
   Local Mixtape or a reviewed upload, since the hub reads only its own machine. A wanted
   agent can still get a skill from two folders it reads when the cheapest set of folders

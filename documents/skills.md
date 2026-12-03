@@ -20,7 +20,8 @@ something Mixtape now holds (see "Bringing things in").
 
 ```toml
 [global.pdf-tools]
-off = ["codex", "pi"]          # agent ids: claude-code, codex, open-code, pi, antigravity, amp, muse, grok
+off = ["codex", "pi"]          # agent ids: claude-code, codex, open-code, pi, antigravity, amp, muse, grok,
+                               # cursor, gemini, copilot, kiro
 only-projects = ["mixtape"]      # used in these projects only, not in the home folders
 
 [project.mixtape.release-notes] # a skill in mixtape's own .agents/skills
@@ -159,7 +160,7 @@ rule: after an import the original is gone and agents read Mixtape's copy.
 | Codex's `~/.codex/skills/.system/<name>`; each Claude Code plugin's `<installPath>/skills/<name>` from `~/.claude/plugins/installed_plugins.json` (user and managed installs, and project installs of registered projects), named `<plugin>:<name>` | **Agent & tool skills**, folded | Never |
 
 The agents' own folders (`.claude`, `.codex`, `.agents`, `.pi`, `.gemini`, `.grok`,
-`.cursor`, and `.config/opencode|amp|muse|agents`) come from the harness layouts; T3 Code's
+`.cursor`, `.copilot`, `.kiro`, and `.config/opencode|amp|muse|agents`) come from the harness layouts; T3 Code's
 and Herdr's folders count as tools'. Built-in paths follow T3 Code's `ProvidedSkills`.
 
 A skill goes to Global (private) by default, or to the `.agents/skills` of the registered

@@ -38,7 +38,7 @@ fn fixture(root: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
         ".codex",
         ".config/opencode",
         ".pi/agent",
-        ".gemini",
+        ".gemini/config",
         ".config/amp",
         ".config/muse",
         ".grok",
