@@ -900,19 +900,14 @@ async fn nothing_is_flagged_missing_before_an_update_reaches_this_machine() {
         attention.body
     );
     let home = get(&hub, "/").await;
-    // This Knowledge has no remote, so Get started says so (with how to add one) and
-    // offers no Send that would fail.
+    // Even without a remote, Knowledge is ready to send once a passkey exists (machines fetch
+    // pinned trees from the hub, so no remote warning appears).
     assert!(
-        home.body.contains("Knowledge needs a git remote first")
-            && home.body.contains("remote add origin"),
+        home.body.contains("Send your first update") && home.body.contains("Needs your passkey"),
         "{}",
         home.body
     );
-    assert!(
-        !home.body.contains(r#"data-action="send""#),
-        "{}",
-        home.body
-    );
+    assert!(!home.body.contains("remote"), "{}", home.body);
     assert!(!home.body.contains("Claude can"), "{}", home.body);
 }
 

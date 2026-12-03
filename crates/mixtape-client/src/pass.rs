@@ -89,7 +89,8 @@ fn gateway_access(
     }
 }
 
-/// Runs one pass with `fetched` as the hub's answer.
+/// Runs one pass with `fetched` as the hub's answer, getting the pinned trees a
+/// copy lacks from `hub` (else from their remotes).
 ///
 /// A release is applied only if [`release::check`] accepts it and the knowledge and
 /// public skills copies match their pinned trees. Its number and owner keys are kept
@@ -103,6 +104,7 @@ pub fn run(
     config: &Config,
     state: &State,
     fetched: Fetched,
+    hub: &dyn sources::Hub,
     dry_run: bool,
     now: u64,
 ) -> Pass {
@@ -161,11 +163,11 @@ pub fn run(
                 }
                 let copies = if dry_run {
                     let (copies, notes) =
-                        sources::existing(&checked.release, &paths.sources, &keeper);
+                        sources::existing(&checked.release, &paths.sources, hub, &keeper);
                     out.lines.extend(notes);
                     copies
                 } else {
-                    sources::sync(&checked.release, &paths.sources, &keeper)
+                    sources::sync(&checked.release, &paths.sources, hub, &keeper)
                 };
                 out.lines.extend(copies.notes.iter().cloned());
                 let edits = kept_edits(paths, &copies.kept, &mut out);
@@ -571,14 +573,14 @@ fn machine(
             (&paths.home, &paths.sources),
             manifest
                 .source(&SourceId::Knowledge)
-                .map(|s| s.remote.as_str()),
+                .and_then(|s| s.remote.as_deref()),
         )
     };
     let store_remotes = manifest
         .sources
         .iter()
         .filter(|s| matches!(s.id, SourceId::Knowledge | SourceId::PublicSkills))
-        .map(|s| s.remote.clone())
+        .filter_map(|s| s.remote.clone())
         .collect();
     plan::Machine {
         checkouts,

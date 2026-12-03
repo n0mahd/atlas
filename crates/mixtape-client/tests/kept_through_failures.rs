@@ -306,6 +306,7 @@ fn an_interrupted_update_is_put_back_while_the_hub_is_unreachable() {
         &w.config,
         &w.state,
         Fetched::Unreachable("offline".into()),
+        &mixtape_client::sources::NoHub,
         false,
         1,
     );

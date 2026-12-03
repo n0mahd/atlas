@@ -19,7 +19,6 @@
       {% match st.offer %}
       {% when home::Offer::Link(label, href) %}<a class="{% if st.primary %}button-ink{% else %}button-plain{% endif %} button-small" href="{{ href }}">{{ label }}</a>
       {% when home::Offer::Send %}<form class="inline-form" method="post" action="/send/review"><input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="next" value="/?sent=1"><input type="hidden" name="back" value="/"><button class="{% if st.primary %}button-ink{% else %}button-plain{% endif %} button-small" type="submit" data-action="send">Send</button></form>
-      {% when home::Offer::Remote %}<details class="info end"><summary aria-label="How to add a remote">i</summary><p>Machines fetch each update from Knowledge's own remote. Add a private one: <code>git -C {{ g.knowledge }} remote add origin &lt;url&gt;</code></p></details>
       {% when home::Offer::None %}
       {% endmatch %}
     </div></li>

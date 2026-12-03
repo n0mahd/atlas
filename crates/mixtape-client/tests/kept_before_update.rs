@@ -159,6 +159,7 @@ fn kept_edits_are_reported_for_a_week() {
             &w.config,
             &w.state,
             Fetched::Release(Box::new(release)),
+            &mixtape_client::sources::NoHub,
             false,
             now,
         )

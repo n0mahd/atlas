@@ -20,13 +20,16 @@ pub struct Skipped {
 }
 
 /// Builds the next manifest from the sources machines use (Knowledge and public skills).
-/// Knowledge is pinned at HEAD when ahead of its upstream (the hub pushes that exact
-/// commit after the passkey tap) and otherwise at its upstream; public skills are always
-/// pinned at their upstream, since Mixtape never pushes them. Project repos aren't pinned,
-/// because mixtaped doesn't distribute them; each is named with its remote (a user name
-/// taken out of http(s) addresses) so machines can find their own checkouts, sorted by
-/// name so the signed bytes don't depend on the order projects were registered in. A
-/// project whose remote holds a password or token is left out with a reason.
+/// Machines fetch each pinned tree from the hub, and from the repo's remote when the hub
+/// can't serve it. A repo with a remote is pinned at HEAD for Knowledge when ahead of its
+/// upstream (the hub pushes that exact commit after the passkey tap) and otherwise at its
+/// upstream; public skills with a remote are pinned at their upstream, since Mixtape never
+/// pushes them. A repo without a remote is pinned at its HEAD and its manifest entry leaves
+/// `remote` out. Project repos aren't pinned, because mixtaped doesn't distribute them; each
+/// is named with its remote (a user name taken out of http(s) addresses) so machines can find
+/// their own checkouts, sorted by name so the signed bytes don't depend on the order projects
+/// were registered in. A project whose remote holds a password or token is left out with a
+/// reason.
 ///
 /// # Errors
 /// A sentence for the owner when a source's remote address holds a password or token:
@@ -48,11 +51,14 @@ pub fn build(
     for (id, root) in repos {
         match pin(&root, id == SourceId::Knowledge) {
             Ok((remote, commit, tree)) => {
-                let Some(remote) = without_credentials(&remote) else {
-                    return Err(format!(
-                        "Your {} repo's address contains a password or token. Remove it from the remote URL, then send again.",
-                        label(&id).to_lowercase()
-                    ));
+                let remote = match remote {
+                    None => None,
+                    Some(r) => Some(without_credentials(&r).ok_or_else(|| {
+                        format!(
+                            "Your {} repo's address contains a password or token. Remove it from the remote URL, then send again.",
+                            label(&id).to_lowercase()
+                        )
+                    })?),
                 };
                 pinned.push(Source {
                     id,
@@ -115,20 +121,29 @@ pub fn label(id: &SourceId) -> String {
     }
 }
 
-fn pin(root: &Path, include_unpushed: bool) -> Result<(String, CommitId, TreeHash), String> {
+fn pin(
+    root: &Path,
+    include_unpushed: bool,
+) -> Result<(Option<String>, CommitId, TreeHash), String> {
     let repo = mixtape_git::Repo::open(root).map_err(|e| e.to_string())?;
-    let remote = repo
-        .remote_url()
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "has no git remote, so machines can't fetch it".to_owned())?;
-    let upstream = repo
-        .upstream_head()
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "isn't pushed anywhere yet, so machines can't fetch it".to_owned())?;
-    let (commit, tree) = if include_unpushed && repo.unpushed().ok().flatten().unwrap_or(0) > 0 {
-        repo.head().map_err(|e| e.to_string())?
+    let remote = repo.remote_url().map_err(|e| e.to_string())?;
+    let (commit, tree) = if remote.is_some() {
+        // Kept as the backup and the way memory comes back: pin upstream, or HEAD when
+        // the hub will push it after the passkey tap.
+        let upstream = repo
+            .upstream_head()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| {
+                "isn't pushed to its remote yet, so machines can't fetch it".to_owned()
+            })?;
+        if include_unpushed && repo.unpushed().ok().flatten().unwrap_or(0) > 0 {
+            repo.head().map_err(|e| e.to_string())?
+        } else {
+            upstream
+        }
     } else {
-        upstream
+        // No remote: machines fetch from the hub only, so what's committed is what goes.
+        repo.head().map_err(|_| "has no commits yet".to_owned())?
     };
     Ok((
         remote,
@@ -398,13 +413,17 @@ mod tests {
             }],
         };
         let (m, skipped) = build(&sources, 1, "https://hub", Vec::new(), 0).unwrap();
-        assert_eq!(m.sources, Vec::new(), "projects are never pinned");
+        assert_eq!(m.sources.len(), 1, "projects are never pinned");
+        assert_eq!(m.sources[0].remote, None, "no remote: hub fetch");
+        assert_eq!(
+            m.sources[0].commit.as_str(),
+            git(&k, &["rev-parse", "HEAD"])
+        );
         assert_eq!(m.projects, Vec::new());
-        assert_eq!(skipped.len(), 2);
-        assert!(skipped[0].reason.contains("no git remote"));
-        assert_eq!(skipped[1].source, "shop");
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].source, "shop");
         assert!(
-            skipped[1].reason.contains("can't find their checkouts"),
+            skipped[0].reason.contains("can't find their checkouts"),
             "{skipped:?}"
         );
 
@@ -464,7 +483,7 @@ mod tests {
         );
         assert_eq!(m.sources.len(), 2);
         assert_eq!(m.sources[0].id, SourceId::Knowledge);
-        assert_eq!(m.sources[0].remote, bare.to_str().unwrap());
+        assert_eq!(m.sources[0].remote.as_deref(), bare.to_str());
         assert_eq!(m.sources[0].commit.as_str(), local_head);
         assert_eq!(m.sources[0].tree.as_str(), local_tree);
         assert_eq!(m.sources[1].id, SourceId::PublicSkills);

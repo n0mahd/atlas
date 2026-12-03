@@ -15,6 +15,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | Sending an update | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/release.rs`, `crates/mixtape-core/src/release.rs` |
 | Pairing and installing on a machine | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/install.rs`, `crates/mixtape-web/src/remote.rs` |
 | What mixtaped does on a machine | `crates/mixtape-client/src/pass.rs` (one run), `crates/mixtape-client/src/plan.rs`, `crates/mixtape-client/src/apply.rs` |
+| How a machine gets the pinned files | `crates/mixtape-web/src/trees.rs` (hub side), `crates/mixtape-client/src/sources.rs` (machine side), the pack and tree-validation functions in `crates/mixtape-git/src/lib.rs` |
 | How one agent's config is written | `crates/mixtape-harness/src/lib.rs` and that format's module; golden files in `crates/mixtape-harness/tests/` |
 | MCP servers | `crates/mixtape-core/src/catalog/mcp.rs` (rules), `crates/mixtape-core/src/catalog/secret.rs` (the one key detector), `crates/mixtape-fs/src/mcp.rs` (parsing, editing `mcp.toml`, scanning agents' own configs, `Unpinned`: which repo a path lives in), `crates/mixtape-fs/src/gitconfig.rs` (a checkout's remotes, read from `.git`), `crates/mixtape-harness/src/mcp/` (formats, and `outside.rs` reading agents' own servers), `crates/mixtape-client/src/plan/mcp.rs` (mixtaped), `crates/mixtape-web/src/mcp.rs` (the page), `crates/mixtape-web/src/review/mcp.rs` (the check before sending) |
 | Reading the store and agent folders | `crates/mixtape-fs/src/catalog.rs`, `crates/mixtape-fs/src/harness.rs` |
@@ -52,7 +53,7 @@ Built:
 | `mixtape-core` | Domain types, wire formats and pure rules. No I/O, no tokio, no axum: `crates/mixtape-core/tests/dependency_allowlist.rs` fails if it gains a dependency outside its allowlist. It defines no ports (traits) and no use cases yet. |
 | `mixtape-harness` | One pure format per harness: desired entries + current bytes → new bytes. No I/O. Golden tests on real configs. |
 | `mixtape-fs` | Reads the store, each harness's folders and each project's agent folders; writes edits atomically. Writes into a repo go through a cap-std directory handle; the read-only scans of agent folders use plain `std::fs`. |
-| `mixtape-git` | Git through the `git` CLI: commit, push, clone, fetch and checkout of a pinned commit. Updating one of mixtaped's copies moves its old tree aside, hands the caller every difference from the commit last checked out (`refs/mixtape/applied`) to keep, and only then checks out a fresh tree; the copy's files and folders are left read-only. |
+| `mixtape-git` | Git through the `git` CLI: commit, push, clone, fetch and checkout of a pinned commit; a pack of one validated tree (hub) and unpacking one into a staged copy before verifying and moving it in (mixtaped). Updating one of mixtaped's copies moves its old tree aside, hands the caller every difference from the commit last checked out (`refs/mixtape/applied`) to keep, and only then checks out a fresh tree; the copy's files and folders are left read-only. |
 | `mixtape-signer` | WebAuthn passkeys: enrolment, sign-in and signing an update. |
 | `mixtape-verify` | Checks an update's passkey signature and returns a `VerifiedRelease`, the only form the hub stores; mixtaped applies one, or the update it applied before. Pure, like the core. |
 | `mixtape-web` | The hub's UI and API (axum + askama + htmx). It also holds the write logic (saving, sending, pairing, tokens, sessions), which the target design puts behind ports in the core. |
@@ -114,22 +115,34 @@ Elsewhere or planned:
 2. Planned: a scanner flags anything risky (it never blocks silently). Today nothing
    inspects content before it is saved or sent.
 3. Save sends (decision 0024): the hub builds update N (a signed release underneath),
-   pinning Knowledge at its local HEAD when ahead of upstream (otherwise its upstream) and
-   public skills at their upstream commit, with their tree hashes, without pushing anything
-   to a git remote. Project repos aren't pinned: the update only names each project and its
-   remote, so mixtaped can find its checkouts (decision 0027).
+   pinning Knowledge at its local HEAD when ahead of upstream or when it has no remote
+   (otherwise its upstream) and public skills at their upstream commit (or HEAD when it
+   has no remote), with their tree hashes, without pushing anything to a git remote; the
+   `remote` field is left out of the manifest when a repo has none (decision 00XX).
+   Project repos aren't pinned: the update only names each project and its remote, so
+   mixtaped can find its checkouts (decision 0027).
 4. The same Save asks for one passkey tap, which signs the update. When the update adds or
    changes a hook, an MCP server or the passkeys machines trust, the owner first sees a
    check page built from the exact manifest bytes being signed (decision 0040); nothing
    leaves the hub before the tap. Once the passkey signature checks out, the hub pushes
-   only the exact Knowledge commit the update pins (unless its upstream already holds it)
-   and then stores the update; if the push fails, nothing is stored. The UI calls these
-   "updates", never "releases".
-5. mixtaped pulls the update and checks the signature, that N is higher than the last
-   one it applied, and the tree hash. One pass at a time: before bringing a local copy to
-   the pinned commit it keeps everything in it that differs from the commit it last checked
-   out there, then checks out a fresh tree; the copy's files and folders are read-only
-   between checkouts.
+   only the exact Knowledge commit the update pins (when Knowledge has a remote and its
+   upstream doesn't already hold it) and then stores the update; if the push fails,
+   nothing is stored. The UI calls these "updates", never "releases".
+5. mixtaped pulls the update and checks the signature and that N is higher than the last
+   one it applied. For each pinned tree its copy lacks it asks the hub
+   (`GET /api/source/{key}/{commit}`, its machine token, never following redirects): the
+   hub answers only for a commit a stored `VerifiedRelease` pins for that source, after
+   checking tree safety limits (file count, total bytes, file/symlink modes only, safe
+   paths, no escaping symlinks) under a concurrency cap, with a bounded git pack of that
+   tree alone (no commit objects), streamed from `git pack-objects`. mixtaped unpacks the
+   pack with `git index-pack --strict` inside an isolated staging repo, verifies the
+   complete signed tree hash and tree safety checks before moving the pack into the copy,
+   and checks out a fixed parentless commit of it. When the hub fails and the update names
+   a remote, it fetches the pinned commit from there and checks its tree the same way. One
+   pass at a time: before bringing a local copy to the pinned tree it keeps everything in
+   it that differs from the commit it last checked out there, then checks out a fresh
+   tree; the copy's files and folders are read-only between checkouts. A copy already at
+   its tree and clean downloads and writes nothing (decision 0042).
 6. mixtaped computes a pure plan, viewable as a dry run: home skill folders per skill from
    `mixtape/placements.toml`, then each project checkout it finds under `project_roots`
    (links, its `.git/info/exclude` block, Claude Code's memory link), then every switch
@@ -160,7 +173,13 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
   attaches that login. Such a process can read the hub, and in the first-run window enrol
   the first passkey. The mitigations are a hub machine only the owner uses, or a Tailscale
   tag or separate login for the hub machine that isn't in `allowed_logins`.
-- GitHub is untrusted storage. The hub also reads public GitHub repos (no sign-in) when the
+- GitHub is untrusted storage, and so is the hub as a file server: whatever arrives,
+  from either, must have the tree hash the owner signed (decision 00XX).
+- A machine token (never a gateway or CLI admin token) reads the client API, and since
+  decision 00XX also the files of each tree a stored `VerifiedRelease` pins, for Knowledge
+  and public skills: that tree only, never a commit, history, an unverified release or an
+  unpinned tree. Unpairing a machine ends its token.
+- The hub also reads public GitHub repos (no sign-in) when the
   owner checks skills installed with `npx skills` for updates; every file is checked
   against its git SHA and nothing fetched is run (decision 0030).
 - mixtaped runs as a user service, never as root, and never executes content it receives.
@@ -283,7 +302,7 @@ signatures/attestations automatically in the installers.
 | A stolen agent config | It holds that machine's gateway token, not a key: the owner revokes it on Machines with a passkey tap, and each server's `machines` and `tools` lists bound what it can reach. |
 | Bad client writes | Pure plans, dry runs, managed entries only, atomic writes. |
 | Replay of an old release | Release numbers must increase. |
-| Tampering in transit or at GitHub | Signature and tree-hash checks in mixtaped. |
+| Tampering in transit, at the hub's file server or at GitHub | Signature and tree-hash checks in mixtaped; packs from the hub are unpacked with `--strict` in an isolated staging repo and checked against the signed tree hash and tree safety limits before moving into the live copy. |
 | Supply chain | Locked dependencies, pinned toolchain, CI with pinned actions, cargo-deny on every push, and release builds with `SHA256SUMS` and tag-only GitHub build-provenance attestations. Planned: a separate owner signing key checked by the installers. |
 
 ## Verification

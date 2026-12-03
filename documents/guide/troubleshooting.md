@@ -130,8 +130,16 @@ agents keep working from the copies they already have. It catches up on the next
 
 ### "couldn't fetch the knowledge repo"
 
-The machine needs `git` and access to your knowledge repo's remote (the same URL the
-hub's copy uses). Check that `git clone <that URL>` works from this account.
+mixtaped fetches each update's files from the hub. The message says what the hub answered:
+a 404 means the hub no longer has that commit (send a new update), a 422 means the tree
+failed safety checks (such as a symlink escaping the repo), a 503 means the hub was busy,
+and an unreachable hub means the machine can't reach it right now. When your knowledge repo
+has a remote, mixtaped then tries it; for that the machine needs access to the remote (the
+same URL the hub's copy uses), so check that `git clone <that URL>` works from this
+account. "the update names no remote for it" means there was nothing to fall back on.
+
+"what it sent isn't the tree the update pins" means the files that arrived don't match
+your signed update. mixtaped refused them and changed nothing.
 
 ### "refused release …"
 

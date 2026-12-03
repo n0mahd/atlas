@@ -1,18 +1,21 @@
-//! Local copies of a release's sources, at `<sources>/<key>`, each checked out at the
-//! pinned commit only once its tree matches the release. The git remotes are untrusted
+//! Local copies of a release's sources, at `<sources>/<key>`, each checked out only once
+//! its tree matches the release. A copy gets a tree it lacks from the hub first, as a git
+//! pack of that tree alone, and from the source's git remote when the hub can't serve it
+//! and the update names one (decision 00XX). The hub and the remotes are untrusted
 //! storage; the pinned tree is what counts. A copy's files are read-only between checkouts
 //! (`mixtape_git::Repo::checkout_detached`), and anything changed or added in one on this
 //! machine is kept ([`crate::keep`]) before the copy is reset.
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use std::os::unix::fs::PermissionsExt as _;
 
 use mixtape_core::release::{Source, SourceId};
 use mixtape_fs::library::{MAX_BYTES, read_tree};
-use mixtape_git::{Content, LocalChange, Recovered, Repo};
+use mixtape_git::{Content, LocalChange, MAX_PACK_BYTES, Recovered, Repo, TreeLimits};
 use mixtape_verify::ApplicableRelease;
 
 use crate::display;
@@ -21,11 +24,7 @@ use crate::keep::Keeper;
 /// The folder name of a source's local copy.
 #[must_use]
 pub fn key(id: &SourceId) -> String {
-    match id {
-        SourceId::Knowledge => "knowledge".to_owned(),
-        SourceId::PublicSkills => "public-skills".to_owned(),
-        SourceId::Project(slug) => format!("project-{slug}"),
-    }
+    id.key()
 }
 
 fn label(id: &SourceId) -> String {
@@ -39,6 +38,26 @@ fn label(id: &SourceId) -> String {
 /// Skills, instructions and hooks come from these; the others are fetched for later.
 fn feeds_home(id: &SourceId) -> bool {
     matches!(id, SourceId::Knowledge | SourceId::PublicSkills)
+}
+
+/// Where a run gets a pinned tree its copy lacks: the hub that sent the update.
+pub trait Hub {
+    /// A git pack holding the tree `commit` pins for the source named `key`, as the hub
+    /// streams it.
+    ///
+    /// # Errors
+    /// The hub is unreachable or refused, in words.
+    fn tree(&self, key: &str, commit: &str) -> Result<Box<dyn Read>, String>;
+}
+
+/// No hub to fetch trees from: every tree comes from its remote.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoHub;
+
+impl Hub for NoHub {
+    fn tree(&self, _key: &str, _commit: &str) -> Result<Box<dyn Read>, String> {
+        Err("no hub to fetch from".to_owned())
+    }
 }
 
 /// The local copies that are ready to use, and what went wrong with the others.
@@ -56,31 +75,91 @@ pub struct Copies {
     pub refused: Option<String>,
 }
 
-fn fetch_and_check(source: &Source, dir: &Path) -> Result<Repo, String> {
-    let fail = |e: mixtape_git::GitError| format!("couldn't fetch {}: {e}", label(&source.id));
-    let repo = Repo::clone_or_open(&source.remote, dir).map_err(|e| match e {
+/// The commit to check out when the copy already holds the pinned tree: the pinned
+/// commit itself when it came from the remote, else a fixed commit of that tree. None
+/// when the tree isn't here yet. Reads only, unless the fixed commit must be written.
+fn already_here(repo: &Repo, source: &Source) -> Result<Option<String>, String> {
+    let fail = |e: mixtape_git::GitError| format!("couldn't read {}: {e}", label(&source.id));
+    let (commit, tree) = (source.commit.as_str(), source.tree.as_str());
+    if repo.has_commit(commit) {
+        let got = repo.tree_of(commit).map_err(fail)?;
+        if got != tree {
+            return Err(format!(
+                "{} at commit {commit} has tree {got}, but the update pins {tree}; not using it",
+                label(&source.id),
+            ));
+        }
+        return Ok(Some(commit.to_owned()));
+    }
+    // Checked out before, so whole: the usual idle run, in one git call.
+    if let Ok((head, head_tree)) = repo.head()
+        && head_tree == tree
+    {
+        return Ok(Some(head));
+    }
+    if repo.has_tree(tree) {
+        return repo.commit_for_tree(tree).map(Some).map_err(fail);
+    }
+    Ok(None)
+}
+
+/// Reads the hub's pack of the pinned tree into an isolated staging repo, verifies its
+/// signed tree hash and tree safety checks, and only then moves the verified pack into
+/// `repo`. A wrong, oversized or unsafe pack never touches `repo`.
+fn from_hub(repo: &Repo, source: &Source, hub: &dyn Hub) -> Result<(), String> {
+    let mut pack = hub.tree(&source.id.key(), source.commit.as_str())?;
+    repo.import_verified_pack(
+        &mut pack,
+        source.tree.as_str(),
+        MAX_PACK_BYTES,
+        TreeLimits::DEFAULT,
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Makes sure the copy holds the pinned tree, fetching it only when it doesn't: from the
+/// hub, else from the remote. Returns the commit to check out.
+fn fetch_and_check(source: &Source, dir: &Path, hub: &dyn Hub) -> Result<(Repo, String), String> {
+    let name = label(&source.id);
+    let repo = Repo::init_or_open(dir).map_err(|e| match e {
         // Part of it was removed by hand (its folders are read-only, so `rm -rf` alone
         // stops half way): say how to finish, and the next run fetches it again.
         mixtape_git::GitError::NotARepo(_) if dir.exists() => format!(
-            "the local copy of {} at {} is only partly there; finish removing it with \
+            "the local copy of {name} at {} is only partly there; finish removing it with \
              `chmod -R u+w {d} && rm -rf {d}` and the next run fetches it again",
-            label(&source.id),
             dir.display(),
             d = dir.display()
         ),
-        e => fail(e),
+        e => format!("couldn't open {name}'s copy: {e}"),
     })?;
-    repo.fetch_commit(source.commit.as_str()).map_err(fail)?;
-    let tree = repo.tree_of(source.commit.as_str()).map_err(fail)?;
-    if tree != source.tree.as_str() {
-        return Err(format!(
-            "{} at commit {} has tree {tree}, but the update pins {}; not using it",
-            label(&source.id),
-            source.commit.as_str(),
-            source.tree
-        ));
+    if let Some(commit) = already_here(&repo, source)? {
+        return Ok((repo, commit));
     }
-    Ok(repo)
+    let hub_failed = match from_hub(&repo, source, hub) {
+        Ok(()) => {
+            let commit = already_here(&repo, source)?
+                .ok_or_else(|| format!("{name} from the hub can't be read back"))?;
+            return Ok((repo, commit));
+        }
+        Err(e) => e,
+    };
+    let Some(remote) = source.remote.as_deref() else {
+        return Err(format!(
+            "couldn't fetch {name} from the hub ({hub_failed}), and the update names no remote for it; not using it"
+        ));
+    };
+    let fail = |e: mixtape_git::GitError| {
+        format!("couldn't fetch {name} from the hub ({hub_failed}) or from its remote: {e}")
+    };
+    repo.set_origin(remote).map_err(fail)?;
+    repo.fetch_commit(source.commit.as_str()).map_err(fail)?;
+    let commit = already_here(&repo, source)?.ok_or_else(|| {
+        format!(
+            "couldn't fetch {name} from the hub ({hub_failed}) or from its remote: it doesn't have commit {}",
+            source.commit.as_str()
+        )
+    })?;
+    Ok((repo, commit))
 }
 
 /// Keeps every [`LocalChange`] of the copy at `dir` through `keeper`, under its path in
@@ -136,16 +215,17 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
     fs::read(path).map_err(|e| format!("it can't be read ({e})"))
 }
 
-/// Checks out a fetched copy at the source's commit, keeping first whatever was changed or
-/// added in it on this machine.
+/// Checks out a fetched copy at `commit`, keeping first whatever was changed or added in
+/// it on this machine.
 fn check_out(
     source: &Source,
     repo: &Repo,
+    commit: &str,
     dir: &Path,
     keeper: &Keeper,
     kept: &mut Vec<(PathBuf, PathBuf)>,
 ) -> Result<(), String> {
-    repo.checkout_detached(source.commit.as_str(), |changes| {
+    repo.checkout_detached(commit, |changes| {
         kept.extend(keep_changes(dir, changes, keeper)?);
         Ok(())
     })
@@ -256,6 +336,7 @@ fn standing(out: &mut Recovery, tree: &Path, what: &str) {
 
 /// Fetches every source and checks its tree before checking any of them out, so a
 /// release whose knowledge or public skills don't match leaves every copy as it was.
+/// A copy already at its pinned tree downloads nothing.
 /// Whatever was changed or added in a copy is kept through `keeper` before that copy is
 /// reset ([`Copies::kept`]); if it can't be, the copy stays as it is. When the knowledge
 /// or public skills copy can't be used, [`Copies::refused`] says why and the update must
@@ -270,9 +351,10 @@ fn standing(out: &mut Recovery, tree: &Path, what: &str) {
 /// fn apply_unchecked(
 ///     signed: &SignedRelease,
 ///     dir: &std::path::Path,
+///     hub: &dyn mixtape_client::sources::Hub,
 ///     keeper: &mixtape_client::keep::Keeper,
 /// ) {
-///     let _ = mixtape_client::sources::sync(signed, dir, keeper);
+///     let _ = mixtape_client::sources::sync(signed, dir, hub, keeper);
 /// }
 /// ```
 ///
@@ -283,9 +365,10 @@ fn standing(out: &mut Recovery, tree: &Path, what: &str) {
 /// fn apply_unchecked(
 ///     manifest: &Manifest,
 ///     dir: &std::path::Path,
+///     hub: &dyn mixtape_client::sources::Hub,
 ///     keeper: &mixtape_client::keep::Keeper,
 /// ) {
-///     let _ = mixtape_client::sources::sync(manifest, dir, keeper);
+///     let _ = mixtape_client::sources::sync(manifest, dir, hub, keeper);
 /// }
 /// ```
 ///
@@ -297,22 +380,28 @@ fn standing(out: &mut Recovery, tree: &Path, what: &str) {
 ///     signed: &SignedRelease,
 ///     state: &mixtape_client::config::State,
 ///     dir: &std::path::Path,
+///     hub: &dyn mixtape_client::sources::Hub,
 ///     keeper: &mixtape_client::keep::Keeper,
 /// ) {
 ///     if let Ok(checked) = mixtape_client::release::check(signed, state, "https://hub.example") {
-///         let _ = mixtape_client::sources::sync(&checked.release, dir, keeper);
+///         let _ = mixtape_client::sources::sync(&checked.release, dir, hub, keeper);
 ///     }
 /// }
 /// ```
 #[must_use]
-pub fn sync(release: &ApplicableRelease, sources_dir: &Path, keeper: &Keeper) -> Copies {
+pub fn sync(
+    release: &ApplicableRelease,
+    sources_dir: &Path,
+    hub: &dyn Hub,
+    keeper: &Keeper,
+) -> Copies {
     let manifest = release.manifest();
     let mut copies = Copies::default();
     let mut ready = Vec::new();
     for source in &manifest.sources {
         let dir = sources_dir.join(key(&source.id));
-        match fetch_and_check(source, &dir) {
-            Ok(repo) => ready.push((source, repo, dir)),
+        match fetch_and_check(source, &dir, hub) {
+            Ok((repo, commit)) => ready.push((source, repo, commit, dir)),
             Err(e) if feeds_home(&source.id) => {
                 copies.refused = Some(e);
                 return copies;
@@ -320,8 +409,8 @@ pub fn sync(release: &ApplicableRelease, sources_dir: &Path, keeper: &Keeper) ->
             Err(e) => copies.problems.push(e),
         }
     }
-    for (source, repo, dir) in ready {
-        match check_out(source, &repo, &dir, keeper, &mut copies.kept) {
+    for (source, repo, commit, dir) in ready {
+        match check_out(source, &repo, &commit, &dir, keeper, &mut copies.kept) {
             Ok(()) => {
                 copies.dirs.insert(source.id.clone(), dir);
             }
@@ -338,12 +427,13 @@ pub fn sync(release: &ApplicableRelease, sources_dir: &Path, keeper: &Keeper) ->
 /// For a dry run: the copies as they stand. A copy that skills, instructions and hooks
 /// come from and that isn't here yet is fetched and checked out first (it is Mixtape's own,
 /// and no agent reads it before a real run links it), so the plan is the whole first run.
-/// Notes each copy that isn't at the release's commit yet, each fetched, and what a real
+/// Notes each copy that isn't at the release's tree yet, each fetched, and what a real
 /// run would keep from each before updating it.
 #[must_use]
 pub fn existing(
     release: &ApplicableRelease,
     sources_dir: &Path,
+    hub: &dyn Hub,
     keeper: &Keeper,
 ) -> (Copies, Vec<String>) {
     let manifest = release.manifest();
@@ -352,7 +442,7 @@ pub fn existing(
     for source in &manifest.sources {
         let dir = sources_dir.join(key(&source.id));
         if let Ok(repo) = Repo::open(&dir) {
-            if repo.head().map(|(c, _)| c).ok().as_deref() != Some(source.commit.as_str()) {
+            if repo.head().map(|(_, t)| t).ok().as_deref() != Some(source.tree.as_str()) {
                 notes.push(format!(
                     "the local copy of {} isn't at this update's commit yet; this plan uses it as it stands",
                     label(&source.id)
@@ -382,8 +472,9 @@ pub fn existing(
             ));
             continue;
         }
-        let fetched = fetch_and_check(source, &dir)
-            .and_then(|repo| check_out(source, &repo, &dir, keeper, &mut copies.kept));
+        let fetched = fetch_and_check(source, &dir, hub).and_then(|(repo, commit)| {
+            check_out(source, &repo, &commit, &dir, keeper, &mut copies.kept)
+        });
         match fetched {
             Ok(()) => {
                 notes.push(format!(

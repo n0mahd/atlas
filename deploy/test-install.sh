@@ -130,6 +130,7 @@ check() { # description command...
   fi
 }
 says() { grep -qF -- "$1" <<<"$out"; }
+not() { ! "$@"; }
 failed() { ((status != 0)); }
 no_build() { ! grep -q '^cargo' "$log"; }
 
@@ -170,7 +171,8 @@ check "lists what it will create first" says "This will:"
 check "starter repo has one commit" test "$("$real_git" -C "$k" rev-list --count HEAD 2>/dev/null)" = 1
 check "starter repo is on main" test "$("$real_git" -C "$k" branch --show-current 2>/dev/null)" = main
 check "starter repo has the layout" test -f "$k/AGENTS.md" -a -d "$k/skills" -a -d "$k/memory" -a -d "$k/hooks"
-check "tells you to push it" says "push -u origin main"
+check "says a remote is optional" says "needs no remote"
+check "still shows how to add one" says "push -u origin main"
 check "config lets in the Tailscale login" grep -q 'allowed_logins = \["you@example"\]' "$home/.config/mixtape/hub.toml"
 check "says the machine's own login is let in" says "can open the hub through this machine's own Tailscale login"
 check "config has no public_skills" bash -c "! grep -q public_skills '$home/.config/mixtape/hub.toml'"
@@ -201,7 +203,19 @@ before="$(cd "$k" && find . -type f -print0 | sort -z | xargs -0 sha256sum)"
 run
 check "succeeds" test "$status" -eq 0
 check "knowledge repo left byte-for-byte alone" test "$(cd "$k" && find . -type f -print0 | sort -z | xargs -0 sha256sum)" = "$before"
-check "notes the missing upstream" says "has no upstream branch"
+check "a repo without a remote needs nothing more" not says "track it yet"
+
+case_name=existing-remote
+world "$case_name"
+k="$home/Knowledge"
+mkdir -p "$k/skills"
+echo "# Mine" >"$k/AGENTS.md"
+"$real_git" -C "$k" init -q -b main && "$real_git" -C "$k" add -A
+HOME="$home" "$real_git" -C "$k" commit -q -m mine
+"$real_git" -C "$k" remote add origin "$w/nowhere.git"
+run
+check "succeeds" test "$status" -eq 0
+check "notes a remote that isn't tracked yet" says "doesn't track it yet"
 
 case_name=existing-config
 world "$case_name"

@@ -41,7 +41,8 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
 - A pass with nothing to do writes nothing (decision 0042). Enforced by
   `crates/mixtape-client/tests/run.rs` and `nothing_lost.rs`.
 - An update is applied only if the owner's passkey signed it, its number is higher than
-  the last one applied and its content matches the signed tree hash. Enforced by the
+  the last one applied and its content matches the signed tree hash, whether it came from
+  the hub or a remote. Enforced by the
   tests in `crates/mixtape-verify/tests/` and `crates/mixtape-client/tests/`, and by the
   type system: the hub's store takes only a `VerifiedRelease`, and the apply path only
   one of those or the update already applied.
@@ -327,11 +328,16 @@ Then the standing items:
 - `mixtape-client` tests `run.rs` `a_dry_run_changes_nothing` and
   `a_dry_run_shows_subagent_links` are flaky under load: git refreshes the public-skills
   copy's index while the test compares it.
+- Machines fetch each pinned tree from the hub (decision 00XX), so a new owner needs no
+  remote. Memory written on other machines still comes back only through the knowledge
+  repo's remote, so those machines still need it and credentials for it; a hub endpoint
+  that takes memory commits would remove that. Each tree the hub sends a copy is a full
+  pack, and nothing prunes old ones yet: a copy grows by about one tree per update;
+  `git gc --prune` in a copy every so many updates would bound it. mixtaped builds from
+  before decision 00XX can't read a manifest whose source has no remote, so update those
+  machines before sending from a repo without one.
 
 ## Open decisions (the owner's)
-- Should machines fetch each update's files from the hub instead of from a git remote?
-  It would spare a new owner a private repository and git credentials on every machine;
-  the remote would remain the backup and the way memory written on a machine comes back.
 - When the write logic moves out of `mixtape-web`, does it go into `mixtape-core` or a new
   application crate? The allowlist test assumes the core stays free of I/O crates.
 

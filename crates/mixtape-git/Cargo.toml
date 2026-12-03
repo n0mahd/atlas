@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 thiserror.workspace = true
-tokio = { version = "1", features = ["process", "rt", "time"] }
+tokio = { version = "1", features = ["process", "rt", "time", "io-util"] }
 
 [dev-dependencies]
 tempfile.workspace = true

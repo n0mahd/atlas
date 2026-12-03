@@ -67,6 +67,7 @@ fn offline(w: &World) -> pass::Pass {
         &w.config,
         &w.state,
         Fetched::Unreachable("offline".into()),
+        &mixtape_client::sources::NoHub,
         false,
         1,
     )

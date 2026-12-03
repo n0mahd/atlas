@@ -34,8 +34,6 @@ pub(crate) struct Facts {
     pub latest: Option<u64>,
     /// Whether Send can deliver something, or why it can't.
     pub waiting: Option<Waiting>,
-    /// The knowledge repo, as `~/...`, for the one-line remote hint.
-    pub knowledge: String,
 }
 
 /// Outside items on this machine that Get started's second step brings in.
@@ -109,8 +107,6 @@ pub enum Offer {
     Link(&'static str, String),
     /// Send, which signs an update with one passkey tap.
     Send,
-    /// Knowledge has no remote: a folded hint with the command to add one.
-    Remote,
 }
 
 #[derive(Debug, Clone)]
@@ -134,8 +130,6 @@ pub struct GetStarted {
     pub sent: bool,
     /// Step 2 is open, so To review leaves outside items to it.
     pub bringing_in: bool,
-    /// The knowledge repo, as `~/...`, for the remote hint.
-    pub knowledge: String,
 }
 
 impl GetStarted {
@@ -219,11 +213,6 @@ fn first_send(f: &Facts) -> Step {
         return step(4, TITLE, format!("Update {n} sent"), true);
     }
     match &f.waiting {
-        Some(Waiting::NoRemote) => Step {
-            warn: true,
-            offer: Offer::Remote,
-            ..step(4, TITLE, "Knowledge needs a git remote first", false)
-        },
         None | Some(Waiting::Empty) => step(4, TITLE, "Nothing to send yet", false),
         Some(_) if !f.has_passkey => step(4, TITLE, "Needs your passkey", false),
         Some(_) if !f.signed_in => Step {
@@ -254,7 +243,6 @@ pub(crate) fn get_started(f: &Facts) -> Option<GetStarted> {
         done: steps.iter().filter(|s| s.done).count(),
         sent: steps[3].done,
         bringing_in: !steps[1].done,
-        knowledge: f.knowledge.clone(),
         steps,
     })
 }
@@ -304,7 +292,6 @@ pub(crate) fn facts(
         machines: machines(&s.paired_machines()),
         latest: w.releases.numbers().last().copied(),
         waiting,
-        knowledge: s.sources.display(&s.sources.knowledge),
     })
 }
 
@@ -314,7 +301,6 @@ mod tests {
 
     fn new_hub() -> Facts {
         Facts {
-            knowledge: "~/Knowledge".to_owned(),
             waiting: Some(Waiting::Empty),
             ..Facts::default()
         }
@@ -376,12 +362,9 @@ mod tests {
     }
 
     #[test]
-    fn send_needs_a_remote_a_passkey_and_a_session() {
+    fn send_needs_a_passkey_and_a_session() {
         let mut f = new_hub();
         f.held = "1 skill".to_owned();
-        f.waiting = Some(Waiting::NoRemote);
-        let g = get_started(&f).unwrap();
-        assert!(g.steps[3].warn && g.steps[3].offer == Offer::Remote);
         f.waiting = Some(Waiting::NeverSent);
         assert_eq!(
             get_started(&f).unwrap().steps[3].detail,

@@ -24,8 +24,8 @@ changes between versions. Not yet built: the desktop app and MCP servers.
 - A [Tailscale](https://tailscale.com) account, with HTTPS certificates turned on (admin
   console, DNS page). Passkeys only work over HTTPS.
 - A browser that can use passkeys.
-- A git remote for your knowledge repo that every machine can fetch from, such as a
-  private GitHub repo. Machines fetch updates from it.
+- Optional: a git remote for your knowledge repo, such as a private GitHub repo, as a
+  backup. Machines fetch updates from the hub, so they need no git credentials.
 
 ## Quick start
 
@@ -40,7 +40,8 @@ curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/n0mahd/m
 1. That downloads the latest GitHub release (`mixtape-hub` and all four `mixtaped` client
    builds, checked against `SHA256SUMS`), sets up a starter knowledge repo if you have
    none, starts the user service, puts it on your tailnet, and prints a link to create
-   your passkey. Then give the knowledge repo a remote and push it, as the script says.
+   your passkey. Adding a remote to the knowledge repo, as the script shows, is
+   recommended as a backup.
    From a clone, `deploy/install.sh https://hub.example.ts.net:7443` builds from source by
    default (or downloads when the checkout sits on the latest release tag); pass
    `--download` to install the latest release without compiling, or `--build` to always

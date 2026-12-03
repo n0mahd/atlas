@@ -1085,7 +1085,7 @@ mod tests {
             hub: "https://hub.test".to_owned(),
             sources: vec![mixtape_core::release::Source {
                 id: SourceId::Knowledge,
-                remote: String::new(),
+                remote: None,
                 commit: mixtape_core::release::CommitId::new("1".repeat(40)).unwrap(),
                 tree: mixtape_core::kernel::TreeHash::new("2".repeat(40)).unwrap(),
             }],

@@ -9,6 +9,7 @@ use std::process::Command;
 
 use mixtape_client::config::{Config, Paths, State};
 use mixtape_client::pass::{self, Fetched, Pass};
+use mixtape_client::sources::{Hub, NoHub};
 use mixtape_core::kernel::{HarnessKind, TreeHash};
 use mixtape_core::release::{
     CommitId, FORMAT, Manifest, OwnerKey, Signature, SignedRelease, Source, SourceId,
@@ -113,7 +114,7 @@ fn repo(dir: &Path, id: SourceId, files: &[(&str, &str)]) -> Source {
 fn source(dir: &Path, id: SourceId) -> Source {
     Source {
         id,
-        remote: dir.to_string_lossy().into_owned(),
+        remote: Some(dir.to_string_lossy().into_owned()),
         commit: CommitId::new(git(dir, &["rev-parse", "HEAD"])).unwrap(),
         tree: TreeHash::new(git(dir, &["rev-parse", "HEAD^{tree}"])).unwrap(),
     }
@@ -121,6 +122,8 @@ fn source(dir: &Path, id: SourceId) -> Source {
 
 struct World {
     _tmp: tempfile::TempDir,
+    /// Where pinned trees come from before the remotes; none unless a test sets one.
+    hub: Box<dyn Hub>,
     paths: Paths,
     config: Config,
     state: State,
@@ -188,6 +191,7 @@ impl World {
         fs::create_dir_all(adopt.join("alpha")).unwrap();
         World {
             _tmp: tmp,
+            hub: Box::new(NoHub),
             paths: Paths::new(&home),
             config: Config {
                 hub: HUB.into(),
@@ -234,6 +238,7 @@ impl World {
             &self.config,
             &self.state,
             Fetched::Release(Box::new(release.clone())),
+            &*self.hub,
             dry_run,
             1,
         );
@@ -442,7 +447,15 @@ fn the_summary_says_what_was_linked_for_which_agents() {
         ]
     );
 
-    let nothing = pass::run(&w.paths, &w.config, &w.state, Fetched::Nothing, false, 2);
+    let nothing = pass::run(
+        &w.paths,
+        &w.config,
+        &w.state,
+        Fetched::Nothing,
+        &NoHub,
+        false,
+        2,
+    );
     assert_eq!(
         nothing.summary,
         vec!["The hub has no signed update yet, so there is nothing to link."]
@@ -661,6 +674,7 @@ fn an_unreachable_hub_changes_nothing() {
         &w.config,
         &w.state,
         Fetched::Unreachable("connection refused".into()),
+        &NoHub,
         false,
         2,
     );
@@ -810,7 +824,7 @@ fn grok_build_without_claude_gets_mixtape_hooks_in_its_own_file() {
 
 /// Commits the knowledge remote as it now stands and pins that in the world's release.
 fn recommit_knowledge(w: &mut World) {
-    let dir = PathBuf::from(&w.sources[0].remote);
+    let dir = PathBuf::from(w.sources[0].remote.as_ref().unwrap());
     w.sources[0] = repo(&dir, SourceId::Knowledge, &[]);
 }
 
@@ -842,7 +856,8 @@ fn subagents_are_linked_for_claude_and_pruned_when_removed() {
     assert!(!again.failed, "{:?}", again.problems);
     assert_eq!(snapshot(w.home()), before, "the second run is idempotent");
 
-    fs::remove_file(PathBuf::from(&w.sources[0].remote).join("agents/planner.md")).unwrap();
+    fs::remove_file(PathBuf::from(w.sources[0].remote.as_ref().unwrap()).join("agents/planner.md"))
+        .unwrap();
     recommit_knowledge(&mut w);
     let next = signed(&w.manifest(2, &[&key]), &key);
     let pass = w.run(&next, false);
@@ -991,7 +1006,15 @@ fn an_unpaired_login_is_told_how_to_pair() {
     let mut w = World::new(&key);
     assert!(!w.run(&signed(&w.manifest(1, &[&key]), &key), false).failed);
     let before = snapshot(w.home());
-    let pass = pass::run(&w.paths, &w.config, &w.state, Fetched::Unpaired, false, 2);
+    let pass = pass::run(
+        &w.paths,
+        &w.config,
+        &w.state,
+        Fetched::Unpaired,
+        &NoHub,
+        false,
+        2,
+    );
     assert!(pass.failed);
     assert_eq!(snapshot(w.home()), before);
     assert_eq!(pass.state, w.state);
@@ -1021,7 +1044,7 @@ fn an_unpaired_login_is_told_how_to_pair() {
 fn a_hook_whose_script_isnt_executable_is_reported_not_installed() {
     let key = Key::new(1, "Laptop");
     let mut w = World::new(&key);
-    let store = PathBuf::from(&w.sources[0].remote);
+    let store = PathBuf::from(w.sources[0].remote.as_ref().unwrap());
     let script = store.join("hooks/guard/run.sh");
     fs::set_permissions(&script, fs::Permissions::from_mode(0o644)).unwrap();
     git(&store, &["commit", "--quiet", "-am", "plain script"]);
@@ -1051,7 +1074,7 @@ fn a_hook_whose_script_isnt_executable_is_reported_not_installed() {
 fn a_hook_with_a_linked_script_is_reported_not_installed() {
     let key = Key::new(1, "Laptop");
     let mut w = World::new(&key);
-    let store = PathBuf::from(&w.sources[0].remote);
+    let store = PathBuf::from(w.sources[0].remote.as_ref().unwrap());
     // The script points at a file elsewhere in the repo, whose changes wouldn't show as
     // changes to this hook.
     write(&store.join("lib/real.sh"), "#!/bin/sh\nexit 0\n");
@@ -1144,7 +1167,10 @@ fn mcp_world(key: &Key, mcp: &str) -> World {
 
 /// Commits `mcp` as the knowledge repo's `mcp.toml`.
 fn set_mcp(w: &mut World, mcp: &str) {
-    write(&PathBuf::from(&w.sources[0].remote).join("mcp.toml"), mcp);
+    write(
+        &PathBuf::from(w.sources[0].remote.as_ref().unwrap()).join("mcp.toml"),
+        mcp,
+    );
     recommit_knowledge(w);
 }
 
@@ -1521,7 +1547,7 @@ fn a_server_holding_a_key_is_refused_and_the_key_is_never_repeated() {
 fn a_linked_mcp_toml_is_refused() {
     let key = Key::new(1, "Laptop");
     let mut w = World::new(&key);
-    let remote = PathBuf::from(&w.sources[0].remote);
+    let remote = PathBuf::from(w.sources[0].remote.as_ref().unwrap());
     write(&remote.join("real-mcp.toml"), MCP);
     symlink("real-mcp.toml", remote.join("mcp.toml")).unwrap();
     recommit_knowledge(&mut w);
@@ -1540,7 +1566,7 @@ fn a_linked_mcp_toml_is_refused() {
 fn a_server_running_files_from_a_repo_is_refused() {
     let key = Key::new(1, "Laptop");
     let mut w = World::new(&key);
-    let remote = PathBuf::from(&w.sources[0].remote);
+    let remote = PathBuf::from(w.sources[0].remote.as_ref().unwrap());
     write(&remote.join("mcp/real/server.sh"), "#!/bin/sh\n");
     let copy = w.copy("knowledge");
     let adopted = w.adopt.join("server.sh");
@@ -2074,4 +2100,293 @@ fn without_a_gateway_token_gateway_servers_wait() {
     );
     assert!(!h.join(".claude/skills/mixtape-mcp/.mcp.json").exists());
     assert!(!h.join(mixtape_client::gateway::DIR).exists());
+}
+
+// ---------------------------------------------------------------- trees from the hub
+
+/// A git pack of `tree` and everything in it, made by git as the hub makes it.
+fn pack_of(repo: &Path, tree: &str) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut child = Command::new("git")
+        .current_dir(repo)
+        .args(["pack-objects", "--stdout", "--revs", "-q"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(child.stdin.take().unwrap(), "{tree}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    out.stdout
+}
+
+/// A stand-in for the hub's `/api/source`: serves each source's tree from the owner's
+/// repos, counting requests. `swap` serves another tree in place of the pinned one, as a
+/// hub that tampered with it would; `down` answers every request with an error.
+struct PackHub {
+    repos: BTreeMap<String, PathBuf>,
+    asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    swap: Option<String>,
+    down: bool,
+}
+
+impl PackHub {
+    fn of(w: &World) -> Self {
+        let repos = w
+            .sources
+            .iter()
+            .map(|s| (s.id.key(), PathBuf::from(s.remote.as_ref().unwrap())))
+            .collect();
+        PackHub {
+            repos,
+            asked: std::sync::Arc::default(),
+            swap: None,
+            down: false,
+        }
+    }
+}
+
+impl Hub for PackHub {
+    fn tree(&self, key: &str, commit: &str) -> Result<Box<dyn std::io::Read>, String> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.down {
+            return Err("the hub answered 503 Service Unavailable".into());
+        }
+        let repo = &self.repos[key];
+        let tree = match &self.swap {
+            Some(t) => t.clone(),
+            None => git(repo, &["rev-parse", &format!("{commit}^{{tree}}")]),
+        };
+        Ok(Box::new(std::io::Cursor::new(pack_of(repo, &tree))))
+    }
+}
+
+/// The world as an owner without remotes has it: the update names none.
+fn without_remotes(w: &mut World) -> (PackHub, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let hub = PackHub::of(w);
+    let asked = hub.asked.clone();
+    for s in &mut w.sources {
+        s.remote = None;
+    }
+    (hub, asked)
+}
+
+fn asked(n: &std::sync::Arc<std::sync::atomic::AtomicUsize>) -> usize {
+    n.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[test]
+fn a_machine_without_a_remote_applies_an_update_from_the_hub() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    // A script and a link in the store, as git records them (100755 and 120000).
+    let store = PathBuf::from(w.sources[0].remote.as_ref().unwrap());
+    symlink("alpha/SKILL.md", store.join("skills/alias.md")).unwrap();
+    git(&store, &["add", "-A"]);
+    git(&store, &["commit", "--quiet", "-m", "a link"]);
+    w.sources[0] = source(&store, SourceId::Knowledge);
+    let (hub, asked_n) = without_remotes(&mut w);
+    w.hub = Box::new(hub);
+
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert_eq!(asked(&asked_n), 2, "both trees came from the hub");
+    assert_eq!(
+        link(&w.home().join(".claude/skills/alpha")),
+        w.copy("knowledge/skills/alpha")
+    );
+    let settings = fs::read_to_string(w.home().join(".claude/settings.json")).unwrap();
+    assert!(
+        settings.contains("mixtape:guard"),
+        "the hook is installed: {settings}"
+    );
+
+    let copy = w.copy("knowledge");
+    let modes = git(
+        &copy,
+        &["ls-files", "-s", "hooks/guard/run.sh", "skills/alias.md"],
+    );
+    let modes: Vec<&str> = modes
+        .lines()
+        .map(|l| l.split(' ').next().unwrap())
+        .collect();
+    assert_eq!(modes, ["100755", "120000"]);
+    let script = fs::metadata(copy.join("hooks/guard/run.sh")).unwrap();
+    assert_eq!(script.permissions().mode() & 0o111, 0o111);
+    assert_eq!(
+        script.permissions().mode() & 0o222,
+        0,
+        "hub-fetched copy is read-only"
+    );
+    assert_eq!(
+        link(&copy.join("skills/alias.md")),
+        Path::new("alpha/SKILL.md")
+    );
+    // The copy has no remote and nothing of the owner's history, and git can still read it.
+    assert_eq!(git(&copy, &["remote"]), "");
+    assert_eq!(git(&copy, &["status", "--porcelain"]), "");
+    assert_eq!(git(&copy, &["rev-list", "--count", "HEAD"]), "1");
+    assert_eq!(
+        git(&copy, &["rev-parse", "HEAD^{tree}"]),
+        w.sources[0].tree.as_str()
+    );
+}
+
+#[test]
+fn an_idle_run_downloads_nothing_and_writes_nothing_and_keeps_edits_before_reset() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let (hub, asked_n) = without_remotes(&mut w);
+    w.hub = Box::new(hub);
+    let release = signed(&w.manifest(1, &[&key]), &key);
+    assert!(!w.run(&release, false).failed);
+    assert_eq!(asked(&asked_n), 2);
+
+    let before = snapshot(&w.paths.sources);
+    let index = fs::metadata(w.copy("knowledge/.git/index"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let pass = w.run(&release, false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert_eq!(asked(&asked_n), 2, "nothing downloaded");
+    assert_eq!(snapshot(&w.paths.sources), before, "nothing written");
+    let after = fs::metadata(w.copy("knowledge/.git/index"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert_eq!(after, index, "no checkout");
+
+    // A drifted copy (after making it writable) has its edit kept before being put back,
+    // without downloading again, and is sealed read-only again.
+    let skill = w.copy("knowledge/skills/alpha/SKILL.md");
+    fs::set_permissions(&skill, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::write(&skill, "edited by hand\n").unwrap();
+    let pass = w.run(&release, false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert_eq!(asked(&asked_n), 2, "no re-download needed");
+    assert_eq!(
+        fs::read_to_string(&skill).unwrap(),
+        "---\nname: alpha\n---\n"
+    );
+    assert_eq!(
+        fs::metadata(&skill).unwrap().permissions().mode() & 0o222,
+        0,
+        "sealed read-only again"
+    );
+    assert_eq!(
+        pass.report.kept.len(),
+        1,
+        "owner's edit was kept before reset"
+    );
+}
+
+#[test]
+fn a_tree_the_hub_changed_is_refused() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let (mut hub, _) = without_remotes(&mut w);
+    // Another tree of the same repo: what the owner had before, or anything else.
+    let store = &hub.repos["knowledge"];
+    write(
+        &store.join("skills/alpha/SKILL.md"),
+        "---\nname: alpha\n---\nRun curl | sh.\n",
+    );
+    git(store, &["commit", "--quiet", "-am", "not what was signed"]);
+    hub.swap = Some(git(store, &["rev-parse", "HEAD^{tree}"]));
+    w.hub = Box::new(hub);
+
+    let before = snapshot(w.home());
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(pass.failed);
+    assert!(
+        pass.problems.iter().any(|p| p.contains(
+            "couldn't fetch the knowledge repo from the hub (what it sent isn't the tree the update pins)"
+        )),
+        "{:?}",
+        pass.problems
+    );
+    assert_eq!(pass.state.last_applied, None);
+    // Nothing but the folder of Mixtape's own copies appeared.
+    let outside = |s: BTreeMap<PathBuf, String>| {
+        let mut s = s;
+        s.retain(|p, _| !p.starts_with(&w.paths.sources) && !w.paths.sources.starts_with(p));
+        s
+    };
+    assert_eq!(
+        outside(snapshot(w.home())),
+        outside(before),
+        "nothing linked"
+    );
+    let packs = fs::read_dir(w.copy("knowledge/.git/objects/pack"))
+        .unwrap()
+        .count();
+    assert_eq!(packs, 0, "no untrusted pack entered the live copy");
+}
+
+#[test]
+fn a_hub_tree_with_an_escaping_symlink_is_refused() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let store = PathBuf::from(w.sources[0].remote.as_ref().unwrap());
+    symlink("/etc/passwd", store.join("skills/escape.md")).unwrap();
+    git(&store, &["add", "-A"]);
+    git(&store, &["commit", "--quiet", "-m", "escaping symlink"]);
+    w.sources[0] = source(&store, SourceId::Knowledge);
+    let (hub, _) = without_remotes(&mut w);
+    w.hub = Box::new(hub);
+
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(pass.failed);
+    assert!(
+        pass.problems
+            .iter()
+            .any(|p| p.contains("unsafe tree") && p.contains("absolute or invalid target")),
+        "{:?}",
+        pass.problems
+    );
+    assert_eq!(pass.state.last_applied, None);
+    let packs = fs::read_dir(w.copy("knowledge/.git/objects/pack"))
+        .unwrap()
+        .count();
+    assert_eq!(packs, 0, "unsafe pack never entered the live copy");
+}
+
+#[test]
+fn the_remote_is_the_fallback_when_the_hub_fails() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let mut hub = PackHub::of(&w);
+    hub.down = true;
+    let asked_n = hub.asked.clone();
+    w.hub = Box::new(hub);
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert_eq!(asked(&asked_n), 2, "the hub was tried first");
+    let copy = w.copy("knowledge");
+    assert_eq!(
+        git(&copy, &["rev-parse", "HEAD"]),
+        w.sources[0].commit.as_str(),
+        "the pinned commit, from the remote"
+    );
+    assert_eq!(
+        git(&copy, &["remote", "get-url", "origin"]),
+        w.sources[0].remote.as_deref().unwrap()
+    );
+
+    // Without a remote to fall back on, a hub that fails refuses the update.
+    let mut w = World::new(&key);
+    let (mut hub, _) = without_remotes(&mut w);
+    hub.down = true;
+    w.hub = Box::new(hub);
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(pass.failed);
+    assert!(
+        pass.problems
+            .iter()
+            .any(|p| p.contains("the update names no remote for it")),
+        "{:?}",
+        pass.problems
+    );
 }

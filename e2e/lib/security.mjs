@@ -162,6 +162,26 @@ export function interceptRelease(world, forge) {
   };
 }
 
+/**
+ * Makes the hub's tree endpoint (`/api/source/...`) answer 503 until the returned
+ * function is called, so mixtaped falls back to the update's git remote.
+ */
+export function hubTreesDown(world) {
+  const server = world.servers[0];
+  const honest = server.listeners("request").slice();
+  server.removeAllListeners("request");
+  server.on("request", (req, res) => {
+    if (req.method === "GET" && req.url.startsWith("/api/source/")) {
+      return res.writeHead(503).end("The hub is busy.\n");
+    }
+    for (const l of honest) l.call(server, req, res);
+  });
+  return () => {
+    server.removeAllListeners("request");
+    for (const l of honest) server.on("request", l);
+  };
+}
+
 /** The release the hub serves right now, seen the way a paired machine sees it. */
 export async function servedRelease(world, m) {
   let seen = null;

@@ -108,7 +108,7 @@ pub fn write(path: &Path, text: &str) {
 pub fn source_at(dir: &Path, id: SourceId) -> Source {
     Source {
         id,
-        remote: dir.to_string_lossy().into_owned(),
+        remote: Some(dir.to_string_lossy().into_owned()),
         commit: CommitId::new(git(dir, &["rev-parse", "HEAD"])).unwrap(),
         tree: TreeHash::new(git(dir, &["rev-parse", "HEAD^{tree}"])).unwrap(),
     }
@@ -280,6 +280,7 @@ impl World {
             &self.config,
             &self.state,
             Fetched::Release(Box::new(release.clone())),
+            &mixtape_client::sources::NoHub,
             dry_run,
             1,
         );

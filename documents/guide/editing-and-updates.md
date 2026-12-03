@@ -28,7 +28,8 @@ With **Send changes to my machines when I save** on (the default), Save on a glo
 instruction file or memory page asks for one passkey tap. That tap:
 
 1. saves and commits the edit,
-2. pushes your knowledge repo, so machines can fetch it,
+2. pushes your knowledge repo, when it has a remote (machines fetch from the hub; the
+   remote is your backup),
 3. builds an update and signs it with your passkey.
 
 You'll see "Saved". Each machine's mixtaped checks
@@ -83,7 +84,7 @@ same way.
 | You edit | Where it's saved | How it reaches machines |
 |---|---|---|
 | Global skills, instructions | Your knowledge repo | The next update (Save sends) |
-| Public skills | Your public skills repo | The next update, after you push that repo yourself |
+| Public skills | Your public skills repo | The next update; when that repo has a remote, after you push it yourself |
 | Memory | Your knowledge repo | Through git; mixtaped doesn't install memory pages |
 | Subagents (`agents/<name>.md`) | Your knowledge repo | The next update; mixtaped links them for Claude Code only, for now |
 | MCP servers (`mcp.toml`) | Your knowledge repo | The next update; mixtaped writes them into each harness's MCP config |
