@@ -35,13 +35,14 @@ All on the hub, under its state folder (default `~/.local/state/mixtape-hub`) un
 | MCP gateway tokens (one per paired client), with issue and last-use times | `gateway-tokens.json` (0600, SHA-256 only) | Agents reach MCP servers through the hub | Nobody (Machines shows only dates) | Until revoked, unpaired or the machine removed | Machines → Revoke gateway / remove |
 | MCP gateway use: time, machine, server, tool, allowed or refused | `gateway-log.jsonl` (0600) | The owner sees what agents did through the gateway | Signed-in owner (Settings) | The last 500 uses | Rotated automatically |
 | Copies of an agent's file a key was brought in from, with the key taken out | `brought-in/<date>/` in the hub's state folder (0600 in 0700 folders) | Nothing an agent had is lost when Bring in edits its file | Hub owner | Until deleted | Deleting the folder |
+| Timed background sync delegation (ephemeral Ed25519 key + passkey-signed 24h delegation certificate) and monotonic revocation cutoff | `delegation.json`, `delegation-revoked.json` (0600, atomic `create_new` writes; secret key zeroized in memory, never logged or returned over HTTP) | Auto-sign strictly routine UI edits and clean skill auto-updates for up to 24 hours without repeated passkey taps; propagate revocations on the next owner tap | Nobody sees the secret key; signed-in owner sees active/expiry state only | Up to 24 h (`delegation.json`); cutoff kept until replaced | Settings / Home → Lock now, removing a passkey, expiry |
 | SSH targets (`user@host`) typed for an SSH install | Request only; logged (see Logs) | Install mixtaped from the hub | Hub owner | Journal retention | journald |
 
 ## Logs
 
 | Log | Contents | Personal data? | Where / readable by | Retention |
 | --- | --- | --- | --- | --- |
-| `mixtape-hub` (tracing to stderr) | Start-up, passkey enrolled (key name), CLI token created (name), update signed/sent, pairing (machine name, OS user), a pinned tree sent to a machine (source, commit, machine name, OS user; never content), SSH install target and failure text, push/save failures | Machine names, OS user names, SSH targets. Never tokens, keys or passkey material | systemd user journal of the hub account | journald default |
+| `mixtape-hub` (tracing to stderr) | Start-up, passkey enrolled (key name), CLI token created (name), update signed/sent, timed delegation unlock/lock/auto-release (update number, expiry; never secret key), clean skill auto-updates (skill name, source slug, commit SHA; never content), pairing (machine name, OS user), a pinned tree sent to a machine (source, commit, machine name, OS user; never content), SSH install target and failure text, push/save failures | Machine names, OS user names, SSH targets. Never tokens, keys or passkey material | systemd user journal of the hub account | journald default |
 | `mixtape-hub` gateway lines | A hub server started, stopped or waiting for a named key; an upstream unreachable or refusing the hub's key (server name only) | No. Never arguments, results, headers or keys | systemd user journal of the hub account | journald default |
 | `mixtape-hub setup` / `pair` (terminal) | One-time setup link / QR code, SSH output | The setup link is a short-lived secret, shown only on the owner's terminal | Owner's terminal | Not stored |
 | `mixtaped` | What it linked or wrote, problems found | Local paths | systemd user journal on Linux; `~/Library/Logs/mixtaped.log` (0600) on macOS | journald default; the macOS file grows until deleted |
@@ -79,6 +80,7 @@ None. Mixtape counts nothing and reports no errors anywhere except its own logs.
 | MCP gateway tokens | Hashes on the hub; on each machine in `~/.local/state/mixtape-client/gateway/` (0600), which agents' configs name by path | Revoking on Machines, or a lost machine |
 | Client / CLI tokens | Hashes on the hub; plaintext only on each client (`~/.config/mixtape`) | Unpairing or a lost machine |
 | Passkey sessions | `sessions.json` on the hub (0600, SHA-256 of each id, the passkey that opened it), 12 h | Sign-out, Sign out everywhere, removing that passkey, expiry |
+| Timed background sync delegate key | `delegation.json` on the hub (0600, ephemeral Ed25519 key certified by owner passkey for at most 24 h; `delegation-revoked.json` records the cutoff for the next owner release) | Lock now (plus one owner passkey tap to push the revocation cutoff to every machine), removing a passkey, expiry |
 
 ## Open findings
 
