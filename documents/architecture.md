@@ -76,8 +76,8 @@ shapes and rules), `mixtape_fs::mcp` (parses it, for the hub's catalog and mixta
 servers in the check before sending (`mixtape-web::review::mcp`). No key is ever stored:
 `mixtape_core::catalog::secret` refuses or hides one wherever a value passes.
 
-Harnesses with a layout: Claude Code, Codex, OpenCode, Pi, Antigravity, Amp, Muse and Grok
-Build. T3 Code and Herdr are hosts that run those agents, so their layouts are only a
+Harnesses with a layout: Claude Code, Codex, OpenCode, Pi, Antigravity, Amp, Muse, Grok
+Build, Cursor, Gemini CLI, Copilot CLI and Kiro. T3 Code and Herdr are hosts that run those agents, so their layouts are only a
 presence marker.
 
 `mixtape-hub` and `mixtaped` are the composition roots. No DI framework. Read-only screens

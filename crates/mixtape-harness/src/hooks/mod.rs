@@ -12,12 +12,19 @@
 //!   its own, so a user's groups are never edited, only stripped of Mixtape handlers.
 //! - Antigravity (`~/.gemini/config/hooks.json`) names each hook at the top level,
 //!   so Mixtape's are the keys starting with `mixtape:`.
+//! - Gemini CLI (`~/.gemini/settings.json`) has Claude Code's shape with its own event and
+//!   tool names; the file allows comments, so it is edited in place.
+//! - Copilot CLI reads a folder of hook files; Mixtape's is `~/.copilot/hooks/mixtape.json`,
+//!   in Copilot's flat shape under Claude Code's event names.
 //! - A hook brought into Mixtape from a hand-made entry names that entry's command in
 //!   [`ManagedHook::replaces`]. Claude Code and Codex then drop the hand-made handler
 //!   when it is identical (same event, matcher, command and timeout); a group left empty
-//!   goes too. Antigravity's hooks aren't brought in, so its format has no such rule.
+//!   goes too. Antigravity's, Gemini CLI's and Copilot CLI's hooks aren't brought in, so their
+//!   formats have no such rule.
 
 mod antigravity;
+mod copilot;
+mod gemini;
 mod grouped;
 
 use mixtape_core::catalog::HookEvent;
@@ -25,6 +32,8 @@ use mixtape_core::kernel::Slug;
 use serde_json::{Map, Value};
 
 pub use antigravity::{antigravity_event, antigravity_hooks};
+pub use copilot::{copilot_event, copilot_hooks};
+pub use gemini::{gemini_event, gemini_matcher, gemini_settings};
 pub use grouped::{claude_event, claude_settings, codex_event, codex_hooks, replaced_handlers};
 
 /// One Mixtape hook, resolved for a machine: the script's absolute path is known.

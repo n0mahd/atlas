@@ -175,8 +175,10 @@ fn imports(sources: &Sources, text: &str, store: Option<&Path>) -> bool {
         })
 }
 
-/// Reads hooks from a Claude-style config: `{"hooks": {Event: [{matcher, hooks: [..]}]}}`.
-/// A folder (Grok Build's `~/.grok/hooks`) holds any number of such files, read by name.
+/// Reads hooks from a Claude-style config: `{"hooks": {Event: [{matcher, hooks: [..]}]}}`,
+/// comments allowed (Gemini CLI's `settings.json`). A folder (Grok Build's `~/.grok/hooks`,
+/// Copilot CLI's `~/.copilot/hooks`) holds any number of such files, read by name; Copilot's
+/// list handlers straight under the event, each with its own `matcher`.
 fn read_hooks(config: &Path) -> Vec<FoundHook> {
     if config.is_dir() {
         let mut files: Vec<PathBuf> = fs::read_dir(config)
@@ -200,34 +202,44 @@ fn read_hook_file(config: &Path) -> Vec<FoundHook> {
     let Ok(text) = fs::read_to_string(config) else {
         return Vec::new();
     };
-    let Ok(json) = serde_json::from_str::<Value>(&text) else {
+    let Ok(json) = mixtape_harness::jsonc::to_value(&text) else {
         return Vec::new();
     };
     let Some(events) = json.get("hooks").and_then(Value::as_object) else {
         return Vec::new();
     };
+    let matcher_of = |v: &Value| {
+        v.get("matcher")
+            .and_then(Value::as_str)
+            .filter(|m| !m.is_empty())
+            .map(str::to_owned)
+    };
+    let command_of = |h: &Value| {
+        ["command", "bash"]
+            .iter()
+            .find_map(|k| h.get(*k).and_then(Value::as_str))
+            .map(str::to_owned)
+    };
     let mut found = Vec::new();
     for (event, groups) in events {
         for group in groups.as_array().into_iter().flatten() {
-            let matcher = group
-                .get("matcher")
-                .and_then(Value::as_str)
-                .filter(|m| !m.is_empty())
-                .map(str::to_owned);
-            for hook in group
-                .get("hooks")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                let Some(command) = hook.get("command").and_then(Value::as_str) else {
+            let matcher = matcher_of(group);
+            let handlers: Vec<&Value> = match group.get("hooks").and_then(Value::as_array) {
+                Some(list) => list.iter().collect(),
+                None => vec![group],
+            };
+            for hook in handlers {
+                let Some(command) = command_of(hook) else {
                     continue;
                 };
                 found.push(FoundHook {
                     event: event.clone(),
-                    matcher: matcher.clone(),
-                    command: command.to_owned(),
-                    timeout: hook.get("timeout").and_then(Value::as_u64),
+                    matcher: matcher.clone().or_else(|| matcher_of(hook)),
+                    command,
+                    timeout: hook
+                        .get("timeout")
+                        .or_else(|| hook.get("timeoutSec"))
+                        .and_then(Value::as_u64),
                 });
             }
         }

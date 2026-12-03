@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use mixtape_core::catalog::ClaudeAgentsMd;
 use mixtape_core::kernel::HarnessKind;
 use mixtape_harness::hooks::{
-    ManagedHook, antigravity_hooks, claude_settings, codex_hooks, replaced_handlers,
+    ManagedHook, antigravity_hooks, claude_settings, codex_hooks, copilot_hooks, gemini_settings,
+    replaced_handlers,
 };
 use mixtape_harness::instructions::{
     InstructionAction, InstructionConflict, InstructionFile, claude_agents_md_setting, contained,
@@ -347,11 +348,11 @@ impl Plan {
     }
 }
 
-/// The file Mixtape writes a harness's hooks to. Grok Build reads a folder of hook files,
-/// so Mixtape keeps its own, `mixtape.json`, beside the owner's.
+/// The file Mixtape writes a harness's hooks to. Grok Build and Copilot CLI read a folder of
+/// hook files, so Mixtape keeps its own, `mixtape.json`, beside the owner's.
 #[must_use]
 pub fn hook_file(kind: HarnessKind, config: &Path) -> PathBuf {
-    if kind == HarnessKind::Grok {
+    if matches!(kind, HarnessKind::Grok | HarnessKind::Copilot) {
         config.join("mixtape.json")
     } else {
         config.to_path_buf()
@@ -1149,17 +1150,25 @@ fn hook_step(kind: HarnessKind, wanted: Vec<ManagedHook>) -> Option<Step> {
         HarnessKind::ClaudeCode | HarnessKind::Grok => claude_settings,
         HarnessKind::Codex => codex_hooks,
         HarnessKind::Antigravity => antigravity_hooks,
+        HarnessKind::Gemini => gemini_settings,
+        HarnessKind::Copilot => copilot_hooks,
         _ => return None,
     };
-    // Antigravity's hooks are never brought in, so nothing there names one to replace.
-    let replaces: Option<Replaces> = (kind != HarnessKind::Antigravity).then(|| {
+    // Antigravity's, Gemini CLI's and Copilot CLI's hooks are never brought in, so nothing
+    // there names one to replace.
+    let replaces: Option<Replaces> = matches!(
+        kind,
+        HarnessKind::ClaudeCode | HarnessKind::Grok | HarnessKind::Codex
+    )
+    .then(|| {
         let wanted = wanted.clone();
         Box::new(move |current: Option<&[u8]>| replaced_handlers(current, &wanted)) as Replaces
     });
     Some(Step {
         what: "hooks",
         wanted: !wanted.is_empty(),
-        rerenders: true,
+        // Gemini CLI's settings file allows comments, so it is edited in place.
+        rerenders: kind != HarnessKind::Gemini,
         render: Box::new(move |current| render(current, &wanted)),
         replaces,
         said: None,
@@ -1173,7 +1182,10 @@ fn switch_step(kind: HarnessKind, reach: Reach, off: BTreeSet<SwitchOff>) -> Ste
     Step {
         what: "skill switches",
         wanted: !off.is_empty(),
-        rerenders: !matches!(kind, HarnessKind::Codex | HarnessKind::OpenCode),
+        rerenders: !matches!(
+            kind,
+            HarnessKind::Codex | HarnessKind::OpenCode | HarnessKind::Gemini | HarnessKind::Copilot
+        ),
         render: Box::new(move |current| {
             if current.is_none() && off.is_empty() {
                 return Ok(Change::Unchanged);

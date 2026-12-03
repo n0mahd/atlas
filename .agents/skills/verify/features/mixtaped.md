@@ -48,18 +48,23 @@ the hub can't serve it and the update names one (decision 00XX).
   store's `AGENTS.md` (or an adopted folder's own) is Mixtape's; the owner's other imports stay.
 - What a stopped run left (`.<name>.mixtape-<pid>-<n>`) is reported, never touched.
 - A harness counts as present when its folder exists (`Layout::marker`): `~/.claude`,
-  `~/.codex`, `~/.config/opencode`, `~/.pi/agent`, `~/.gemini`, `~/.config/amp`,
-  `~/.config/muse`, `~/.grok`.
+  `~/.codex`, `~/.config/opencode`, `~/.pi/agent`, `~/.gemini/config` (Antigravity), `~/.config/amp`,
+  `~/.config/muse`, `~/.grok`, `~/.cursor`, `~/.gemini/tmp` (Gemini CLI), `~/.copilot`,
+  `~/.kiro`.
 - Skill links in one folder per harness, in layout order: `~/.claude/skills`,
-  `~/.agents/skills` (Codex), `~/.pi/agent/skills`, `~/.gemini/config/skills`; OpenCode,
-  Amp, Muse and Grok Build read an already linked folder and get none of their own.
+  `~/.agents/skills` (Codex), `~/.gemini/config/skills`, `~/.kiro/skills`; OpenCode, Pi,
+  Amp, Muse, Grok Build, Cursor, Gemini CLI and Copilot CLI read an already linked folder
+  and get none of their own.
 - Instructions: `@<copy>/AGENTS.md` appended once to the owner's `~/.claude/CLAUDE.md`;
   links for `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`, `~/.pi/agent/AGENTS.md`,
   `~/.gemini/config/AGENTS.md`, `~/.config/amp/AGENTS.md`, `~/.config/AGENTS.md`,
-  `~/.config/muse/AGENTS.md`, `~/.grok/AGENTS.md`.
+  `~/.config/muse/AGENTS.md`, `~/.grok/AGENTS.md`, `~/.gemini/GEMINI.md`,
+  `~/.copilot/copilot-instructions.md`, `~/.kiro/steering/AGENTS.md` (Cursor has no home file).
 - Hooks: a `# mixtape:<name>` matcher group in `~/.claude/settings.json` and
   `~/.codex/hooks.json`; a `mixtape:<name>` key in `~/.gemini/config/hooks.json`;
-  `~/.grok/hooks/mixtape.json` only when Claude Code isn't set up; none for Muse, OpenCode, Pi.
+  `~/.grok/hooks/mixtape.json` only when Claude Code isn't set up; a `# mixtape:<name>` group
+  under `hooks` in `~/.gemini/settings.json` (edited in place, comments kept);
+  `~/.copilot/hooks/mixtape.json`; none for Muse, OpenCode, Pi, Cursor, Kiro.
 - Subagents: `~/.claude/agents/<name>.md` links (Claude Code only).
 - Owner's files kept: settings.json minus Mixtape's group is byte-for-byte the owner's;
   owner keys in Antigravity's hooks.json, Grok's own hook files, Muse settings, OpenCode
@@ -80,6 +85,9 @@ Machines page after each run.
 - harnesses that read both Claude's and Codex's folders see each skill once
 - box: only Codex, OpenCode and Grok Build; Grok gets its own hook file
 - hub down: harness files stay, mixtaped says why, and recovers when the hub is back
+
+`e2e/journeys/distribute/more-agents.spec.mjs`:
+- Cursor, Gemini CLI, Copilot CLI and Kiro: skills, instructions, hooks, switches, owner comments/trailing commas kept, and brand marks on Machines and Instructions
 
 ## Evidence
 - Files under `<world>/machines/{laptop,box,laptop-offline}`: the links, `CLAUDE.md`, hook

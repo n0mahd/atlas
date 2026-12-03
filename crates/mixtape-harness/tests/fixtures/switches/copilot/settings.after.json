@@ -1,0 +1,15 @@
+{
+  // Copilot CLI reads comments and trailing commas here.
+  "banner": "never",
+  "model": "claude-sonnet-5.5",
+  "allowedUrls": [
+    "github.com",
+    "docs.rs",
+  ],
+  "disabledSkills": [
+    "Deploy", // off by hand; Copilot matches names in any case
+    "pdf-tools",
+    "release-notes",
+  ],
+  "mixtape:disabledSkills": ["pdf-tools", "release-notes"],
+}

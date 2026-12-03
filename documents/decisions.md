@@ -1679,3 +1679,50 @@ can read and propose changes to Mixtape directly from chat.
   (also fetched at `mixtaped pair` time when reachable), `mixtaped` automatically includes
   `"mixtape"` (`<hub>/gateway/mixtape` with the token file reference) in Claude Code, OpenCode
   and Pi configs alongside any gateway servers from `mcp.toml`.
+
+## 0076 · 2026-12-03 · Support for Cursor, Gemini CLI, Copilot CLI and Kiro
+Mixtape adds Cursor (`cursor`: the editor's agent and `cursor-agent`), Google's Gemini CLI
+(`gemini`), GitHub Copilot CLI (`copilot`) and Kiro (`kiro`: the IDE and `kiro-cli`). Each
+was checked on a real copy where one could run without a sign-in: Gemini CLI 0.71.1 and
+Copilot CLI 1.0.117 installed into a throwaway folder and run with a throwaway home and no
+network, and `cursor-agent` 2026.11.22's bundled JavaScript. Kiro's agent engine arrives
+only after a sign-in, so it comes from kiro.dev. Facts and sources are in
+`crates/mixtape-harness/HARNESSES.md`; paths are relative to the login's home.
+- **Gemini CLI**: skills `~/.gemini/skills` and `~/.agents/skills`; instructions
+  `~/.gemini/GEMINI.md` (it reads `GEMINI.md`, not `AGENTS.md`, by default), which Mixtape
+  links to the global file. Skill switch: the name in `skills.disabled` of
+  `~/.gemini/settings.json`. Hooks: Claude Code's shape under `hooks` in the same file, with
+  Gemini's event names, Gemini's tool names in a matcher (from its own `hooks migrate`
+  table, corrected for `Grep` and `LS`) and milliseconds. The file allows comments, so Mixtape
+  edits it in place. Its marker is `~/.gemini/tmp`, because Antigravity shares `~/.gemini`;
+  Antigravity's marker moves from `~/.gemini` to `~/.gemini/config`, where all its files
+  are, so a login with only Gemini CLI no longer counts as having Antigravity.
+- **Copilot CLI**: skills `~/.copilot/skills` and `~/.agents/skills`; instructions
+  `~/.copilot/copilot-instructions.md`. Skill switch: `disabledSkills` in
+  `~/.copilot/settings.json`. Hooks: `~/.copilot/hooks/mixtape.json`, a file of Mixtape's own
+  beside the owner's, under Claude Code's event names, which Copilot accepts with Claude's
+  payload fields and tool names.
+- **Cursor**: skills from `~/.cursor/skills` and from Claude Code's, Codex's, Grok Build's
+  and the shared folder (the editor reads the other agents' folders only with Third-Party
+  Imports on). No home instruction file: User Rules live in the editor's settings. No skill
+  switch. No hooks written: the CLI already runs the hooks Mixtape writes for Claude Code
+  (as Grok Build did, decision 0022), and Cursor can run a command in a form where Mixtape's
+  trailing `# mixtape:` mark would comment out the hook's input.
+- **Kiro**: skills `~/.kiro/skills` only; instructions `~/.kiro/steering/AGENTS.md`. No
+  skill switch. No hooks written: which shell runs a Kiro hook, and whether its file may
+  hold comments, isn't documented.
+
+Gemini CLI and Copilot CLI both rewrite their settings when the owner switches a skill in
+their own UI, and neither keeps a comment on a list item. So Mixtape records the names it
+switched off under its own top-level key (`mixtape:skills`, `mixtape:disabledSkills`), as for
+Pi; both agents keep that key. The JSONC editor `mixtape_harness::jsonc` now edits array
+items as well as object members, and serves Gemini's hooks and both switches.
+
+Two existing rows were `docs` and are now verified: OpenCode 2.4.2's skill folders and
+instruction rule were as recorded. Pi 1.7.0 also loads `~/.agents/skills`. Before this,
+on a machine with Codex, Mixtape linked every skill into both of Pi's folders and Pi saw each
+twice. Pi now gets no links of its own when Codex's folder already reaches it.
+
+Subagents and slash commands for these agents are left to the branches doing that for
+every agent; HARNESSES.md notes the folders seen. Marks: Cursor's, Gemini's and Copilot's
+from Simple Icons (CC0), Kiro's from Lobe Icons (MIT), each in one colour.

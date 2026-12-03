@@ -30,7 +30,8 @@ fn managed_hooks(kind: HarnessKind, config: &Path) -> u32 {
     let Some(json) = small
         .then(|| fs::read(config).ok())
         .flatten()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|b| String::from_utf8(b).ok())
+        .and_then(|t| mixtape_harness::jsonc::to_value(&t).ok())
     else {
         return 0;
     };
@@ -46,8 +47,11 @@ fn managed_hooks(kind: HarnessKind, config: &Path) -> u32 {
         .flat_map(|events| events.values())
         .filter_map(Value::as_array)
         .flatten()
-        .filter_map(|group| group.get("hooks").and_then(Value::as_array))
-        .flatten()
+        // Copilot CLI lists handlers straight under the event; the others in groups.
+        .flat_map(|group| match group.get("hooks").and_then(Value::as_array) {
+            Some(handlers) => handlers.iter().collect::<Vec<_>>(),
+            None => vec![group],
+        })
         .filter_map(|h| h.get("command").and_then(Value::as_str))
         .filter(|c| managed_name(c).is_some())
         .count();
@@ -129,7 +133,8 @@ pub fn harnesses(home: &Path, sources_dir: &Path, mcp: &McpNotes) -> Vec<Harness
                 Some(InstructionLink::Linked) => "linked",
                 Some(InstructionLink::Imports) => "imports",
                 Some(InstructionLink::Separate) => "separate",
-                Some(InstructionLink::Missing) | None => "missing",
+                Some(InstructionLink::Missing) => "missing",
+                None => "none",
             };
             let mcp_names = managed_mcp(view.kind, home);
             HarnessReport {

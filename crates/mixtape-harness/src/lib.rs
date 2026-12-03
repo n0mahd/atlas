@@ -9,7 +9,7 @@ pub mod change;
 pub mod hooks;
 pub mod instructions;
 mod json;
-mod jsonc;
+pub mod jsonc;
 pub mod mcp;
 pub mod placement;
 pub mod readers;
@@ -32,7 +32,7 @@ pub struct Layout {
     /// Its global instruction files.
     pub instruction_files: &'static [&'static str],
     /// The config file that holds its hooks, if it has hooks, or a folder whose `*.json`
-    /// files each hold some (Grok Build).
+    /// files each hold some (Grok Build, Copilot CLI).
     pub hook_config: Option<&'static str>,
     /// The folder of subagent definitions (`<name>.md`) Mixtape links into. Only Claude
     /// Code's format is handled so far.
@@ -45,7 +45,7 @@ pub struct Layout {
     pub project_instructions: &'static [&'static str],
 }
 
-const LAYOUTS: [Layout; 10] = [
+const LAYOUTS: [Layout; 14] = [
     Layout {
         kind: HarnessKind::ClaudeCode,
         skill_dirs: &[".claude/skills"],
@@ -83,7 +83,8 @@ const LAYOUTS: [Layout; 10] = [
     },
     Layout {
         kind: HarnessKind::Pi,
-        skill_dirs: &[".pi/agent/skills"],
+        // Checked on Pi 1.7.0: it also loads `~/.agents/skills`, and its switch covers both.
+        skill_dirs: &[".pi/agent/skills", ".agents/skills"],
         instruction_files: &[".pi/agent/AGENTS.md"],
         hook_config: None,
         agent_dir: None,
@@ -98,7 +99,9 @@ const LAYOUTS: [Layout; 10] = [
         instruction_files: &[".gemini/config/AGENTS.md"],
         hook_config: Some(".gemini/config/hooks.json"),
         agent_dir: None,
-        marker: ".gemini",
+        // Its files all live in `~/.gemini/config`; Gemini CLI shares `~/.gemini` but
+        // never makes that folder, so `~/.gemini` alone would count it twice.
+        marker: ".gemini/config",
         project_skill_dirs: &[".gemini/skills", ".agents/skills", ".agent/skills"],
         project_instructions: &["AGENTS.md", "GEMINI.md"],
     },
@@ -160,6 +163,78 @@ const LAYOUTS: [Layout; 10] = [
             ".cursor/skills",
         ],
         project_instructions: &["AGENTS.md", "AGENT.md", "CLAUDE.md", "CLAUDE.local.md"],
+    },
+    // Cursor (the editor's agent and `cursor-agent`), from the CLI's bundle (2026.11.22):
+    // it reads its own folder, then Claude Code's, Codex's and Grok Build's, then
+    // `.agents/skills` (the editor reads the three others' only with Third-Party Imports on).
+    // User Rules live in the editor's settings, not a file, so there is no global
+    // instruction file. Its `hooks.json` is not written (decision 00XX).
+    Layout {
+        kind: HarnessKind::Cursor,
+        skill_dirs: &[
+            ".cursor/skills",
+            ".claude/skills",
+            ".codex/skills",
+            ".grok/skills",
+            ".agents/skills",
+        ],
+        instruction_files: &[],
+        hook_config: None,
+        agent_dir: None,
+        marker: ".cursor",
+        project_skill_dirs: &[
+            ".cursor/skills",
+            ".claude/skills",
+            ".codex/skills",
+            ".grok/skills",
+            ".agents/skills",
+        ],
+        project_instructions: &["AGENTS.md", "CLAUDE.md", "CLAUDE.local.md"],
+    },
+    // Gemini CLI, checked on 0.71.1 with a throwaway home (`gemini skills list`, its
+    // bundled docs). It shares `~/.gemini` with Antigravity, so its marker is the `tmp`
+    // folder every run makes, which Antigravity doesn't. It reads `GEMINI.md`, not
+    // `AGENTS.md`, unless `context.fileName` says otherwise.
+    Layout {
+        kind: HarnessKind::Gemini,
+        skill_dirs: &[".gemini/skills", ".agents/skills"],
+        instruction_files: &[".gemini/GEMINI.md"],
+        hook_config: Some(".gemini/settings.json"),
+        agent_dir: None,
+        marker: ".gemini/tmp",
+        project_skill_dirs: &[".gemini/skills", ".agents/skills"],
+        project_instructions: &["GEMINI.md"],
+    },
+    // GitHub Copilot CLI, checked on 1.0.117 with a throwaway home (`copilot skill list`,
+    // `copilot help config`, `copilot help hooks`). Hooks are a folder of JSON files, so
+    // Mixtape keeps its own `mixtape.json` there.
+    Layout {
+        kind: HarnessKind::Copilot,
+        skill_dirs: &[".copilot/skills", ".agents/skills"],
+        instruction_files: &[".copilot/copilot-instructions.md"],
+        hook_config: Some(".copilot/hooks"),
+        agent_dir: None,
+        marker: ".copilot",
+        project_skill_dirs: &[".github/skills", ".agents/skills", ".claude/skills"],
+        project_instructions: &[
+            "AGENTS.md",
+            "CLAUDE.md",
+            "GEMINI.md",
+            ".github/copilot-instructions.md",
+        ],
+    },
+    // Kiro (IDE and `kiro-cli`), from kiro.dev's docs: skills only in its own folder, and
+    // `AGENTS.md` in the global steering folder. Its hook files aren't written: which
+    // shell runs them, and whether they allow comments, isn't documented.
+    Layout {
+        kind: HarnessKind::Kiro,
+        skill_dirs: &[".kiro/skills"],
+        instruction_files: &[".kiro/steering/AGENTS.md"],
+        hook_config: None,
+        agent_dir: None,
+        marker: ".kiro",
+        project_skill_dirs: &[".kiro/skills"],
+        project_instructions: &["AGENTS.md"],
     },
     // T3 Code runs the other harnesses and reads their files.
     Layout {

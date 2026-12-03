@@ -49,7 +49,7 @@ function withoutMixtape(settings) {
 
 test("laptop: pair, dry run, run, status: every harness gets its files and the owner's stay", async ({ owner, world }) => {
   const m = machine(world, "laptop");
-  installHarnesses(m);
+  installHarnesses(m, ["claude", "codex", "opencode", "pi", "antigravity", "amp", "muse", "grok"]);
   put(m, ".claude/settings.json", json(claudeSettings));
   put(m, ".claude/CLAUDE.md", claudeMd);
   put(m, ".gemini/config/hooks.json", json(geminiHooks));
@@ -92,7 +92,8 @@ test("laptop: pair, dry run, run, status: every harness gets its files and the o
   expect(steps(run.out)).toEqual(steps(dry.out).map((l) => l.replace(/^would /, "")));
 
   // Skills: one folder per harness, none twice; harnesses that read a linked folder get none.
-  const linked = { claude: ".claude/skills", codex: ".agents/skills", pi: ".pi/agent/skills", antigravity: ".gemini/config/skills" };
+  // Pi reads ~/.agents/skills as well (checked on Pi 1.7.0), so Codex's links reach it.
+  const linked = { claude: ".claude/skills", codex: ".agents/skills", antigravity: ".gemini/config/skills" };
   for (const [who, dir] of Object.entries(linked)) {
     for (const s of SKILLS) {
       if (who === "codex" && s === "pdf-tools") continue; // the owner's own folder there
@@ -101,7 +102,7 @@ test("laptop: pair, dry run, run, status: every harness gets its files and the o
       expect(m.exists(`${dir}/${s}/SKILL.md`)).toBe(true);
     }
   }
-  for (const dir of [".codex/skills", ".config/opencode/skills", ".config/agents/skills", ".config/amp/skills", ".config/muse/skills", ".grok/skills", ".gemini/antigravity-cli/skills"])
+  for (const dir of [".codex/skills", ".pi/agent/skills", ".config/opencode/skills", ".config/agents/skills", ".config/amp/skills", ".config/muse/skills", ".grok/skills", ".gemini/antigravity-cli/skills"])
     expect(m.exists(dir), `${dir} gets nothing: its harness reads a linked folder`).toBe(false);
   expect(m.read(".agents/skills/pdf-tools/SKILL.md"), "the owner's own skill folder stays").toContain("Mine.");
   expect(run.out).toContain("~/.agents/skills/pdf-tools is your own folder or file");
@@ -142,13 +143,13 @@ test("laptop: pair, dry run, run, status: every harness gets its files and the o
   expect(harnessFiles(m), "idempotent").toEqual(after);
 
   // Drift: a removed link shows in a dry run without being made, and a run repairs it.
-  fs.rmSync(path.join(m.home, ".pi/agent/skills/deploy"));
+  fs.rmSync(path.join(m.home, ".gemini/config/skills/deploy"));
   const drift = harnessFiles(m);
   const plan = await mixtaped(m, ["run", "--dry-run"]);
-  expect(plan.out).toContain(`would link ~/.pi/agent/skills/deploy → ~/.local/share/mixtape/sources/knowledge/skills/deploy`);
+  expect(plan.out).toContain(`would link ~/.gemini/config/skills/deploy → ~/.local/share/mixtape/sources/knowledge/skills/deploy`);
   expect(harnessFiles(m)).toEqual(drift);
   await mixtaped(m, ["run"]);
-  expect(m.link(".pi/agent/skills/deploy")).toBe(copy(m, "knowledge/skills/deploy"));
+  expect(m.link(".gemini/config/skills/deploy")).toBe(copy(m, "knowledge/skills/deploy"));
 
   const status = await mixtaped(m, ["status"]);
   expect(status.code, status.out).toBe(0);

@@ -14,10 +14,14 @@ export const MARKERS = {
   codex: ".codex",
   opencode: ".config/opencode",
   pi: ".pi/agent",
-  antigravity: ".gemini",
+  antigravity: ".gemini/config",
   amp: ".config/amp",
   muse: ".config/muse",
   grok: ".grok",
+  cursor: ".cursor",
+  gemini: ".gemini/tmp",
+  copilot: ".copilot",
+  kiro: ".kiro",
 };
 
 /** Makes the harness folders exist on a machine, as if those agents were installed. */

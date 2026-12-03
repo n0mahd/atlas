@@ -1,6 +1,7 @@
 // Real harnesses see what mixtaped wrote. The owner sends the seeded store from the front
 // page, a laptop pairs and runs mixtaped, and then each installed harness (Claude Code, Codex,
-// OpenCode, Pi, Amp, Muse, Grok Build, Antigravity) is asked offline what it loaded: skills,
+// OpenCode, Pi, Amp, Muse, Grok Build, Antigravity, Gemini CLI, Copilot CLI; Cursor and Kiro
+// can't be asked offline) is asked offline what it loaded: skills,
 // instructions, hooks and subagents. Then a skill is switched off for some agents, and a
 // project checkout's own skill is looked for inside the checkout. Each probe's raw output
 // is attached, so the report shows what the harness itself said.
@@ -82,7 +83,7 @@ test("every harness lists the global skills", async () => {
   probes = await probeAll({ home: laptop.home, cwd: outside(), marker: MARKER, check: GLOBAL_SKILLS });
   const installed = await evidence(probes, "global skills");
   expect(installed.length, "at least one harness is installed").toBeGreaterThan(0);
-  for (const [name, p] of installed)
+  for (const [name, p] of installed.filter(([, p]) => p.skills !== null))
     for (const skill of GLOBAL_SKILLS) {
       expect.soft(p.skills, `${name} lists ${skill}`).toContain(skill);
       // OpenCode, Amp, Muse and Grok Build read both ~/.claude/skills and ~/.agents/skills.
@@ -152,7 +153,7 @@ test("a skill switched off for some agents is gone for them only", async ({ owne
 
   const after = await probeAll({ home: laptop.home, cwd: outside(), marker: MARKER, check: ["pdf-tools"] });
   const installed = await evidence(after, "pdf-tools switched off");
-  for (const [name, p] of installed) {
+  for (const [name, p] of installed.filter(([, p]) => p.skills !== null)) {
     if (name === "antigravity") continue; // no known switch to check (Gaps)
     const offered = p.skills.includes("pdf-tools") && !p.off.includes("pdf-tools");
     expect.soft(offered, `${name} ${OFF_FOR.includes(name) ? "no longer offers" : "still offers"} pdf-tools`).toBe(!OFF_FOR.includes(name));
@@ -176,7 +177,8 @@ test("a project checkout's own skill shows inside it", async ({ world }) => {
 
   const inShop = await probeAll({ home: laptop.home, cwd: shop, marker: MARKER, trust: true });
   const installed = await evidence(inShop, "in ~/Projects/shop");
-  for (const [name, p] of installed) {
+  for (const [name, p] of installed.filter(([, p]) => p.skills !== null)) {
+    if (name === "kiro") continue; // Kiro reads only .kiro/skills in a repo, not .agents/skills
     expect.soft(p.skills, `${name} lists shop's stock skill in the checkout`).toContain("stock");
     for (const skill of GLOBAL_SKILLS.filter((s) => s !== "pdf-tools"))
       expect.soft(p.skills, `${name} still lists ${skill} there`).toContain(skill);

@@ -23,7 +23,7 @@ const READS = {
   "claude-code": [".claude/skills"],
   codex: [".agents/skills", ".codex/skills"],
   "open-code": [".config/opencode/skills", ".claude/skills", ".agents/skills"],
-  pi: [".pi/agent/skills"],
+  pi: [".pi/agent/skills", ".agents/skills"],
 };
 
 const opencodeText = '// my OpenCode config\n{\n  "theme": "tokyonight", // keep this comment\n  "permission": {\n    "bash": "ask" // mine\n  }\n}\n';

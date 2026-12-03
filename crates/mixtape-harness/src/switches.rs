@@ -18,12 +18,16 @@
 //! - Pi: `-skills/<name>/SKILL.md` in the `skills` list of `~/.pi/agent/settings.json`,
 //!   home only (a repo's `.pi/settings.json` is usually committed). Strict JSON, so Mixtape
 //!   lists its names under `mixtape:skills`.
+//! - Gemini CLI: the name in `skills.disabled` of `~/.gemini/settings.json`; Copilot CLI:
+//!   the name in `disabledSkills` of `~/.copilot/settings.json`. Both files allow
+//!   comments, which Mixtape keeps; both agents rewrite the list themselves, so Mixtape lists
+//!   its names under `mixtape:skills` and `mixtape:disabledSkills` (`listed`).
 //!
 //! Every format keeps what the owner wrote: an entry of the owner's for a skill (on or
 //! off) is never changed or removed, and Mixtape adds none of its own beside it. Running a
 //! format on its own output gives [`Change::Unchanged`].
 //!
-//! Antigravity, Amp, Muse and Grok Build have no such setting known to Mixtape, so their
+//! Antigravity, Amp, Muse, Grok Build, Cursor and Kiro have no such setting known to Mixtape, so their
 //! switch is reported instead (`placement::Solved::stuck_on`).
 //!
 //! Several things share some of these files (Claude Code's `settings.json` also holds
@@ -36,6 +40,7 @@
 
 mod claude;
 mod codex;
+mod listed;
 mod opencode;
 mod pi;
 
@@ -100,6 +105,11 @@ pub const fn switch_file(kind: HarnessKind, reach: Reach) -> Option<SwitchFile> 
             create: ".config/opencode/opencode.jsonc",
         },
         (HarnessKind::Pi, Reach::Home) => one(Base::Home, &[".pi/agent/settings.json"]),
+        // Home only for both: a repo's `.gemini/settings.json` and
+        // `.github/copilot/settings.json` are usually committed, and a name entry in the
+        // home file would also switch off a global skill of that name.
+        (HarnessKind::Gemini, Reach::Home) => one(Base::Home, &[".gemini/settings.json"]),
+        (HarnessKind::Copilot, Reach::Home) => one(Base::Home, &[".copilot/settings.json"]),
         _ => return None,
     };
     Some(file)
@@ -181,6 +191,8 @@ pub fn render_switches(
         HarnessKind::Codex => codex::render(current, &off, reach),
         HarnessKind::OpenCode => opencode::render(current, &names),
         HarnessKind::Pi => pi::render(current, &names),
+        HarnessKind::Gemini => listed::render(&listed::GEMINI, current, &names),
+        HarnessKind::Copilot => listed::render(&listed::COPILOT, current, &names),
         _ => Ok(Change::Unchanged),
     }
 }

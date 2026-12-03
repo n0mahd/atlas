@@ -634,7 +634,7 @@ async fn a_large_store_renders_quickly() {
             ".codex",
             ".config/opencode",
             ".pi/agent",
-            ".gemini",
+            ".gemini/config",
             ".config/amp",
             ".config/muse",
             ".grok",

@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
-use mixtape_core::kernel::HarnessKind::{self, ClaudeCode, Codex, OpenCode, Pi};
+use mixtape_core::kernel::HarnessKind::{self, ClaudeCode, Codex, Copilot, Gemini, OpenCode, Pi};
 use mixtape_harness::placement::Reach::{self, Home, Project};
 use mixtape_harness::switches::{SwitchOff, render_switches};
 use mixtape_harness::{Change, FormatError};
@@ -521,4 +521,111 @@ fn codex_keeps_the_owners_comments_above_a_table_that_goes() {
     .to_owned();
     assert!(after.contains("# Mine."), "{after}");
     assert!(!after.contains("pdf-tools"), "{after}");
+}
+
+// ---------------------------------------------------------------- Gemini CLI and Copilot CLI
+
+/// Their lists hold only names that are off, so an owner's "on" can't be written; the
+/// owner has switched `deploy` off by hand, with a comment beside it.
+const LISTED: [Case; 2] = [
+    Case {
+        kind: Gemini,
+        before: "gemini/settings.before.json",
+        after: "gemini/settings.after.json",
+    },
+    Case {
+        kind: Copilot,
+        before: "copilot/settings.before.json",
+        after: "copilot/settings.after.json",
+    },
+];
+
+const LISTED_OFF: [&str; 3] = ["deploy", "pdf-tools", "release-notes"];
+
+#[test]
+fn listed_formats_match_the_golden_files_and_round_trip() {
+    for case in LISTED {
+        let got = written(render(case.kind, Home, Some(&read(case.before)), &LISTED_OFF).unwrap());
+        if std::env::var_os("BLESS").is_some() {
+            fs::write(fixture(case.after), &got).unwrap();
+        }
+        let after = read(case.after);
+        assert_eq!(text(&got), text(&after), "{}", case.after);
+        assert_eq!(
+            render(case.kind, Home, Some(&after), &LISTED_OFF).unwrap(),
+            Change::Unchanged,
+            "{}",
+            case.after
+        );
+        // One back on, then all: the owner's file comes back byte for byte.
+        let one = written(render(case.kind, Home, Some(&after), &["release-notes"]).unwrap());
+        let s = text(&one);
+        assert!(
+            !s.contains("pdf-tools") && s.contains("release-notes"),
+            "{s}"
+        );
+        let restored = written(render(case.kind, Home, Some(&one), &[]).unwrap());
+        assert_eq!(text(&restored), text(&read(case.before)), "{}", case.before);
+        let restored = written(render(case.kind, Home, Some(&after), &[]).unwrap());
+        assert_eq!(text(&restored), text(&read(case.before)), "{}", case.before);
+    }
+}
+
+#[test]
+fn listed_formats_keep_the_owners_comments_and_style() {
+    let gemini = written(
+        render(
+            Gemini,
+            Home,
+            Some(&read("gemini/settings.before.json")),
+            &LISTED_OFF,
+        )
+        .unwrap(),
+    );
+    let g = text(&gemini);
+    assert!(
+        g.contains("\"deploy\", // runs against production; switched off by hand"),
+        "{g}"
+    );
+    assert!(g.contains("// read AGENTS.md as well"));
+    // The owner's `deploy` is theirs: Mixtape records only what it added.
+    assert!(
+        g.contains("\"mixtape:skills\": [\"pdf-tools\", \"release-notes\"]"),
+        "{g}"
+    );
+    assert!(mixtape_harness::jsonc::to_value(g).is_ok());
+
+    let copilot = written(
+        render(
+            Copilot,
+            Home,
+            Some(&read("copilot/settings.before.json")),
+            &LISTED_OFF,
+        )
+        .unwrap(),
+    );
+    let c = text(&copilot);
+    // `Deploy` is the owner's in Copilot's any-case matching; the owner's trailing commas
+    // are followed.
+    assert!(
+        c.contains("\"mixtape:disabledSkills\": [\"pdf-tools\", \"release-notes\"],"),
+        "{c}"
+    );
+    assert!(c.contains("\"release-notes\",\n"), "{c}");
+}
+
+#[test]
+fn listed_formats_create_and_remove_their_own_file() {
+    for kind in [Gemini, Copilot] {
+        let made = written(render(kind, Home, None, &["pdf-tools"]).unwrap());
+        assert!(mixtape_harness::jsonc::to_value(text(&made)).is_ok());
+        assert_eq!(
+            render(kind, Home, Some(&made), &[]).unwrap(),
+            Change::Remove
+        );
+        assert_eq!(
+            render(kind, Project, None, &["pdf-tools"]).unwrap(),
+            Change::Unchanged
+        );
+    }
 }

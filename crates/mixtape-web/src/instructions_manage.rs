@@ -1204,6 +1204,9 @@ pub fn home_words(access: &Access, agent: &AgentHome) -> String {
         Access::Direct | Access::Setting => "reads it".to_owned(),
         Access::None(Why::Earlier(e)) => format!("reads ~/{e} instead"),
         Access::None(_) if agent.own_text.is_some() => format!("uses its own {}", agent.shown),
+        Access::None(_) if agent.shown.is_empty() => {
+            "has no global instructions file (uses editor settings)".to_owned()
+        }
         Access::None(_) => format!("no {} yet; mixtaped links it", agent.shown),
     }
 }

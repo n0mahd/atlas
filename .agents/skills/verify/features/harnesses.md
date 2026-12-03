@@ -77,6 +77,9 @@ fresh git folder outside the repo and the real HOME.
 | Muse | skills with `activation`, `~/.config/muse/AGENTS.md` | `muse skills list --json`; `muse exec --provider echo --json hi` then the session's `session.jsonl` `<rules-file …>` |
 | Grok Build | skills with `disabled`, `.grok/AGENTS.md` (and `.claude/CLAUDE.md`), the `no-rm` hook via Claude's settings, subagent `reviewer` | `grok inspect --json` |
 | Antigravity | skills | `agy acp` JSON-RPC `initialize`, `authenticate` (`gemini-api-key`, dummy key), `session/new`; `available_commands_update` |
+| Gemini CLI | skills with `[Disabled]` | `gemini skills list` (`GEMINI_CLI_TRUST_WORKSPACE=true` for a project run) |
+| Copilot CLI | skills with `enabled`, `~/.copilot/copilot-instructions.md` | `copilot skill list --json`, `copilot instruction list` |
+| Cursor, Kiro | nothing: recorded as a gap | `cursor-agent` has no offline listing; `kiro-cli` lists only after a sign-in |
 
 ## Evidence
 
@@ -102,16 +105,24 @@ fresh git folder outside the repo and the real HOME.
 
 ## Gaps
 
-- Instruction files: OpenCode, Amp and Antigravity have no offline way to say which they
-  loaded. Codex shows the text, not the path.
+- Instruction files: OpenCode, Amp, Antigravity and Gemini CLI have no offline way to say
+  which they loaded. Codex shows the text, not the path.
+- Cursor and Kiro can't be asked offline at all, so what mixtaped writes for them is checked
+  only by `crates/mixtape-client/tests/run.rs` and the facts in `HARNESSES.md`.
+- Gemini CLI's and Copilot CLI's hooks show only in a signed-in session, so the hooks Mixtape
+  writes there are checked against the formats, not seen by the agents. Gemini CLI and
+  Copilot CLI are usually not installed under mise: put their `node_modules/.bin` on PATH
+  to run their probes (`npm install --prefix <dir> @google/gemini-cli @github/copilot`).
 - Hooks: Antigravity shows hooks only by running them, and offline only SessionStart runs
   (`no-rm` is pre-tool-use). Mixtape writes no hooks for Muse, though its layout names
-  `~/.config/muse/settings.json` (`plan.rs` renders only Claude, Grok, Codex and
-  Antigravity). OpenCode, Pi and Amp take hooks as plugins, which Mixtape doesn't write.
-- Switches: no known way to switch a skill off in Antigravity, so it isn't checked there.
+  `~/.config/muse/settings.json` (`plan.rs` renders Claude, Grok, Codex, Antigravity,
+  Gemini CLI and Copilot CLI). OpenCode, Pi and Amp take hooks as plugins, which Mixtape doesn't write.
+- Switches: no known way to switch a skill off in Antigravity, Cursor or Kiro, so it isn't
+  checked there.
 - Amp (`amp.permissions` reject rules), Muse (`skills.activation` in settings.json) and Grok
   Build (`[skills] disabled` in `~/.grok/config.toml`) have per-skill switches Mixtape doesn't
-  use yet (`mixtape_harness::switches` covers Claude Code, Codex, OpenCode and Pi only).
+  use yet (`mixtape_harness::switches` covers Claude Code, Codex, OpenCode, Pi, Gemini CLI
+  and Copilot CLI).
 - Codex lists Mixtape's hook as `trustStatus: untrusted`; it won't run until the owner trusts
   it in Codex. Grok Build marks it `waitsForFolderTrust`. Neither is driven.
 - Hooks running in harnesses other than Claude Code would need a model turn each; only

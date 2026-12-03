@@ -353,8 +353,12 @@ impl OutsideHook {
         }
         match self.kind {
             HarnessKind::ClaudeCode | HarnessKind::Codex => None,
-            HarnessKind::Grok => Some(
-                "Grok Build keeps Mixtape's hooks in a file of their own, so this one would still run"
+            HarnessKind::Grok | HarnessKind::Copilot => Some(format!(
+                "{} keeps Mixtape's hooks in a file of their own, so this one would still run",
+                self.kind.display_name()
+            )),
+            HarnessKind::Gemini => Some(
+                "Mixtape writes Gemini CLI's hooks but doesn't take over a hand-made one yet"
                     .to_owned(),
             ),
             other => Some(format!(
@@ -825,11 +829,13 @@ fn built_in(ctx: &Ctx, out: &mut Outside) {
 #[must_use]
 pub fn mixtape_event(harness_event: &str) -> Option<HookEvent> {
     Some(match harness_event {
-        "SessionStart" => HookEvent::SessionStart,
-        "UserPromptSubmit" => HookEvent::UserPrompt,
-        "PreToolUse" => HookEvent::PreToolUse,
-        "PostToolUse" => HookEvent::PostToolUse,
-        "Stop" => HookEvent::Stop,
+        // Claude Code's names, which Codex, Muse, Grok Build and Copilot CLI use too;
+        // then Gemini CLI's and Copilot CLI's own.
+        "SessionStart" | "sessionStart" => HookEvent::SessionStart,
+        "UserPromptSubmit" | "BeforeAgent" | "userPromptSubmitted" => HookEvent::UserPrompt,
+        "PreToolUse" | "BeforeTool" | "preToolUse" => HookEvent::PreToolUse,
+        "PostToolUse" | "AfterTool" | "postToolUse" => HookEvent::PostToolUse,
+        "Stop" | "AfterAgent" | "agentStop" => HookEvent::Stop,
         _ => return None,
     })
 }

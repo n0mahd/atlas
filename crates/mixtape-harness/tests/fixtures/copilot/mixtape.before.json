@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "type": "command",
+        "bash": "echo added by hand"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "type": "command",
+        "command": "/opt/mixtape/store/hooks/old-guard/run.sh # mixtape:old-guard",
+        "matcher": "Bash"
+      }
+    ]
+  }
+}

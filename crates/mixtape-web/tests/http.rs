@@ -257,7 +257,9 @@ async fn machines_lists_amp_and_muse_but_not_herdr() {
     assert!(body.contains("agent-name\">Amp<"), "Amp row missing");
     assert!(body.contains("agent-name\">Muse<"), "Muse row missing");
     assert!(body.contains("1 hook"), "Muse's hook not read");
-    assert!(body.contains("Not set up here: Claude, Codex, OpenCode, Pi, Antigravity, Grok."));
+    assert!(body.contains(
+        "Not set up here: Claude, Codex, OpenCode, Pi, Antigravity, Grok, Cursor, Gemini, Copilot, Kiro."
+    ));
     assert!(!body.contains("Herdr"), "Herdr runs agents; it is not one");
     let (_, _, hooks) = get(&app, "/hooks", Some(OWNER)).await;
     let hooks = hooks.replace("<wbr>", "");
@@ -279,4 +281,57 @@ async fn machines_lists_grok_build_with_its_hooks_folder() {
     let (_, _, hooks) = get(&app, "/hooks", Some(OWNER)).await;
     let hooks = hooks.replace("<wbr>", "");
     assert!(hooks.contains("grok-done.sh") && hooks.contains(".grok/hooks"));
+}
+
+#[tokio::test]
+async fn machines_lists_cursor_gemini_copilot_and_kiro_with_their_marks() {
+    let (tmp, app) = app();
+    let home = tmp.path();
+    write(&home.join(".cursor/cli-config.json"), "{}\n");
+    // Gemini CLI shares ~/.gemini with Antigravity; its own sign is ~/.gemini/tmp.
+    fs::create_dir_all(home.join(".gemini/tmp")).unwrap();
+    write(
+        &home.join(".gemini/settings.json"),
+        "{\n  // mine\n  \"hooks\": {\"AfterAgent\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"gemini-done.sh\"}]}]}\n}\n",
+    );
+    write(
+        &home.join(".copilot/hooks/mine.json"),
+        r#"{"version":1,"hooks":{"agentStop":[{"type":"command","bash":"copilot-done.sh"}]}}"#,
+    );
+    write(&home.join(".kiro/settings/cli.json"), "{}\n");
+    let (status, _, body) = get(&app, "/machines", Some(OWNER)).await;
+    assert_eq!(status, StatusCode::OK);
+    for (name, mark) in [
+        ("Cursor", "M11.503.131"),
+        ("Gemini", "M11.04 19.32"),
+        ("Copilot", "M23.922 16.997"),
+        ("Kiro", "M4.594 6.677"),
+    ] {
+        assert!(
+            body.contains(&format!("agent-name\">{name}<")),
+            "{name} row missing"
+        );
+        assert!(body.contains(mark), "{name}'s mark missing");
+    }
+    let (_, _, hooks) = get(&app, "/hooks", Some(OWNER)).await;
+    let hooks = hooks.replace("<wbr>", "");
+    assert!(hooks.contains("gemini-done.sh") && hooks.contains(".gemini/settings.json"));
+    assert!(hooks.contains("copilot-done.sh") && hooks.contains(".copilot/hooks"));
+
+    // Cursor has no home instruction file: Machines shows "No global file" (muted, never
+    // a warning), and Global AGENTS.md's detail page says so instead of a broken sentence.
+    assert!(
+        body.contains("No global file"),
+        "Cursor should show No global file on /machines"
+    );
+    let (status, _, detail) = get(&app, "/instructions/global/AGENTS.md", Some(OWNER)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        detail.contains("has no global instructions file (uses editor settings)"),
+        "Cursor explanation missing on Global AGENTS.md:\n{detail}"
+    );
+    assert!(
+        !detail.contains("no  yet"),
+        "broken empty-path sentence for Cursor:\n{detail}"
+    );
 }
