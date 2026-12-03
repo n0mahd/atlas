@@ -172,6 +172,7 @@ check "starter repo is on main" test "$("$real_git" -C "$k" branch --show-curren
 check "starter repo has the layout" test -f "$k/AGENTS.md" -a -d "$k/skills" -a -d "$k/memory" -a -d "$k/hooks"
 check "tells you to push it" says "push -u origin main"
 check "config lets in the Tailscale login" grep -q 'allowed_logins = \["you@example"\]' "$home/.config/atlas/hub.toml"
+check "says the machine's own login is let in" says "can open the hub through this machine's own Tailscale login"
 check "config has no public_skills" bash -c "! grep -q public_skills '$home/.config/atlas/hub.toml'"
 check "config has no projects_dir" bash -c "! grep -q projects_dir '$home/.config/atlas/hub.toml'"
 check "unit is a copy, not a link" test -f "$home/.config/systemd/user/atlas-hub.service" -a ! -L "$home/.config/systemd/user/atlas-hub.service"

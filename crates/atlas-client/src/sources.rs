@@ -8,11 +8,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use atlas_core::release::{Manifest, Source, SourceId};
-use atlas_fs::library::{MAX_BYTES, read_tree};
 use std::os::unix::fs::PermissionsExt as _;
 
+use atlas_core::release::{Source, SourceId};
+use atlas_fs::library::{MAX_BYTES, read_tree};
 use atlas_git::{Content, LocalChange, Recovered, Repo};
+use atlas_verify::ApplicableRelease;
 
 use crate::display;
 use crate::keep::Keeper;
@@ -259,8 +260,53 @@ fn standing(out: &mut Recovery, tree: &Path, what: &str) {
 /// reset ([`Copies::kept`]); if it can't be, the copy stays as it is. When the knowledge
 /// or public skills copy can't be used, [`Copies::refused`] says why and the update must
 /// not be applied; what was kept on the way is still listed.
+///
+/// It takes only an [`ApplicableRelease`], so nothing fetches or checks out an update whose
+/// signature wasn't checked. A plain [`SignedRelease`](atlas_core::release::SignedRelease)
+/// doesn't compile here:
+///
+/// ```compile_fail
+/// # use atlas_core::release::SignedRelease;
+/// fn apply_unchecked(
+///     signed: &SignedRelease,
+///     dir: &std::path::Path,
+///     keeper: &atlas_client::keep::Keeper,
+/// ) {
+///     let _ = atlas_client::sources::sync(signed, dir, keeper);
+/// }
+/// ```
+///
+/// and nor does a bare [`Manifest`](atlas_core::release::Manifest):
+///
+/// ```compile_fail
+/// # use atlas_core::release::Manifest;
+/// fn apply_unchecked(
+///     manifest: &Manifest,
+///     dir: &std::path::Path,
+///     keeper: &atlas_client::keep::Keeper,
+/// ) {
+///     let _ = atlas_client::sources::sync(manifest, dir, keeper);
+/// }
+/// ```
+///
+/// What compiles is the output of the check:
+///
+/// ```no_run
+/// # use atlas_core::release::SignedRelease;
+/// fn apply(
+///     signed: &SignedRelease,
+///     state: &atlas_client::config::State,
+///     dir: &std::path::Path,
+///     keeper: &atlas_client::keep::Keeper,
+/// ) {
+///     if let Ok(checked) = atlas_client::release::check(signed, state, "https://hub.example") {
+///         let _ = atlas_client::sources::sync(&checked.release, dir, keeper);
+///     }
+/// }
+/// ```
 #[must_use]
-pub fn sync(manifest: &Manifest, sources_dir: &Path, keeper: &Keeper) -> Copies {
+pub fn sync(release: &ApplicableRelease, sources_dir: &Path, keeper: &Keeper) -> Copies {
+    let manifest = release.manifest();
     let mut copies = Copies::default();
     let mut ready = Vec::new();
     for source in &manifest.sources {
@@ -295,7 +341,12 @@ pub fn sync(manifest: &Manifest, sources_dir: &Path, keeper: &Keeper) -> Copies 
 /// Notes each copy that isn't at the release's commit yet, each fetched, and what a real
 /// run would keep from each before updating it.
 #[must_use]
-pub fn existing(manifest: &Manifest, sources_dir: &Path, keeper: &Keeper) -> (Copies, Vec<String>) {
+pub fn existing(
+    release: &ApplicableRelease,
+    sources_dir: &Path,
+    keeper: &Keeper,
+) -> (Copies, Vec<String>) {
+    let manifest = release.manifest();
     let mut copies = Copies::default();
     let mut notes = Vec::new();
     for source in &manifest.sources {

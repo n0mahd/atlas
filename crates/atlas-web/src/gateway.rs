@@ -12,15 +12,15 @@
 
 use std::sync::Arc;
 
-use atlas_core::release::{Manifest, SignedRelease, SourceId};
+use atlas_core::release::{SignedRelease, SourceId};
 use atlas_gateway::Gateway;
+use atlas_verify::VerifiedRelease;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Form, Json};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
 
 use crate::AppState;
 use crate::edit::Writer;
@@ -33,55 +33,19 @@ pub(crate) fn confirm_revoke(client: &str) -> String {
     format!("revoke_gateway:{client}")
 }
 
-fn verify_key(k: &atlas_core::release::OwnerKey) -> Option<atlas_verify::OwnerKey> {
-    let alg = match k.alg.as_str() {
-        "es256" => atlas_verify::KeyAlg::Es256,
-        "eddsa" => atlas_verify::KeyAlg::EdDsa,
-        _ => return None,
-    };
-    Some(atlas_verify::OwnerKey {
-        credential_id: k.credential_id.clone(),
-        alg,
-        public_key: k.public_key.clone(),
-    })
-}
-
-/// The release's manifest, if its signature checks out against the hub's enrolled keys
-/// for this hub's origin, exactly as atlasd checks it.
-fn checked_manifest(w: &Writer, release: &SignedRelease) -> Result<Manifest, String> {
-    let bytes =
-        crate::distribute::decode_b64(&release.manifest).ok_or("its manifest isn't base64url")?;
-    let digest: [u8; 32] = Sha256::digest(&bytes).into();
+/// Checks the release's signature against the hub's enrolled keys for this hub's origin,
+/// returning a [`VerifiedRelease`] whose manifest was read from the exact signed bytes.
+fn verify_stored(w: &Writer, release: SignedRelease) -> Result<VerifiedRelease, String> {
     let rp_id = atlas_signer::Url::parse(w.origin())
         .ok()
         .and_then(|u| u.host_str().map(str::to_owned))
         .unwrap_or_default();
-    let keys: Vec<_> = w
-        .signer
-        .owner_keys()
-        .iter()
-        .filter_map(verify_key)
-        .collect();
-    let assertion = atlas_verify::Assertion {
-        credential_id: release.signature.credential_id.clone(),
-        authenticator_data: release.signature.authenticator_data.clone(),
-        client_data_json: release.signature.client_data_json.clone(),
-        signature: release.signature.signature.clone(),
-    };
-    let expected = atlas_verify::Expected {
-        rp_id: &rp_id,
+    let hub = atlas_verify::Hub {
         origin: w.origin(),
-        challenge: &digest,
+        rp_id: &rp_id,
     };
-    atlas_verify::verify(&assertion, &keys, &expected).map_err(|e| {
-        format!("its signature doesn't check out against this hub's passkeys ({e:?})")
-    })?;
-    let manifest: Manifest =
-        serde_json::from_slice(&bytes).map_err(|e| format!("its manifest isn't valid: {e}"))?;
-    if manifest.number != release.number {
-        return Err("its number doesn't match its manifest".to_owned());
-    }
-    Ok(manifest)
+    atlas_verify::verify_release(release, &w.signer.owner_keys(), &hub)
+        .map_err(|e| format!("its signature doesn't check out against this hub's passkeys ({e})"))
 }
 
 /// The gateway's servers from the latest signed update, and a sentence per problem. No
@@ -93,20 +57,18 @@ pub(crate) fn signed_servers(
     let Some(release) = w.releases.latest() else {
         return (Vec::new(), Vec::new());
     };
+    let number = release.number;
     let refuse = |why: String| {
         (
             Vec::new(),
-            vec![format!(
-                "Update {} isn't used for MCP servers: {why}",
-                release.number
-            )],
+            vec![format!("Update {number} isn't used for MCP servers: {why}")],
         )
     };
-    let manifest = match checked_manifest(w, &release) {
-        Ok(m) => m,
+    let verified = match verify_stored(w, release) {
+        Ok(v) => v,
         Err(e) => return refuse(e),
     };
-    let Some(source) = manifest.source(&SourceId::Knowledge) else {
+    let Some(source) = verified.manifest().source(&SourceId::Knowledge) else {
         return (Vec::new(), Vec::new());
     };
     let commit = source.commit.as_str();

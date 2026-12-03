@@ -182,6 +182,45 @@ impl Authenticator {
         })
     }
 
+    /// The passkey as an owner key machines trust.
+    pub fn owner_key(&self) -> atlas_core::release::OwnerKey {
+        let point = self.key.verifying_key().to_sec1_point(false);
+        atlas_core::release::OwnerKey {
+            credential_id: self.id(),
+            alg: "es256".to_owned(),
+            public_key: b64url(point.as_bytes()),
+            name: "Test key".to_owned(),
+        }
+    }
+
+    /// Signs an update's manifest the way Send does, and returns it checked.
+    pub fn verified_release(
+        &mut self,
+        manifest: &atlas_core::release::Manifest,
+    ) -> atlas_verify::VerifiedRelease {
+        let bytes = serde_json::to_vec(manifest).unwrap();
+        let options = json!({ "publicKey": { "challenge": b64url(&Sha256::digest(&bytes)) } });
+        let a = self.assert(&options);
+        let r = &a["response"];
+        let text = |v: &Value| v.as_str().unwrap().to_owned();
+        let signed = atlas_core::release::SignedRelease {
+            number: manifest.number,
+            manifest: b64url(&bytes),
+            signature: atlas_core::release::Signature {
+                credential_id: text(&a["id"]),
+                authenticator_data: text(&r["authenticatorData"]),
+                client_data_json: text(&r["clientDataJSON"]),
+                signature: text(&r["signature"]),
+            },
+        };
+        let rp_id = rp_id(&self.origin);
+        let hub = atlas_verify::Hub {
+            origin: &self.origin,
+            rp_id: &rp_id,
+        };
+        atlas_verify::verify_release(signed, &[self.owner_key()], &hub).unwrap()
+    }
+
     /// The credential id as the hub shows it.
     pub fn id(&self) -> String {
         b64url(&self.cred_id)

@@ -71,6 +71,7 @@ export function git(world, dir, ...args) {
 /**
  * Starts a world. `name` labels its folder under the run directory, which survives
  * cleanup as evidence. Options: `login` (identity the proxy adds; null sends none),
+ * `tailscaledUid` (the `serve_uid` the hub believes; default this user, as the proxy runs),
  * `firstRunMinutes`, `readOnly` (no public_url), `seedWith` (extra seeding callback),
  * `env` (extra environment for the hub and `hubCli`: an object, or a function of the world,
  * such as a PATH with a fake `ssh` first).
@@ -122,6 +123,11 @@ export async function createWorld(name, opts = {}) {
     `first_run_minutes = ${opts.firstRunMinutes ?? 30}`,
   ];
   if (!opts.readOnly) lines.push(`public_url = "${world.url}"`);
+  // The hub believes the login only on connections from tailscaled's user (root, by
+  // default). The proxy standing in for it runs as this user, so the world names this
+  // user; `tailscaledUid: null` keeps the hub's default, which the proxy can't meet.
+  const tailscaled = opts.tailscaledUid === undefined ? process.getuid() : opts.tailscaledUid;
+  if (tailscaled !== null) lines.push(`serve_uid = ${tailscaled}`);
   fs.writeFileSync(world.config, lines.join("\n") + "\n");
 
   world.hubLog = path.join(root, "hub.log");

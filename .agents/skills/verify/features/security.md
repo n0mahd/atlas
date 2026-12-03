@@ -75,6 +75,7 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 | One-time pairing codes, 15 minutes | `pairing.spec.mjs`: single use, wrong codes, wrong hub address doesn't spend a code, expiry (with a 14-minute control) |
 | Per-machine tokens, removable | `client-api.spec.mjs` (missing/malformed/unknown/cross-kind tokens refused; unpaired machine loses access); `secrets.spec.mjs` (revoked CLI token) |
 | Socket open to others | `socket.spec.mjs`: the hub exits for folders 0755, 0770, 0701, 0707 |
+| Another process on the hub machine | `socket.spec.mjs`: with the default `serve_uid` (root), the owner's login sent straight to the socket by a process of the hub's user is refused on pages, `/install`, the API and sign-in, and so is the proxy; the hub logs the refused user id; the same bytes get in when `serve_uid` is that user (control) |
 | Links in the store (debt register) | `paths.spec.mjs`: links out of the repo and to hidden files skipped and flagged; a link to a plain file inside the repo followed |
 | Path traversal | `paths.spec.mjs`: 25 encoded and plain traversals across every parameterised route read nothing; saves to traversal paths write nothing |
 | A compromised MCP package run on the hub | Rust: `crates/atlas-gateway/src/sandbox.rs` tests (`only_narrow_unhidden_paths_are_read`: `~`, `/`, `~/.ssh`, credential and agent stores, `~/.bash_history`, the state folder, a parent of it or a link into it, sockets, `/run`, `/dev`, `/proc`, `/sys` are never shown; `a_home_behind_a_link_is_walled_off_the_same`; `only_a_bubblewrap_root_alone_can_change_is_used`), `tests/sandbox.rs` `a_home_behind_a_link_hides_the_keystore_the_same`, `tests/hub_run.rs` (`each_start_gets_its_own_work_folder`, `a_changed_command_starts_with_an_empty_home`); `hub-sandbox.spec.mjs`: a hub server reads none of the keystore, its identity, `hub.toml`, the repos or `~/.ssh`, sees only its own folder of the state, and still answers a tool call with its key; `hub-sandbox-refused.spec.mjs`: without bubblewrap none starts; Rust: `crates/atlas-gateway/tests/sandbox.rs` (its `/tmp` and work folder are its own, the network works, a daemon dies with its server) |
@@ -106,7 +107,7 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 - `e2e/journeys/security/send.spec.mjs`: closing the passkey prompt sends nothing; send needs the session, its CSRF token and the hub's origin; a stolen session without the passkey can't sign an update; the owner's passkey sends; its assertion can't be reused for another update.
 - `e2e/journeys/security/secrets.spec.mjs`: full path (send, pair, run, CLI token); no secret is written where it shouldn't be; a CLI token revoked in Settings stops working.
 - `e2e/journeys/security/client-api.spec.mjs`: missing, malformed and unknown tokens are refused on every API route; a token works only for its own API; pairing refuses a made-up code and a wrong hub address doesn't spend a real one; a machine the owner unpairs loses access at once.
-- `e2e/journeys/security/socket.spec.mjs`: an open socket folder stops the hub from starting.
+- `e2e/journeys/security/socket.spec.mjs`: an open socket folder stops the hub from starting; a local process can't claim the owner's login on the socket.
 
 ## Evidence
 - Screenshots per step in `target/verify/<run>/results/journeys-security-*/NN-*.png`: Send
@@ -126,8 +127,11 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 These protections are real, but no journey would fail if they were removed. Each line
 says why, so a green run isn't read as proof of them.
 
-- **Tailscale identity (WhoIs, `tailscale serve`)**: the test proxy stands in for
-  Tailscale and always adds the identity, so removing Tailscale's own check fails nothing.
+- **Tailscale identity (`tailscale serve`)**: the test proxy stands in for Tailscale and
+  always adds the identity, so removing Tailscale's own check fails nothing. The proxy
+  runs as the same user as the test, so a connection from a different user id that is
+  accepted (real tailscaled, as root) is never made; `crates/atlas-web/tests/peer.rs`
+  has the same limit.
 - **SSH target check and the target after `--`**: there is no real SSH host to attack; the
   fake `ssh` runs whatever it is given.
 - **`Secret<T>` (no Debug/Display/Serialize, zeroed on drop)**: a type-level rule; the

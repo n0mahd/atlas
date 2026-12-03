@@ -2,12 +2,14 @@
 //!
 //! Reads its config (default `~/.config/atlas/hub.toml`, or the path in `ATLAS_HUB_CONFIG`),
 //! then serves the UI on a Unix socket readable only by this user. `tailscale serve`
-//! puts HTTPS and the tailnet identity in front of it.
+//! puts HTTPS and the tailnet identity in front of it; the identity counts only on
+//! connections from tailscaled's user (`serve_uid`).
 
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use atlas_fs::{Sources, discover_projects};
+use atlas_tailscale::{Peer, Serve};
 use atlas_web::{Access, AppState};
 use serde::Deserialize;
 use tokio::net::UnixListener;
@@ -23,6 +25,9 @@ struct Config {
     hub_name: Option<String>,
     /// Tailscale logins allowed in, such as `user@github`.
     allowed_logins: Vec<String>,
+    /// The user id tailscaled runs as. The hub believes the login `tailscale serve` sends
+    /// only on connections from it, so other processes can't claim one. Default 0 (root).
+    serve_uid: Option<u32>,
     knowledge: String,
     public_skills: Option<String>,
     /// Folder whose git repos with agent files count as projects.
@@ -321,15 +326,34 @@ async fn main() {
         .with_skills_lock(skills_lock)
         .with_hub_walls(walls);
     state.load_gateway().await;
-    let app = atlas_web::router(state, Access::new(config.allowed_logins));
+    let serve = Serve::new(config.serve_uid.unwrap_or(Serve::DEFAULT_UID));
+    let app = atlas_web::router(state, Access::new(config.allowed_logins, serve));
 
-    let socket = config.socket.map_or_else(
+    let listener = bind_socket(&home, config.socket.as_deref(), serve.uid());
+
+    axum::serve(listener, app.into_make_service_with_connect_info::<Peer>())
+        .with_graceful_shutdown(async {
+            // systemd stops services with SIGTERM; Ctrl-C covers running by hand.
+            let mut term =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                    .unwrap_or_else(|e| fail(format!("can't watch for SIGTERM: {e}")));
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+        })
+        .await
+        .unwrap_or_else(|e| fail(e));
+}
+
+fn bind_socket(home: &Path, configured: Option<&str>, serve_uid: u32) -> UnixListener {
+    let socket = configured.map_or_else(
         || {
             let runtime = std::env::var_os("XDG_RUNTIME_DIR")
                 .unwrap_or_else(|| fail("XDG_RUNTIME_DIR is not set; give `socket` in the config"));
             PathBuf::from(runtime).join("atlas/hub.sock")
         },
-        |s| expand(&home, &s),
+        |s| expand(home, s),
     );
     if let Some(dir) = socket.parent() {
         std::fs::DirBuilder::new()
@@ -347,29 +371,43 @@ async fn main() {
         .unwrap_or_else(|e| fail(format!("can't listen on {}: {e}", socket.display())));
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))
         .unwrap_or_else(|e| fail(format!("can't restrict {}: {e}", socket.display())));
-    check_private(&socket);
+    match serve_uid_check(serve_uid, check_private(&socket)) {
+        Ok(Some(warning)) => tracing::warn!("{warning}"),
+        Ok(None) => {}
+        Err(e) => {
+            let _ = std::fs::remove_file(&socket);
+            fail(e);
+        }
+    }
     tracing::info!("listening on {}", socket.display());
+    listener
+}
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            // systemd stops services with SIGTERM; Ctrl-C covers running by hand.
-            let mut term =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                    .unwrap_or_else(|e| fail(format!("can't watch for SIGTERM: {e}")));
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = term.recv() => {}
-            }
-        })
-        .await
-        .unwrap_or_else(|e| fail(e));
+/// The socket and its folder admit only this hub's user and root, so `serve_uid` can only
+/// be one of those: root (tailscaled as the Tailscale packages run it) or the hub's own
+/// user (tailscaled in userspace mode as the same user, which the check can't tell apart
+/// from any other process of that user, hence the warning).
+fn serve_uid_check(serve_uid: u32, own_uid: u32) -> Result<Option<String>, String> {
+    if serve_uid == own_uid {
+        Ok(Some(format!(
+            "serve_uid is this hub's own user id ({own_uid}), so any process running as this user can claim a Tailscale login"
+        )))
+    } else if serve_uid == Serve::DEFAULT_UID {
+        Ok(None)
+    } else {
+        Err(format!(
+            "serve_uid = {serve_uid} can't work: only root (0) and this hub's own user ({own_uid}) can open the hub's socket, so tailscaled must run as one of them. Set serve_uid to 0, or leave it out."
+        ))
+    }
 }
 
 /// Refuses to serve if the socket's folder could let another user in: it must belong to
-/// the same user as the socket and allow nobody else.
-fn check_private(socket: &Path) {
+/// the same user as the socket and allow nobody else. Returns the hub's user id.
+fn check_private(socket: &Path) -> u32 {
     use std::os::unix::fs::MetadataExt;
-    let Some(dir) = socket.parent() else { return };
+    let Some(dir) = socket.parent() else {
+        fail(format!("{} has no folder", socket.display()));
+    };
     let (Ok(sock), Ok(folder)) = (std::fs::metadata(socket), std::fs::metadata(dir)) else {
         fail(format!("can't inspect {}", dir.display()));
     };
@@ -379,11 +417,31 @@ fn check_private(socket: &Path) {
             dir.display()
         ));
     }
+    sock.uid()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only root and the hub's own user can open the socket, so any other `serve_uid` is
+    /// refused at start instead of locking every request out.
+    #[test]
+    fn serve_uid_must_be_root_or_the_hubs_own_user() {
+        assert_eq!(serve_uid_check(0, 1000), Ok(None));
+        assert!(
+            serve_uid_check(1000, 1000)
+                .unwrap()
+                .unwrap()
+                .contains("own user id")
+        );
+        let refused = serve_uid_check(1001, 1000).unwrap_err();
+        assert!(
+            refused.contains("only root (0) and this hub's own user (1000)"),
+            "{refused}"
+        );
+        assert!(serve_uid_check(65534, 1000).is_err());
+    }
 
     /// `atlas-hub setup` from a shell and the service must use one folder, or the setup
     /// link is written where the service never looks.

@@ -11,11 +11,13 @@ use std::sync::{Arc, Mutex};
 use atlas_core::kernel::Slug;
 use atlas_fs::lock::{TreeItem, computed_hash, git_blob_sha, git_tree_sha};
 use atlas_fs::{Project, Sources};
-use atlas_web::{Access, AppState, Writer, router};
+use atlas_web::{AppState, Writer};
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use base64::Engine as _;
 use tower::ServiceExt;
+
+mod serve;
 
 const ORIGIN: &str = "https://hub.test";
 const LOGIN: &str = "owner@github";
@@ -216,7 +218,7 @@ fn hub(api: &str, global_lock: impl Fn(&Path) -> PathBuf, setup: impl Fn(&Path, 
     let state = AppState::new(sources, "test-hub", Vec::new(), Some(writer))
         .with_github_stand_in(api, global_lock(&home));
     Hub {
-        app: router(state, Access::new(vec![LOGIN.to_owned()])),
+        app: serve::hub(state, LOGIN),
         _tmp: tmp,
         home,
         knowledge,

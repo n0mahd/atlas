@@ -2,10 +2,12 @@ use std::fs;
 use std::path::Path;
 
 use atlas_fs::Sources;
-use atlas_web::{Access, AppState, router};
+use atlas_web::AppState;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use tower::ServiceExt;
+
+mod serve;
 
 const OWNER: &str = "owner@github";
 
@@ -33,9 +35,9 @@ fn app() -> (tempfile::TempDir, axum::Router) {
         public_skills: None,
         projects: Vec::new(),
     };
-    let app = router(
+    let app = serve::hub(
         AppState::new(sources, "test-hub", vec!["other-box".to_owned()], None),
-        Access::new(vec![OWNER.to_owned()]),
+        OWNER,
     );
     (tmp, app)
 }

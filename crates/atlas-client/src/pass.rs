@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use atlas_core::distribution::{KeptCopy, MAX_KEPT_EDITS, Report};
 use atlas_core::release::{Manifest, SignedRelease, SourceId};
+use atlas_verify::ApplicableRelease;
 
 use crate::config::{Config, HOW_TO_PAIR, Paths, State};
 use crate::keep::Keeper;
@@ -143,7 +144,7 @@ pub fn run(
                     .push(format!("refused update {}: {e}", signed.number));
             }
             Ok(checked) => {
-                let n = checked.manifest.number;
+                let n = checked.release.number();
                 // One pass at a time changes the copies and the agents' files.
                 if lock.is_none() {
                     match one_at_a_time(&paths.sources) {
@@ -160,11 +161,11 @@ pub fn run(
                 }
                 let copies = if dry_run {
                     let (copies, notes) =
-                        sources::existing(&checked.manifest, &paths.sources, &keeper);
+                        sources::existing(&checked.release, &paths.sources, &keeper);
                     out.lines.extend(notes);
                     copies
                 } else {
-                    sources::sync(&checked.manifest, &paths.sources, &keeper)
+                    sources::sync(&checked.release, &paths.sources, &keeper)
                 };
                 out.lines.extend(copies.notes.iter().cloned());
                 let edits = kept_edits(paths, &copies.kept, &mut out);
@@ -178,7 +179,7 @@ pub fn run(
                         paths,
                         config,
                         &copies,
-                        &checked.manifest,
+                        &checked.release,
                         (dry_run, &keeper),
                         &mut out,
                     );
@@ -190,9 +191,9 @@ pub fn run(
                         failed = true;
                     } else if !dry_run {
                         next.last_applied = Some(n);
-                        next.last_digest = Some(checked.digest);
+                        next.last_digest = Some(checked.release.digest_hex());
                         if checked.newer {
-                            next.owner_keys = checked.manifest.owner_keys;
+                            next.owner_keys = checked.release.into_manifest().owner_keys;
                         }
                         if changed {
                             out.lines.push(format!("Update {n} is applied."));
@@ -430,10 +431,11 @@ fn apply_release(
     paths: &Paths,
     config: &Config,
     copies: &Copies,
-    manifest: &Manifest,
+    release: &ApplicableRelease,
     (dry_run, keeper): (bool, &Keeper),
     out: &mut Outcome,
 ) -> bool {
+    let manifest = release.manifest();
     let number = manifest.number;
     out.problems.extend(copies.problems.iter().cloned());
     let knowledge = copies.dirs.get(&SourceId::Knowledge);

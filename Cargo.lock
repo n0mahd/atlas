@@ -393,6 +393,7 @@ dependencies = [
  "atlas-gateway",
  "atlas-keystore",
  "atlas-signer",
+ "atlas-tailscale",
  "atlas-web",
  "axum",
  "qrcode",
@@ -430,9 +431,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "atlas-tailscale"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "tokio",
+]
+
+[[package]]
 name = "atlas-verify"
 version = "0.1.0"
 dependencies = [
+ "atlas-core",
  "base64 0.23.1",
  "ciborium",
  "ed25519-dalek",
@@ -456,6 +466,7 @@ dependencies = [
  "atlas-harness",
  "atlas-keystore",
  "atlas-signer",
+ "atlas-tailscale",
  "atlas-verify",
  "atlas-web",
  "axum",

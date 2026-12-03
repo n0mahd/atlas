@@ -1312,7 +1312,6 @@ crates, the `atlasd` and `atlas-hub` binaries and services, config and state pat
 repository and the site's domain, with a migration for machines already paired. Until
 then, user-facing text says Mixtape while commands and paths still say atlas.
 
-<<<<<<< HEAD
 ## 0065 · 2026-12-03 · The landing page moves to mixtapeai.dev
 The owner bought `mixtapeai.dev` for Mixtape. The site's Worker is now `mixtape-site` and serves
 both `mixtapeai.dev` and `www.mixtapeai.dev` as Workers custom domains; the page's canonical and
@@ -1490,3 +1489,74 @@ push Knowledge:
   still unused, re-checks `mcp.toml` across `@{upstream}..<pinned>` for keys, and pushes.
   If the push fails for any reason, no signed update is stored and the error is returned so
   the owner can fix the remote and send again.
+
+## 0069 · 2026-11-28 · A checked update is a type
+`atlas_verify::verify_release` is the only way to make a `VerifiedRelease`, and it always
+checks the passkey signature over SHA-256 of the exact manifest bytes first; only then
+does it parse them and check the label against the manifest's number, so nothing unsigned
+is read as a manifest. An empty origin or relying party verifies nothing, and atlasd
+refuses a malformed hub address before anything else. Its fields are private. The hub's
+release store takes only a `VerifiedRelease`. atlasd may apply again the update it
+already applied without checking its signature again (the key that signed it may since
+have been rotated away), so its apply path (`sources::sync`, `sources::existing` and
+`pass::apply_release`) takes an `ApplicableRelease`: a `VerifiedRelease`, or what
+`atlas_verify::already_applied` returns for those exact bytes, matched by the number and
+digest atlasd stored after verifying them. The store doesn't take that type. Code that
+skips the check doesn't compile; `compile_fail` doctests in `atlas-verify`,
+`atlas-client` and `atlas-web` keep that true. The numbering rules (`Manifest::check`)
+stay in the core and run after. A `VerifiedRelease` proves the check ran, not which keys
+it ran against: the caller still passes the trusted keys.
+Owner keys have one type, `atlas_core::release::OwnerKey`, with the algorithm kept as text
+so a key of an unknown kind is ignored instead of refusing the update; `atlas-verify`
+uses it directly, so the two converters that copied it into a second type are gone, and
+so is `atlas_verify::Assertion` (the core's `Signature` is the same thing).
+
+## 0070 · 2026-11-28 · The login header counts only on tailscaled's connections
+Reading trusted `Tailscale-User-Login` (0012), and any process running as the hub's user
+could open the socket and send that header itself. Planned for this was `atlas-tailscale`
+with Tailscale WhoIs. Checked against Tailscale 1.104 (source of `ipn/ipnlocal/serve.go`
+and `ipn/localapi/localapi.go`, the identity-headers docs at
+https://tailscale.com/s/serve-headers, and a real daemon, read-only):
+- For every proxy backend, `unix:` included, `tailscale serve` deletes any `Tailscale-User-*`,
+  `Tailscale-Headers-Info` and `Tailscale-Funnel-Request` header the client sent. It then
+  runs WhoIs on the real connection itself and sets `Tailscale-User-Login`,
+  `-User-Name` and `-User-Profile-Pic`, plus `Tailscale-Headers-Info`. Tagged devices
+  and Funnel requests get no login. It also sets `X-Forwarded-For` (the peer's tailnet
+  address, no port), `X-Forwarded-Host` and `X-Forwarded-Proto`, and `Host: localhost`.
+- Over a Unix socket the backend gets no peer address except that header.
+- Any local user can call the LocalAPI WhoIs: the socket is mode 0666 and reads need no
+  operator rights. WhoIs answers for any tailnet address it is given, and every local
+  user can list those addresses with `tailscale status`.
+- So WhoIs can't bind a request to a peer here. A forger would send an allowed device's
+  address in `X-Forwarded-For`, and WhoIs would confirm it. tailscaled has already run
+  WhoIs on the real connection, so a second call adds nothing.
+- `tailscale serve` can't add a custom header, and a `unix:` target takes no path. Its
+  config is readable by every local user through the LocalAPI, so a secret placed there
+  would be no secret.
+
+What does tell tailscaled apart is the kernel. A Unix socket reports the user id of the
+process that connected (`SO_PEERCRED`), and a process can't fake it. tailscaled runs as
+root, the hub as its own user. `atlas-tailscale` therefore reads the peer's user id for
+every connection (`Peer`, axum connect info) and believes the login only when that id is
+`serve_uid` (hub config, default 0). Other connections get a 403 that says to come
+through `tailscale serve`, and the hub logs the refused id. No WhoIs, no secret, nothing
+for the installer to set up.
+
+What it doesn't stop: root, and a process of the hub's user that edits `hub.toml` or the
+hub binary and restarts the hub, or writes to the repos directly. The account still has
+to be the owner's alone. Where tailscaled runs as the hub's own user (userspace mode),
+`serve_uid` must be that id and the check can't tell them apart; the hub warns at start.
+`serve_uid` can only be 0 or the hub's own user id, because the 0700 folder and 0600
+socket admit only those two; the hub refuses any other value at start.
+The e2e proxy runs as the test's user, so worlds set `serve_uid` to it. The security
+journey shows the default refusing a forged login sent straight to the socket.
+
+What it doesn't stop either: any process on the hub machine, another local user's
+included, opening the hub's own Tailscale address. That connection really comes through
+`tailscale serve`, which attaches the hub machine's own login, and the installer puts that
+login in `allowed_logins`; so the process can read the hub and, in the first-run window
+(decision 0018), enrol the first passkey. Writes after that still need a passkey. Two real
+mitigations, documented and printed by the installer when it writes the config: a hub
+machine only the owner uses, or a Tailscale tag or separate login for the hub machine that
+isn't in `allowed_logins`. A request carrying more than one login header, or a
+`Tailscale-Funnel-Request` header, has no login.

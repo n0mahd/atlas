@@ -8,12 +8,13 @@ use std::process::Command;
 
 use atlas_core::kernel::Slug;
 use atlas_fs::{Project, Sources};
-use atlas_web::{Access, AppState, Writer, router};
+use atlas_web::{AppState, Writer};
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use tower::ServiceExt;
 
 mod common;
+mod serve;
 
 const ORIGIN: &str = "https://hub.test";
 const LOGIN: &str = "owner@github";
@@ -94,9 +95,9 @@ fn hub_with(project_files: &[(&str, &str)], applied: bool) -> Hub {
     }
     let writer = Writer::open(ORIGIN, &home.join("state"), std::time::Duration::ZERO).unwrap();
     let (cookie, csrf) = writer.test_session();
-    let app = router(
+    let app = serve::hub(
         AppState::new(sources, "test-hub", Vec::new(), Some(writer)),
-        Access::new(vec![LOGIN.to_owned()]),
+        LOGIN,
     );
     Hub {
         _tmp: tmp,

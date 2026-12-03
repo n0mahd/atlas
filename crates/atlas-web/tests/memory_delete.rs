@@ -6,10 +6,12 @@ use std::process::Command;
 use std::time::Duration;
 
 use atlas_fs::Sources;
-use atlas_web::{Access, AppState, Writer, router};
+use atlas_web::{AppState, Writer};
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use tower::ServiceExt;
+
+mod serve;
 
 const ORIGIN: &str = "https://hub.test";
 const LOGIN: &str = "owner@github";
@@ -85,7 +87,7 @@ fn hub() -> Hub {
     let writer = Writer::open(ORIGIN, &home.join("state"), Duration::from_mins(30)).unwrap();
     let (cookie, csrf) = writer.test_session();
     let state = AppState::new(sources, "test-hub", Vec::new(), Some(writer));
-    let app = router(state, Access::new(vec![LOGIN.to_owned()]));
+    let app = serve::hub(state, LOGIN);
     Hub {
         _tmp: tmp,
         knowledge,

@@ -88,19 +88,6 @@ fn forbidden(msg: &'static str) -> Response {
     (StatusCode::FORBIDDEN, msg).into_response()
 }
 
-fn verify_key(k: &OwnerKey) -> Option<atlas_verify::OwnerKey> {
-    let alg = match k.alg.as_str() {
-        "es256" => atlas_verify::KeyAlg::Es256,
-        "eddsa" => atlas_verify::KeyAlg::EdDsa,
-        _ => return None,
-    };
-    Some(atlas_verify::OwnerKey {
-        credential_id: k.credential_id.clone(),
-        alg,
-        public_key: k.public_key.clone(),
-    })
-}
-
 // ---------------------------------------------------------------- sending updates
 
 /// One sent update, for the history in Settings.
@@ -620,17 +607,20 @@ struct Done {
 fn finish_send(
     writer: &Writer,
     knowledge: &std::path::Path,
-    pinned_knowledge: Option<&str>,
-    release: &SignedRelease,
+    release: &atlas_verify::VerifiedRelease,
 ) -> Result<(), String> {
     let _guard = writer
         .git
         .lock()
         .map_err(|_| "Another save is stuck.".to_owned())?;
-    if writer.releases.get(release.number).is_some() {
+    if writer.releases.get(release.number()).is_some() {
         return Err("Another update was sent first. Send again.".to_owned());
     }
-    if let Some(commit) = pinned_knowledge {
+    if let Some(commit) = release
+        .manifest()
+        .source(&SourceId::Knowledge)
+        .map(|src| src.commit.as_str())
+    {
         let push_failed =
             |e: String| format!("Knowledge couldn't be pushed, so nothing was sent: {e}");
         let repo = atlas_git::Repo::open(knowledge).map_err(|e| push_failed(e.to_string()))?;
@@ -673,47 +663,31 @@ pub(crate) async fn send_finish(
     let Some(p) = pending else {
         return Ok(forbidden("That request expired. Send again.\n"));
     };
-    let keys: Vec<atlas_verify::OwnerKey> = w
-        .signer
-        .owner_keys()
-        .iter()
-        .filter_map(verify_key)
-        .collect();
     let rp_id = rp_id(w);
-    let assertion = atlas_verify::Assertion {
-        credential_id: req.credential.credential_id.clone(),
-        authenticator_data: req.credential.authenticator_data.clone(),
-        client_data_json: req.credential.client_data_json.clone(),
-        signature: req.credential.signature.clone(),
-    };
-    let expected = atlas_verify::Expected {
-        rp_id: &rp_id,
-        origin: w.origin(),
-        challenge: &p.digest,
-    };
-    if let Err(e) = atlas_verify::verify(&assertion, &keys, &expected) {
-        tracing::warn!("update {} signature refused: {e:?}", p.number);
-        return Ok(forbidden(
-            "That signature didn't check out, so nothing was sent.\n",
-        ));
-    }
-    let manifest: Manifest = serde_json::from_slice(&p.bytes).map_err(|_| AppError::Internal)?;
-    let pinned_knowledge = manifest
-        .source(&SourceId::Knowledge)
-        .map(|src| src.commit.as_str().to_owned());
-    let release = SignedRelease {
+    let signed = SignedRelease {
         number: p.number,
         manifest: atlas_signer::b64url(&p.bytes),
         signature: req.credential,
     };
+    let hub = atlas_verify::Hub {
+        origin: w.origin(),
+        rp_id: &rp_id,
+    };
+    let release = match atlas_verify::verify_release(signed, &w.signer.owner_keys(), &hub) {
+        Ok(release) => release,
+        Err(e) => {
+            tracing::warn!("update {} signature refused: {e:?}", p.number);
+            return Ok(forbidden(
+                "That signature didn't check out, so nothing was sent.\n",
+            ));
+        }
+    };
     let writer = Arc::clone(w);
     let knowledge = s.sources.knowledge.clone();
-    tokio::task::spawn_blocking(move || {
-        finish_send(&writer, &knowledge, pinned_knowledge.as_deref(), &release)
-    })
-    .await
-    .map_err(|_| AppError::Internal)?
-    .map_err(AppError::Bad)?;
+    tokio::task::spawn_blocking(move || finish_send(&writer, &knowledge, &release))
+        .await
+        .map_err(|_| AppError::Internal)?
+        .map_err(AppError::Bad)?;
     s.invalidate().await;
     if let Ok(mut last) = w.last_sent.lock() {
         *last = Some((p.number, p.review.others.clone()));
@@ -1284,9 +1258,9 @@ pub(crate) mod tests {
         let state = home.join("state");
         let writer =
             crate::Writer::open("https://hub.test", &state, std::time::Duration::ZERO).unwrap();
-        let app = crate::router(
+        let app = crate::test_router(
             crate::AppState::new(sources, "hub", vec!["laptop".into()], Some(writer)),
-            crate::Access::new(vec!["owner@github".into()]),
+            &["owner@github"],
         );
         (tmp, state, app)
     }
@@ -1436,9 +1410,9 @@ pub(crate) mod tests {
         let state = home.join("state");
         let writer =
             crate::Writer::open("https://hub.test", &state, std::time::Duration::ZERO).unwrap();
-        let app = crate::router(
+        let app = crate::test_router(
             crate::AppState::new(sources, "hub", vec!["laptop".into()], Some(writer)),
-            crate::Access::new(vec!["owner@github".into()]),
+            &["owner@github"],
         );
         let json = |path: &str, body: String, token: Option<&str>| {
             let mut r = Request::post(path)
@@ -1681,7 +1655,7 @@ pub(crate) mod tests {
                 }],
             };
             let state = crate::AppState::new(sources, "hub", Vec::new(), Some(writer));
-            let app = crate::router(state.clone(), crate::Access::new(vec![LOGIN.into()]));
+            let app = crate::test_router(state.clone(), &[LOGIN]);
             Self {
                 _tmp: tmp,
                 home,
@@ -1776,7 +1750,7 @@ pub(crate) mod tests {
                 projects: Vec::new(),
             };
             let state = crate::AppState::new(sources, "hub", Vec::new(), Some(writer));
-            let app = crate::router(state.clone(), crate::Access::new(vec![LOGIN.into()]));
+            let app = crate::test_router(state.clone(), &[LOGIN]);
             Self { state, app, ..self }
         }
 

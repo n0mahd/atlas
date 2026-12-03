@@ -8,10 +8,12 @@ use std::process::Command;
 
 use atlas_core::kernel::Slug;
 use atlas_fs::{Project, Sources};
-use atlas_web::{Access, AppState, Writer, router};
+use atlas_web::{AppState, Writer};
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use tower::ServiceExt;
+
+mod serve;
 
 const ORIGIN: &str = "https://hub.test";
 const LOGIN: &str = "owner@github";
@@ -126,7 +128,7 @@ fn hub() -> Hub {
     );
     let csrf = writer.auth.session(&h).unwrap().csrf;
     let state = AppState::new(sources, "test-hub", Vec::new(), Some(writer));
-    let app = router(state, Access::new(vec![LOGIN.to_owned()]));
+    let app = serve::hub(state, LOGIN);
     Hub {
         _tmp: tmp,
         home,
