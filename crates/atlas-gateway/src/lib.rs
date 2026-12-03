@@ -13,6 +13,7 @@
 
 pub mod log;
 pub mod rpc;
+pub mod sandbox;
 pub mod stdio;
 pub mod tokens;
 
@@ -117,7 +118,7 @@ impl Gateway {
             .map_err(|e| OpenError::Http(e.to_string()))?;
         Ok(Self {
             servers: RwLock::new(Arc::new(BTreeMap::new())),
-            supervisor: stdio::Supervisor::new(keystore.clone(), home.to_path_buf()),
+            supervisor: stdio::Supervisor::new(keystore.clone(), home.to_path_buf(), state_dir),
             keystore,
             tokens: GatewayTokens::open(state_dir),
             log: UseLog::open(state_dir),
@@ -129,6 +130,24 @@ impl Gateway {
     /// The check every hub-run command passes again just before it starts.
     pub fn set_guard(&self, guard: stdio::Guard) {
         self.supervisor.set_guard(guard);
+    }
+
+    /// How hub-run servers are walled off, found once when the hub starts. Until this is
+    /// called none starts.
+    pub fn set_walls(&self, walls: sandbox::Walls) {
+        self.supervisor.set_walls(walls);
+    }
+
+    /// How hub-run servers are walled off on this hub.
+    #[must_use]
+    pub fn isolation(&self) -> sandbox::Isolation {
+        self.supervisor.isolation()
+    }
+
+    /// Starts again the hub-run servers that use key `name`, after it is set, replaced or
+    /// removed. Needs a tokio runtime.
+    pub fn key_changed(&self, name: &str) {
+        self.supervisor.restart_using(name);
     }
 
     #[must_use]
@@ -449,13 +468,16 @@ impl Gateway {
         if !message.is_request() {
             return StatusCode::ACCEPTED.into_response();
         }
+        let id = message.id.as_ref();
+        if let Some(why) = self.supervisor.isolation().refusal() {
+            return json(StatusCode::OK, &rpc::error(id, rpc::INTERNAL, why));
+        }
         let Some(handle) = self.supervisor.handle(s.name.as_str()) else {
             return plain(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "That server isn't running on the hub.\n",
             );
         };
-        let id = message.id.as_ref();
         let answer = match message.method.as_deref() {
             Some("initialize") => match handle.init(Duration::from_secs(10)).await {
                 Some(init) => serde_json::json!({"jsonrpc": "2.0", "id": id, "result": &*init}),

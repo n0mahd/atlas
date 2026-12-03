@@ -129,6 +129,16 @@ impl AppState {
         }
     }
 
+    /// How the hub walls off the MCP servers it runs, found once by the binary at start.
+    /// Without it no hub-run server starts.
+    #[must_use]
+    pub fn with_hub_walls(self, walls: atlas_gateway::sandbox::Walls) -> Self {
+        if let Some(gw) = &self.gateway {
+            gw.set_walls(walls);
+        }
+        self
+    }
+
     /// Where the `skills` CLI keeps its global lock on this machine. The binary works it
     /// out (the CLI honours `XDG_STATE_HOME`); without this, `~/.agents/.skill-lock.json`.
     #[must_use]
@@ -377,7 +387,6 @@ pub fn router(state: AppState, access: Access) -> Router {
         .route("/send/review/{id}", get(distribute::review_page))
         .route("/machines/pair", post(distribute::pair_code))
         .route("/machines/pair/ssh", post(distribute::pair_ssh))
-        .route("/machines/add", post(distribute::add_machine_ui))
         .route("/machines/forget", post(distribute::forget_machine_ui))
         .route("/machines/{id}/remove", post(distribute::unpair))
         .route("/machines/{id}/gateway/revoke", post(gateway::revoke))

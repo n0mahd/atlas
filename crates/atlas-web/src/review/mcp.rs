@@ -226,10 +226,6 @@ fn facts(t: &toml::Table) -> Vec<(String, String)> {
         out.push(("Needs".to_owned(), needs.join(", ")));
     }
     if kind == "hub" {
-        out.push((
-            "Runs on".to_owned(),
-            "The hub, with access to the hub's files".to_owned(),
-        ));
         gateway_facts(&kind, t, &mut out);
     }
     out.push(("Agents".to_owned(), agents(t.get("harnesses"))));
@@ -303,6 +299,9 @@ fn from_repo(t: &toml::Table, sources: &Sources) -> bool {
 }
 
 /// The servers `head` adds or changes against `base` (none: every server is new).
+/// What a hub-run server can reach, said on its row wherever one is shown.
+pub(crate) const HUB_REACH: &str = "Runs on the hub. Can use the network, read what Mixtape shows, and reach other services on this machine.";
+
 pub(crate) fn changes(
     repo: &Repo,
     base: Option<&str>,
@@ -369,6 +368,13 @@ pub(crate) fn changes(
             atlas_core::catalog::mcp::inline_code(&text(t.get("command")), &strings(t.get("args")))
         {
             words.clone_into(&mut change.flag);
+        }
+        if text(t.get("kind")) == "hub" {
+            // The row's flag says what it can reach; inline code, if any, moves below.
+            if !change.flag.is_empty() {
+                change.notes.push(std::mem::take(&mut change.flag));
+            }
+            HUB_REACH.clone_into(&mut change.flag);
         }
         let f = facts(&t);
         match before.get(name).and_then(toml::Value::as_table) {
@@ -448,10 +454,6 @@ env = { GITHUB_TOKEN = "{secret:github}", MODE = "read" }"#,
             "{shown}"
         );
         assert!(shown.contains("env: \"MODE\" = \"read\""), "{shown}");
-        assert!(
-            shown.contains("runs on: The hub, with access to the hub's files"),
-            "{shown}"
-        );
         // Made up; not a real credential. A literal key in a hub server stays hidden.
         let t = table(
             "kind = \"hub\"\ncommand = \"x\"\nenv = { GITHUB_TOKEN = \"ghp_000000000000000000000000000000000000\" }",

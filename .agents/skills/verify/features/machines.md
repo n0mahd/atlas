@@ -9,7 +9,6 @@ watches what each machine reports, and manages machines from a workstation CLI
 - `GET /machines/list` (the list polls itself every 10 s)
 - `POST /machines/pair`
 - `POST /machines/pair/ssh`
-- `POST /machines/add`
 - `POST /machines/forget`
 - `POST /machines/{id}/remove`
 - `GET /install`
@@ -30,7 +29,8 @@ watches what each machine reports, and manages machines from a workstation CLI
   in `<state>/dist/`, the page says so and offers no command.
 - **Forget / remove**: removing a machine from its row opens a plain form confirmation
   (`confirm=1`) before forgetting the machine and unpairing its clients. Tracking a machine
-  before pairing remains available through the CLI and `POST /machines/add`.
+  before pairing remains available through the CLI (`atlasd machines track` /
+  `POST /api/admin/machines`).
 - **Unpair** a client (labelled **Unpair**, with confirmation): its token stops working; its files stay.
 - **Status**: the title count pluralises ("1 machine" vs "N machines"); per machine "N paired",
   per client "Update N, up to date · seen just now" or "Update N, 1 behind", problems it
@@ -103,11 +103,6 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
 - Only the build for this machine's architecture is published and checked.
 - Reloading Settings right after creating a CLI token resubmits the POST (no redirect after
   it), which would create a second token; the journey navigates instead.
-
-- `POST /machines/add` (track a machine by name from the page) has no form on the page any
-  more; tracking is driven through `atlasd machines track` in `cli.spec.mjs`, and the
-  route only by the hub's HTTP tests. The hub-name and bad-name refusals on the page
-  aren't driven.
 
 ## Gotchas
 - The SSH form and the ssh variant only exist after **Add a machine** (or a failed SSH
