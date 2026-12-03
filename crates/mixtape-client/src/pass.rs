@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use mixtape_core::distribution::{KeptCopy, MAX_KEPT_EDITS, Report};
 use mixtape_core::release::{Manifest, SignedRelease, SourceId};
-use mixtape_verify::ApplicableRelease;
+use mixtape_verify::{ApplicableRelease, TrustLevel};
 
 use crate::config::{Config, HOW_TO_PAIR, Paths, State};
 use crate::keep::Keeper;
@@ -141,7 +141,7 @@ pub fn run(
             out.lines.push(line.to_owned());
             out.summary.push(line.to_owned());
         }
-        Fetched::Release(signed) => match release::check(&signed, state, &config.hub) {
+        Fetched::Release(signed) => match release::check_at(&signed, state, &config.hub, now) {
             Err(e) => {
                 failed = true;
                 out.problems
@@ -214,6 +214,13 @@ fn run_checked(
     out: &mut Outcome,
 ) -> (bool, Option<u64>) {
     let n = checked.release.number();
+    if checked.newer
+        && matches!(checked.release.trust_level(), TrustLevel::Delegated { .. })
+        && let Err(reason) = crate::scope::check_manifest(checked.release.manifest(), state)
+    {
+        out.problems.push(format!("refused update {n}: {reason}"));
+        return (false, None);
+    }
     let copies = if dry_run {
         let (copies, notes) = sources::existing(&checked.release, &paths.sources, hub, keeper);
         out.lines.extend(notes);
@@ -245,8 +252,11 @@ fn run_checked(
     if ok && !dry_run {
         next.last_applied = Some(n);
         next.last_digest = Some(checked.release.digest_hex());
-        if checked.newer {
-            next.owner_keys = checked.release.into_manifest().owner_keys;
+        if checked.newer && checked.release.trust_level() == TrustLevel::Owner {
+            let manifest = checked.release.into_manifest();
+            next.owner_keys = manifest.owner_keys;
+            next.last_projects = manifest.projects;
+            next.last_sources = manifest.sources.into_iter().map(|s| s.id).collect();
         }
         if changed {
             out.lines.push(format!("Update {n} is applied."));

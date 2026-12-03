@@ -174,8 +174,7 @@ fn pair(
     .save(&paths.config)?;
     State {
         owner_keys: resp.owner_keys,
-        last_applied: None,
-        last_digest: None,
+        ..State::default()
     }
     .save(&paths.state)?;
     // Mint this machine's gateway token while the hub is reachable so the built-in

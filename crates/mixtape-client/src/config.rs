@@ -4,7 +4,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use mixtape_core::release::OwnerKey;
+use mixtape_core::release::{OwnerKey, ProjectRef, SourceId};
 use serde::{Deserialize, Serialize};
 
 use crate::fsx;
@@ -212,6 +212,14 @@ pub struct State {
     /// again to fix drift even after it rotated away the key that signed it.
     #[serde(default)]
     pub last_digest: Option<String>,
+    /// Projects from the last applied owner-signed release, so a delegated update cannot
+    /// add, remove, or repoint project remotes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub last_projects: Vec<ProjectRef>,
+    /// Sources present in the last applied owner-signed release, so a delegated update
+    /// cannot introduce a new source repo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub last_sources: Vec<SourceId>,
 }
 
 impl State {

@@ -351,7 +351,7 @@ pub(crate) async fn create(
     };
     let next = format!("/subagents/{name}");
     match commit(&s, &headers, &form, plan).await {
-        Ok(o) => Ok(respond(&s, &headers, &o, &next)),
+        Ok(o) => Ok(respond(&s, &headers, &o, &next).await),
         Err(ChangeError::Refused(msg)) => fail(msg).await,
         Err(e) => Ok(e.into_response(&headers)),
     }
@@ -461,7 +461,7 @@ pub(crate) async fn save(
     };
     let next = format!("/subagents/{name}");
     match commit(&s, &headers, &form, plan).await {
-        Ok(o) => Ok(respond(&s, &headers, &o, &next)),
+        Ok(o) => Ok(respond(&s, &headers, &o, &next).await),
         Err(ChangeError::Refused(msg)) => fail(msg).await,
         Err(e) => Ok(e.into_response(&headers)),
     }
@@ -483,7 +483,7 @@ pub(crate) async fn delete(
         Err(msg) => Err(ChangeError::Refused(msg)),
     };
     Ok(match answer {
-        Ok(o) => respond(&s, &headers, &o, &format!("{LIST}?done=subagent-deleted")),
+        Ok(o) => respond(&s, &headers, &o, &format!("{LIST}?done=subagent-deleted")).await,
         Err(e) => e.into_response(&headers),
     })
 }
@@ -517,7 +517,7 @@ pub(crate) async fn bring_in(
         Err(msg) => Err(ChangeError::Refused(msg)),
     };
     Ok(match answer {
-        Ok(o) => respond(&s, &headers, &o, &next),
+        Ok(o) => respond(&s, &headers, &o, &next).await,
         Err(e) => e.into_response(&headers),
     })
 }
@@ -543,7 +543,7 @@ pub(crate) async fn keep(
     )
     .await;
     Ok(match answer {
-        Ok(o) => respond(&s, &headers, &o, &format!("{LIST}?done=kept")),
+        Ok(o) => respond(&s, &headers, &o, &format!("{LIST}?done=kept")).await,
         Err(e) => e.into_response(&headers),
     })
 }

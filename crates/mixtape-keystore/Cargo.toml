@@ -12,7 +12,7 @@ mixtape-core = { path = "../mixtape-core" }
 # own identity, scrypt for passphrase backups; no optional features.
 age = { version = "=0.12.1", default-features = false }
 thiserror.workspace = true
-zeroize = "1"
+zeroize.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

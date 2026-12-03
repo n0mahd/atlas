@@ -658,7 +658,7 @@ pub(crate) async fn commit(
 ) -> Response {
     let (repos, apply) = to_change(plans);
     match change::commit_change(s, headers, csrf, repos, apply).await {
-        Ok(outcome) => change::respond(s, headers, &outcome, next),
+        Ok(outcome) => change::respond(s, headers, &outcome, next).await,
         Err(e) => e.into_response(headers),
     }
 }
@@ -694,7 +694,8 @@ pub(crate) async fn bring_skill(
                 &headers,
                 &Outcome::Unchanged,
                 &with_done("/skills", "already"),
-            );
+            )
+            .await;
         }
         Some(_) => {
             return axum::response::Redirect::to(&format!(
@@ -832,7 +833,7 @@ pub(crate) async fn bring_all_skills(
         });
     }
     if writes.is_empty() {
-        return change::respond(&s, &headers, &Outcome::Unchanged, "/skills");
+        return change::respond(&s, &headers, &Outcome::Unchanged, "/skills").await;
     }
     let message = format!(
         "Bring {} into Mixtape",
@@ -938,7 +939,7 @@ pub(crate) async fn bring_note(
     };
     let next = with_done(&memory_next(&snap, &f.scope), "notes");
     match note.state {
-        NoteState::Same => return change::respond(&s, &headers, &Outcome::Unchanged, &next),
+        NoteState::Same => return change::respond(&s, &headers, &Outcome::Unchanged, &next).await,
         NoteState::Differs if f.replace.is_none() => {
             return refuse(
                 &headers,
@@ -1005,7 +1006,7 @@ pub(crate) async fn bring_all_notes(
     }
     let next = with_done(&memory_next(&snap, &f.scope), "notes");
     if writes.is_empty() {
-        return change::respond(&s, &headers, &Outcome::Unchanged, &next);
+        return change::respond(&s, &headers, &Outcome::Unchanged, &next).await;
     }
     let message = format!(
         "Bring {} into Mixtape",
@@ -1137,7 +1138,7 @@ pub(crate) async fn bring_all_hooks(
         count += 1;
     }
     if writes.is_empty() {
-        return change::respond(&s, &headers, &Outcome::Unchanged, "/hooks");
+        return change::respond(&s, &headers, &Outcome::Unchanged, "/hooks").await;
     }
     let message = format!(
         "Bring {} into Mixtape",

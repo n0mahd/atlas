@@ -14,6 +14,64 @@ use crate::kernel::{Slug, TreeHash};
 /// bump would make every older client refuse every update until it is upgraded.
 pub const FORMAT: u32 = 1;
 
+/// Maximum lifetime of a timed passkey delegation (24 hours, in seconds).
+pub const MAX_DELEGATION_TTL: u64 = 24 * 3600;
+
+/// What a timed passkey delegation permits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DelegationScope {
+    /// Routine background updates only: skills, instructions, memory, placements, and
+    /// non-executing commands/subagents. Never hooks, MCP servers, key changes, project
+    /// remote changes, executable scripts, symlinks, or scanner-flagged content.
+    RoutineOnly,
+}
+
+/// An owner-authorised timed delegation granting an ephemeral hub Ed25519 key permission
+/// to sign routine updates until `expires_at`. Serialised once; the owner's passkey signs
+/// SHA-256 of those exact bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Delegation {
+    pub format: u32,
+    /// The hub's origin; the owner's passkey assertion is checked against it.
+    pub hub: String,
+    /// Base64url (unpadded) 32-byte Ed25519 public key of the ephemeral delegate.
+    pub delegate_public_key: String,
+    /// Seconds since the Unix epoch when the delegation was issued.
+    pub issued_at: u64,
+    /// Seconds since the Unix epoch when the delegation expires.
+    pub expires_at: u64,
+    pub scope: DelegationScope,
+}
+
+/// A serialised [`Delegation`] together with the owner passkey assertion over
+/// `SHA-256(bytes)`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedDelegation {
+    /// Exact JSON bytes of the [`Delegation`] that the owner's passkey signed.
+    pub bytes: Vec<u8>,
+    /// Owner passkey WebAuthn assertion with challenge `SHA-256(bytes)`.
+    pub signature: Signature,
+}
+
+/// A release signature produced by an ephemeral Ed25519 key backed by an owner-signed
+/// [`SignedDelegation`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DelegatedSignature {
+    pub delegation: SignedDelegation,
+    /// Base64url (unpadded) 64-byte Ed25519 signature over `SHA-256(manifest_bytes)`.
+    pub signature: String,
+}
+
+/// How a verified release was authorised.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TrustLevel {
+    /// Signed directly by an enrolled owner passkey.
+    Owner,
+    /// Signed by an ephemeral key authorised under an owner-signed routine-only delegation.
+    Delegated { expires_at: u64 },
+}
+
 /// Which store repo a source is.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", tag = "kind", content = "name")]
@@ -318,14 +376,44 @@ impl Manifest {
     }
 }
 
-/// A release as stored and shipped: the manifest's exact bytes and the passkey assertion
+/// A release as stored and shipped: the manifest's exact bytes and either the owner's
+/// passkey assertion (`signature`) or an owner-delegated ephemeral signature (`delegated`)
 /// over their digest.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedRelease {
     pub number: u64,
     /// The manifest's JSON, base64url without padding: these bytes are what was signed.
     pub manifest: String,
-    pub signature: Signature,
+    /// Owner passkey WebAuthn assertion over `SHA-256(manifest_bytes)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<Signature>,
+    /// Timed routine-only delegation and Ed25519 signature over `SHA-256(manifest_bytes)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegated: Option<DelegatedSignature>,
+}
+
+impl SignedRelease {
+    /// Builds an owner-signed release.
+    #[must_use]
+    pub fn owner(number: u64, manifest: String, signature: Signature) -> Self {
+        Self {
+            number,
+            manifest,
+            signature: Some(signature),
+            delegated: None,
+        }
+    }
+
+    /// Builds a delegated release.
+    #[must_use]
+    pub fn delegated(number: u64, manifest: String, delegated: DelegatedSignature) -> Self {
+        Self {
+            number,
+            manifest,
+            signature: None,
+            delegated: Some(delegated),
+        }
+    }
 }
 
 /// A WebAuthn assertion, fields base64url without padding.
@@ -543,5 +631,56 @@ mod tests {
         // What builds already out there read: with a remote, the same shape as before.
         let with = serde_json::to_value(manifest(5)).unwrap();
         assert_eq!(with["sources"][0]["remote"], "https://git.example/k.git");
+    }
+
+    #[test]
+    fn delegation_and_signed_release_shapes_are_backward_compatible() {
+        let sig = Signature {
+            credential_id: "cred".into(),
+            authenticator_data: "auth".into(),
+            client_data_json: "cd".into(),
+            signature: "sig".into(),
+        };
+        let legacy_json = r#"{"number":3,"manifest":"bWFuaWZlc3Q","signature":{"credential_id":"cred","authenticator_data":"auth","client_data_json":"cd","signature":"sig"}}"#;
+        let owner = SignedRelease::owner(3, "bWFuaWZlc3Q".into(), sig.clone());
+        assert_eq!(serde_json::to_string(&owner).unwrap(), legacy_json);
+        assert_eq!(
+            serde_json::from_str::<SignedRelease>(legacy_json).unwrap(),
+            owner
+        );
+
+        let delegation = Delegation {
+            format: FORMAT,
+            hub: "https://hub.example".into(),
+            delegate_public_key: "pk".into(),
+            issued_at: 1000,
+            expires_at: 1000 + MAX_DELEGATION_TTL,
+            scope: DelegationScope::RoutineOnly,
+        };
+        let del_json = serde_json::to_string(&delegation).unwrap();
+        assert!(del_json.contains(r#""scope":"routine-only""#), "{del_json}");
+        assert_eq!(
+            serde_json::from_str::<Delegation>(&del_json).unwrap(),
+            delegation
+        );
+
+        let del_release = SignedRelease::delegated(
+            4,
+            "bWFuaWZlc3Q".into(),
+            DelegatedSignature {
+                delegation: SignedDelegation {
+                    bytes: del_json.into_bytes(),
+                    signature: sig,
+                },
+                signature: "ed25519sig".into(),
+            },
+        );
+        let serialized = serde_json::to_string(&del_release).unwrap();
+        assert!(!serialized.contains(r#""signature":null"#));
+        assert!(serialized.contains(r#""delegated":"#));
+        assert_eq!(
+            serde_json::from_str::<SignedRelease>(&serialized).unwrap(),
+            del_release
+        );
     }
 }

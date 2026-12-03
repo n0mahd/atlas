@@ -171,6 +171,19 @@ pub(crate) async fn edit_placements(
 struct Done {
     next: String,
     send: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    sent: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    update: Option<u64>,
+}
+
+fn append_sent_param(next: &str) -> String {
+    let (path, fragment) = match next.split_once('#') {
+        Some((p, f)) => (p, format!("#{f}")),
+        None => (next, String::new()),
+    };
+    let sep = if path.contains('?') { '&' } else { '?' };
+    format!("{path}{sep}sent=1{fragment}")
 }
 
 /// Adds the flash parameters of an edit save (`saved=<sha>` and `pushed`/`pushfailed`/
@@ -199,19 +212,37 @@ fn with_flash(next: &str, outcome: &Outcome) -> String {
 }
 
 /// The answer to a change: JSON `{next, send}` for the page script (which then asks for
-/// the passkey tap that sends it), or a redirect without script.
-pub(crate) fn respond(
+/// the passkey tap that sends it), or `{next, send: false, sent: true, update}` when an
+/// active timed delegation auto-released a routine change, or a redirect without script.
+pub(crate) async fn respond(
     s: &AppState,
     headers: &HeaderMap,
     outcome: &Outcome,
     next: &str,
 ) -> Response {
-    let next = with_flash(next, outcome);
+    let mut next = with_flash(next, outcome);
     let knowledge =
         matches!(outcome, Outcome::Committed { kinds, .. } if kinds.contains(&RepoKind::Knowledge));
-    let send = knowledge && s.writer.as_ref().is_some_and(|w| w.settings().send_on_save);
+    let want_send = knowledge && s.writer.as_ref().is_some_and(|w| w.settings().send_on_save);
+    let (send, auto_sent, update) = if want_send {
+        match crate::distribute::try_auto_release(s).await {
+            crate::distribute::AutoReleaseOutcome::Released(n) => {
+                next = append_sent_param(&next);
+                (false, true, Some(n))
+            }
+            _ => (true, false, None),
+        }
+    } else {
+        (false, false, None)
+    };
     if wants_json(headers) {
-        Json(Done { next, send }).into_response()
+        Json(Done {
+            next,
+            send,
+            sent: auto_sent,
+            update,
+        })
+        .into_response()
     } else {
         Redirect::to(&next).into_response()
     }

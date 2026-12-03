@@ -2377,6 +2377,7 @@ dependencies = [
  "askama",
  "axum",
  "base64 0.23.1",
+ "ed25519-dalek",
  "mixtape-core",
  "mixtape-fs",
  "mixtape-git",
@@ -2547,6 +2548,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "diffy",
+ "ed25519-dalek",
  "form_urlencoded",
  "http-body",
  "mixtape-client",
@@ -2572,6 +2574,7 @@ dependencies = [
  "tower",
  "tracing",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

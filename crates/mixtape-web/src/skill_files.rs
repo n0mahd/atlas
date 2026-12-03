@@ -277,7 +277,7 @@ pub(crate) async fn save(
     }
     .await;
     match result {
-        Ok(outcome) => change::respond(&s, &headers, &outcome, &at.href()),
+        Ok(outcome) => change::respond(&s, &headers, &outcome, &at.href()).await,
         Err(ChangeError::Refused(msg)) if !wants_json(&headers) => {
             render_editor(&s, &headers, &at, &rel, &f.text, &f.base, msg)
                 .await
@@ -652,7 +652,7 @@ pub(crate) async fn change_files(
         message,
     }];
     match change::commit_change(&s, &headers, &f.csrf, repos, apply).await {
-        Ok(outcome) => change::respond(&s, &headers, &outcome, &at.href()),
+        Ok(outcome) => change::respond(&s, &headers, &outcome, &at.href()).await,
         Err(ChangeError::Refused(msg)) => refuse(&s, &headers, &at, &f, op, msg).await,
         Err(e) => e.into_response(&headers),
     }

@@ -16,9 +16,16 @@
 
 use base64::Engine as _;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
-use mixtape_core::release::{KeyAlg, Manifest, OwnerKey, Signature, SignedRelease};
+pub use mixtape_core::release::TrustLevel;
+use mixtape_core::release::{
+    Delegation, DelegationScope, FORMAT, KeyAlg, MAX_DELEGATION_TTL, Manifest, OwnerKey,
+    ReleaseRejected, Signature, SignedDelegation, SignedRelease,
+};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+
+/// Maximum clock skew tolerated when checking a delegation's `issued_at` (5 minutes).
+const DELEGATION_CLOCK_SKEW_SECS: u64 = 300;
 
 /// Base64url without padding on encode; padding is tolerated on decode.
 const B64: GeneralPurpose = GeneralPurpose::new(
@@ -79,6 +86,15 @@ pub enum VerifyError {
     /// The signature doesn't verify under the owner key.
     #[error("the signature doesn't verify")]
     BadSignature,
+    /// The delegation's expiry time has passed.
+    #[error("the delegation has expired")]
+    DelegationExpired,
+    /// The delegation payload broke a validity rule.
+    #[error("invalid delegation: {0}")]
+    DelegationInvalid(&'static str),
+    /// The delegation's scope doesn't allow the requested action.
+    #[error("the delegation scope does not allow this action")]
+    DelegationScopeExceeded,
 }
 
 /// The fields of `CollectedClientData` that the check reads. Duplicate fields
@@ -339,6 +355,7 @@ pub struct VerifiedRelease {
     signed: SignedRelease,
     manifest: Manifest,
     digest: [u8; 32],
+    trust: TrustLevel,
 }
 
 impl VerifiedRelease {
@@ -359,7 +376,7 @@ impl VerifiedRelease {
         self.manifest.number
     }
 
-    /// SHA-256 of the manifest bytes: the challenge the passkey signed.
+    /// SHA-256 of the manifest bytes: the challenge the passkey or delegate signed.
     #[must_use]
     pub fn digest(&self) -> [u8; 32] {
         self.digest
@@ -369,6 +386,12 @@ impl VerifiedRelease {
     #[must_use]
     pub fn digest_hex(&self) -> String {
         hex(&self.digest)
+    }
+
+    /// Whether this release was signed directly by an owner passkey or via a delegation.
+    #[must_use]
+    pub fn trust_level(&self) -> TrustLevel {
+        self.trust
     }
 }
 
@@ -387,6 +410,7 @@ pub struct ApplicableRelease {
     signed: SignedRelease,
     manifest: Manifest,
     digest: [u8; 32],
+    trust: TrustLevel,
 }
 
 impl From<VerifiedRelease> for ApplicableRelease {
@@ -395,6 +419,7 @@ impl From<VerifiedRelease> for ApplicableRelease {
             signed: v.signed,
             manifest: v.manifest,
             digest: v.digest,
+            trust: v.trust,
         }
     }
 }
@@ -423,6 +448,12 @@ impl ApplicableRelease {
         &self.signed
     }
 
+    /// Whether this release was signed directly by an owner passkey or via a delegation.
+    #[must_use]
+    pub fn trust_level(&self) -> TrustLevel {
+        self.trust
+    }
+
     /// The manifest, for a caller that no longer needs the rest.
     #[must_use]
     pub fn into_manifest(self) -> Manifest {
@@ -438,6 +469,9 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
+/// Alias for [`ReleaseRefused`].
+pub type ReleaseError = ReleaseRefused;
+
 /// Why an update was refused.
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ReleaseRefused {
@@ -445,13 +479,100 @@ pub enum ReleaseRefused {
     Encoding,
     #[error("its signature was refused: {0}")]
     Signature(VerifyError),
+    #[error(
+        "the update must carry either an owner signature or a delegated signature, not both or neither"
+    )]
+    AmbiguousSignature,
+    #[error("the first update on a machine must be signed by an owner passkey")]
+    DelegatedFirstRelease,
+    #[error("a delegated update cannot change trusted owner passkeys")]
+    DelegatedKeyChange,
     #[error("its manifest isn't valid: {0}")]
     Manifest(String),
     #[error("it is labelled {label} but its manifest says {manifest}")]
     Label { label: u64, manifest: u64 },
+    #[error("{0}")]
+    Rejected(ReleaseRejected),
     /// For [`already_applied`]: these aren't the bytes applied before.
     #[error("it isn't the update applied before")]
     NotApplied,
+}
+
+/// Extracts `(origin, rp_id)` from a hub URL such as `https://mixtape.example.ts.net:7443`.
+fn parse_hub(hub: &str) -> Result<(String, String), VerifyError> {
+    let (scheme, rest) = hub.split_once("://").ok_or(VerifyError::NoHub)?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "https" && scheme != "http" {
+        return Err(VerifyError::NoHub);
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') {
+        return Err(VerifyError::NoHub);
+    }
+    let authority = authority.to_ascii_lowercase();
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next().unwrap_or_default().to_owned()
+    } else {
+        authority.split(':').next().unwrap_or_default().to_owned()
+    };
+    if host.is_empty() {
+        return Err(VerifyError::NoHub);
+    }
+    Ok((format!("{scheme}://{authority}"), host))
+}
+
+/// Verifies an owner-signed timed delegation against `keys` for `hub` at Unix time `now`.
+///
+/// The owner passkey WebAuthn assertion over `SHA-256(delegation.bytes)` is checked before
+/// parsing the delegation payload.
+///
+/// # Errors
+/// The first verification or validity rule that fails.
+pub fn verify_delegation(
+    delegation: &SignedDelegation,
+    hub: &str,
+    keys: &[OwnerKey],
+    now: u64,
+) -> Result<Delegation, VerifyError> {
+    let (origin, rp_id) = parse_hub(hub)?;
+    let challenge: [u8; 32] = Sha256::digest(&delegation.bytes).into();
+    let expected = Expected {
+        rp_id: &rp_id,
+        origin: &origin,
+        challenge: &challenge,
+    };
+    verify(&delegation.signature, keys, &expected)?;
+
+    let parsed: Delegation = serde_json::from_slice(&delegation.bytes)
+        .map_err(|_| VerifyError::DelegationInvalid("malformed payload"))?;
+    if parsed.format != FORMAT {
+        return Err(VerifyError::DelegationInvalid("unsupported format"));
+    }
+    if parsed.hub != hub && parsed.hub != origin {
+        return Err(VerifyError::DelegationInvalid("wrong hub"));
+    }
+    if parsed.scope != DelegationScope::RoutineOnly {
+        return Err(VerifyError::DelegationScopeExceeded);
+    }
+    // Validate that the delegate public key is a valid 32-byte Ed25519 point.
+    let pk_bytes = decode(&parsed.delegate_public_key, "delegate public key")?;
+    let _ = Key::parse(KeyAlg::EdDsa, &pk_bytes)?;
+
+    if parsed.expires_at <= parsed.issued_at {
+        return Err(VerifyError::DelegationInvalid(
+            "expiry must be after issuance",
+        ));
+    }
+    if parsed.expires_at - parsed.issued_at > MAX_DELEGATION_TTL {
+        return Err(VerifyError::DelegationInvalid("duration exceeds 24 hours"));
+    }
+    if parsed.issued_at > now.saturating_add(DELEGATION_CLOCK_SKEW_SECS) {
+        return Err(VerifyError::DelegationInvalid("issued in the future"));
+    }
+    if now >= parsed.expires_at {
+        return Err(VerifyError::DelegationExpired);
+    }
+    Ok(parsed)
 }
 
 /// Decodes the manifest bytes; the digest is SHA-256 of them.
@@ -476,12 +597,85 @@ fn parse(signed: &SignedRelease, bytes: &[u8]) -> Result<Manifest, ReleaseRefuse
     Ok(manifest)
 }
 
-/// Checks a signed update: the passkey signature over SHA-256 of its exact manifest
+/// Checks a signed update (either owner-signed or delegated) against `keys` for `hub`,
+/// enforcing release rules (`Manifest::check`), monotonic numbering after `last_applied`,
+/// and timed delegation rules at Unix time `now`.
+///
+/// Signatures are always checked before parsing the manifest bytes.
+///
+/// # Errors
+/// The first check that fails.
+pub fn verify_release_at(
+    release: &SignedRelease,
+    hub: &str,
+    keys: &[OwnerKey],
+    last_applied: Option<u64>,
+    now: u64,
+) -> Result<VerifiedRelease, ReleaseError> {
+    let (bytes, digest) = manifest_bytes(release)?;
+    match (&release.signature, &release.delegated) {
+        (Some(sig), None) => {
+            let (origin, rp_id) = parse_hub(hub).map_err(ReleaseRefused::Signature)?;
+            let expected = Expected {
+                rp_id: &rp_id,
+                origin: &origin,
+                challenge: &digest,
+            };
+            verify(sig, keys, &expected).map_err(ReleaseRefused::Signature)?;
+            let manifest = parse(release, &bytes)?;
+            manifest
+                .check(hub, last_applied)
+                .map_err(ReleaseRefused::Rejected)?;
+            Ok(VerifiedRelease {
+                signed: release.clone(),
+                manifest,
+                digest,
+                trust: TrustLevel::Owner,
+            })
+        }
+        (None, Some(del)) => {
+            if last_applied.is_none() {
+                return Err(ReleaseRefused::DelegatedFirstRelease);
+            }
+            let delegation = verify_delegation(&del.delegation, hub, keys, now)
+                .map_err(ReleaseRefused::Signature)?;
+            let pk_bytes = decode(&delegation.delegate_public_key, "delegate public key")
+                .map_err(ReleaseRefused::Signature)?;
+            let key = Key::parse(KeyAlg::EdDsa, &pk_bytes).map_err(ReleaseRefused::Signature)?;
+            let sig_bytes =
+                decode(&del.signature, "signature").map_err(ReleaseRefused::Signature)?;
+            key.verify(&digest, &sig_bytes)
+                .map_err(ReleaseRefused::Signature)?;
+            let manifest = parse(release, &bytes)?;
+            manifest
+                .check(hub, last_applied)
+                .map_err(ReleaseRefused::Rejected)?;
+            if manifest.owner_keys != keys {
+                return Err(ReleaseRefused::DelegatedKeyChange);
+            }
+            if manifest.created > delegation.expires_at {
+                return Err(ReleaseRefused::Signature(VerifyError::DelegationExpired));
+            }
+            Ok(VerifiedRelease {
+                signed: release.clone(),
+                manifest,
+                digest,
+                trust: TrustLevel::Delegated {
+                    expires_at: delegation.expires_at,
+                },
+            })
+        }
+        (Some(_), Some(_)) | (None, None) => Err(ReleaseRefused::AmbiguousSignature),
+    }
+}
+
+/// Checks an owner-signed update: the passkey signature over SHA-256 of its exact manifest
 /// bytes was made by one of `keys` for `hub`. Only then are the bytes parsed and the label
 /// compared with the manifest's number, so nothing unsigned is ever read as a manifest.
 ///
 /// Nothing about the update's rules (numbers only going up, the hub named in the
-/// manifest) is checked here; see `mixtape_core::release::Manifest::check`.
+/// manifest) is checked here; see `mixtape_core::release::Manifest::check` or
+/// [`verify_release_at`].
 ///
 /// # Errors
 /// The first check that fails.
@@ -491,17 +685,21 @@ pub fn verify_release(
     hub: &Hub,
 ) -> Result<VerifiedRelease, ReleaseRefused> {
     let (bytes, digest) = manifest_bytes(&signed)?;
+    let (Some(sig), None) = (&signed.signature, &signed.delegated) else {
+        return Err(ReleaseRefused::AmbiguousSignature);
+    };
     let expected = Expected {
         rp_id: hub.rp_id,
         origin: hub.origin,
         challenge: &digest,
     };
-    verify(&signed.signature, keys, &expected).map_err(ReleaseRefused::Signature)?;
+    verify(sig, keys, &expected).map_err(ReleaseRefused::Signature)?;
     let manifest = parse(&signed, &bytes)?;
     Ok(VerifiedRelease {
         signed,
         manifest,
         digest,
+        trust: TrustLevel::Owner,
     })
 }
 
@@ -526,5 +724,6 @@ pub fn already_applied(
         signed,
         manifest,
         digest,
+        trust: TrustLevel::Owner,
     })
 }

@@ -599,11 +599,11 @@ pub(crate) async fn run(
     }
     plans.extend(plans_after);
     if plans.is_empty() {
-        return change::respond(&s, &headers, &change::Outcome::Unchanged, "/skills/tidy");
+        return change::respond(&s, &headers, &change::Outcome::Unchanged, "/skills/tidy").await;
     }
     let (repos, apply) = import::to_change(plans);
     match change::commit_change(&s, &headers, &p.csrf, repos, apply).await {
-        Ok(outcome) => change::respond(&s, &headers, &outcome, "/skills/tidy"),
+        Ok(outcome) => change::respond(&s, &headers, &outcome, "/skills/tidy").await,
         Err(e) => e.into_response(&headers),
     }
     .into_response()

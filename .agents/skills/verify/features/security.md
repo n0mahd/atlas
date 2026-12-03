@@ -36,6 +36,10 @@ until the product changes.
 - `GET /releases`
 - `POST /send/start`
 - `POST /send/finish`
+- `POST /delegation/start`
+- `POST /delegation/finish`
+- `POST /delegation/revoke`
+- `GET /delegation/status`
 - `POST /machines/pair`
 - `POST /machines/pair/ssh`
 - `POST /machines/forget`
@@ -62,7 +66,7 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 
 | Threat / promise | Proven by |
 |---|---|
-| Hub compromise: the hub can't sign | `updates.spec.mjs`: edited update bytes refused; update signed by a key the machine never enrolled refused (with a control signed by the owner's key, accepted); `send.spec.mjs`: a stolen session can't finish a send without the passkey, and an old owner assertion can't sign a new update |
+| Hub compromise: the hub can't sign | `updates.spec.mjs`: edited update bytes refused; update signed by a key the machine never enrolled refused (with a control signed by the owner's key, accepted); `send.spec.mjs`: a stolen session can't finish a send without the passkey, and an old owner assertion can't sign a new update. Timed 24-hour delegation (`POST /delegation/start`, `POST /delegation/finish`, `POST /delegation/revoke`, `GET /delegation/status`) requires a passkey tap and is cryptographically bounded to routine-only diffs on every client (`crates/mixtape-verify/tests/verify.rs`, `crates/mixtape-client/tests/delegation.rs`, `crates/mixtape-web/src/delegation.rs`) |
 | Passkey enrolment | `enrolment.spec.mjs`: first run claimed once; enrol needs a session and its CSRF token once a passkey exists; setup link works once; `enrolment-clock.spec.mjs`: first-run window closes, setup link expires |
 | Another tailnet device | `identity.spec.mjs` (no login, near-miss logins, socket 0600 in a 0700 folder); `stranger.spec.mjs` (login not allowed, forged header replaced by the proxy, no first-run enrolment); `sessions.spec.mjs`; `client-api.spec.mjs` |
 | Hub web process starting SSH sessions | `sessions.spec.mjs`: `POST /machines/pair/ssh` refused without session, CSRF or same origin |

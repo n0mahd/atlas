@@ -1,7 +1,9 @@
 //! Deciding whether a release from the hub may be applied.
 
-use mixtape_core::release::SignedRelease;
-use mixtape_verify::{ApplicableRelease, Hub};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use mixtape_core::release::{ReleaseRejected, SignedRelease};
+use mixtape_verify::{ApplicableRelease, ReleaseRefused};
 
 use crate::config::State;
 
@@ -43,61 +45,79 @@ pub fn origin_and_rp(hub: &str) -> Result<(String, String), String> {
     Ok((format!("{scheme}://{authority}"), host))
 }
 
-/// Checks a release against what this login trusts.
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Checks a release against what this login trusts, using the current wall-clock time.
 ///
-/// The manifest's exact bytes must carry a passkey signature by a trusted key for this
-/// hub, and its number must not go below the last applied one. The release already
-/// applied (same number, same bytes) passes without a signature check, so it can be
-/// applied again even if it rotated away the key that signed it.
+/// See [`check_at`] for details.
 ///
 /// # Errors
 /// Why the release is refused, in words.
 pub fn check(signed: &SignedRelease, state: &State, hub: &str) -> Result<Checked, String> {
-    let (origin, rp_id) = origin_and_rp(hub)?;
+    check_at(signed, state, hub, now_secs())
+}
+
+/// Checks a release against what this login trusts at Unix time `now`.
+///
+/// The manifest's exact bytes must carry either an owner passkey signature or a valid
+/// unexpired timed delegation by a trusted key for this hub, and its number must not go
+/// below the last applied one. The release already applied (same number, same bytes) passes
+/// without a signature check, so it can be applied again even if it rotated away the key
+/// that signed it or its delegation has since expired.
+///
+/// # Errors
+/// Why the release is refused, in words.
+pub fn check_at(
+    signed: &SignedRelease,
+    state: &State,
+    hub: &str,
+    now: u64,
+) -> Result<Checked, String> {
+    let _ = origin_and_rp(hub)?;
     let reapplied = state
         .last_applied
         .zip(state.last_digest.as_deref())
         .and_then(|(number, digest)| {
             mixtape_verify::already_applied(signed.clone(), number, digest).ok()
         });
-    let same_as_applied = reapplied.is_some();
-    let release = match reapplied {
-        Some(release) => release,
-        None => mixtape_verify::verify_release(
-            signed.clone(),
-            &state.owner_keys,
-            &Hub {
-                origin: &origin,
-                rp_id: &rp_id,
-            },
-        )
-        .map_err(|e| e.to_string())?
-        .into(),
-    };
-    let number = release.number();
+    if let Some(release) = reapplied {
+        release
+            .manifest()
+            .check(hub, None)
+            .map_err(|e| e.to_string())?;
+        return Ok(Checked {
+            release,
+            newer: false,
+        });
+    }
 
-    let newer = match state.last_applied {
-        Some(applied) if number < applied => {
-            return Err(format!(
-                "it is older than update {applied}, which is already applied (no rollbacks)"
-            ));
-        }
-        Some(applied) if number == applied => {
-            if !same_as_applied {
-                return Err(format!(
-                    "it reuses the number {applied} with different contents"
-                ));
+    let verified = mixtape_verify::verify_release_at(
+        signed,
+        hub,
+        &state.owner_keys,
+        state.last_applied,
+        now,
+    )
+    .map_err(|e| match e {
+        ReleaseRefused::Rejected(ReleaseRejected::NotNewer { applied, got }) => {
+            if got < applied {
+                format!(
+                    "it is older than update {applied}, which is already applied (no rollbacks)"
+                )
+            } else {
+                format!("it reuses the number {applied} with different contents")
             }
-            false
         }
-        _ => true,
-    };
-    let last = if newer { state.last_applied } else { None };
-    release
-        .manifest()
-        .check(hub, last)
-        .map_err(|e| e.to_string())?;
-    Ok(Checked { release, newer })
+        other => other.to_string(),
+    })?;
+    Ok(Checked {
+        release: verified.into(),
+        newer: true,
+    })
 }
 
 #[cfg(test)]
@@ -122,16 +142,16 @@ mod tests {
         };
         let bytes = serde_json::to_vec(&manifest).unwrap();
         let digest = Sha256::digest(&bytes);
-        let signed = SignedRelease {
-            number: 3,
-            manifest: mixtape_verify::encode(&bytes),
-            signature: Signature {
+        let signed = SignedRelease::owner(
+            3,
+            mixtape_verify::encode(&bytes),
+            Signature {
                 credential_id: String::new(),
                 authenticator_data: String::new(),
                 client_data_json: String::new(),
                 signature: String::new(),
             },
-        };
+        );
         let state = State {
             owner_keys: Vec::new(),
             last_applied: Some(3),
@@ -140,6 +160,8 @@ mod tests {
                 let _ = write!(s, "{b:02x}");
                 s
             })),
+            last_projects: Vec::new(),
+            last_sources: Vec::new(),
         };
         let err = check(&signed, &state, hub).unwrap_err();
         assert!(err.contains("isn't a hub address"), "{err}");

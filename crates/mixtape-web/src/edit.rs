@@ -71,6 +71,8 @@ pub struct Writer {
     pub tokens: crate::tokens::CliTokens,
     /// Sent updates (signed releases).
     pub releases: crate::release::Store,
+    /// Timed 24-hour routine background sync delegation.
+    pub delegation: crate::delegation::DelegationStore,
     /// Updates built and waiting for the owner's signature, by id.
     pub pending: Mutex<std::collections::HashMap<String, crate::distribute::Pending>>,
     /// The update this hub last stored and what else it changed, for the notice after.
@@ -126,6 +128,7 @@ impl Writer {
             machines: crate::clients::Machines::open(state_dir),
             tokens: crate::tokens::CliTokens::open(state_dir),
             releases: crate::release::Store::new(state_dir),
+            delegation: crate::delegation::DelegationStore::open(state_dir),
             pending: Mutex::new(std::collections::HashMap::new()),
             last_sent: Mutex::new(None),
             new_tokens: Mutex::new(std::collections::HashMap::new()),
@@ -1037,6 +1040,7 @@ pub(crate) async fn remove_key(
     let flash = match w.signer.remove(&id) {
         Ok(()) => {
             let ended = w.auth.end_sessions_of(&id);
+            w.delegation.revoke();
             tracing::warn!("passkey removed; {ended} of its sessions ended");
             "removed"
         }
@@ -1252,6 +1256,10 @@ enum Saved {
 struct SavedJson {
     next: String,
     send: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    sent: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    update: Option<u64>,
 }
 
 pub(crate) fn wants_json(headers: &HeaderMap) -> bool {
@@ -1352,11 +1360,27 @@ async fn save(
     .map_err(|_| AppError::Internal)?;
     // Whatever happened, the next page should read the store as it now is.
     s.invalidate().await;
+    finish_save(s, headers, &item, &form, push_setting_send, outcome).await
+}
 
+async fn finish_save(
+    s: &AppState,
+    headers: &HeaderMap,
+    item: &Item,
+    form: &EditForm,
+    push_setting_send: bool,
+    outcome: Result<Saved, Box<(String, Option<Located>)>>,
+) -> Result<Response, AppError> {
     let json = wants_json(headers);
-    let done = |next: String, send: bool| {
+    let done = |next: String, send: bool, auto_sent: bool, update: Option<u64>| {
         if json {
-            Json(SavedJson { next, send }).into_response()
+            Json(SavedJson {
+                next,
+                send,
+                sent: auto_sent,
+                update,
+            })
+            .into_response()
         } else {
             Redirect::to(&next).into_response()
         }
@@ -1369,17 +1393,29 @@ async fn save(
                 (None, RepoKind::PublicSkills) => "public",
                 (None, _) => "committed",
             };
-            let next = format!("{}?saved={}&{push}=1", item.view, &sha[..sha.len().min(10)]);
-            let send = kind == RepoKind::Knowledge && push_setting_send;
-            Ok(done(next, send))
+            let mut next = format!("{}?saved={}&{push}=1", item.view, &sha[..sha.len().min(10)]);
+            let want_send = kind == RepoKind::Knowledge && push_setting_send;
+            if want_send
+                && let crate::distribute::AutoReleaseOutcome::Released(update) =
+                    crate::distribute::try_auto_release(s).await
+            {
+                next.push_str("&sent=1");
+                return Ok(done(next, false, true, Some(update)));
+            }
+            Ok(done(next, want_send, false, None))
         }
-        Ok(Saved::Unchanged) => Ok(done(format!("{}?unchanged=1", item.view), false)),
+        Ok(Saved::Unchanged) => Ok(done(
+            format!("{}?unchanged=1", item.view),
+            false,
+            false,
+            None,
+        )),
         Err(failed) => match *failed {
             // The page script shows the reason in place, with the text still in the editor;
             // answering it with a page would make it post the form again.
             (msg, _) if json => Ok(crate::change::ChangeError::Refused(msg).into_response(headers)),
             (msg, Some(located)) => {
-                render_edit(s, headers, &item, &located, &form.text, &form.base, msg).await
+                render_edit(s, headers, item, &located, &form.text, &form.base, msg).await
             }
             (msg, None) => Err(AppError::Bad(msg)),
         },

@@ -137,14 +137,27 @@ pub(crate) fn history(w: &Writer) -> Vec<UpdateRow> {
         .iter()
         .rev()
         .filter_map(|n| w.releases.get(*n))
-        .map(|r| UpdateRow {
-            number: r.number,
-            date: decode_manifest(&r)
-                .map_or_else(String::new, |m| crate::edit::day_month(m.created)),
-            passkey: names
-                .get(&r.signature.credential_id)
-                .cloned()
-                .unwrap_or_else(|| "a removed passkey".to_owned()),
+        .map(|r| {
+            let passkey = if let Some(sig) = &r.signature {
+                names
+                    .get(&sig.credential_id)
+                    .cloned()
+                    .unwrap_or_else(|| "a removed passkey".to_owned())
+            } else if let Some(del) = &r.delegated {
+                let owner = names
+                    .get(&del.delegation.signature.credential_id)
+                    .cloned()
+                    .unwrap_or_else(|| "a removed passkey".to_owned());
+                format!("{owner} (delegated)")
+            } else {
+                "unknown".to_owned()
+            };
+            UpdateRow {
+                number: r.number,
+                date: decode_manifest(&r)
+                    .map_or_else(String::new, |m| crate::edit::day_month(m.created)),
+                passkey,
+            }
         })
         .collect()
 }
@@ -673,11 +686,7 @@ pub(crate) async fn send_finish(
         return Ok(forbidden("That request expired. Send again.\n"));
     };
     let rp_id = rp_id(w);
-    let signed = SignedRelease {
-        number: p.number,
-        manifest: mixtape_signer::b64url(&p.bytes),
-        signature: req.credential,
-    };
+    let signed = SignedRelease::owner(p.number, mixtape_signer::b64url(&p.bytes), req.credential);
     let hub = mixtape_verify::Hub {
         origin: w.origin(),
         rp_id: &rp_id,
@@ -709,6 +718,241 @@ pub(crate) async fn send_finish(
         next_or_settings(&req.next)
     };
     Ok(Json(Done { next }).into_response())
+}
+
+/// Outcome of attempting to auto-release routine changes under an active 24-hour
+/// passkey delegation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AutoReleaseOutcome {
+    /// No active unexpired delegation, or no prior owner-signed release exists yet.
+    NotDelegated,
+    /// Everything in the store is already pinned in the latest release.
+    UpToDate,
+    /// Changes exceed routine-only scope and remain queued for an owner passkey tap.
+    NeedsPasskey(Vec<String>),
+    /// Strictly routine changes were signed, verified, pushed (if configured), and stored
+    /// as update `u64`.
+    Released(u64),
+    /// An operational error prevented auto-release (e.g. push failure).
+    Failed(String),
+}
+
+/// Evaluates whether the diff between `previous` and `candidate` is strictly routine.
+fn auto_release_reasons(
+    sources: &mixtape_fs::Sources,
+    previous: &Manifest,
+    candidate: &Manifest,
+) -> Result<Vec<String>, String> {
+    let mut reasons = Vec::new();
+    for src in &candidate.sources {
+        let Some(prev_src) = previous.source(&src.id) else {
+            reasons.push(format!(
+                "new source {} added (requires a passkey tap)",
+                release::label(&src.id)
+            ));
+            continue;
+        };
+        if prev_src.tree == src.tree {
+            continue;
+        }
+        let repo_root = match &src.id {
+            SourceId::Knowledge => Some(sources.knowledge.as_path()),
+            SourceId::PublicSkills => sources.public_skills.as_deref(),
+            SourceId::Project(_) => None,
+        };
+        let Some(root) = repo_root else {
+            reasons.push(format!(
+                "source {} changed (requires a passkey tap)",
+                release::label(&src.id)
+            ));
+            continue;
+        };
+        let repo = mixtape_git::Repo::open(root).map_err(|e| e.to_string())?;
+        reasons.extend(mixtape_fs::review::routine_diff_reasons(
+            &repo,
+            &src.id,
+            prev_src.tree.as_str(),
+            src.tree.as_str(),
+        )?);
+    }
+
+    // Belt-and-suspenders: also confirm the hub's full review sees no hooks/MCP/keys/flags.
+    let review = crate::review::review(sources, Some(previous), candidate);
+    if reasons.is_empty() && review.needs_look() {
+        if !review.hooks.is_empty() {
+            reasons.push("hooks changed (requires a passkey tap)".to_owned());
+        }
+        if !review.mcp.is_empty() {
+            reasons.push("MCP servers changed (requires a passkey tap)".to_owned());
+        }
+        if !review.keys.is_empty() {
+            reasons.push("trusted passkeys changed (requires a passkey tap)".to_owned());
+        }
+        if !review.flagged.is_empty() {
+            reasons.push(
+                "content scanner flagged a new or changed file (requires a passkey tap)".to_owned(),
+            );
+        }
+    }
+    Ok(reasons)
+}
+
+/// Pushes the pinned Knowledge commit if configured and checks `mcp.toml` has no key.
+fn push_knowledge_for_release(
+    knowledge: &std::path::Path,
+    verified: &mixtape_verify::VerifiedRelease,
+) -> Result<(), AutoReleaseOutcome> {
+    let Some(source) = verified.manifest().source(&SourceId::Knowledge) else {
+        return Ok(());
+    };
+    let commit = source.commit.as_str();
+    if source.remote.is_some() {
+        let fail = |e: String| {
+            AutoReleaseOutcome::Failed(format!(
+                "Knowledge couldn't be pushed, so nothing was sent: {e}"
+            ))
+        };
+        let repo = mixtape_git::Repo::open(knowledge).map_err(|e| fail(e.to_string()))?;
+        let already = repo.is_pushed(commit).map_err(|e| fail(e.to_string()))?;
+        if already != Some(true) {
+            check_mcp_keys_at(knowledge, Some(commit))
+                .map_err(|e| AutoReleaseOutcome::NeedsPasskey(vec![e]))?;
+            repo.push_commit(commit).map_err(|e| fail(e.to_string()))?;
+        }
+    } else {
+        check_mcp_keys_at(knowledge, Some(commit))
+            .map_err(|e| AutoReleaseOutcome::NeedsPasskey(vec![e]))?;
+    }
+    Ok(())
+}
+
+/// Pure blocking core of [`try_auto_release`]: checks scope, signs with the active
+/// ephemeral Ed25519 key, verifies with [`mixtape_verify::verify_release_at`], pushes
+/// Knowledge if configured, and stores the `VerifiedRelease` under the git lock.
+fn run_auto_release(
+    writer: &Writer,
+    sources: &mixtape_fs::Sources,
+    now: u64,
+) -> AutoReleaseOutcome {
+    if !writer.delegation.is_active(now) {
+        return AutoReleaseOutcome::NotDelegated;
+    }
+    let Ok(_guard) = writer.git.lock() else {
+        return AutoReleaseOutcome::Failed("Another save is stuck.".to_owned());
+    };
+    let has_owner_release = writer.releases.numbers().iter().any(|n| {
+        writer
+            .releases
+            .get(*n)
+            .is_some_and(|r| r.signature.is_some())
+    });
+    if !has_owner_release {
+        return AutoReleaseOutcome::NotDelegated;
+    }
+    let Some(latest_signed) = writer.releases.latest() else {
+        return AutoReleaseOutcome::NotDelegated;
+    };
+    let Some(previous) = decode_manifest(&latest_signed) else {
+        return AutoReleaseOutcome::Failed("Latest release manifest could not be read.".to_owned());
+    };
+    let current_keys = writer.signer.owner_keys();
+    if current_keys != previous.owner_keys {
+        return AutoReleaseOutcome::NeedsPasskey(vec![
+            "trusted owner passkeys changed (requires a passkey tap)".to_owned(),
+        ]);
+    }
+    if let Err(e) = check_mcp_keys_at(&sources.knowledge, None) {
+        return AutoReleaseOutcome::NeedsPasskey(vec![e]);
+    }
+
+    let number = latest_signed.number + 1;
+    let (candidate, _skipped) = match release::build(
+        sources,
+        number,
+        writer.origin(),
+        previous.owner_keys.clone(),
+        now,
+    ) {
+        Ok(built) => built,
+        Err(e) => return AutoReleaseOutcome::NeedsPasskey(vec![e]),
+    };
+
+    if candidate.projects != previous.projects {
+        return AutoReleaseOutcome::NeedsPasskey(vec![
+            "registered projects or their remotes changed (requires a passkey tap)".to_owned(),
+        ]);
+    }
+    if candidate.sources.is_empty()
+        || (candidate.sources == previous.sources
+            && candidate.owner_keys == previous.owner_keys
+            && candidate.projects == previous.projects)
+    {
+        return AutoReleaseOutcome::UpToDate;
+    }
+
+    let reasons = match auto_release_reasons(sources, &previous, &candidate) {
+        Ok(r) => r,
+        Err(e) => return AutoReleaseOutcome::Failed(e),
+    };
+    if !reasons.is_empty() {
+        return AutoReleaseOutcome::NeedsPasskey(reasons);
+    }
+
+    let Ok(bytes) = serde_json::to_vec(&candidate) else {
+        return AutoReleaseOutcome::Failed("couldn't serialise candidate manifest".to_owned());
+    };
+    let digest: [u8; 32] = Sha256::digest(&bytes).into();
+    let Some(delegated_sig) = writer.delegation.sign_manifest(&digest, now) else {
+        return AutoReleaseOutcome::NotDelegated;
+    };
+    let signed = SignedRelease::delegated(number, mixtape_verify::encode(&bytes), delegated_sig);
+    let verified = match mixtape_verify::verify_release_at(
+        &signed,
+        writer.origin(),
+        &current_keys,
+        Some(latest_signed.number),
+        now,
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            return AutoReleaseOutcome::Failed(format!(
+                "delegated release failed verification: {e}"
+            ));
+        }
+    };
+
+    if let Err(outcome) = push_knowledge_for_release(&sources.knowledge, &verified) {
+        return outcome;
+    }
+    if let Err(e) = writer.releases.save(&verified) {
+        return AutoReleaseOutcome::Failed(e);
+    }
+    AutoReleaseOutcome::Released(number)
+}
+
+/// Attempts to auto-release strictly routine pending changes using an active 24-hour
+/// passkey delegation. Leaves non-routine changes cleanly queued for a passkey tap.
+pub(crate) async fn try_auto_release(s: &AppState) -> AutoReleaseOutcome {
+    let Some(w) = s.writer.as_ref().map(Arc::clone) else {
+        return AutoReleaseOutcome::NotDelegated;
+    };
+    let now = crate::clients::now();
+    if !w.delegation.is_active(now) {
+        return AutoReleaseOutcome::NotDelegated;
+    }
+    let sources = Arc::clone(&s.sources);
+    let writer = Arc::clone(&w);
+    let outcome = tokio::task::spawn_blocking(move || run_auto_release(&writer, &sources, now))
+        .await
+        .unwrap_or_else(|_| {
+            AutoReleaseOutcome::Failed("auto-release stopped unexpectedly".to_owned())
+        });
+    if let AutoReleaseOutcome::Released(number) = outcome {
+        s.invalidate().await;
+        tracing::warn!("update {number} auto-released via active delegation");
+        crate::gateway::reload(s).await;
+    }
+    outcome
 }
 
 /// The "other things" line for the update just sent, for the notice after sending.
@@ -1680,7 +1924,7 @@ pub(crate) mod tests {
 
     /// Signs `challenge` for pending update `pending` exactly as a browser's passkey
     /// prompt would.
-    fn assertion(challenge: &[u8], pending: &str) -> String {
+    pub(crate) fn assertion(challenge: &[u8], pending: &str) -> String {
         use p256::ecdsa::signature::Signer as _;
         let b64 = mixtape_signer::b64url;
         let mut auth_data = Sha256::digest(b"hub.test").to_vec();
@@ -3958,16 +4202,16 @@ pub(crate) mod tests {
             owner_keys: hub.writer().signer.owner_keys(),
             projects: Vec::new(),
         };
-        let forged_signed = super::SignedRelease {
-            number: 99,
-            manifest: mixtape_signer::b64url(&serde_json::to_vec(&forged_manifest).unwrap()),
-            signature: super::Signature {
+        let forged_signed = super::SignedRelease::owner(
+            99,
+            mixtape_signer::b64url(&serde_json::to_vec(&forged_manifest).unwrap()),
+            super::Signature {
                 credential_id: mixtape_signer::b64url(CRED_ID),
                 authenticator_data: mixtape_signer::b64url(&[0u8; 37]),
                 client_data_json: mixtape_signer::b64url(b"{}"),
                 signature: mixtape_signer::b64url(&[0u8; 64]),
             },
-        };
+        );
         let forged_path = hub.writer().state_dir.join("releases/00000099.json");
         std::fs::write(
             &forged_path,

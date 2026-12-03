@@ -29,6 +29,7 @@ pub mod project;
 pub mod projects;
 pub mod release;
 pub mod report;
+pub mod scope;
 pub mod sources;
 pub mod ssh;
 pub mod tree;

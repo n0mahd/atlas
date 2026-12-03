@@ -1133,6 +1133,232 @@ fn parse_diff(text: &str, dir: &str) -> Vec<DiffLine> {
     out
 }
 
+/// Checks whether every difference between `old_tree` and `new_tree` in `repo` (for
+/// `source`) is strictly routine and safe to apply under a timed 24-hour delegation.
+///
+/// Returns an empty list when the diff is strictly routine, or one plain-English reason
+/// per violation that requires an owner passkey tap.
+///
+/// Rules enforced on every added, modified, deleted, or mode-changed path:
+/// - No changes under `hooks/` (or `hooks`, case-insensitive) or `mcp.toml` (case-insensitive).
+/// - No skill auto-start files (`.claude-plugin/`, `.mcp.json`, `hooks/hooks.json`).
+/// - No executable files (`100755`), symlinks (`120000`), or non-`100644` modes on added/changed entries.
+/// - No `commands/` or `agents/` file that fails `mixtape_harness::commands::parse`,
+///   triggers `Definition::runs_by_itself`, or declares `hooks` in frontmatter.
+/// - No `SKILL.md` declaring `hooks` in frontmatter.
+/// - No added/modified file exceeding `mixtape_core::scan::MAX_SCAN_BYTES` (1 MiB) or
+///   flagged by `mixtape_core::scan::scan`.
+///
+/// # Errors
+/// When the trees or a changed blob cannot be read from git (fail-closed).
+pub fn routine_diff_reasons(
+    repo: &Repo,
+    source: &SourceId,
+    old_tree: &str,
+    new_tree: &str,
+) -> Result<Vec<String>, String> {
+    use std::collections::BTreeMap;
+
+    if old_tree == new_tree {
+        return Ok(Vec::new());
+    }
+
+    let old_entries = repo
+        .list_tree(old_tree)
+        .map_err(|e| format!("couldn't read previously applied tree: {e}"))?;
+    let new_entries = repo
+        .list_tree(new_tree)
+        .map_err(|e| format!("couldn't read new update tree: {e}"))?;
+
+    let old_map: BTreeMap<String, (String, String)> = old_entries
+        .into_iter()
+        .map(|(mode, oid, path)| (path, (mode, oid)))
+        .collect();
+    let new_map: BTreeMap<String, (String, String)> = new_entries
+        .into_iter()
+        .map(|(mode, oid, path)| (path, (mode, oid)))
+        .collect();
+
+    let mut all_paths: BTreeSet<&str> = BTreeSet::new();
+    for p in old_map.keys() {
+        all_paths.insert(p.as_str());
+    }
+    for p in new_map.keys() {
+        all_paths.insert(p.as_str());
+    }
+
+    let mut reasons = Vec::new();
+    for path in all_paths {
+        let old_entry = old_map.get(path);
+        let new_entry = new_map.get(path);
+        if old_entry == new_entry {
+            continue;
+        }
+        check_routine_path(repo, source, path, new_entry, &mut reasons)?;
+    }
+
+    Ok(reasons)
+}
+
+fn check_routine_path(
+    repo: &Repo,
+    source: &SourceId,
+    path: &str,
+    new_entry: Option<&(String, String)>,
+    reasons: &mut Vec<String>,
+) -> Result<(), String> {
+    let parts: Vec<&str> = path.split('/').collect();
+    let first = parts.first().copied().unwrap_or("");
+
+    // Hooks and MCP server config always need an owner passkey tap (including deletions
+    // and case variants on case-insensitive filesystems).
+    if first.eq_ignore_ascii_case("hooks") {
+        reasons.push(format!("{path} changes hooks (requires a passkey tap)"));
+        return Ok(());
+    }
+    if first.eq_ignore_ascii_case(mixtape_core::catalog::MCP_FILE) {
+        reasons.push(format!(
+            "{path} changes MCP servers (requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+
+    // Files inside a skill folder that an agent starts by itself.
+    let skill_rest = match (source, parts.as_slice()) {
+        (SourceId::Knowledge, ["skills", name, rest @ ..]) if !name.starts_with('.') => Some(rest),
+        (SourceId::PublicSkills, [name, rest @ ..]) if !name.starts_with('.') => Some(rest),
+        _ => None,
+    };
+    if skill_rest.is_some_and(mixtape_harness::skills::starts_by_itself) {
+        reasons.push(format!(
+            "{path} is a file an agent starts by itself (requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+
+    let Some((new_mode, new_oid)) = new_entry else {
+        // Deletion of a routine file (already checked against hooks/mcp/starts_by_itself above).
+        return Ok(());
+    };
+
+    // Only plain regular non-executable files (100644) are permitted under delegation.
+    if new_mode == "100755" {
+        reasons.push(format!(
+            "{path} is executable (mode 100755; requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+    if new_mode == "120000" {
+        reasons.push(format!(
+            "{path} is a symlink (mode 120000; requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+    if new_mode != "100644" {
+        reasons.push(format!(
+            "{path} has disallowed file mode {new_mode} (requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+
+    check_routine_blob(repo, source, path, &parts, new_oid, reasons)
+}
+
+fn check_routine_blob(
+    repo: &Repo,
+    source: &SourceId,
+    path: &str,
+    parts: &[&str],
+    new_oid: &str,
+    reasons: &mut Vec<String>,
+) -> Result<(), String> {
+    use mixtape_core::catalog::DefKind;
+    use mixtape_core::scan::{Format, MAX_SCAN_BYTES, scan};
+    use mixtape_git::GitError;
+
+    let bytes = match repo.read_blob(new_oid, MAX_SCAN_BYTES as u64) {
+        Ok(b) => b,
+        Err(GitError::TooLarge(_, _)) => {
+            reasons.push(format!(
+                "{path} exceeds the 1 MiB scan limit (requires a passkey tap)"
+            ));
+            return Ok(());
+        }
+        Err(e) => {
+            return Err(format!("couldn't read {path} to verify routine scope: {e}"));
+        }
+    };
+
+    let first = parts.first().copied().unwrap_or("");
+    // Commands and subagents must parse cleanly and never run anything by themselves.
+    if *source == SourceId::Knowledge
+        && (first.eq_ignore_ascii_case("commands") || first.eq_ignore_ascii_case("agents"))
+    {
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            reasons.push(format!(
+                "{path} is not valid UTF-8 (requires a passkey tap)"
+            ));
+            return Ok(());
+        };
+        match mixtape_harness::commands::parse(text) {
+            Err(e) => {
+                reasons.push(format!(
+                    "{path} could not be parsed as a command or subagent ({e}; requires a passkey tap)"
+                ));
+            }
+            Ok(def) => {
+                let kind = if first.eq_ignore_ascii_case("commands") {
+                    DefKind::Command
+                } else {
+                    DefKind::Agent
+                };
+                let runs = def.runs_by_itself(kind);
+                if !runs.is_empty() {
+                    reasons.push(format!(
+                        "{path} can run by itself: {} (requires a passkey tap)",
+                        runs.join("; ")
+                    ));
+                }
+                if def.keys.iter().any(|k| k.eq_ignore_ascii_case("hooks")) {
+                    reasons.push(format!(
+                        "{path} declares hooks in frontmatter (requires a passkey tap)"
+                    ));
+                }
+            }
+        }
+    }
+
+    // Frontmatter hooks in SKILL.md also run commands automatically.
+    if parts
+        .last()
+        .is_some_and(|p| p.eq_ignore_ascii_case("SKILL.md"))
+        && let Ok(text) = std::str::from_utf8(&bytes)
+        && let Ok(def) = mixtape_harness::commands::parse(text)
+        && def.keys.iter().any(|k| k.eq_ignore_ascii_case("hooks"))
+    {
+        reasons.push(format!(
+            "{path} declares hooks in frontmatter (requires a passkey tap)"
+        ));
+    }
+
+    // Content scanner: zero flags allowed under delegation.
+    let text = String::from_utf8_lossy(&bytes);
+    let flags = scan(&text, Format::of(path));
+    if !flags.is_empty() {
+        let mut labels: Vec<&str> = Vec::new();
+        for f in &flags {
+            if !labels.contains(&f.label) {
+                labels.push(f.label);
+            }
+        }
+        reasons.push(format!(
+            "{path} was flagged by the content scanner: {} (requires a passkey tap)",
+            labels.join(", ")
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

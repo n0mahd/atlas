@@ -52,7 +52,13 @@ pub fn pinned_tree(
         return None;
     }
     let needle = commit.as_bytes();
-    store.numbers().into_iter().rev().find_map(|n| {
+    let now = crate::clients::now();
+    let numbers = store.numbers();
+    let first_owner = numbers
+        .iter()
+        .copied()
+        .find(|n| store.get(*n).is_some_and(|r| r.signature.is_some()));
+    numbers.into_iter().rev().find_map(|n| {
         let signed = store.get(n)?;
         // Cheap pre-filter on raw base64-decoded bytes (no JSON parsing) so 404 requests
         // never trigger O(N) signature verifications across old releases.
@@ -60,7 +66,12 @@ pub fn pinned_tree(
         if !raw.windows(needle.len()).any(|w| w == needle) {
             return None;
         }
-        let verified = mixtape_verify::verify_release(signed, keys, hub).ok()?;
+        let verified = if signed.delegated.is_some() {
+            let prior = first_owner.filter(|first| *first < n)?;
+            mixtape_verify::verify_release_at(&signed, hub.origin, keys, Some(prior), now).ok()?
+        } else {
+            mixtape_verify::verify_release(signed, keys, hub).ok()?
+        };
         let manifest = verified.manifest();
         if manifest.hub != hub.origin {
             return None;

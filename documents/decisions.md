@@ -1887,3 +1887,38 @@ and marks, built in from `crates/mixtape-web/`.
   that is taken over can still misuse any tap (one misused tap can rotate the trusted keys
   for good), and the design doc says so. Prevention (a second signature machines require,
   or CTAP2 signing) is the owner's call.
+
+## 00XX · 2026-12-03 · Timed 24-hour passkey delegation for routine background sync
+Routine edits (skills, instructions, memory notes, skill placements, read-only subagents
+and plain slash commands) made in the hub UI or through the built-in `mixtape` MCP server
+can auto-release in the background for up to 24 hours after a single owner passkey tap,
+while every security-sensitive change continues to require a direct passkey tap — enforced
+cryptographically on every client machine (`mixtaped`).
+- **Wire format (`mixtape-core`)**: `Delegation` (`format`, `hub`, `delegate_public_key`,
+  `issued_at`, `expires_at`, `scope: "routine-only"`), `SignedDelegation` (owner WebAuthn
+  assertion over `SHA-256(bytes)`), and `DelegatedSignature` (Ed25519 signature over
+  `SHA-256(manifest_bytes)`). `SignedRelease` keeps owner-signed JSON byte-identical
+  (`signature: Option<Signature>`, `delegated: Option<DelegatedSignature>`).
+- **Cryptographic verification (`mixtape-verify`)**: `verify_delegation` checks the owner
+  passkey signature before parsing `Delegation`, bounds TTL to `MAX_DELEGATION_TTL` (24h)
+  with 5-minute `issued_at` skew, and rejects expiry (`now >= expires_at`).
+  `verify_release_at` rejects ambiguous/missing signatures, refuses delegated first
+  releases (`last_applied.is_none()`), refuses key rotation (`manifest.owner_keys != keys`),
+  verifies the Ed25519 signature strictly (`verify_strict`), checks `manifest.created <=
+  delegation.expires_at`, and labels the result `TrustLevel::Delegated { expires_at }`.
+- **Client-side scope enforcement (`mixtape-client::scope`)**: `mixtaped` never trusts the
+  hub's claim that a delegated update is routine. Before checking out any copy or touching
+  any harness, it verifies `owner_keys`, `last_projects`, no new source repos, and diffs
+  each fetched verified tree against `refs/mixtape/applied^{tree}` (`mixtape_fs::review::routine_diff_reasons`).
+  Any change to `hooks/` or `mcp.toml` (including deletions and case variants), skill
+  auto-start files, executable (`100755`) files, symlinks (`120000`), `commands/` or
+  `agents/` failing to parse or triggering `runs_by_itself`, frontmatter hooks, files over
+  1 MiB, or any `mixtape_core::scan` flag causes total refusal with zero side effects.
+- **Hub store and routes (`mixtape-web::delegation`)**: `<state>/delegation.json` (mode
+  `0600`, zeroized in memory via `zeroize::Zeroizing`, never logged or exposed in HTTP
+  responses or `Debug`), cleared automatically on expiry, revoke, or passkey removal.
+  `POST /delegation/start`, `POST /delegation/finish`, `POST /delegation/revoke`, and
+  `GET /delegation/status` manage the delegation lifecycle; `distribute::try_auto_release`
+  runs after unlock, routine UI saves (`edit.rs`, `change.rs`), and Core MCP writes
+  (`core_mcp/write.rs`). The MCP gateway (`gateway::signed_servers`) continues reading
+  `mcp.toml` only from the latest owner-signed release.

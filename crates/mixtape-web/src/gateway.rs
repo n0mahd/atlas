@@ -48,14 +48,40 @@ fn verify_stored(w: &Writer, release: SignedRelease) -> Result<VerifiedRelease, 
         .map_err(|e| format!("its signature doesn't check out against this hub's passkeys ({e})"))
 }
 
-/// The gateway's servers from the latest signed update, and a sentence per problem. No
-/// update, or one that fails a check, means no servers.
+/// The gateway's servers from the latest owner-signed update, and a sentence per problem.
+/// Delegated updates cannot change `mcp.toml`, so when the latest stored update is
+/// delegated the hub reads `mcp.toml` from the latest owner-signed update instead (and
+/// still refuses if the latest update itself is a forged owner-signed update).
+/// No update, or one that fails a check, means no servers.
 pub(crate) fn signed_servers(
     w: &Writer,
     knowledge: &std::path::Path,
 ) -> (Vec<mixtape_gateway::Server>, Vec<String>) {
-    let Some(release) = w.releases.latest() else {
+    let Some(latest) = w.releases.latest() else {
         return (Vec::new(), Vec::new());
+    };
+    let release = if latest.signature.is_some() {
+        latest
+    } else if latest.delegated.is_some() {
+        let Some(owner_rel) = w
+            .releases
+            .numbers()
+            .into_iter()
+            .rev()
+            .filter_map(|n| w.releases.get(n))
+            .find(|r| r.signature.is_some())
+        else {
+            return (
+                Vec::new(),
+                vec![format!(
+                    "Update {} isn't used for MCP servers: no owner-signed update exists",
+                    latest.number
+                )],
+            );
+        };
+        owner_rel
+    } else {
+        latest
     };
     let number = release.number;
     let refuse = |why: String| {

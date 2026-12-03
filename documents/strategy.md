@@ -41,22 +41,27 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   `nothing_lost.rs` and `crates/mixtape-git/tests/git.rs`.
 - A pass with nothing to do writes nothing (decision 0042). Enforced by
   `crates/mixtape-client/tests/run.rs` and `nothing_lost.rs`.
-- An update is applied only if the owner's passkey signed it, its number is higher than
-  the last one applied and its content matches the signed tree hash, whether it came from
-  the hub or a remote. Enforced by the
-  tests in `crates/mixtape-verify/tests/` and `crates/mixtape-client/tests/`, and by the
-  type system: the hub's store takes only a `VerifiedRelease`, and the apply path only
-  one of those or the update already applied.
+- An update is applied only if the owner's passkey signed it — or an active, unexpired
+  owner-signed 24-hour delegation signed it and mixtaped independently verified that every
+  changed path stays within routine scope (`crates/mixtape-client/src/scope.rs`) — its
+  number is higher than the last one applied and its content matches the signed tree hash,
+  whether it came from the hub or a remote. Enforced by the tests in
+  `crates/mixtape-verify/tests/` and `crates/mixtape-client/tests/`, and by the type
+  system: the hub's store takes only a `VerifiedRelease`, and the apply path only one of
+  those or the update already applied.
 - Secrets never enter git or the client's rendered files except where a harness needs a
   token to reach the hub's MCP gateway. MCP keys live only in the hub's keystore as
   `Secret<T>`; enforced by the tests in `crates/mixtape-keystore/tests/` and
   `crates/mixtape-gateway/tests/` (no key in any answer, log or file, `expose()` call sites
   listed). Elsewhere convention.
-- The hub serves and runs user-configured MCP servers only from the latest signed update;
-  the built-in `mixtape` MCP server (`/gateway/mixtape`) commits changes locally to git
-  (`Mixtape-Change: mcp`) and never signs or stores a `VerifiedRelease` without a passkey tap.
-  Enforced by `the_hub_runs_a_command_only_from_the_signed_update` in
-  `crates/mixtape-web/src/gateway.rs` and `crates/mixtape-web/tests/core_mcp.rs`.
+- The hub serves and runs user-configured MCP servers only from the latest owner-signed
+  update; the built-in `mixtape` MCP server (`/gateway/mixtape`) commits changes locally to
+  git (`Mixtape-Change: mcp`) and auto-releases strictly routine changes only when an
+  active 24-hour passkey delegation is unlocked (hooks, MCP servers, keys, projects,
+  executables, symlinks, `runs_by_itself` commands/subagents and scanner-flagged files
+  always wait for a passkey tap). Enforced by
+  `the_hub_runs_a_command_only_from_the_signed_update` in `crates/mixtape-web/src/gateway.rs`,
+  `crates/mixtape-web/tests/core_mcp.rs` and `crates/mixtape-web/src/delegation.rs`.
 - A hub-run MCP server runs only walled off, out of sight of the hub's keystore, state,
   config, home and repos, and dies with its server; without a working bubblewrap none
   runs. Enforced by `crates/mixtape-gateway/tests/sandbox.rs` and
