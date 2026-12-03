@@ -219,6 +219,13 @@ fn run(paths: &Paths, mode: Mode) -> Result<ExitCode, String> {
     let state = State::load(&paths.state)?;
     let fetched = fetch(&config);
     let reachable = !matches!(fetched, Fetched::Unreachable(_) | Fetched::Unpaired);
+    if !dry_run
+        && reachable
+        && !mixtape_client::gateway::present(&paths.home)
+        && let Ok(gw_token) = http::gateway_token(&config.hub, &config.token)
+    {
+        let _ = mixtape_client::gateway::store(&paths.home, &gw_token);
+    }
     let pass = pass::run(
         paths,
         &config,
