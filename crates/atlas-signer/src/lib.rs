@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod setup;
 
+use atlas_core::release::KeyAlg;
 use serde::{Deserialize, Serialize};
 pub use webauthn_rs::prelude::{
     CreationChallengeResponse, PasskeyAuthentication, PasskeyRegistration, PublicKeyCredential,
@@ -125,10 +126,10 @@ fn signing_key(p: &Passkey) -> Option<(&'static str, Vec<u8>)> {
             raw.push(0x04);
             raw.extend_from_slice(&ec.x);
             raw.extend_from_slice(&ec.y);
-            Some(("es256", raw))
+            Some((KeyAlg::Es256.name(), raw))
         }
         COSEKeyType::EC_OKP(okp) if okp.curve == EDDSACurve::ED25519 && okp.x.len() == 32 => {
-            Some(("eddsa", okp.x.clone()))
+            Some((KeyAlg::EdDsa.name(), okp.x.clone()))
         }
         _ => None,
     }

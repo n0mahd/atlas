@@ -215,11 +215,17 @@ fn no_sequence_of_hub_answers_breaks_the_update_rules() {
             // When it succeeds, pass::run keeps the number and digest, and the keys only
             // for a newer release.
             let mut next = node.clone();
-            next.last = Some(checked.manifest.number);
-            next.digest = Some(checked.digest.clone());
+            next.last = Some(checked.release.number());
+            next.digest = Some(checked.release.digest_hex());
             next.applied.insert((offer.number, offer.digest.clone()));
             if checked.newer {
-                next.trusted = checked.manifest.owner_keys.iter().map(who_is).collect();
+                next.trusted = checked
+                    .release
+                    .manifest()
+                    .owner_keys
+                    .iter()
+                    .map(who_is)
+                    .collect();
                 // 4. Keys changed only through a release a trusted key signed.
                 assert!(node.trusted.contains(&offer.signer));
                 assert_eq!(next.trusted, offer.keys.iter().copied().collect());

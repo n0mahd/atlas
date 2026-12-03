@@ -382,7 +382,13 @@ fn a_hook_file_changed_after_planning_its_removal_stays() {
         ("hooks/guard/run.sh", None),
     ]);
     let keeper = atlas_client::keep::Keeper::new(&w.paths.replaced, w.home(), 1);
-    let synced = atlas_client::sources::sync(&w.manifest(2, &[&key]), &w.paths.sources, &keeper);
+    let checked = atlas_client::release::check(
+        &signed(&w.manifest(2, &[&key]), &key),
+        &w.state,
+        &w.config.hub,
+    )
+    .unwrap();
+    let synced = atlas_client::sources::sync(&checked.release, &w.paths.sources, &keeper);
     assert_eq!(synced.refused, None);
     let plan = plan_now(&w);
     assert!(

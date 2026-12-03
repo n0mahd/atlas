@@ -42,7 +42,9 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   `crates/atlas-client/tests/run.rs` and `nothing_lost.rs`.
 - An update is applied only if the owner's passkey signed it, its number is higher than
   the last one applied and its content matches the signed tree hash. Enforced by the
-  tests in `crates/atlas-verify/tests/` and `crates/atlas-client/tests/`.
+  tests in `crates/atlas-verify/tests/` and `crates/atlas-client/tests/`, and by the
+  type system: the hub's store takes only a `VerifiedRelease`, and the apply path only
+  one of those or the update already applied.
 - Secrets never enter git or the client's rendered files except where a harness needs a
   token to reach the hub's MCP gateway. MCP keys live only in the hub's keystore as
   `Secret<T>`; enforced by the tests in `crates/atlas-keystore/tests/` and
@@ -76,14 +78,14 @@ skills work about to land):
 3. Two commit pipelines (`edit.rs` and `change.rs`) each lock, check the branch, commit
    and restore on failure. One should remain.
 4. One concept, several homes: the SSH target check (`atlas-web` and `atlas-client`),
-   eight temp-file-and-rename writers, the owner-key type and its converter, and the
+   eight temp-file-and-rename writers, and the
    session check (and, for sensitive actions, the grant check of decision 0038) that
    handlers call by hand instead of through an extractor.
 5. `atlas-hub` has one test (where its state folder is); configuration, the socket and
    first run have none, and the passkey
    ceremonies are tested only through the hub's pages.
 6. Planned protections the architecture page lists as not built: a content scanner,
-   `VerifiedRelease`, Tailscale WhoIs, signed binaries.
+   Tailscale WhoIs, signed binaries.
 
 Then the standing items:
 - The rename to Mixtape is half done (decision 0064): the hub's

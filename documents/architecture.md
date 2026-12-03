@@ -52,7 +52,7 @@ Built:
 | `atlas-fs` | Reads the store, each harness's folders and each project's agent folders; writes edits atomically. Writes into a repo go through a cap-std directory handle; the read-only scans of agent folders use plain `std::fs`. |
 | `atlas-git` | Git through the `git` CLI: commit, push, clone, fetch and checkout of a pinned commit. Updating one of atlasd's copies moves its old tree aside, hands the caller every difference from the commit last checked out (`refs/atlas/applied`) to keep, and only then checks out a fresh tree; the copy's files and folders are left read-only. |
 | `atlas-signer` | WebAuthn passkeys: enrolment, sign-in and signing an update. |
-| `atlas-verify` | Checks an update's passkey signature. Used by the hub before storing and by atlasd before applying. |
+| `atlas-verify` | Checks an update's passkey signature and returns a `VerifiedRelease`, the only form the hub stores; atlasd applies one, or the update it applied before. Pure, like the core. |
 | `atlas-web` | The hub's UI and API (axum + askama + htmx). It also holds the write logic (saving, sending, pairing, tokens, sessions), which the target design puts behind ports in the core. |
 | `atlas-client` | `atlasd`: fetch, verify, plan, apply, report; and the `atlasd machines` workstation commands. |
 | `atlas-hub` | The hub binary: configuration, the Unix socket, first run. |
@@ -177,14 +177,23 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
 Built: `Untrusted<Markdown>` (`crates/atlas-core/src/untrusted.rs`; raw text is reached
 only by the sanitiser and by templates that escape it) and atlasd's `Plan`
 (`crates/atlas-client/src/plan.rs`; what a run will write, computed before anything is
-written and shown by `atlasd run --dry-run`).
+written and shown by `atlasd run --dry-run`), and `VerifiedRelease`
+(`crates/atlas-verify/src/lib.rs`; an update whose passkey signature was checked in the
+call that made it, `atlas_verify::verify_release`, which always checks it before reading
+the manifest). The hub's store (`atlas_web::release::Store::save`) takes only that type.
+atlasd's apply path (`atlas_client::sources::sync` and `existing`, then
+`pass::apply_release`) takes an `ApplicableRelease`: a `VerifiedRelease`, or the exact
+update atlasd applied before (`atlas_verify::already_applied`, matched by number and
+digest), which the store doesn't take. Skipping the check doesn't compile; doctests marked
+`compile_fail` prove it.
+Owner keys have one type, `atlas_core::release::OwnerKey`, which the signer makes,
+manifests and atlasd's state carry, and `atlas-verify` checks with.
 
 `Secret<T>` (`crates/atlas-keystore/src/secret.rs`): no Debug, Display, Serialize or
 Clone, zeroed on drop, reached only through `expose()`, whose production call sites
 `crates/atlas-gateway/tests/expose_sites.rs` lists.
 
-Planned: `VerifiedRelease` (only constructible by checking a signature; today
-`atlas_verify::verify` returns a plain result that callers must not ignore), `ScopedPath`,
+Planned: `ScopedPath`,
 `Actor`.
 
 ## Web UI (from phase 1)

@@ -1,8 +1,10 @@
 //! Real cryptography end to end: keys are generated, assertions built and
 //! signed here exactly as an authenticator and browser would.
 
+use atlas_core::release::{KeyAlg, OwnerKey, Signature as Assertion, SignedRelease};
 use atlas_verify::{
-    Assertion, Expected, KeyAlg, OwnerKey, VerifyError, encode, owner_key_from_cose, verify,
+    Expected, ReleaseRefused, VerifyError, already_applied, encode, owner_key, owner_key_from_cose,
+    verify, verify_release,
 };
 use ciborium::Value;
 use sha2::{Digest, Sha256};
@@ -52,7 +54,7 @@ impl Owner {
             ),
             Signer::EdDsa(k) => (KeyAlg::EdDsa, k.verifying_key().to_bytes().to_vec()),
         };
-        OwnerKey::from_raw(&self.id, alg, &raw).unwrap()
+        owner_key(&self.id, alg, &raw, "").unwrap()
     }
 
     fn sign(&self, message: &[u8]) -> Vec<u8> {
@@ -416,10 +418,10 @@ fn malformed_input_never_panics() {
     let mut off_curve = vec![0x04];
     off_curve.extend_from_slice(&[1u8; 64]);
     assert_eq!(
-        OwnerKey::from_raw(&es.id, KeyAlg::Es256, &off_curve),
+        owner_key(&es.id, KeyAlg::Es256, &off_curve, ""),
         Err(VerifyError::Malformed("public key"))
     );
-    assert!(OwnerKey::from_raw(&es.id, KeyAlg::EdDsa, &[0u8; 31]).is_err());
+    assert!(owner_key(&es.id, KeyAlg::EdDsa, &[0u8; 31], "").is_err());
 }
 
 fn cose_map(entries: Vec<(i64, Value)>) -> Vec<u8> {
@@ -449,7 +451,7 @@ fn cose_keys_round_trip() {
     for owner in &owners() {
         let key = owner.key();
         let raw = b64(&key.public_key);
-        let cose = match key.alg {
+        let cose = match key.key_alg().unwrap() {
             KeyAlg::Es256 => es256_cose(&raw),
             KeyAlg::EdDsa => cose_map(vec![
                 (1, Value::Integer(1.into())),
@@ -458,7 +460,7 @@ fn cose_keys_round_trip() {
                 (-2, Value::Bytes(raw.clone())),
             ]),
         };
-        let parsed = owner_key_from_cose(&key.credential_id, &cose).unwrap();
+        let parsed = owner_key_from_cose(&key.credential_id, &cose, "").unwrap();
         assert_eq!(parsed, key);
         assert_eq!(verify(&owner.assertion(), &[parsed], &EXPECTED), Ok(()));
     }
@@ -475,11 +477,11 @@ fn cose_keys_that_are_not_es256_or_eddsa_are_rejected() {
         (-1, Value::Bytes(vec![0xab; 256])),
         (-2, Value::Bytes(vec![1, 0, 1])),
     ]);
-    assert_eq!(owner_key_from_cose(&id, &rs256), Err(bad.clone()));
+    assert_eq!(owner_key_from_cose(&id, &rs256, ""), Err(bad.clone()));
 
     let raw = b64(&Owner::es256(1).key().public_key);
     let good = es256_cose(&raw);
-    assert!(owner_key_from_cose(&id, &good).is_ok());
+    assert!(owner_key_from_cose(&id, &good, "").is_ok());
     // P-384 curve, wrong alg, short coordinate, trailing bytes, duplicate label, not a map.
     let p384 = cose_map(vec![
         (1, Value::Integer(2.into())),
@@ -525,10 +527,10 @@ fn cose_keys_that_are_not_es256_or_eddsa_are_rejected() {
         vec![0xff],
         good[..10].to_vec(),
     ] {
-        assert_eq!(owner_key_from_cose(&id, &cose), Err(bad.clone()));
+        assert_eq!(owner_key_from_cose(&id, &cose, ""), Err(bad.clone()));
     }
     assert_eq!(
-        owner_key_from_cose("!!", &good),
+        owner_key_from_cose("!!", &good, ""),
         Err(VerifyError::Malformed("credential id"))
     );
 }
@@ -557,7 +559,7 @@ fn real_yubikey_assertion() {
     let mut raw = vec![0x04];
     raw.extend_from_slice(&x);
     raw.extend_from_slice(&y);
-    let key = owner_key_from_cose(id, &es256_cose(&raw)).unwrap();
+    let key = owner_key_from_cose(id, &es256_cose(&raw), "").unwrap();
     let assertion = Assertion {
         credential_id: id.to_string(),
         authenticator_data: "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MBAAAAFA".to_string(),
@@ -614,4 +616,128 @@ fn owner_key_serde_shape() {
     assert!(!key.credential_id.contains('='));
     let back: OwnerKey = serde_json::from_value(json).unwrap();
     assert_eq!(back, key);
+}
+
+const HUB: atlas_verify::Hub<'static> = atlas_verify::Hub {
+    origin: ORIGIN,
+    rp_id: RP,
+};
+
+fn manifest_json(number: u64) -> Vec<u8> {
+    serde_json::to_vec(&atlas_core::release::Manifest {
+        format: atlas_core::release::FORMAT,
+        number,
+        created: 0,
+        hub: ORIGIN.to_owned(),
+        sources: Vec::new(),
+        owner_keys: Vec::new(),
+        projects: Vec::new(),
+    })
+    .unwrap()
+}
+
+/// An update labelled `label` whose manifest bytes are `bytes`, signed by `owner` for HUB.
+fn update(owner: &Owner, bytes: &[u8], label: u64) -> SignedRelease {
+    let digest = Sha256::digest(bytes);
+    SignedRelease {
+        number: label,
+        manifest: encode(bytes),
+        signature: owner.assert_with(RP, UP_UV, &client_data("webauthn.get", &digest, ORIGIN, "")),
+    }
+}
+
+#[test]
+fn a_signed_update_verifies() {
+    let owner = Owner::es256(1);
+    let bytes = manifest_json(7);
+    let v = verify_release(update(&owner, &bytes, 7), &[owner.key()], &HUB).unwrap();
+    assert_eq!(v.number(), 7);
+    assert_eq!(v.digest(), <[u8; 32]>::from(Sha256::digest(&bytes)));
+}
+
+/// Nothing unsigned is read as a manifest: a bad label or unparseable bytes under a
+/// signature that doesn't verify are refused for the signature.
+#[test]
+fn an_unsigned_update_is_refused_for_its_signature_before_its_manifest_is_read() {
+    let owner = Owner::es256(1);
+    let stranger = Owner::es256(9);
+    let keys = [owner.key()];
+    for (bytes, label) in [
+        (manifest_json(7), 8),
+        (b"not a manifest".to_vec(), 7),
+        (b"{\"number\":7}".to_vec(), 7),
+    ] {
+        let forged = update(&stranger, &bytes, label);
+        assert!(
+            matches!(
+                verify_release(forged, &keys, &HUB),
+                Err(ReleaseRefused::Signature(VerifyError::UnknownKey))
+            ),
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
+        let mut tampered = update(&owner, &bytes, label);
+        tampered.signature.signature = update(&owner, b"other bytes", label).signature.signature;
+        assert!(matches!(
+            verify_release(tampered, &keys, &HUB),
+            Err(ReleaseRefused::Signature(_))
+        ));
+    }
+    // Signed, the same faults are reported for what they are.
+    assert_eq!(
+        verify_release(update(&owner, &manifest_json(7), 8), &keys, &HUB).unwrap_err(),
+        ReleaseRefused::Label {
+            label: 8,
+            manifest: 7
+        }
+    );
+    assert!(matches!(
+        verify_release(update(&owner, b"not a manifest", 7), &keys, &HUB),
+        Err(ReleaseRefused::Manifest(_))
+    ));
+}
+
+/// An assertion made for an empty origin and relying party is never accepted, even one
+/// that is properly signed for them.
+#[test]
+fn an_empty_hub_address_verifies_nothing() {
+    let owner = Owner::es256(1);
+    let empty = Expected {
+        rp_id: "",
+        origin: "",
+        challenge: CHALLENGE,
+    };
+    let a = owner.assert_with("", UP_UV, &client_data("webauthn.get", CHALLENGE, "", ""));
+    assert_eq!(verify(&a, &[owner.key()], &empty), Err(VerifyError::NoHub));
+    let half = Expected {
+        rp_id: RP,
+        origin: "",
+        challenge: CHALLENGE,
+    };
+    assert_eq!(
+        verify(&owner.assertion(), &[owner.key()], &half),
+        Err(VerifyError::NoHub)
+    );
+}
+
+#[test]
+fn only_the_exact_update_applied_before_is_recognised_without_a_signature() {
+    let owner = Owner::es256(1);
+    let bytes = manifest_json(7);
+    let signed = update(&owner, &bytes, 7);
+    let hex = verify_release(signed.clone(), &[owner.key()], &HUB)
+        .unwrap()
+        .digest_hex();
+    let again = already_applied(signed.clone(), 7, &hex).unwrap();
+    assert_eq!(again.number(), 7);
+    assert_eq!(again.digest_hex(), hex);
+    assert_eq!(
+        already_applied(signed.clone(), 6, &hex).unwrap_err(),
+        ReleaseRefused::NotApplied
+    );
+    let other = update(&owner, &manifest_json(8), 8);
+    assert_eq!(
+        already_applied(other, 7, &hex).unwrap_err(),
+        ReleaseRefused::NotApplied
+    );
 }

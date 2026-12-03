@@ -88,19 +88,6 @@ fn forbidden(msg: &'static str) -> Response {
     (StatusCode::FORBIDDEN, msg).into_response()
 }
 
-fn verify_key(k: &OwnerKey) -> Option<atlas_verify::OwnerKey> {
-    let alg = match k.alg.as_str() {
-        "es256" => atlas_verify::KeyAlg::Es256,
-        "eddsa" => atlas_verify::KeyAlg::EdDsa,
-        _ => return None,
-    };
-    Some(atlas_verify::OwnerKey {
-        credential_id: k.credential_id.clone(),
-        alg,
-        public_key: k.public_key.clone(),
-    })
-}
-
 // ---------------------------------------------------------------- sending updates
 
 /// One sent update, for the history in Settings.
@@ -640,34 +627,24 @@ pub(crate) async fn send_finish(
     let Some(p) = pending else {
         return Ok(forbidden("That request expired. Send again.\n"));
     };
-    let keys: Vec<atlas_verify::OwnerKey> = w
-        .signer
-        .owner_keys()
-        .iter()
-        .filter_map(verify_key)
-        .collect();
     let rp_id = rp_id(w);
-    let assertion = atlas_verify::Assertion {
-        credential_id: req.credential.credential_id.clone(),
-        authenticator_data: req.credential.authenticator_data.clone(),
-        client_data_json: req.credential.client_data_json.clone(),
-        signature: req.credential.signature.clone(),
-    };
-    let expected = atlas_verify::Expected {
-        rp_id: &rp_id,
-        origin: w.origin(),
-        challenge: &p.digest,
-    };
-    if let Err(e) = atlas_verify::verify(&assertion, &keys, &expected) {
-        tracing::warn!("update {} signature refused: {e:?}", p.number);
-        return Ok(forbidden(
-            "That signature didn't check out, so nothing was sent.\n",
-        ));
-    }
-    let release = SignedRelease {
+    let signed = SignedRelease {
         number: p.number,
         manifest: atlas_signer::b64url(&p.bytes),
         signature: req.credential,
+    };
+    let hub = atlas_verify::Hub {
+        origin: w.origin(),
+        rp_id: &rp_id,
+    };
+    let release = match atlas_verify::verify_release(signed, &w.signer.owner_keys(), &hub) {
+        Ok(release) => release,
+        Err(e) => {
+            tracing::warn!("update {} signature refused: {e:?}", p.number);
+            return Ok(forbidden(
+                "That signature didn't check out, so nothing was sent.\n",
+            ));
+        }
     };
     w.releases.save(&release).map_err(AppError::Bad)?;
     if let Ok(mut last) = w.last_sent.lock() {

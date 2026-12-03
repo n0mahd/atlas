@@ -1308,3 +1308,24 @@ the hub shows (machine reports from atlasd, some MCP and import notices) still s
 crates, the `atlasd` and `atlas-hub` binaries and services, config and state paths, the
 repository and the site's domain, with a migration for machines already paired. Until
 then, user-facing text says Mixtape while commands and paths still say atlas.
+
+## 00XX · 2026-11-28 · A checked update is a type
+`atlas_verify::verify_release` is the only way to make a `VerifiedRelease`, and it always
+checks the passkey signature over SHA-256 of the exact manifest bytes first; only then
+does it parse them and check the label against the manifest's number, so nothing unsigned
+is read as a manifest. An empty origin or relying party verifies nothing, and atlasd
+refuses a malformed hub address before anything else. Its fields are private. The hub's
+release store takes only a `VerifiedRelease`. atlasd may apply again the update it
+already applied without checking its signature again (the key that signed it may since
+have been rotated away), so its apply path (`sources::sync`, `sources::existing` and
+`pass::apply_release`) takes an `ApplicableRelease`: a `VerifiedRelease`, or what
+`atlas_verify::already_applied` returns for those exact bytes, matched by the number and
+digest atlasd stored after verifying them. The store doesn't take that type. Code that
+skips the check doesn't compile; `compile_fail` doctests in `atlas-verify`,
+`atlas-client` and `atlas-web` keep that true. The numbering rules (`Manifest::check`)
+stay in the core and run after. A `VerifiedRelease` proves the check ran, not which keys
+it ran against: the caller still passes the trusted keys.
+Owner keys have one type, `atlas_core::release::OwnerKey`, with the algorithm kept as text
+so a key of an unknown kind is ignored instead of refusing the update; `atlas-verify`
+uses it directly, so the two converters that copied it into a second type are gone, and
+so is `atlas_verify::Assertion` (the core's `Signature` is the same thing).
