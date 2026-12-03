@@ -356,25 +356,29 @@ pub(crate) const MCP_KEY: &str = "mcp.toml holds what looks like a key or token,
 /// An earlier commit not yet pushed holds a key in `mcp.toml`, though the latest doesn't.
 const MCP_KEY_EARLIER: &str = "An earlier commit that isn't pushed yet has what looks like a key or token in mcp.toml, and a push carries every commit, so Mixtape won't push or send it. Rewrite that commit so it never held the key (for example, squash it into the one that took it out), then send again.";
 
-/// Checks `mcp.toml` in every commit a push would carry: nothing leaves the hub with a key
-/// in it, whoever wrote it (Atlas or an agent). Refuses when the history can't be read.
-fn check_mcp_keys(knowledge: &std::path::Path) -> Result<(), String> {
+/// Checks `mcp.toml` in `target` (or HEAD when `None`) and every unpushed commit leading
+/// to it: nothing leaves the hub with a key in it, whoever wrote it (Mixtape or an agent).
+/// Refuses when the history can't be read.
+fn check_mcp_keys_at(knowledge: &std::path::Path, target: Option<&str>) -> Result<(), String> {
     let unreadable = |e: String| {
         format!(
             "Mixtape couldn't read Knowledge's history to check mcp.toml for keys ({e}), so it won't push or send."
         )
     };
     let repo = atlas_git::Repo::open(knowledge).map_err(|e| unreadable(e.to_string()))?;
-    let (head, _) = repo.head().map_err(|e| unreadable(e.to_string()))?;
+    let tip = match target {
+        Some(c) => c.to_owned(),
+        None => repo.head().map_err(|e| unreadable(e.to_string()))?.0,
+    };
     let commits = repo
-        .unpushed_touching(atlas_core::catalog::MCP_FILE)
+        .unpushed_touching_to(&tip, atlas_core::catalog::MCP_FILE)
         .map_err(|e| unreadable(e.to_string()))?;
-    for commit in std::iter::once(&head).chain(&commits) {
+    for commit in std::iter::once(&tip).chain(&commits) {
         let bytes = repo
             .file_at(commit, atlas_core::catalog::MCP_FILE, u64::MAX)
             .map_err(|e| unreadable(e.to_string()))?;
         if bytes.is_some_and(|b| atlas_fs::mcp::holds_key(&String::from_utf8_lossy(&b))) {
-            return Err(if *commit == head {
+            return Err(if *commit == tip {
                 MCP_KEY.to_owned()
             } else {
                 MCP_KEY_EARLIER.to_owned()
@@ -384,9 +388,10 @@ fn check_mcp_keys(knowledge: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Pushes Knowledge if the remote lacks some of its commits, then builds the update and
-/// reads what it changes from the commits it pins. Returns them with notes for the owner,
-/// such as public skills waiting for a push.
+/// Builds the next update and reads what it changes from the commits it pins, without
+/// pushing anything to a git remote: nothing leaves the hub before the passkey tap.
+/// Returns the manifest, review and notes for the owner, such as public skills waiting
+/// for a push.
 fn prepare(
     writer: &Writer,
     sources: &atlas_fs::Sources,
@@ -399,14 +404,7 @@ fn prepare(
         .git
         .lock()
         .map_err(|_| "Another save is stuck.".to_owned())?;
-    check_mcp_keys(&sources.knowledge)?;
-    if let Ok(repo) = atlas_git::Repo::open(&sources.knowledge)
-        && repo.unpushed().ok().flatten().unwrap_or(0) > 0
-    {
-        repo.push().map_err(|e| {
-            format!("Knowledge couldn't be pushed, so your machines can't fetch it: {e}")
-        })?;
-    }
+    check_mcp_keys_at(&sources.knowledge, None)?;
     let mut notes = Vec::new();
     let public_unpushed = sources.public_skills.as_ref().is_some_and(|p| {
         atlas_git::Repo::open(p)
@@ -508,11 +506,12 @@ fn review_href(id: &str) -> String {
     format!("/send/review/{id}")
 }
 
-/// Starts sending. Without `pending`: pushes Knowledge if it has commits the remote lacks
-/// (never public skills) and builds the next update; when it adds or changes a hook the
-/// answer is the check page to show, otherwise the passkey options straight away. With
-/// `pending`: the passkey options for that update exactly as it was built (and shown).
-/// Answers `nothing` when machines already have all of it.
+/// Starts sending. Without `pending`: builds the next update without pushing anything to a
+/// remote (Knowledge is pushed only after the passkey tap); when it adds or changes a hook,
+/// MCP server or trusted passkey the answer is the check page to show, otherwise the
+/// passkey options straight away. With `pending`: the passkey options for that update
+/// exactly as it was built (and shown). Answers `nothing` when machines already have all
+/// of it.
 pub(crate) async fn send_start(
     State(s): State<AppState>,
     headers: HeaderMap,
@@ -615,8 +614,42 @@ struct Done {
     next: String,
 }
 
+/// After the passkey signature has verified: pushes the exact Knowledge commit the
+/// manifest pins (unless its upstream already holds it), then stores the signed release.
+/// If the push fails, nothing is stored.
+fn finish_send(
+    writer: &Writer,
+    knowledge: &std::path::Path,
+    pinned_knowledge: Option<&str>,
+    release: &SignedRelease,
+) -> Result<(), String> {
+    let _guard = writer
+        .git
+        .lock()
+        .map_err(|_| "Another save is stuck.".to_owned())?;
+    if writer.releases.get(release.number).is_some() {
+        return Err("Another update was sent first. Send again.".to_owned());
+    }
+    if let Some(commit) = pinned_knowledge {
+        let push_failed =
+            |e: String| format!("Knowledge couldn't be pushed, so nothing was sent: {e}");
+        let repo = atlas_git::Repo::open(knowledge).map_err(|e| push_failed(e.to_string()))?;
+        let already_pushed = repo
+            .is_pushed(commit)
+            .map_err(|e| push_failed(e.to_string()))?;
+        if already_pushed != Some(true) {
+            check_mcp_keys_at(knowledge, Some(commit))?;
+            repo.push_commit(commit)
+                .map_err(|e| push_failed(e.to_string()))?;
+        }
+    }
+    writer.releases.save(release)
+}
+
 /// Checks the passkey's signature over the named pending update exactly as a client will,
-/// then stores those same bytes for the machines to fetch. Never rebuilds the update.
+/// pushes the pinned Knowledge commit if needed, and stores those same bytes for the
+/// machines to fetch. Never rebuilds the update; if the signature or push fails, nothing
+/// is stored.
 pub(crate) async fn send_finish(
     State(s): State<AppState>,
     headers: HeaderMap,
@@ -664,12 +697,24 @@ pub(crate) async fn send_finish(
             "That signature didn't check out, so nothing was sent.\n",
         ));
     }
+    let manifest: Manifest = serde_json::from_slice(&p.bytes).map_err(|_| AppError::Internal)?;
+    let pinned_knowledge = manifest
+        .source(&SourceId::Knowledge)
+        .map(|src| src.commit.as_str().to_owned());
     let release = SignedRelease {
         number: p.number,
         manifest: atlas_signer::b64url(&p.bytes),
         signature: req.credential,
     };
-    w.releases.save(&release).map_err(AppError::Bad)?;
+    let writer = Arc::clone(w);
+    let knowledge = s.sources.knowledge.clone();
+    tokio::task::spawn_blocking(move || {
+        finish_send(&writer, &knowledge, pinned_knowledge.as_deref(), &release)
+    })
+    .await
+    .map_err(|_| AppError::Internal)?
+    .map_err(AppError::Bad)?;
+    s.invalidate().await;
     if let Ok(mut last) = w.last_sent.lock() {
         *last = Some((p.number, p.review.others.clone()));
     }
@@ -1841,6 +1886,8 @@ pub(crate) mod tests {
         );
 
         // A saved but unpushed change in each store repo.
+        let bare = hub.home.join("Knowledge.git");
+        let knowledge_before = git(&bare, &["rev-parse", "main"]);
         commit(&hub.knowledge, "memory.md");
         commit(&hub.public, "skill.md");
         let public_upstream = git(&hub.public, &["rev-parse", "@{upstream}"]);
@@ -1856,10 +1903,10 @@ pub(crate) mod tests {
         assert_eq!(status, StatusCode::OK, "{body}");
         let opts: serde_json::Value = serde_json::from_str(&body).unwrap();
 
-        // Knowledge was pushed to its remote; public skills never are.
+        // Nothing leaves the hub before the passkey tap: neither Knowledge nor public
+        // skills was pushed at /send/start.
         let head = git(&hub.knowledge, &["rev-parse", "HEAD"]);
-        let bare = hub.home.join("Knowledge.git");
-        assert_eq!(git(&bare, &["rev-parse", "main"]), head);
+        assert_eq!(git(&bare, &["rev-parse", "main"]), knowledge_before);
         assert_eq!(
             git(&hub.home.join("skills.git"), &["rev-parse", "main"]),
             public_upstream
@@ -1892,18 +1939,25 @@ pub(crate) mod tests {
         assert_eq!(manifest.sources[0].commit.as_str(), head);
         assert_eq!(manifest.sources[1].commit.as_str(), public_upstream);
 
-        // A forged signature is refused and nothing is stored.
+        // A forged signature is refused: nothing is pushed and nothing is stored.
         let forged = assertion(b"some other digest", &id);
         let (status, _) = call(&hub.app, hub.post("/send/finish", &forged, true)).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(git(&bare, &["rev-parse", "main"]), knowledge_before);
         assert!(hub.writer().releases.latest().is_none());
 
-        // Start again (the refused try used the pending update up) and sign it properly.
+        // Start again (the refused try used the pending update up) and sign it properly:
+        // now Knowledge is pushed and the update is stored.
         let again = hub.start("").await;
         let id = again["pending"].as_str().unwrap().to_owned();
         let (status, body) = hub.sign(&id).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(body.contains("/memory/fact?saved=abc&sent=1"), "{body}");
+        assert_eq!(git(&bare, &["rev-parse", "main"]), head);
+        assert_eq!(
+            git(&hub.home.join("skills.git"), &["rev-parse", "main"]),
+            public_upstream
+        );
         let sent = hub.writer().releases.latest().unwrap();
         assert_eq!(sent.number, 1);
 
@@ -3363,6 +3417,121 @@ pub(crate) mod tests {
             .await
             .0,
             StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
+    async fn send_start_and_check_page_never_push_before_the_tap() {
+        let hub = SendHub::new();
+        let bare = hub.home.join("Knowledge.git");
+        let before = git(&bare, &["rev-parse", "main"]);
+
+        add_hook(&hub.knowledge, "guard", "echo guard\n");
+        let head = git(&hub.knowledge, &["rev-parse", "HEAD"]);
+        let head_tree = git(&hub.knowledge, &["rev-parse", "HEAD^{tree}"]);
+        assert_ne!(head, before);
+
+        // Opening Check before sending and preparing passkey options must not push.
+        let opts = hub.start("").await;
+        assert_eq!(git(&bare, &["rev-parse", "main"]), before);
+        let (id, page) = review_page(&hub, &opts).await;
+        assert!(page.contains("echo guard"), "{page}");
+        assert_eq!(git(&bare, &["rev-parse", "main"]), before);
+        let sign_opts = hub.start(&id).await;
+        assert!(sign_opts["challenge"].is_string(), "{sign_opts}");
+        assert_eq!(git(&bare, &["rev-parse", "main"]), before);
+
+        // An invalid signature must not push and must store nothing.
+        let bad = assertion(b"wrong challenge", &id);
+        let (status, _) = call(&hub.app, hub.post("/send/finish", &bad, true)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(git(&bare, &["rev-parse", "main"]), before);
+        assert!(hub.writer().releases.latest().is_none());
+
+        // A valid tap pushes the exact pinned commit and stores the update.
+        let opts = hub.start("").await;
+        let (id, _) = review_page(&hub, &opts).await;
+        let _ = hub.start(&id).await;
+        let (status, body) = hub.sign(&id).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(git(&bare, &["rev-parse", "main"]), head);
+        let stored = hub.latest_manifest();
+        assert_eq!(stored.sources[0].commit.as_str(), head);
+        assert_eq!(stored.sources[0].tree.as_str(), head_tree);
+    }
+
+    #[tokio::test]
+    async fn a_failed_push_in_send_finish_stores_nothing() {
+        let hub = SendHub::new();
+        let bare = hub.home.join("Knowledge.git");
+        let backup = hub.home.join("Knowledge.git.aside");
+
+        commit(&hub.knowledge, "memory.md");
+        let head = git(&hub.knowledge, &["rev-parse", "HEAD"]);
+        let opts = hub.start("").await;
+        let id = opts["pending"].as_str().unwrap().to_owned();
+
+        // Break the remote after start: pushing in /send/finish fails and stores no update.
+        std::fs::rename(&bare, &backup).unwrap();
+        let (status, body) = hub.sign(&id).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body.contains("Knowledge couldn't be pushed, so nothing was sent"),
+            "{body}"
+        );
+        assert!(
+            hub.writer().releases.latest().is_none(),
+            "a failed push must store nothing"
+        );
+        assert_eq!(hub.writer().releases.numbers(), Vec::<u64>::new());
+
+        // Once the remote is reachable again, sending succeeds and stores Update 1.
+        std::fs::rename(&backup, &bare).unwrap();
+        let opts = hub.start("").await;
+        let id = opts["pending"].as_str().unwrap().to_owned();
+        let (status, body) = hub.sign(&id).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(git(&bare, &["rev-parse", "main"]), head);
+        assert_eq!(hub.writer().releases.numbers(), vec![1]);
+    }
+
+    #[tokio::test]
+    async fn send_finish_pushes_only_the_pinned_commit_not_later_local_commits() {
+        let hub = SendHub::new();
+        let bare = hub.home.join("Knowledge.git");
+        let before = git(&bare, &["rev-parse", "main"]);
+
+        add_hook(&hub.knowledge, "guard", "echo guard\n");
+        let pinned = git(&hub.knowledge, &["rev-parse", "HEAD"]);
+        let opts = hub.start("").await;
+        let (id, page) = review_page(&hub, &opts).await;
+        assert!(page.contains("echo guard"), "{page}");
+        assert_eq!(git(&bare, &["rev-parse", "main"]), before);
+
+        // An unreviewed commit lands locally before the owner taps.
+        add_hook(&hub.knowledge, "late", "echo late\n");
+        let late = git(&hub.knowledge, &["rev-parse", "HEAD"]);
+        assert_ne!(pinned, late);
+
+        let _ = hub.start(&id).await;
+        let (status, body) = hub.sign(&id).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+
+        // Only the reviewed, pinned commit reached the remote; the later commit stayed local.
+        assert_eq!(git(&bare, &["rev-parse", "main"]), pinned);
+        assert_ne!(git(&bare, &["rev-parse", "main"]), late);
+        assert_eq!(hub.latest_manifest().sources[0].commit.as_str(), pinned);
+        assert_eq!(
+            git(&hub.knowledge, &["rev-list", "--count", "@{u}..HEAD"]),
+            "1"
+        );
+
+        // The next send surfaces the late hook for review.
+        let opts = hub.start("").await;
+        let (_, page) = review_page(&hub, &opts).await;
+        assert!(
+            page.contains("echo late") && !page.contains("echo guard"),
+            "{page}"
         );
     }
 }

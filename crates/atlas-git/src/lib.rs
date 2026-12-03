@@ -1174,15 +1174,50 @@ impl Repo {
         })
     }
 
+    /// Whether `commit` is already reachable from the current branch's upstream.
+    /// `Some(true)` when the upstream holds it (equals it or is a descendant), `Some(false)`
+    /// when a push would carry it, `None` when the branch tracks nothing.
+    ///
+    /// # Errors
+    /// Not a full commit id, or git fails for another reason.
+    pub fn is_pushed(&self, commit: &str) -> Result<Option<bool>, GitError> {
+        check_oid(commit)?;
+        let Some((upstream, _)) = self.upstream_head()? else {
+            return Ok(None);
+        };
+        let args = ["merge-base", "--is-ancestor", commit, &upstream];
+        let out = self.run(&args, LOCAL_TIMEOUT)?;
+        match out.status.code() {
+            Some(0) => Ok(Some(true)),
+            Some(1) => Ok(Some(false)),
+            _ => Err(command_error(&args, &out)),
+        }
+    }
+
     /// The commits a push would carry that change `rel`: those HEAD has that its upstream
     /// doesn't, or every commit when the branch tracks nothing. Newest first.
     ///
     /// # Errors
     /// No commits yet, or git fails.
     pub fn unpushed_touching(&self, rel: &str) -> Result<Vec<String>, GitError> {
+        self.unpushed_touching_rev("HEAD", rel)
+    }
+
+    /// The commits pushing `commit` would carry that change `rel`: those `commit` has that
+    /// the current branch's upstream doesn't, or every commit in `commit`'s history when the
+    /// branch tracks nothing. Newest first.
+    ///
+    /// # Errors
+    /// Not a full commit id, or git fails.
+    pub fn unpushed_touching_to(&self, commit: &str, rel: &str) -> Result<Vec<String>, GitError> {
+        check_oid(commit)?;
+        self.unpushed_touching_rev(commit, rel)
+    }
+
+    fn unpushed_touching_rev(&self, rev: &str, rel: &str) -> Result<Vec<String>, GitError> {
         let range = match self.upstream_head()? {
-            Some((upstream, _)) => format!("{upstream}..HEAD"),
-            None => "HEAD".to_owned(),
+            Some((upstream, _)) => format!("{upstream}..{rev}"),
+            None => rev.to_owned(),
         };
         let out = self.git(
             &["rev-list", "--full-history", &range, "--", rel],
@@ -1261,6 +1296,23 @@ impl Repo {
     /// `NoUpstream` if HEAD is detached or the branch has no upstream;
     /// `Command` (e.g. rejected, no credentials) or `Timeout` after 90 s.
     pub fn push(&self) -> Result<(), GitError> {
+        self.push_ref(None)
+    }
+
+    /// Pushes `commit` (not necessarily HEAD) to the current branch's configured upstream,
+    /// never prompting. Used so a commit pinned before a passkey tap is pushed without
+    /// carrying later unreviewed commits.
+    ///
+    /// # Errors
+    /// `InvalidPath` if `commit` is not a full object id; `NoUpstream` if HEAD is detached
+    /// or the branch has no upstream; `Command` (e.g. rejected, no credentials) or `Timeout`
+    /// after 90 s.
+    pub fn push_commit(&self, commit: &str) -> Result<(), GitError> {
+        check_oid(commit)?;
+        self.push_ref(Some(commit))
+    }
+
+    fn push_ref(&self, commit: Option<&str>) -> Result<(), GitError> {
         let branch = self.current_branch()?;
         let Some(name) = branch.clone() else {
             return Err(GitError::NoUpstream { branch });
@@ -1273,7 +1325,10 @@ impl Repo {
         if remote.starts_with('-') || remote == "." || merge.starts_with('-') {
             return Err(GitError::NoUpstream { branch });
         }
-        let refspec = format!("refs/heads/{name}:{merge}");
+        let refspec = match commit {
+            Some(oid) => format!("{oid}:{merge}"),
+            None => format!("refs/heads/{name}:{merge}"),
+        };
         let args = [
             "push",
             "--porcelain",
@@ -1360,21 +1415,42 @@ impl Repo {
     /// The bytes of the file at `rel` in `commit`. None when there is no file there.
     ///
     /// # Errors
-    /// `InvalidPath`, `TooLarge` past `max` bytes, or git fails.
+    /// `InvalidPath`, `TooLarge` past `max` bytes, or git fails (including when the
+    /// commit's tree lists the file but its blob object can't be read).
     pub fn file_at(&self, commit: &str, rel: &str, max: u64) -> Result<Option<Vec<u8>>, GitError> {
         check_oid(commit)?;
         check_rel(Path::new(rel))?;
-        let object = format!("{commit}:{rel}");
-        let kind = self.run(&["cat-file", "-t", &object], LOCAL_TIMEOUT)?;
-        if !kind.status.success() || trimmed(&kind.stdout) != "blob" {
+        let listed = self.git(
+            &[
+                os("ls-tree"),
+                os("-z"),
+                os("--full-tree"),
+                os(commit),
+                os("--"),
+                os(rel),
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        let oid = nul_split(&listed.stdout).find_map(|entry| {
+            let (meta, path) = entry.split_once('\t')?;
+            if path != rel {
+                return None;
+            }
+            let mut parts = meta.split(' ');
+            let _mode = parts.next()?;
+            let kind = parts.next()?;
+            let oid = parts.next()?;
+            (kind == "blob").then(|| oid.to_owned())
+        });
+        let Some(oid) = oid else {
             return Ok(None);
-        }
-        let size = self.git(&["cat-file", "-s", &object], LOCAL_TIMEOUT)?;
+        };
+        let size = self.git(&["cat-file", "-s", &oid], LOCAL_TIMEOUT)?;
         let size: u64 = trimmed(&size.stdout).parse().unwrap_or(u64::MAX);
         if size > max {
             return Err(GitError::TooLarge(PathBuf::from(rel), size));
         }
-        let out = self.git(&["cat-file", "blob", &object], LOCAL_TIMEOUT)?;
+        let out = self.git(&["cat-file", "blob", &oid], LOCAL_TIMEOUT)?;
         Ok(Some(out.stdout))
     }
 
