@@ -2,7 +2,7 @@
 //!
 //! Releases are "updates" in everything a person reads, and harnesses are "agents".
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use mixtape_core::distribution::{KeptCopy, MAX_KEPT_EDITS, Report};
@@ -600,16 +600,70 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// The summary's "what" clause: what was linked, and whether hooks were updated.
+/// What an agent folder an action touched holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Linked {
+    Instruction,
+    Skill,
+    Command,
+    Agent,
+}
+
+/// The present agents' home folders, to tell what an action's path is.
+struct Folders<'a> {
+    home: &'a Path,
+    agents: &'a [&'static mixtape_harness::Layout],
+}
+
+impl Folders<'_> {
+    fn of(&self, path: &Path) -> Option<Linked> {
+        let home = self.home;
+        if self
+            .agents
+            .iter()
+            .any(|l| l.instruction_files.iter().any(|f| path == home.join(f)))
+        {
+            return Some(Linked::Instruction);
+        }
+        let parent = path.parent()?;
+        let within = |dirs: &[&str]| dirs.iter().any(|d| parent == home.join(d));
+        self.agents.iter().find_map(|l| {
+            if within(l.agent_dirs) {
+                Some(Linked::Agent)
+            } else if within(l.command_dirs) {
+                Some(Linked::Command)
+            } else if within(l.skill_dirs) {
+                Some(Linked::Skill)
+            } else {
+                None
+            }
+        })
+    }
+}
+
+/// A link's name without `.md` or `.toml`, so a subagent linked for two agents counts once.
+fn stem(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    name.strip_suffix(".md")
+        .or_else(|| name.strip_suffix(".toml"))
+        .map_or_else(|| name.clone(), str::to_owned)
+}
+
+/// The summary's "what" clause: what was linked, and whether hooks or MCP servers were
+/// updated.
 fn what_was_done(
-    skills: usize,
-    subagents: usize,
+    [skills, commands, subagents]: [usize; 3],
     instructions: bool,
     (hooks, mcp): (bool, bool),
 ) -> String {
     let mut linked = Vec::new();
     if skills > 0 {
         linked.push(plural(skills, "skill", "skills"));
+    }
+    if commands > 0 {
+        linked.push(plural(commands, "command", "commands"));
     }
     if subagents > 0 {
         linked.push(plural(subagents, "subagent", "subagents"));
@@ -680,7 +734,6 @@ fn own_changes(home: &Path, action: &Action) -> Vec<String> {
 }
 
 /// The `--summary` lines, from the actions that were carried out.
-#[allow(clippy::too_many_lines)] // one match over every kind of action
 fn summarise(
     home: &Path,
     sources: &Path,
@@ -698,92 +751,26 @@ fn summarise(
             "Update {number} has nothing to link here: no agents are set up for this login yet. mixtaped links them on its next run after you install one."
         )];
     }
-    let agent_dirs: Vec<&str> = agents.iter().filter_map(|l| l.agent_dir).collect();
-    let skill_dirs: Vec<&str> = agents
-        .iter()
-        .flat_map(|l| l.skill_dirs.iter().copied())
-        .collect();
-    let in_one = |path: &Path, dirs: &[&str]| {
-        path.parent()
-            .is_some_and(|parent| dirs.iter().any(|d| parent == home.join(d)))
+    let folders = Folders {
+        home,
+        agents: &agents,
     };
-    let is_instruction = |path: &Path| {
-        agents
-            .iter()
-            .any(|l| l.instruction_files.iter().any(|f| path == home.join(f)))
-    };
-    let name = |path: &Path| {
-        path.file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-    };
-    let mut skills = BTreeSet::new();
-    let mut subagents = BTreeSet::new();
-    let mut instructions = false;
-    let mut hooks = false;
-    let mut mcp = false;
-    let mut imports = Vec::new();
-    let mut replaced = Vec::new();
-    let mut removed = Vec::new();
-    // The person's own files that changed in more than one added line.
-    let mut changed = Vec::new();
+    let mut t = Tally::default();
     for action in done {
-        match action {
-            Action::CreateLink { path, .. } | Action::ReplaceLink { path, .. } => {
-                if is_instruction(path) {
-                    instructions = true;
-                } else if in_one(path, &agent_dirs) {
-                    subagents.insert(name(path));
-                } else if in_one(path, &skill_dirs) {
-                    skills.insert(name(path));
-                }
-                if let Action::ReplaceLink { from, .. } = action
-                    && !from.starts_with(sources)
-                {
-                    replaced.push(format!(
-                        "{} (was a link to {})",
-                        display(home, path),
-                        display(home, from)
-                    ));
-                }
-            }
-            Action::RemoveLink { path, target } if !target.starts_with(sources) => {
-                removed.push(display(home, path));
-            }
-            Action::WriteFile { path, .. } if is_instruction(path) => {
-                instructions = true;
-                imports.push(display(home, path));
-            }
-            Action::WriteFile { why, .. } if why.contains("MCP") => mcp = true,
-            Action::WriteFile { .. } | Action::RemoveFile { .. } => {
-                hooks = true;
-                changed.extend(own_changes(home, action));
-            }
-            // A folder that was an exact copy of what Mixtape holds, now its link.
-            Action::AdoptDir { path, .. } => {
-                if in_one(path, &skill_dirs) {
-                    skills.insert(name(path));
-                }
-                replaced.push(format!("{} (a copy of Mixtape's)", display(home, path)));
-            }
-            // An agent's own instruction file, all of it in Global, now its link.
-            Action::FileToLink { path, .. } => {
-                instructions = true;
-                replaced.push(format!("{} (all of it is in Global)", display(home, path)));
-            }
-            Action::WriteInstruction { path, dropped, .. } => {
-                instructions = true;
-                if dropped.is_empty() {
-                    imports.push(display(home, path));
-                }
-                changed.extend(own_changes(home, action));
-            }
-            Action::RemoveDir { .. } => mcp = true,
-            Action::RemoveLink { .. } | Action::CreateDir(_) => {}
-        }
+        t.note(&folders, sources, action);
     }
 
     let names: Vec<String> = agents.iter().map(|l| l.kind.to_string()).collect();
-    let what = what_was_done(skills.len(), subagents.len(), instructions, (hooks, mcp));
+    let count = |k| t.linked.get(&k).map_or(0, BTreeSet::len);
+    let what = what_was_done(
+        [
+            count(Linked::Skill),
+            count(Linked::Command),
+            count(Linked::Agent),
+        ],
+        t.instructions,
+        (t.hooks, t.mcp),
+    );
     let applied = if partly { "Partly applied" } else { "Applied" };
     let mut lines = vec![format!(
         "{applied} update {number} for {}: {what}.",
@@ -791,11 +778,98 @@ fn summarise(
     )];
 
     lines.extend(yours_lines(
-        (&replaced, &removed, &changed),
-        &imports,
+        (&t.replaced, &t.removed, &t.changed),
+        &t.imports,
         (left_alone, kept),
     ));
     lines
+}
+
+/// What the carried-out actions did, sorted for the summary.
+#[derive(Default)]
+struct Tally {
+    linked: BTreeMap<Linked, BTreeSet<String>>,
+    instructions: bool,
+    hooks: bool,
+    mcp: bool,
+    imports: Vec<String>,
+    replaced: Vec<String>,
+    removed: Vec<String>,
+    /// The person's own files that changed in more than one added line.
+    changed: Vec<String>,
+}
+
+impl Tally {
+    fn link(&mut self, kind: Linked, path: &Path) {
+        self.linked.entry(kind).or_default().insert(stem(path));
+    }
+
+    fn note(&mut self, folders: &Folders<'_>, sources: &Path, action: &Action) {
+        let home = folders.home;
+        match action {
+            Action::CreateLink { path, .. } | Action::ReplaceLink { path, .. } => {
+                match folders.of(path) {
+                    Some(Linked::Instruction) => self.instructions = true,
+                    Some(kind) => self.link(kind, path),
+                    None => {}
+                }
+                if let Action::ReplaceLink { from, .. } = action
+                    && !from.starts_with(sources)
+                {
+                    self.replaced.push(format!(
+                        "{} (was a link to {})",
+                        display(home, path),
+                        display(home, from)
+                    ));
+                }
+            }
+            Action::RemoveLink { path, target } if !target.starts_with(sources) => {
+                self.removed.push(display(home, path));
+            }
+            Action::WriteFile { path, .. } if folders.of(path) == Some(Linked::Instruction) => {
+                self.instructions = true;
+                self.imports.push(display(home, path));
+            }
+            Action::WriteFile { why, .. } if why.contains("MCP") => self.mcp = true,
+            Action::WriteFile { .. } | Action::RemoveFile { .. } => {
+                self.hooks = true;
+                self.changed.extend(own_changes(home, action));
+            }
+            // A folder that was an exact copy of what Mixtape holds, now its link.
+            Action::AdoptDir { path, .. } => {
+                if folders.of(path) == Some(Linked::Skill) {
+                    self.link(Linked::Skill, path);
+                }
+                self.replaced
+                    .push(format!("{} (a copy of Mixtape's)", display(home, path)));
+            }
+            // A command or subagent file that was the same bytes as Mixtape's, or an agent's
+            // own instruction file, all of it in Global, now its link.
+            Action::FileToLink { path, .. } => {
+                if let Some(kind @ (Linked::Command | Linked::Agent)) = folders.of(path) {
+                    self.link(kind, path);
+                    self.replaced
+                        .push(format!("{} (a copy of Mixtape's)", display(home, path)));
+                } else {
+                    self.instructions = true;
+                    self.replaced
+                        .push(format!("{} (all of it is in Global)", display(home, path)));
+                }
+            }
+            Action::WriteInstruction { path, dropped, .. } => {
+                self.instructions = true;
+                if dropped.is_empty() {
+                    self.imports.push(display(home, path));
+                }
+                self.changed.extend(own_changes(home, action));
+            }
+            Action::RemoveDir { .. } => self.mcp = true,
+            Action::RemoveLink { .. }
+            | Action::CreateDir(_)
+            | Action::Render { .. }
+            | Action::RemoveRendered { .. } => {}
+        }
+    }
 }
 
 /// The summary's lines about the person's own things: what was replaced, removed or

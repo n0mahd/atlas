@@ -3,8 +3,9 @@
 ## Purpose
 One place for your complete agent setup: skills, instruction files, memory, hooks and MCP
 servers, kept once in your own hub and carried to every machine, harness and login.
-Subagent definitions are in scope for Claude Code (decision 0028); other harnesses'
-subagents and slash commands are planned next.
+Slash commands and subagent definitions are in scope for every agent that has them
+(decisions 0028 and "Slash commands and cross-agent subagents"); mixtaped places them, and
+the hub's pages for commands and cross-agent subagents follow.
 Permissions and harness defaults (allowed tools, model, sandbox) need their own decision
 first, because they are security-sensitive.
 
@@ -160,7 +161,7 @@ Then the standing items:
   overlaps (OpenCode reads both `~/.claude/skills` and `~/.agents/skills`, as before
   0027); harnesses show the copy once by name, but it is untidy. `mixtape/placements.toml`
   is rewritten by Mixtape, so comments in it are lost.
-- The content scanner (decision "Content scanner flags risky text without blocking") uses
+- The content scanner (decision 0077) uses
   short pattern lists, so a reworded injection passes unflagged, and it reads only what
   Mixtape holds (not agents' own files outside it). Its secrets come from
   `mixtape_core::catalog::secret`, which is tuned for scripts: in prose it misses a key
@@ -168,6 +169,11 @@ Then the standing items:
   random string with no known prefix. Mixtape's own install command
   (`curl <hub>/install | sh`) is flagged wherever a note or skill quotes it; that is the
   pattern working, not a false flag.
+- Slash commands and subagents (decision 0078): the hub has no Commands or Subagents pages yet,
+  the check before sending doesn't list a command or subagent that can run something by itself
+  (`Definition::runs_by_itself` is ready for it), and mixtaped's report from other machines
+  doesn't name the ones outside Mixtape there. Antigravity's, Muse's, Cursor's, Gemini CLI's,
+  Copilot CLI's and Kiro's commands/subagents aren't written yet.
 - The check before sending (decision 0040) covers hooks, trusted passkeys and files the
   content scanner flags. Phase 4's
   local MCP servers (`mcp.toml`) run by themselves too and must join the "runs by itself"

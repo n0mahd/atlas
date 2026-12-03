@@ -1757,3 +1757,59 @@ or one past a read budget (per skill on the lists, per update on the check page)
 flagged "Not scanned: too large" and so still opens the check page; it is never treated as
 clean. Files that aren't UTF-8 text are skipped. Not covered yet: agents' own files outside
 Mixtape.
+
+## 0078 · 2026-12-03 · Slash commands and cross-agent subagents
+Mixtape keeps slash commands and subagents once, for every agent that has them, as it does
+skills (strategy: "other harnesses' subagents and slash commands"). Formats and where each
+fact comes from are in `crates/mixtape-harness/HARNESSES.md` ("Slash commands and
+subagents"); every row was checked on an installed copy with a throwaway home.
+- **Store layout.** `<knowledge>/commands/<name>.md` and `<knowledge>/agents/<name>.md`
+  (0028's folder), flat, the file's stem being the name, in Claude Code's format
+  (frontmatter plus prompt). It is the richest of the formats, two other agents read it
+  as it is (Grok Build both, Pi commands), and owners already have files in it, so a
+  Bring-in from Claude Code is a plain copy. No second, Mixtape-only format.
+- **Who has what.** Commands: Claude Code, OpenCode, Pi, Grok Build. Subagents: Claude
+  Code, Codex, OpenCode, Grok Build. None: Amp (plugins only), Antigravity (workflows are
+  deprecated for skills; its home folder for custom agents couldn't be confirmed), Muse
+  (plugin bundles and reviewed definitions only; no home folder found), Codex commands
+  (custom prompts are gone since before 0.167), Pi subagents (only an example extension).
+  Nothing is written where the format or folder isn't confirmed.
+- **Rendering** (`mixtape_harness::commands`): a folder in Claude Code's format gets a link
+  to the store file. OpenCode gets `description` (and `mode: subagent`) plus the prompt;
+  Codex gets `name`, `description` and the prompt as `developer_instructions`. A key whose
+  loss would change what a command or subagent does (`tools`, `permissionMode`, `hooks`,
+  `context`, `agent`, …) means it isn't written for that agent, and the pass says so:
+  dropping a subagent's `tools` would hand it every tool. `model` and `color` are dropped
+  (each agent names models its own way); a command's `allowed-tools` and
+  `disable-model-invocation` too, since OpenCode asks by its own permissions and never
+  lets the model run a command.
+- **Everything Mixtape makes in an agent's folder is a link.** mixtaped writes rendered files
+  into its own folder, `~/.local/share/mixtape/sources/rendered/<format>/<commands|agents>/`,
+  read-only (0444), and links them, so the skill-link rules apply unchanged: only links
+  into managed roots are created, repointed or pruned; an own file is reported and left,
+  unless it is the same bytes as what Mixtape would link there, when it becomes the link
+  (nothing is lost, so nothing is kept). Every agent with a format here was seen loading a
+  linked file. A rendered file that is writable when mixtaped replaces or removes it was
+  edited (an editor's save makes a new file), so it is kept first under
+  `~/.local/state/mixtape-client/replaced/` (decision "mixtaped keeps a copy of what it
+  replaces").
+- **Placements.** `[command.<name>]` and `[agent.<name>]` in `mixtape/placements.toml`, with
+  only `off` (home folders only; no `only-projects`). Folders come from the skills' solver
+  (`placement::solve` over `Reach::Commands` and `Reach::Agents`). No agent can switch one
+  command or subagent off, so an agent that reads a wanted agent's only folder (Grok Build
+  reads Claude Code's) is reported as stuck on. An invalid placements file changes no
+  command or subagent link, as for skills.
+- **Installable rule and pinned bytes.** A store file must pass
+  `mixtape_fs::library::installable_text` (a regular file or a link inside its folder,
+  UTF-8, at most 256 KiB), match the exact bytes pinned by the signed update commit
+  (`Committed::check`), and parse.
+- **Bring in.** `mixtape_fs::outside::scan` lists own and linked command and subagent files
+  (`command:` and `agent:` keys in `[keep]`), with what Bring into Mixtape would store:
+  OpenCode's and Codex's files are turned back into the store's format only when nothing
+  but their description and prompt is set. The hub's pages for commands, subagents and
+  their per-agent switches follow separately.
+- **Runs by itself.** `Definition::runs_by_itself` names what lets one act without the
+  owner: a command's `` !`…` `` lines and `allowed-tools`, a subagent without a `tools`
+  list or with a shell tool, a `permissionMode` that stops it asking. The check before
+  sending (0040) is to list those when its page is updated; until then such changes are
+  counted with the other things agents act on.

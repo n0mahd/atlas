@@ -244,3 +244,113 @@ fn a_memory_folder_already_linked_is_not_outside() {
     let out = outside::scan(&h.sources, &catalog, &[], &h.rules);
     assert!(out.memory.is_empty());
 }
+
+#[test]
+fn commands_and_subagents_outside_mixtape_are_found_once_in_their_own_format() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = tmp.path().canonicalize().unwrap();
+    let k = h.join("Knowledge");
+    for marker in [".claude", ".config/opencode", ".codex", ".grok"] {
+        fs::create_dir_all(h.join(marker)).unwrap();
+    }
+    let review = "---\ndescription: Review\n---\nReview $ARGUMENTS.\n";
+    // An own command, read by Claude Code and Grok Build through the same folder.
+    write(&h.join(".claude/commands/review.md"), review);
+    // The same name in Mixtape, with the same text: nothing to copy.
+    write(&k.join("commands/review.md"), review);
+    // An own command that differs from Mixtape's.
+    write(&h.join(".claude/commands/deploy.md"), "Deploy mine.\n");
+    write(&k.join("commands/deploy.md"), "Deploy Mixtape's.\n");
+    // One left outside before.
+    write(&h.join(".claude/commands/kept.md"), "Kept.\n");
+    write(
+        &k.join("mixtape/placements.toml"),
+        "[keep]\nitems = [\"command:~/.claude/commands/kept.md\"]\n",
+    );
+    // OpenCode's own format, brought in as Mixtape's; one that can't be.
+    write(
+        &h.join(".config/opencode/agents/helper.md"),
+        "---\ndescription: Helps\nmode: subagent\n---\nHelp.\n",
+    );
+    write(
+        &h.join(".config/opencode/agents/main.md"),
+        "---\ndescription: Main\nmode: primary\n---\nLead.\n",
+    );
+    // Codex's role file.
+    write(
+        &h.join(".codex/agents/tester.toml"),
+        "name = \"tester\"\ndescription = \"Tests\"\ndeveloper_instructions = \"Test it.\"\n",
+    );
+    // Mixtape's own links: to the store and to mixtaped's rendered copies.
+    write(
+        &k.join("agents/mixtape-one.md"),
+        "---\ndescription: A\n---\nA.\n",
+    );
+    fs::create_dir_all(h.join(".claude/agents")).unwrap();
+    symlink(
+        k.join("agents/mixtape-one.md"),
+        h.join(".claude/agents/mixtape-one.md"),
+    )
+    .unwrap();
+    let rendered = h.join(".local/share/mixtape/sources/rendered/codex/agents/mixtape-one.toml");
+    write(&rendered, "x");
+    symlink(&rendered, h.join(".codex/agents/mixtape-one.toml")).unwrap();
+    // A broken link and a file that isn't text.
+    symlink(h.join("gone.md"), h.join(".claude/commands/gone.md")).unwrap();
+    fs::write(h.join(".claude/commands/binary.md"), [0xff, 0x00]).unwrap();
+
+    let sources = Sources {
+        home: h.clone(),
+        knowledge: k,
+        public_skills: None,
+        projects: Vec::new(),
+    };
+    let catalog = mixtape_fs::load_catalog(&sources);
+    let out = outside::scan(&sources, &catalog, &[], &Rules::default());
+    let names: Vec<(&str, &str)> = out
+        .defs
+        .iter()
+        .map(|d| (d.kind.id(), d.name.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("command", "binary"),
+            ("command", "deploy"),
+            ("command", "gone"),
+            ("command", "kept"),
+            ("command", "review"),
+            ("agent", "helper"),
+            ("agent", "main"),
+            ("agent", "tester"),
+        ]
+    );
+    let by = |name: &str| out.defs.iter().find(|d| d.name == name).unwrap();
+    let r = by("review");
+    assert_eq!(r.key, "command:~/.claude/commands/review.md");
+    assert_eq!(r.kinds, [HarnessKind::ClaudeCode, HarnessKind::Grok]);
+    assert_eq!(r.origin, Origin::OwnFolder);
+    assert_eq!(r.clash.as_ref().map(|c| c.same), Some(true));
+    assert_eq!(r.blocked(), None);
+    assert_eq!(by("deploy").clash.as_ref().map(|c| c.same), Some(false));
+    assert!(by("kept").kept);
+    assert_eq!(
+        by("helper").store_text.as_deref(),
+        Ok("---\nname: helper\ndescription: \"Helps\"\n---\nHelp.\n")
+    );
+    assert_eq!(by("helper").kinds, [HarnessKind::OpenCode]);
+    assert_eq!(
+        by("main").blocked().as_deref(),
+        Some("It is one of OpenCode's main agents, not a subagent")
+    );
+    assert_eq!(
+        by("tester").store_text.as_deref(),
+        Ok("---\nname: tester\ndescription: \"Tests\"\n---\nTest it.\n")
+    );
+    assert_eq!(by("gone").blocked().as_deref(), Some("Broken link"));
+    assert_eq!(
+        by("binary").blocked().as_deref(),
+        Some("It isn't text (UTF-8)")
+    );
+    assert_eq!(out.kept(), 1);
+}

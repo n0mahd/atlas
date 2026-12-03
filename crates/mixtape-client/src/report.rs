@@ -148,8 +148,10 @@ pub fn harnesses(home: &Path, sources_dir: &Path, mcp: &McpNotes) -> Vec<Harness
                     managed_hooks(view.kind, &hook_file(view.kind, &home.join(c)))
                 }),
                 agents_from_mixtape: layout
-                    .agent_dir
-                    .map_or(0, |d| linked_agents(&home.join(d), sources_dir)),
+                    .agent_dirs
+                    .iter()
+                    .map(|d| linked_agents(&home.join(d), sources_dir))
+                    .sum(),
                 mcp_from_mixtape: count(mcp_names.len()),
                 mcp_servers: mcp_names,
                 mcp_by_hand: mcp

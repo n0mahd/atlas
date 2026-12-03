@@ -158,7 +158,9 @@ fn an_invalid_placements_file_changes_no_skill_links() {
         pass.problems
             .iter()
             .any(|p| p.contains("mixtape/placements.toml is invalid")
-                && p.contains("no skill links, switches or Claude Code setting change")),
+                && p.contains(
+                    "no skill, command or subagent links, switches or Claude Code setting change"
+                )),
         "{:?}",
         pass.problems
     );
@@ -221,7 +223,8 @@ fn one_reader_for_the_whole_placements_file() {
     assert!(
         pass.problems
             .iter()
-            .any(|p| p.contains("placements.toml") && p.contains("no skill links")),
+            .any(|p| p.contains("placements.toml")
+                && p.contains("no skill, command or subagent links")),
         "{:?}",
         pass.problems
     );

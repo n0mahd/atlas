@@ -110,6 +110,24 @@ pub fn installable_file(file: &Path, within: &Path) -> Result<(), String> {
     }
 }
 
+/// The largest command or subagent file Mixtape installs.
+pub const MAX_DEFINITION: u64 = 256 * 1024;
+
+/// [`installable_file`] for a file agents read as text (a slash command, a subagent): it
+/// must also be UTF-8 and at most [`MAX_DEFINITION`] bytes. Returns its text.
+///
+/// # Errors
+/// Why it can't be installed, as for [`installable_file`], or that it isn't text.
+pub fn installable_text(file: &Path, within: &Path) -> Result<String, String> {
+    installable_file(file, within)?;
+    let meta = std::fs::metadata(file).map_err(|e| e.to_string())?;
+    if meta.len() > MAX_DEFINITION {
+        return Err("it is larger than 256 KiB".to_owned());
+    }
+    let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+    String::from_utf8(bytes).map_err(|_| "it isn't text (UTF-8)".to_owned())
+}
+
 /// The same rule for a whole folder Mixtape links agents to (a skill): a real folder whose
 /// `required` file passes [`installable_file`], and no link anywhere inside it that leads
 /// out of the folder, since agents read through the folder's links. Bounded like

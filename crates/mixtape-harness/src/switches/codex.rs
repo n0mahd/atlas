@@ -35,7 +35,7 @@ fn selector(skill: &SwitchOff, reach: Reach) -> Option<Selector> {
         // A path Codex can't be given as TOML text is skipped, not widened to a name.
         (Some(p), _) => p.to_str().map(|p| Selector::Path(p.to_owned())),
         (None, Reach::Home) => Some(Selector::Name(skill.name.clone())),
-        (None, Reach::Project) => None,
+        (None, Reach::Project | Reach::Commands | Reach::Agents) => None,
     }
 }
 

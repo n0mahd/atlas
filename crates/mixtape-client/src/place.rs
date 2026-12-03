@@ -28,6 +28,8 @@ pub(crate) struct Placer<'a> {
     /// The home or the repo: folders are relative to it.
     base: &'a Path,
     cache: BTreeMap<(BTreeSet<HarnessKind>, Vec<&'static str>), Solved>,
+    /// What is placed, in the report's words: "skill", "command" or "subagent".
+    noun: &'static str,
     pub placed: Placed,
 }
 
@@ -38,8 +40,15 @@ impl<'a> Placer<'a> {
             reach,
             base,
             cache: BTreeMap::new(),
+            noun: "skill",
             placed: Placed::default(),
         }
+    }
+
+    /// The same for slash commands or subagents (`Reach::Commands`, `Reach::Agents`).
+    pub(crate) const fn named(mut self, noun: &'static str) -> Self {
+        self.noun = noun;
+        self
     }
 
     fn solved(&mut self, off: &BTreeSet<HarnessKind>, own: &[&'static str]) -> Solved {
@@ -111,8 +120,9 @@ impl<'a> Placer<'a> {
         }
         if !s.stuck_on.is_empty() {
             let who: Vec<&str> = s.stuck_on.iter().map(|k| k.display_name()).collect();
+            let noun = self.noun;
             self.placed.stuck.push(format!(
-                "skill {name} is off for {}, but Mixtape can't keep it from them: they read every \
+                "{noun} {name} is off for {}, but Mixtape can't keep it from them: they read every \
                  folder that reaches the agents using it and have no setting to switch it off",
                 who.join(", ")
             ));

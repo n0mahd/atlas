@@ -65,7 +65,13 @@ the hub can't serve it and the update names one (decision 00XX).
   `~/.grok/hooks/mixtape.json` only when Claude Code isn't set up; a `# mixtape:<name>` group
   under `hooks` in `~/.gemini/settings.json` (edited in place, comments kept);
   `~/.copilot/hooks/mixtape.json`; none for Muse, OpenCode, Pi, Cursor, Kiro.
-- Subagents: `~/.claude/agents/<name>.md` links (Claude Code only).
+- Slash commands and subagents: `<knowledge>/commands/<name>.md` linked for Claude Code
+  (`~/.claude/commands`, shared by Grok Build), Grok Build (`~/.grok/commands`), Pi
+  (`~/.pi/agent/prompts`), and rendered read-only into
+  `~/.local/share/mixtape/sources/rendered/` and linked for OpenCode;
+  `<knowledge>/agents/<name>.md` linked for Claude Code/Grok Build and rendered read-only
+  and linked for OpenCode and Codex (`~/.codex/agents/<name>.toml`). Edited rendered copies
+  are kept under `replaced/` before replacement.
 - Owner's files kept: settings.json minus Mixtape's group is byte-for-byte the owner's;
   owner keys in Antigravity's hooks.json, Grok's own hook files, Muse settings, OpenCode
   `opencode.jsonc` (comments), Codex `config.toml` unchanged; an own skill folder at a

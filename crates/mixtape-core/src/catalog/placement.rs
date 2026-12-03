@@ -11,6 +11,12 @@
 //! [project.mixtape.release-notes]  # a skill in mixtape's own .agents/skills
 //! off = ["claude-code"]
 //!
+//! [command.review]                # a slash command (`commands/review.md`)
+//! off = ["pi"]
+//!
+//! [agent.reviewer]                # a subagent (`agents/reviewer.md`)
+//! off = ["open-code"]
+//!
 //! [keep]                          # outside items the owner chose to leave (Tidy up)
 //! items = ["skill:~/.claude/skills/omarchy"]
 //!
@@ -22,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::SkillHome;
+use super::{DefKind, SkillHome};
 use crate::kernel::{HarnessKind, Slug};
 
 /// The file's path inside the knowledge repo.
@@ -87,6 +93,8 @@ pub enum KeepKind {
     Instruction,
     Memory,
     Hook,
+    Command,
+    Agent,
 }
 
 impl Keep {
@@ -99,6 +107,8 @@ impl Keep {
             KeepKind::Instruction => "instruction",
             KeepKind::Memory => "memory",
             KeepKind::Hook => "hook",
+            KeepKind::Command => "command",
+            KeepKind::Agent => "agent",
         };
         format!("{kind}:{shown}")
     }
@@ -119,6 +129,12 @@ pub struct Placements {
     /// A project's own skills, by project then skill name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project: BTreeMap<Slug, BTreeMap<Slug, Placement>>,
+    /// Slash commands, by name. Only `off` applies: commands go in the home folders.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub command: BTreeMap<Slug, Placement>,
+    /// Subagents, by name. Only `off` applies, as for commands.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agent: BTreeMap<Slug, Placement>,
     #[serde(default, skip_serializing_if = "keep_is_empty")]
     pub keep: Keep,
     #[serde(default, skip_serializing_if = "InstructionSettings::is_default")]
@@ -224,6 +240,40 @@ impl Placements {
         }
     }
 
+    fn defs_mut(&mut self, kind: DefKind) -> &mut BTreeMap<Slug, Placement> {
+        match kind {
+            DefKind::Command => &mut self.command,
+            DefKind::Agent => &mut self.agent,
+        }
+    }
+
+    /// The placement of a command or subagent; the default when it isn't listed.
+    #[must_use]
+    pub fn of_def(&self, kind: DefKind, name: &Slug) -> &Placement {
+        let map = match kind {
+            DefKind::Command => &self.command,
+            DefKind::Agent => &self.agent,
+        };
+        map.get(name).unwrap_or(&DEFAULT)
+    }
+
+    /// Sets which agents a command or subagent is off for, dropping the entry when none
+    /// are. `only_projects` doesn't apply to them and is dropped.
+    pub fn set_def(&mut self, kind: DefKind, name: &Slug, placement: Placement) {
+        let map = self.defs_mut(kind);
+        if placement.off.is_empty() {
+            map.remove(name);
+        } else {
+            map.insert(
+                name.clone(),
+                Placement {
+                    off: placement.off,
+                    only_projects: None,
+                },
+            );
+        }
+    }
+
     /// Forgets a skill (after it is deleted or moved to another home).
     pub fn remove(&mut self, home: &SkillHome, name: &Slug) {
         self.set(home, name, Placement::default());
@@ -264,6 +314,37 @@ mod tests {
         }
         assert_eq!(ClaudeAgentsMd::from_id("sometimes"), None);
         assert!(Placements::default().instructions.is_default());
+    }
+
+    #[test]
+    fn commands_and_subagents_list_only_agents_off() {
+        let mut p = Placements::default();
+        let off = |k: &[HarnessKind]| Placement {
+            off: k.iter().copied().collect(),
+            only_projects: Some(BTreeSet::from([slug("ignored")])),
+        };
+        p.set_def(DefKind::Command, &slug("review"), off(&[HarnessKind::Pi]));
+        p.set_def(DefKind::Agent, &slug("review"), off(&[HarnessKind::Codex]));
+        assert!(
+            !p.of_def(DefKind::Command, &slug("review"))
+                .wants(HarnessKind::Pi)
+        );
+        assert!(
+            p.of_def(DefKind::Command, &slug("review"))
+                .wants(HarnessKind::Codex)
+        );
+        assert!(
+            !p.of_def(DefKind::Agent, &slug("review"))
+                .wants(HarnessKind::Codex)
+        );
+        assert!(p.of_def(DefKind::Agent, &slug("review")).global());
+        p.set_def(DefKind::Command, &slug("review"), Placement::default());
+        p.set_def(DefKind::Agent, &slug("review"), Placement::default());
+        assert_eq!(p, Placements::default());
+        assert_eq!(
+            Keep::key(KeepKind::Command, "~/.claude/commands/x.md"),
+            "command:~/.claude/commands/x.md"
+        );
     }
 
     #[test]

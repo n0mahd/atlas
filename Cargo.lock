@@ -2458,6 +2458,7 @@ version = "0.1.0"
 dependencies = [
  "mixtape-core",
  "serde_json",
+ "serde_yaml_ng",
  "thiserror 2.0.21",
  "toml_edit",
 ]

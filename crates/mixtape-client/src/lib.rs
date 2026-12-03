@@ -11,6 +11,7 @@
 pub mod apply;
 pub mod checkout;
 pub mod config;
+pub mod defs;
 pub mod desired;
 mod fsx;
 pub mod gateway;

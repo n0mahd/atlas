@@ -86,6 +86,10 @@ pub const fn switch_file(kind: HarnessKind, reach: Reach) -> Option<SwitchFile> 
             create: file[0],
         }
     }
+    if matches!(reach, Reach::Commands | Reach::Agents) {
+        // No agent switches a single command or subagent off.
+        return None;
+    }
     let file = match (kind, reach) {
         (HarnessKind::ClaudeCode, Reach::Home) => one(Base::Home, &[".claude/settings.json"]),
         (HarnessKind::ClaudeCode, Reach::Project) => {

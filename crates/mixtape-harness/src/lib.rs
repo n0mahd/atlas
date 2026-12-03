@@ -6,6 +6,7 @@
 //! recorded in `HARNESSES.md` next to this crate's `Cargo.toml`.
 
 pub mod change;
+pub mod commands;
 pub mod hooks;
 pub mod instructions;
 mod json;
@@ -34,9 +35,12 @@ pub struct Layout {
     /// The config file that holds its hooks, if it has hooks, or a folder whose `*.json`
     /// files each hold some (Grok Build, Copilot CLI).
     pub hook_config: Option<&'static str>,
-    /// The folder of subagent definitions (`<name>.md`) Mixtape links into. Only Claude
-    /// Code's format is handled so far.
-    pub agent_dir: Option<&'static str>,
+    /// Folders it loads slash commands from, in its own order; each folder's format is
+    /// [`commands::command_format`].
+    pub command_dirs: &'static [&'static str],
+    /// Folders it loads subagent definitions from, in its own order; each folder's format
+    /// is [`commands::agent_format`].
+    pub agent_dirs: &'static [&'static str],
     /// A path whose presence means the harness is set up for this login.
     pub marker: &'static str,
     /// Folders inside a repo it loads project skills from.
@@ -51,7 +55,8 @@ const LAYOUTS: [Layout; 14] = [
         skill_dirs: &[".claude/skills"],
         instruction_files: &[".claude/CLAUDE.md"],
         hook_config: Some(".claude/settings.json"),
-        agent_dir: Some(".claude/agents"),
+        command_dirs: &[".claude/commands"],
+        agent_dirs: &[".claude/agents"],
         marker: ".claude",
         project_skill_dirs: &[".claude/skills"],
         // Claude Code reads AGENTS.md only when the repo has no CLAUDE.md.
@@ -62,7 +67,8 @@ const LAYOUTS: [Layout; 14] = [
         skill_dirs: &[".agents/skills", ".codex/skills"],
         instruction_files: &[".codex/AGENTS.md"],
         hook_config: Some(".codex/hooks.json"),
-        agent_dir: None,
+        command_dirs: &[],
+        agent_dirs: &[".codex/agents"],
         marker: ".codex",
         project_skill_dirs: &[".agents/skills"],
         project_instructions: &["AGENTS.md"],
@@ -76,7 +82,8 @@ const LAYOUTS: [Layout; 14] = [
         ],
         instruction_files: &[".config/opencode/AGENTS.md"],
         hook_config: None,
-        agent_dir: None,
+        command_dirs: &[".config/opencode/commands"],
+        agent_dirs: &[".config/opencode/agents"],
         marker: ".config/opencode",
         project_skill_dirs: &[".opencode/skills", ".claude/skills", ".agents/skills"],
         project_instructions: &["AGENTS.md", "CLAUDE.md"],
@@ -87,7 +94,8 @@ const LAYOUTS: [Layout; 14] = [
         skill_dirs: &[".pi/agent/skills", ".agents/skills"],
         instruction_files: &[".pi/agent/AGENTS.md"],
         hook_config: None,
-        agent_dir: None,
+        command_dirs: &[".pi/agent/prompts"],
+        agent_dirs: &[],
         marker: ".pi/agent",
         project_skill_dirs: &[".pi/skills", ".agents/skills"],
         project_instructions: &["AGENTS.md", "CLAUDE.md"],
@@ -98,7 +106,8 @@ const LAYOUTS: [Layout; 14] = [
         skill_dirs: &[".gemini/config/skills", ".gemini/antigravity-cli/skills"],
         instruction_files: &[".gemini/config/AGENTS.md"],
         hook_config: Some(".gemini/config/hooks.json"),
-        agent_dir: None,
+        command_dirs: &[],
+        agent_dirs: &[],
         // Its files all live in `~/.gemini/config`; Gemini CLI shares `~/.gemini` but
         // never makes that folder, so `~/.gemini` alone would count it twice.
         marker: ".gemini/config",
@@ -118,7 +127,8 @@ const LAYOUTS: [Layout; 14] = [
         ],
         instruction_files: &[".config/amp/AGENTS.md", ".config/AGENTS.md"],
         hook_config: None,
-        agent_dir: None,
+        command_dirs: &[],
+        agent_dirs: &[],
         marker: ".config/amp",
         project_skill_dirs: &[".agents/skills", ".claude/skills"],
         project_instructions: &["AGENTS.md", "AGENT.md", "CLAUDE.md"],
@@ -135,7 +145,8 @@ const LAYOUTS: [Layout; 14] = [
         ],
         instruction_files: &[".config/muse/AGENTS.md"],
         hook_config: Some(".config/muse/settings.json"),
-        agent_dir: None,
+        command_dirs: &[],
+        agent_dirs: &[],
         marker: ".config/muse",
         project_skill_dirs: &[".agents/skills", ".claude/skills", ".codex/skills"],
         project_instructions: &["AGENTS.md", "CLAUDE.md"],
@@ -154,7 +165,13 @@ const LAYOUTS: [Layout; 14] = [
         ],
         instruction_files: &[".grok/AGENTS.md"],
         hook_config: Some(".grok/hooks"),
-        agent_dir: None,
+        command_dirs: &[
+            ".grok/commands",
+            ".agents/commands",
+            ".claude/commands",
+            ".cursor/commands",
+        ],
+        agent_dirs: &[".grok/agents", ".claude/agents"],
         marker: ".grok",
         project_skill_dirs: &[
             ".grok/skills",
@@ -168,7 +185,7 @@ const LAYOUTS: [Layout; 14] = [
     // it reads its own folder, then Claude Code's, Codex's and Grok Build's, then
     // `.agents/skills` (the editor reads the three others' only with Third-Party Imports on).
     // User Rules live in the editor's settings, not a file, so there is no global
-    // instruction file. Its `hooks.json` is not written (decision 00XX).
+    // instruction file. Its `hooks.json` is not written (decision 0076).
     Layout {
         kind: HarnessKind::Cursor,
         skill_dirs: &[
@@ -180,7 +197,8 @@ const LAYOUTS: [Layout; 14] = [
         ],
         instruction_files: &[],
         hook_config: None,
-        agent_dir: None,
+        command_dirs: &[],
+        agent_dirs: &[],
         marker: ".cursor",
         project_skill_dirs: &[
             ".cursor/skills",
@@ -200,7 +218,8 @@ const LAYOUTS: [Layout; 14] = [
         skill_dirs: &[".gemini/skills", ".agents/skills"],
         instruction_files: &[".gemini/GEMINI.md"],
         hook_config: Some(".gemini/settings.json"),
-        agent_dir: None,
+        command_dirs: &[],
+        agent_dirs: &[],
         marker: ".gemini/tmp",
         project_skill_dirs: &[".gemini/skills", ".agents/skills"],
         project_instructions: &["GEMINI.md"],
@@ -213,7 +232,8 @@ const LAYOUTS: [Layout; 14] = [
         skill_dirs: &[".copilot/skills", ".agents/skills"],
         instruction_files: &[".copilot/copilot-instructions.md"],
         hook_config: Some(".copilot/hooks"),
-        agent_dir: None,
+        command_dirs: &[],
+        agent_dirs: &[],
         marker: ".copilot",
         project_skill_dirs: &[".github/skills", ".agents/skills", ".claude/skills"],
         project_instructions: &[
@@ -231,7 +251,8 @@ const LAYOUTS: [Layout; 14] = [
         skill_dirs: &[".kiro/skills"],
         instruction_files: &[".kiro/steering/AGENTS.md"],
         hook_config: None,
-        agent_dir: None,
+        command_dirs: &[],
+        agent_dirs: &[],
         marker: ".kiro",
         project_skill_dirs: &[".kiro/skills"],
         project_instructions: &["AGENTS.md"],
@@ -242,7 +263,8 @@ const LAYOUTS: [Layout; 14] = [
         skill_dirs: &[],
         instruction_files: &[],
         hook_config: None,
-        agent_dir: None,
+        command_dirs: &[],
+        agent_dirs: &[],
         marker: ".t3",
         project_skill_dirs: &[],
         project_instructions: &[],
@@ -254,7 +276,8 @@ const LAYOUTS: [Layout; 14] = [
         skill_dirs: &[],
         instruction_files: &[],
         hook_config: None,
-        agent_dir: None,
+        command_dirs: &[],
+        agent_dirs: &[],
         marker: ".config/herdr",
         project_skill_dirs: &[],
         project_instructions: &[],
@@ -301,7 +324,8 @@ mod tests {
                 .iter()
                 .chain(l.instruction_files)
                 .chain(l.hook_config.iter())
-                .chain(l.agent_dir.iter())
+                .chain(l.command_dirs)
+                .chain(l.agent_dirs)
                 .chain(l.project_skill_dirs)
                 .chain(l.project_instructions);
             for p in all.chain([&l.marker]) {
@@ -322,7 +346,8 @@ mod tests {
                 .iter()
                 .chain(l.instruction_files)
                 .chain(l.hook_config.iter())
-                .chain(l.agent_dir.iter())
+                .chain(l.command_dirs)
+                .chain(l.agent_dirs)
             {
                 assert!(doc.contains(&format!("`{p}`")), "HARNESSES.md lacks {p}");
             }

@@ -13,11 +13,15 @@ use mixtape_core::kernel::HarnessKind;
 
 use crate::Layout;
 
-/// Whether a placement is for the login's home folders or for folders inside a repo.
+/// Which folders a placement is solved over: skill folders in the login's home or inside
+/// a repo, or the home's slash command or subagent folders (`commands`). The solver is the
+/// same for all four.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
     Home,
     Project,
+    Commands,
+    Agents,
 }
 
 impl Reach {
@@ -27,6 +31,8 @@ impl Reach {
         match self {
             Self::Home => layout.skill_dirs,
             Self::Project => layout.project_skill_dirs,
+            Self::Commands => layout.command_dirs,
+            Self::Agents => layout.agent_dirs,
         }
     }
 }
@@ -509,6 +515,38 @@ mod tests {
         );
         assert_eq!(got.folders, Vec::<&str>::new());
         assert_eq!(got.stuck_on, BTreeSet::from([Grok]));
+    }
+
+    #[test]
+    fn one_claude_folder_serves_claude_code_and_grok_build() {
+        let p = present(&[ClaudeCode, Grok, OpenCode, Pi]);
+        let got = solve(&p, &all_of(&p), Reach::Commands, &[], |_| false);
+        assert_eq!(
+            got.folders,
+            [
+                ".claude/commands",
+                ".config/opencode/commands",
+                ".pi/agent/prompts"
+            ]
+        );
+        // Off for Claude Code only: Grok Build's own folder.
+        let got = solve(&p, &BTreeSet::from([Grok]), Reach::Commands, &[], |_| false);
+        assert_eq!(got.folders, [".grok/commands"]);
+        assert!(got.stuck_on.is_empty());
+        // Off for Grok Build only: Claude Code's one folder is Grok's too, and no agent
+        // has an off switch for a command.
+        let got = solve(
+            &p,
+            &BTreeSet::from([ClaudeCode]),
+            Reach::Commands,
+            &[],
+            |_| false,
+        );
+        assert_eq!(got.folders, [".claude/commands"]);
+        assert_eq!(got.stuck_on, BTreeSet::from([Grok]));
+        let p = present(&[ClaudeCode, Codex, Grok]);
+        let got = solve(&p, &all_of(&p), Reach::Agents, &[], |_| false);
+        assert_eq!(got.folders, [".claude/agents", ".codex/agents"]);
     }
 
     #[test]
