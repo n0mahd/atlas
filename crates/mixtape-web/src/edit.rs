@@ -720,6 +720,10 @@ struct SettingsPage {
     flash: String,
     /// The newest uses of the MCP gateway.
     gateway_log: Vec<crate::gateway::LogRow>,
+    /// Background sync (timed delegation), for the signed-in owner.
+    sync: Option<crate::delegation::SyncView>,
+    /// `[updates] auto-update-all` in placements.toml.
+    auto_update_all: bool,
 }
 
 struct KeyRow {
@@ -897,6 +901,7 @@ async fn render_settings(
         .collect();
     let settings = w.settings();
     let waiting = crate::distribute::waiting(s).await.and_then(|w| w.text());
+    let sync = crate::delegation::SyncView::of(s, page.signed_in);
     Ok(Html(
         SettingsPage {
             page,
@@ -910,6 +915,8 @@ async fn render_settings(
             updates: crate::distribute::history(w),
             flash: flash.to_owned(),
             gateway_log: crate::gateway::log_rows(s, GATEWAY_LOG_ROWS),
+            sync,
+            auto_update_all: snap.catalog.placements.updates.auto_update_all,
         }
         .render()?,
     )

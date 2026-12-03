@@ -668,6 +668,10 @@ struct OverviewPage {
     waiting: Option<String>,
     /// Send can deliver something (offered only then).
     can_send: bool,
+    /// Skill updates the auto-update loop held back for the owner (edits, clashes, flags).
+    held: Vec<AutoReviewItem>,
+    /// Background sync, for a signed-in owner once the first update is signed.
+    sync: Option<delegation::SyncView>,
 }
 
 #[derive(Template)]
@@ -679,6 +683,10 @@ struct SkillsPage {
     place: skills_place::ListPlace,
     /// Subagent definitions in Mixtape, for the Subagents link.
     subagents: usize,
+    /// Auto-update switches for tracked skills' drawers.
+    auto: updates::AutoUpdates,
+    /// Add from GitHub, keeping the project in view.
+    add_github_href: String,
 }
 
 #[derive(Template)]
@@ -949,8 +957,10 @@ async fn overview(
     // Until the first update is sent, Get started's last step is where Send lives.
     let waiting = text.filter(|_| start.as_ref().is_none_or(|g| g.sent));
     let bringing_in = start.as_ref().is_some_and(|g| g.bringing_in);
-    let mut v = views::overview(&snap, &s.paired_machines(), &s.this_machine(), bringing_in);
-    v.notices.extend(s.updates.review_notices().await);
+    let v = views::overview(&snap, &s.paired_machines(), &s.this_machine(), bringing_in);
+    let held = s.updates.review_items().await;
+    // Until the first update is signed, Get started's Send is the step that matters.
+    let sync = delegation::SyncView::of(&s, page.signed_in).filter(|v| !v.first);
     Ok(Html(
         OverviewPage {
             page,
@@ -958,6 +968,8 @@ async fn overview(
             start,
             waiting,
             can_send,
+            held,
+            sync,
         }
         .render()?,
     ))
@@ -983,6 +995,11 @@ async fn skills(
     let outside = import::skills_outside(&snap, &scope, &q.q);
     let place = skills_place::list(&s, &snap, &scope, &page, &q.open);
     let subagents = subagent_pages::count(&s);
+    let auto = updates::AutoUpdates::of(&s, &snap, page.signed_in);
+    let add_github_href = scope.project().map_or_else(
+        || "/skills/add-github".to_owned(),
+        |p| format!("/skills/add-github?scope={p}"),
+    );
     Ok(Html(
         SkillsPage {
             page,
@@ -990,6 +1007,8 @@ async fn skills(
             outside,
             place,
             subagents,
+            auto,
+            add_github_href,
         }
         .render()?,
     ))

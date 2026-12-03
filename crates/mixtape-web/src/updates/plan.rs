@@ -443,6 +443,17 @@ impl BatchClass {
         }
     }
 
+    /// One word for the row's pill on Update all.
+    pub(crate) const fn short(self) -> &'static str {
+        match self {
+            Self::Clean => "Clean",
+            Self::Merged => "Merged",
+            Self::Conflict => "Conflict",
+            Self::Flagged => "Flagged",
+            Self::Error => "Error",
+        }
+    }
+
     pub(crate) const fn auto_applicable_in_batch(self) -> bool {
         matches!(self, Self::Clean | Self::Merged)
     }

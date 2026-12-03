@@ -12,8 +12,59 @@
       </div>
     </div>
   </section>
+  {% if let Some(sy) = sync %}
+  <section class="section" id="background-sync" data-sync="{% if sy.active %}unlocked{% else %}locked{% endif %}">
+    <div class="section-head"><span class="num" aria-hidden="true">I</span><h2>Background sync</h2><span class="count">{% if sy.active %}unlocked{% else %}locked{% endif %}</span></div>
+    {% if sy.active %}
+    <form method="post" action="/delegation/revoke" class="setting-row">
+      <input type="hidden" name="csrf" value="{{ page.csrf }}">
+      <input type="hidden" name="next" value="/settings#background-sync">
+      <span class="sync-dot" aria-hidden="true"></span>
+      <span class="row-main"><span class="row-name">Unlocked until <span class="mono">{{ sy.until }}</span></span><span class="row-desc"><span data-expires-at="{{ sy.expires_at }}">{{ sy.left }}</span> left · ends on its own</span></span>
+      <button class="button-plain" type="submit">Lock now</button>
+    </form>
+    {% else %}
+    <div class="setting-row"{% if !sy.first %} data-delegation{% endif %}>
+      <span class="sync-dot off" aria-hidden="true"></span>
+      <span class="row-main"><span class="row-name">Locked</span><span class="row-desc">{% if sy.first %}Send your first update with a passkey tap. Your machines learn your passkey from it, and then one tap can unlock routine syncing for 24 hours.{% else %}Every change waits for a passkey tap. One tap unlocks routine syncing for 24 hours.{% endif %}</span></span>
+      {% if !sy.first %}<button class="button-ink" type="button" data-delegation-unlock>Unlock for 24 hours</button>{% endif %}
+      <p class="marginalia warn-note sync-error" data-error hidden role="alert"></p>
+    </div>
+    {% endif %}
+    <div class="rule-cols">
+      <div class="rule-col">
+        <h3>Synced automatically while unlocked</h3>
+        <ul class="rule-list auto">
+          <li><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg><span>Edits to skills, instructions and memory</span></li>
+          <li><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg><span>Turning a skill off for an agent</span></li>
+          <li><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg><span>Clean skill updates from GitHub: no local edits, no scripts, nothing flagged</span></li>
+        </ul>
+      </div>
+      <div class="rule-col">
+        <h3>Always asks for your passkey</h3>
+        <ul class="rule-list asks">
+          <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Hooks and MCP servers</span></li>
+          <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Turning a skill back on, or changing which projects it goes to</span></li>
+          <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Passkeys, CLI tokens and projects</span></li>
+          <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Scripts, executable files and anything the scanner flags</span></li>
+          <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Changes an agent makes through Mixtape's MCP server</span></li>
+          <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Locking out a lost passkey on every machine, with your next tap</span></li>
+        </ul>
+      </div>
+    </div>
+    <form method="post" action="/skills/updates/auto" class="setting-row"{% if send_on_save %} data-send-on-save{% endif %}>
+      <input type="hidden" name="csrf" value="{{ page.csrf }}">
+      <input type="hidden" name="scope" value="all">
+      <input type="hidden" name="mode" value="{% if auto_update_all %}off{% else %}on{% endif %}">
+      <input type="hidden" name="next" value="/settings#background-sync">
+      <button type="submit" class="toggle" role="switch" aria-checked="{{ auto_update_all }}" aria-describedby="auto-update-why"><span class="switch-track" aria-hidden="true"></span><span class="toggle-label">Auto-update tracked skills</span><span class="toggle-state">{% if auto_update_all %}On{% else %}Off{% endif %}</span></button>
+      <p class="toggle-why" id="auto-update-why">Checks GitHub every 6 hours and commits only clean, unedited, unflagged updates. Edited, flagged and script updates wait in Home's To review. Each skill can opt out.</p>
+      <p class="marginalia warn-note" data-error hidden role="alert"></p>
+    </form>
+  </section>
+  {% endif %}
   <section class="section" id="updates" data-passkey data-next="/settings?flash=sent#updates" data-back="/settings#updates">
-    <div class="section-head"><span class="num" aria-hidden="true">I</span><h2>Updates</h2><span class="count">{{ updates.len() }}</span></div>
+    <div class="section-head"><span class="num" aria-hidden="true">{% if sync.is_some() %}II{% else %}I{% endif %}</span><h2>Updates</h2><span class="count">{{ updates.len() }}</span></div>
     <form method="post" action="/settings" class="setting-row">
       <input type="hidden" name="csrf" value="{{ page.csrf }}">
       <label class="switch"><input type="checkbox" name="send_on_save" value="1"{% if send_on_save %} checked{% endif %}><span class="switch-track" aria-hidden="true"></span><span class="row-main"><span class="row-name">Send changes to my machines when I save</span><span class="row-desc">One passkey tap saves and sends. Machines update within a minute.</span></span></label>
@@ -37,7 +88,7 @@
     {% endif %}
   </section>
   <section class="section" id="passkeys" data-passkey data-confirm="enrol" data-next="/settings">
-    <div class="section-head"><span class="num" aria-hidden="true">II</span><h2>Passkeys</h2><span class="count">{{ keys.len() }}</span></div>
+    <div class="section-head"><span class="num" aria-hidden="true">{% if sync.is_some() %}III{% else %}II{% endif %}</span><h2>Passkeys</h2><span class="count">{{ keys.len() }}</span></div>
     <ul class="rows">
       {% for k in keys %}
       <li><div class="row static">
@@ -61,7 +112,7 @@
     </form>
   </section>
   <section class="section" id="cli-tokens">
-    <div class="section-head"><span class="num" aria-hidden="true">III</span><h2>CLI tokens</h2><span class="count">{{ tokens.len() }}</span></div>
+    <div class="section-head"><span class="num" aria-hidden="true">{% if sync.is_some() %}IV{% else %}III{% endif %}</span><h2>CLI tokens</h2><span class="count">{{ tokens.len() }}</span></div>
     {% if let Some(t) = new_token %}
     <p class="marginalia" role="status">Token for <strong>{{ t.name }}</strong> (shown once). Run this on that machine:</p>
     <div class="code-row">
@@ -91,7 +142,7 @@
     </form>
   </section>
   <section class="section" id="gateway-log">
-    <div class="section-head"><span class="num" aria-hidden="true">IV</span><h2>Gateway use</h2><span class="count">{{ gateway_log.len() }}</span></div>
+    <div class="section-head"><span class="num" aria-hidden="true">{% if sync.is_some() %}V{% else %}IV{% endif %}</span><h2>Gateway use</h2><span class="count">{{ gateway_log.len() }}</span></div>
     {% if gateway_log.is_empty() %}
     <p class="empty">No tool calls yet.</p>
     {% else %}

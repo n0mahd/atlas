@@ -67,6 +67,9 @@
   whose SKILL.md declares hooks, the confirmation says the change shows on the check before
   sending, and it does.
 
+- Toolbar (signed in): **Updates** (`/skills/updates`) and **Add from GitHub** (keeps
+  `?scope=<project>`). A tracked skill's drawer has its Auto-update switch (see `updates.md`).
+
 ## How to get to it (owner's view)
 Front page → rail **Skills** (or the Skills tile) → expand a row → **Read the skill** →
 pencil (**Edit <name>**) → edit → **Save**.

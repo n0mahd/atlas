@@ -56,6 +56,14 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
   **Flagged** section: each file with the red `!`, its path and a few words; its lines
   (where, what, why; never the secret) behind the row's expand. Send still works.
 
+- **Background sync** on Home (signed-in owner, once the first update is signed) and in
+  Settings (`#background-sync`, which explains the first tap before then): a teal dot and
+  "Background sync unlocked · Xh Ym left" (counted down by `passkey.js`) with **Lock now**
+  (`POST /delegation/revoke`, back to its `next`), or a hollow dot and **Unlock for 24 hours**
+  (`[data-delegation-unlock]`: `/delegation/start` → passkey → `/delegation/finish`, then
+  reload). Settings lists what syncs automatically and what always asks for a passkey.
+  Signed-out visitors see none of it.
+
 ## How to get to it (owner's view)
 Home → Get started's step 4, or To review → Send. Or Settings → Updates → Send now. Or any Knowledge edit page
 (Memory → a note → Edit) → Save.
@@ -81,6 +89,13 @@ Also used by every other distribute journey (`sendNow` in `e2e/lib/distribute.mj
   Skills bare remote is unchanged until the owner pushes; the virtual authenticator's
   sign count goes up by exactly one per send (zero for nothing new); hub log line
   `update N signed and sent`.
+
+`e2e/journeys/distribute/background-sync.spec.mjs`:
+- one tap on Home's **Unlock for 24 hours** unlocks background sync (Home and Settings show
+  it unlocked with the time left); a routine memory save then becomes the next update with
+  no second tap (the virtual passkey's sign count doesn't move); **Lock now** on Home
+  returns to Home, locked
+- a closed passkey prompt leaves it locked and says so in place
 
 ## Gaps
 - The note a send carries (`SignOptions.note`, e.g. the public-skills note or a source

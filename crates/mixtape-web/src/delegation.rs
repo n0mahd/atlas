@@ -420,6 +420,70 @@ fn write_private_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String
     res
 }
 
+// ---------------------------------------------------------------- What pages show
+
+/// Background sync as Home and Settings show it to a signed-in owner. Signed-out visitors
+/// never get one, so a page can't tell them whether the hub holds a live delegation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SyncView {
+    pub active: bool,
+    /// Unix time the delegation ends, for the page script's countdown.
+    pub expires_at: u64,
+    /// "22h 15m", what is left of an active delegation.
+    pub left: String,
+    /// "09:40 UTC" or "tomorrow 09:40 UTC", when it ends.
+    pub until: String,
+    /// No update is signed with the owner's passkey yet, so nothing can sync on its own:
+    /// machines learn the owner's keys from that first tap.
+    pub first: bool,
+}
+
+impl SyncView {
+    /// The view for this request, or `None` for a read-only hub, a visitor who isn't
+    /// signed in, or a hub without a passkey that can sign.
+    pub(crate) fn of(s: &AppState, signed_in: bool) -> Option<Self> {
+        let w = s.writer.as_ref()?;
+        if !signed_in || w.signer.owner_keys().is_empty() {
+            return None;
+        }
+        let now = crate::clients::now();
+        let status = w.delegation.status(now);
+        let first = !crate::distribute::has_owner_release(w);
+        Some(Self::at(status, first, now))
+    }
+
+    fn at(status: DelegationStatus, first: bool, now: u64) -> Self {
+        let expires_at = status.expires_at.filter(|_| status.active).unwrap_or(0);
+        Self {
+            active: status.active && expires_at > now,
+            expires_at,
+            left: time_left(expires_at.saturating_sub(now)),
+            until: until(expires_at, now),
+            first,
+        }
+    }
+}
+
+/// "22h 15m", "40m" or "under a minute".
+pub(crate) fn time_left(secs: u64) -> String {
+    let (h, m) = (secs / 3600, (secs % 3600) / 60);
+    match (h, m) {
+        (0, 0) => "under a minute".to_owned(),
+        (0, m) => format!("{m}m"),
+        (h, m) => format!("{h}h {m}m"),
+    }
+}
+
+/// When `at` falls, in UTC, with "tomorrow" when it isn't the same UTC day as `now`.
+fn until(at: u64, now: u64) -> String {
+    let clock = format!("{:02}:{:02} UTC", (at / 3600) % 24, (at / 60) % 60);
+    if at / 86_400 == now / 86_400 {
+        clock
+    } else {
+        format!("tomorrow {clock}")
+    }
+}
+
 // ---------------------------------------------------------------- HTTP routes
 
 fn writer(s: &AppState) -> Result<&std::sync::Arc<Writer>, AppError> {
@@ -596,7 +660,8 @@ pub(crate) async fn finish(
 }
 
 /// `POST /delegation/revoke`: deletes `<state>/delegation.json` and zeroizes the ephemeral
-/// key in memory. Accepts CSRF via `X-Mixtape-CSRF` header or form `csrf` field.
+/// key in memory. Accepts CSRF via `X-Mixtape-CSRF` header or form `csrf` field; a form
+/// post returns to its local `next` (Settings by default).
 pub(crate) async fn revoke(
     State(s): State<AppState>,
     headers: HeaderMap,
@@ -645,7 +710,11 @@ pub(crate) async fn revoke(
         })
         .into_response())
     } else {
-        Ok(Redirect::to("/settings").into_response())
+        // A Lock now form names the page it sits on; anything else goes to Settings.
+        let next = form_urlencoded::parse(&body)
+            .find(|(k, _)| k == "next")
+            .map_or_else(|| "/settings".to_owned(), |(_, v)| auth::safe_next(&v));
+        Ok(Redirect::to(&next).into_response())
     }
 }
 
@@ -675,9 +744,30 @@ mod tests {
     use axum::http::{Request, StatusCode, header};
     use serde_json::{Value, json};
     use sha2::Digest as _;
+    use tower::ServiceExt as _;
 
     use super::*;
     use crate::distribute::tests::{LOGIN, ORIGIN, SendHub, assertion, call, git};
+
+    #[test]
+    fn pages_say_how_long_background_sync_has_left() {
+        assert_eq!(time_left(0), "under a minute");
+        assert_eq!(time_left(59), "under a minute");
+        assert_eq!(time_left(40 * 60), "40m");
+        assert_eq!(time_left(22 * 3600 + 15 * 60 + 30), "22h 15m");
+        // 2026-12-03 09:00 UTC, unlocked until 10:30 the same day or 08:00 the next.
+        let now = 1_796_288_400;
+        assert_eq!(until(now + 5400, now), "10:30 UTC");
+        assert_eq!(until(now + 23 * 3600, now), "tomorrow 08:00 UTC");
+        let on = DelegationStatus {
+            active: true,
+            expires_at: Some(now + 3600),
+        };
+        let v = SyncView::at(on, false, now);
+        assert!(v.active && v.left == "1h 0m" && v.expires_at == now + 3600);
+        let off = SyncView::at(DelegationStatus::default(), true, now);
+        assert!(!off.active && off.first && off.expires_at == 0);
+    }
 
     async fn unlock(hub: &SendHub) -> Value {
         let (status, body) = call(&hub.app, hub.post("/delegation/start", "{}", true)).await;
@@ -812,6 +902,86 @@ mod tests {
         git(&hub.knowledge, &["commit", "-q", "-m", "seed"]);
         hub.send_all().await;
         assert_eq!(hub.writer().releases.numbers(), vec![1]);
+    }
+
+    /// Home and Settings show background sync only to the signed-in owner: Home once the
+    /// first update is signed, Settings always (with the first tap explained before then).
+    /// Lock now goes back to the page it was pressed on.
+    #[tokio::test]
+    async fn home_and_settings_show_background_sync_to_the_owner_only() {
+        let hub = SendHub::new();
+        let page = |path: &str| call(&hub.app, hub.get(path));
+        let signed_out = || {
+            Request::get("/")
+                .header("tailscale-user-login", LOGIN)
+                .body(Body::empty())
+                .unwrap()
+        };
+
+        // Before the first signed update: Home stays quiet, Settings explains the first tap.
+        let (_, home) = page("/").await;
+        assert!(!home.contains("Background sync"), "{home}");
+        let (_, settings) = page("/settings").await;
+        assert!(
+            settings.contains("Send your first update with a passkey tap"),
+            "{settings}"
+        );
+        assert!(!settings.contains("data-delegation-unlock"), "{settings}");
+
+        seed_owner_v1(&hub).await;
+        let (_, home) = page("/").await;
+        assert!(home.contains("Background sync locked"), "{home}");
+        assert!(home.contains("data-delegation-unlock"), "{home}");
+        let (_, settings) = page("/settings").await;
+        assert!(settings.contains("Unlock for 24 hours"), "{settings}");
+        assert!(
+            settings.contains("Auto-update tracked skills"),
+            "{settings}"
+        );
+
+        let done = unlock(&hub).await;
+        let expires = done["expires_at"].as_u64().unwrap();
+        let (_, home) = page("/").await;
+        assert!(home.contains("Background sync unlocked"), "{home}");
+        assert!(
+            home.contains(&format!(r#"data-expires-at="{expires}""#)),
+            "{home}"
+        );
+        let (_, settings) = page("/settings").await;
+        assert!(settings.contains("Unlocked until"), "{settings}");
+
+        // L5: a visitor who isn't signed in learns nothing about it.
+        let (st, anon) = call(&hub.app, signed_out()).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(!anon.contains("Background sync"), "{anon}");
+        assert!(!anon.contains("data-expires-at"), "{anon}");
+
+        // Lock now from Home returns to Home; an off-site next falls back to the hub's root.
+        let form = |next: &str| {
+            Request::post("/delegation/revoke")
+                .header("tailscale-user-login", LOGIN)
+                .header(header::ORIGIN, ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(
+                    header::COOKIE,
+                    format!("{}={}", crate::auth::COOKIE, hub.cookie),
+                )
+                .body(Body::from(format!("csrf={}&next={next}", hub.csrf)))
+                .unwrap()
+        };
+        let res = hub.app.clone().oneshot(form("%2F")).await.unwrap();
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        assert_eq!(res.headers()[header::LOCATION], "/");
+        assert!(!hub.writer().delegation.is_active(crate::clients::now()));
+        let (_, home) = page("/").await;
+        assert!(home.contains("Background sync locked"), "{home}");
+        let res = hub
+            .app
+            .clone()
+            .oneshot(form("https%3A%2F%2Fevil.test%2F"))
+            .await
+            .unwrap();
+        assert_eq!(res.headers()[header::LOCATION], "/");
     }
 
     #[tokio::test]

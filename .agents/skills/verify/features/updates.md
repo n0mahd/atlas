@@ -37,6 +37,12 @@ GitHub source and updated in place (documents/skills.md).
 - Rate limits say when to try again; redirects stay on the API's origin; a folder hash
   that doesn't add up is refused. A passkey session is needed.
 
+- Update all's rows each have a tick (Clean and Merged, ticked by default); an unticked
+  row still posts its pins without `s{i}` and is skipped. Conflict, Flagged and Error rows
+  are disabled, with a pill and a **Review** link to the skill's own page.
+- Home's To review lists each update the auto-update loop held ("Skill update X waits for
+  you", the reason, **Review** to its update page).
+
 ## How to get to it (owner's view)
 Skills → **Check for updates** → a skill with an update → **Update**.
 
@@ -58,6 +64,16 @@ Commits in the owning repo, the lock file at `HEAD`, and the stand-in's request 
 the browser journeys: no request before the check, one tree listing per check, no
 refused proxy target, `check.sh` still 100755, Knowledge's remote at the update, the
 global lock (outside git) byte for byte unchanged, and shop's `computedHash` matching.
+
+`e2e/journeys/distribute/background-sync.spec.mjs`:
+- Auto-update: the default switch in Settings' Background sync commits
+  `auto-update-all = true`; tone's drawer on Skills shows "On · follows the default", turns
+  off as its own setting ("Off (override)") and goes back with **Use the default**
+- Update all after a check: tone ticked with a Clean pill and the passkey note; Update
+  selected commits "Update tone from acme/skills" (axe clean, no sideways scroll)
+- Add from GitHub: Find, then Choose: tone "Already in Mixtape" and disabled, brief ticked
+  and Clean, runner Flagged with its 0755 script and unticked, three `pin` inputs; Add
+  selected commits only brief
 
 ## Gaps
 - Not driven in a browser (HTTP tests only): a clash and its choice, "Keeps yours", a file

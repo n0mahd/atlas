@@ -1193,3 +1193,86 @@ a.button-ink, a.button-plain { text-decoration: none; }
   .field-group.timeout-field { flex-basis: 100%; }
   .toolbar-end .tools { margin-left: 0; }
 }
+
+/* ------------------------------------------------------------ background sync and skill updates */
+/* Background sync on Home and Settings: a teal dot while unlocked (the accent, not the green
+   of a healthy machine), a hollow muted one while locked. */
+.sync-sheet { margin-bottom: 18px; }
+.sync-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.sync-dot.off { background: transparent; border: 1.5px solid var(--muted); box-shadow: none; }
+.sync-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 12px 14px; }
+.sync-line .row-main { flex: 1 1 260px; }
+.sync-line .row-name { white-space: normal; }
+.sync-left { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.section > .sync-note { margin: 0; padding: 0 14px 12px 35px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.section > .sync-error { margin: 0 14px 12px; }
+.setting-row > .sync-error { flex-basis: 100%; margin: 0; }
+.row-kind.ok { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.row-kind.warn { display: inline-flex; align-items: center; gap: 4px; }
+.rule-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); border-top: 1px solid var(--hair); }
+.rule-cols + .setting-row { border-top: 1px solid var(--hair); }
+.rule-col { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.rule-col + .rule-col { border-left: 1px solid var(--hair); }
+.rule-col h3 { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--ink-soft); }
+.rule-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--ink-soft); }
+.rule-list li { display: flex; align-items: flex-start; gap: 7px; }
+.rule-list svg { flex: none; margin-top: 2px; }
+.rule-list.auto svg { color: var(--accent); }
+.rule-list.asks svg { color: var(--muted); }
+.setting-row > .toggle-why { flex: 1 1 100%; }
+/* A form's second action shown as a link (Use the default). */
+button.link-cap { padding: 0; border: 0; background: none; cursor: pointer; }
+.inherit-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.inherit-line .warn-note { flex-basis: 100%; }
+
+/* Skill updates: one bar with the summary and the page's actions. */
+.updates-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 14px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--hair); border-radius: var(--rad); }
+.updates-bar .row-main { flex: 1 1 220px; }
+.updates-bar .row-name { white-space: normal; }
+.updates-bar .updates-check { margin: 0; }
+.up-actions { display: inline-flex; align-items: center; gap: 12px; flex: none; }
+.flags { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--problem); white-space: normal; }
+
+/* Update all: a preview list with a tick per skill that can go in one go. */
+.preview-sheet { border-left: 3px solid var(--accent); }
+.update-summary { margin-top: 10px; }
+.preview-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair); }
+.preview-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 9px 14px; border-bottom: 1px solid var(--hair); }
+.preview-list .row-main { flex: 1 1 200px; min-width: 0; cursor: pointer; }
+.preview-list .row-desc { white-space: normal; overflow-wrap: anywhere; }
+.preview-list li.skipped .row-main { cursor: default; }
+.preview-list li.skipped .row-name { color: var(--muted); }
+.preview-check { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.preview-check:disabled { opacity: 0.4; }
+.preview-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 14px; background: var(--surface-head); }
+.preview-foot .editor-note { flex: 1 1 240px; }
+.update-form > .warn-note { margin: 0 14px 12px; }
+
+/* Add from GitHub: find, then choose. */
+.find-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; padding: 14px 14px 4px; }
+.find-form .field.grow { flex: 2 1 260px; }
+.find-form .field.ref { flex: 1 1 140px; width: auto; min-width: 0; }
+.find-form .select { width: 100%; }
+.step-head .step-mark { width: 20px; height: 20px; font-size: 11px; }
+.step-head .step-mark.done { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.found-row { display: flex; align-items: flex-start; gap: 11px; padding: 10px 14px; cursor: pointer; }
+.found-row:hover { background: var(--surface-head); }
+.found-row.taken { cursor: default; }
+.found-row.taken .row-name { color: var(--muted); }
+.found-row input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.found-row .row-main { gap: 3px; min-width: 0; }
+.found-row .row-desc { white-space: normal; }
+.found-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.found-meta .row-meta { white-space: normal; overflow-wrap: anywhere; }
+.add-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 14px; border-top: 1px solid var(--hair); background: var(--surface-head); }
+.add-foot .editor-note { flex: 1 1 260px; }
+#discovered form > .warn-note { margin: 0 14px 12px; }
+
+@media (max-width: 720px) {
+  .rule-cols { grid-template-columns: 1fr; }
+  .rule-col + .rule-col { border-left: 0; border-top: 1px solid var(--hair); }
+  .section > .sync-note { padding-left: 14px; }
+  .updates-bar > .button-ink { flex: 1 1 100%; }
+  .up-row { flex-wrap: wrap; row-gap: 6px; }
+  .up-row .row-main { flex: 1 1 100%; }
+}
