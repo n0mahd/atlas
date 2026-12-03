@@ -400,7 +400,7 @@ async fn home_brings_in_the_script_of_a_hook_brought_in_before() {
     assert!(home.contains("Bring its script in"), "{home}");
     let hooks = get(&hub, "/hooks").await;
     assert!(
-        hooks.contains("outside Mixtape; see To Review on Home."),
+        hooks.contains("outside Mixtape; see To review on Home."),
         "{hooks}"
     );
 
@@ -414,7 +414,7 @@ async fn home_brings_in_the_script_of_a_hook_brought_in_before() {
     let msg = git(k, &["log", "-1", "--format=%B"]);
     assert!(
         msg.starts_with(
-            "Bring no-worktrees-in-projects's script ~/.claude/hooks/guard.py into Atlas"
+            "Bring no-worktrees-in-projects's script ~/.claude/hooks/guard.py into Mixtape"
         ) && msg.contains("Atlas-Change: hub"),
         "{msg}"
     );

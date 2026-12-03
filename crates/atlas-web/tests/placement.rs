@@ -272,7 +272,7 @@ async fn a_switch_writes_the_placements_file_and_commits_exactly_it() {
     );
     assert_eq!(
         git(&hub.knowledge, &["log", "-1", "--format=%s"]).trim(),
-        "Turn pdf-tools off for Codex in Atlas"
+        "Turn pdf-tools off for Codex in Mixtape"
     );
     assert_eq!(
         git(
@@ -519,7 +519,7 @@ async fn only_these_projects_round_trips() {
     );
     assert_eq!(
         git(&hub.knowledge, &["log", "-1", "--format=%s"]).trim(),
-        "Use pdf-tools only in cafe and shop in Atlas"
+        "Use pdf-tools only in cafe and shop in Mixtape"
     );
     let (_, _, list) = send(&hub, get(&hub, &location, true)).await;
     assert!(list.contains("Now used only in the projects you chose"));
@@ -783,7 +783,7 @@ async fn only_these_projects_for_a_project_skill_is_one_change() {
         &["show", "--name-only", "--format=%s", "HEAD"],
     );
     assert!(
-        files.starts_with("Move labels to Global and use it only in cafe in Atlas\n"),
+        files.starts_with("Move labels to Global and use it only in cafe in Mixtape\n"),
         "{files}"
     );
     assert!(files.contains("skills/labels/SKILL.md"), "{files}");

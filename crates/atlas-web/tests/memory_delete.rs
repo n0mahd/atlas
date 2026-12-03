@@ -185,7 +185,7 @@ async fn deleting_a_single_memory_note_commits_its_removal() {
     assert!(hub.knowledge.join("memory/fact-b.md").exists());
     assert_eq!(
         git(&hub.knowledge, &["log", "-1", "--format=%s"]).trim(),
-        "Delete memory fact-a in Atlas"
+        "Delete memory fact-a in Mixtape"
     );
     assert_eq!(
         git(
@@ -260,7 +260,7 @@ async fn bulk_delete_confirms_then_removes_all_selected_in_one_commit() {
     assert!(hub.knowledge.join("memory/fact-b.md").exists());
     assert_eq!(
         git(&hub.knowledge, &["log", "-1", "--format=%s"]).trim(),
-        "Delete 2 memory notes in Atlas"
+        "Delete 2 memory notes in Mixtape"
     );
 
     // Refuses index.md and files outside memory/.

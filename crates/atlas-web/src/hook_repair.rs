@@ -238,7 +238,7 @@ pub(crate) fn plan_bring_script(
             tree,
             replace: true,
         }],
-        message: format!("Bring {}'s script {} into Atlas", name, w.script),
+        message: format!("Bring {}'s script {} into Mixtape", name, w.script),
     })
 }
 

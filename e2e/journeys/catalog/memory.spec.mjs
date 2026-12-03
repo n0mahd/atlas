@@ -123,7 +123,7 @@ test("saving a note commits it to Knowledge, and new links show", async ({ owner
   await shot(owner, "note saved with links");
 
   const commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Edit memory verify-outcomes in Atlas");
+  expect(commit.subject).toBe("Edit memory verify-outcomes in Mixtape");
   expect(commit.files).toEqual(["memory/verify-outcomes.md"]);
   expect(atHead(world, world.knowledge, "memory/verify-outcomes.md")).toContain("[[nowhere]]");
 });
@@ -135,7 +135,7 @@ test("saving a host's note commits it under that host's folder", async ({ owner,
   await expect(owner.locator("article.prose")).toContainText("One NVMe drive, 2 TB.");
   await shot(owner, "host note saved");
   const commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Edit memory disk in Atlas");
+  expect(commit.subject).toBe("Edit memory disk in Mixtape");
   expect(commit.files).toEqual(["memory/hosts/laptop/disk.md"]);
   expect(atHead(world, world.knowledge, path.posix.join("memory/hosts/laptop/disk.md"))).toContain("2 TB");
 });

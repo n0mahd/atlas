@@ -2421,7 +2421,7 @@ pub(crate) mod tests {
         git(&hub.knowledge, &["add", "-A"]);
         git(
             &hub.knowledge,
-            &["commit", "-q", "-m", "Edit AGENTS.md in Atlas"],
+            &["commit", "-q", "-m", "Edit AGENTS.md in Mixtape"],
         );
         let opts = hub.start("").await;
         assert_eq!(opts["summary"], "Update 2 · AGENTS.md and 2 skills changed");

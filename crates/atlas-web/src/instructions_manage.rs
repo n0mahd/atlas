@@ -729,9 +729,9 @@ fn plan_to_agents(
             project,
             &["AGENTS.md", "CLAUDE.md"],
             if merge {
-                "Merge CLAUDE.md into AGENTS.md in Atlas".to_owned()
+                "Merge CLAUDE.md into AGENTS.md in Mixtape".to_owned()
             } else {
-                "Rename CLAUDE.md to AGENTS.md in Atlas".to_owned()
+                "Rename CLAUDE.md to AGENTS.md in Mixtape".to_owned()
             },
         )],
         writes: vec![
@@ -785,7 +785,7 @@ fn plan_to_global(
             &root,
             project,
             &[file],
-            format!("Move {file} to Global in Atlas"),
+            format!("Move {file} to Global in Mixtape"),
         ));
         writes.push(Write::Remove { root, rel: file });
     }
@@ -840,7 +840,7 @@ fn plan_from_global(sources: &Sources, project: &Slug) -> Result<Planned, String
             &root,
             project,
             &["AGENTS.md"],
-            "Copy Global's instructions into AGENTS.md in Atlas".to_owned(),
+            "Copy Global's instructions into AGENTS.md in Mixtape".to_owned(),
         )],
         writes: vec![Write::Put {
             root,
@@ -898,7 +898,7 @@ fn plan_create(
             &root,
             project,
             &[file],
-            format!("Add {file} in Atlas"),
+            format!("Add {file} in Mixtape"),
         )],
         writes,
         inputs: vec![path],

@@ -723,7 +723,7 @@ pub(crate) async fn bring_skill(
     let plan = Plan {
         kind,
         root,
-        message: format!("Bring {} into Atlas from {}", item.name, item.entries[0]),
+        message: format!("Bring {} into Mixtape from {}", item.name, item.entries[0]),
         writes: vec![Write::Tree {
             rel,
             tree,
@@ -787,7 +787,7 @@ pub(crate) async fn take_theirs(
         kind,
         root,
         message: format!(
-            "Take {}'s copy of {} into Atlas",
+            "Take {}'s copy of {} into Mixtape",
             item.entries[0], item.name
         ),
         writes: vec![Write::Tree {
@@ -841,7 +841,7 @@ pub(crate) async fn bring_all_skills(
         return change::respond(&s, &headers, &Outcome::Unchanged, "/skills");
     }
     let message = format!(
-        "Bring {} into Atlas",
+        "Bring {} into Mixtape",
         plural(
             writes.len(),
             "skill from this machine",
@@ -961,7 +961,7 @@ pub(crate) async fn bring_note(
         Err(m) => return refuse(&headers, m),
     };
     let message = format!(
-        "Bring Claude Code's note {} on {} into Atlas",
+        "Bring Claude Code's note {} on {} into Mixtape",
         note.file, group.project
     );
     commit(
@@ -1014,7 +1014,7 @@ pub(crate) async fn bring_all_notes(
         return change::respond(&s, &headers, &Outcome::Unchanged, &next);
     }
     let message = format!(
-        "Bring {} into Atlas",
+        "Bring {} into Mixtape",
         plural(count, "Claude Code note", "Claude Code notes")
     );
     commit(
@@ -1103,7 +1103,7 @@ pub(crate) async fn bring_hook(
         Ok(w) => w,
         Err(m) => return refuse(&headers, m),
     };
-    let message = format!("Bring the hook {name} into Atlas from {}", hook.config);
+    let message = format!("Bring the hook {name} into Mixtape from {}", hook.config);
     commit(
         &s,
         &headers,
@@ -1146,7 +1146,7 @@ pub(crate) async fn bring_all_hooks(
         return change::respond(&s, &headers, &Outcome::Unchanged, "/hooks");
     }
     let message = format!(
-        "Bring {} into Atlas",
+        "Bring {} into Mixtape",
         plural(count, "hook from this machine", "hooks from this machine")
     );
     commit(
@@ -1181,7 +1181,7 @@ pub(crate) fn plan_delete_hook(
             RepoKind::Knowledge,
             sources.knowledge.clone(),
             format!("hooks/{slug}"),
-            format!("Delete hook {slug} in Atlas"),
+            format!("Delete hook {slug} in Mixtape"),
         )
     } else {
         let project = sources
@@ -1193,7 +1193,7 @@ pub(crate) fn plan_delete_hook(
             RepoKind::Project(project.name.clone()),
             project.root.clone(),
             format!(".agents/hooks/{slug}"),
-            format!("Delete hook {slug} from {} in Atlas", project.name),
+            format!("Delete hook {slug} from {} in Mixtape", project.name),
         )
     };
     let listed = catalog.hooks.iter().any(|h| {

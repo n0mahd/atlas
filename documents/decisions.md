@@ -1560,3 +1560,11 @@ mitigations, documented and printed by the installer when it writes the config: 
 machine only the owner uses, or a Tailscale tag or separate login for the hub machine that
 isn't in `allowed_logins`. A request carrying more than one login header, or a
 `Tailscale-Funnel-Request` header, has no login.
+
+## 0071 · 2026-12-03 · The hub's commits say Mixtape
+The hub's commit subjects now end "in Mixtape" (or "into Mixtape" for Bring in) rather than
+"in Atlas", so the knowledge repo's history uses the product's name. `Atlas-Change: hub`
+stays the trailer until the code rename, since machines and scripts rely on it. Review's
+"changed outside Mixtape" count (decision 0040) still leaves out older trailer-less commits
+by subject, and accepts both endings (`review::hub_subject`), so history written before the
+rename keeps counting as the hub's own.

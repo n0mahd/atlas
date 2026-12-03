@@ -97,7 +97,7 @@ skills work about to land):
 Then the standing items:
 - The rename to Mixtape is half done (decision 0064): the hub's
   own pages say Mixtape, but about 110 messages from other crates (atlasd's machine reports,
-  `atlas-fs` MCP and import notices), git commit subjects ("… in Atlas"), crates, the `atlasd` and `atlas-hub` binaries and services, config
+  `atlas-fs` MCP and import notices), crates, the `atlasd` and `atlas-hub` binaries and services, config
   and state paths, the repository and the site's domain still say atlas. The next branch
   renames them, with a migration for paired machines.
 - atlasd runs every minute (decision 0042). An idle run prints nothing, but a problem it

@@ -42,7 +42,7 @@ test("Delete note on a note's page removes it in one commit", async ({ owner, wo
 
   const commit = lastCommit(world, world.knowledge);
   expect(commit.sha).not.toBe(before);
-  expect(commit.subject).toBe("Delete memory scratch-a in Atlas");
+  expect(commit.subject).toBe("Delete memory scratch-a in Mixtape");
   expect(commit.files).toEqual(["memory/scratch-a.md"]);
   expect(onDisk(world, "scratch-a")).toBe(false);
   expect(remoteHead(world, "Knowledge"), "the change was sent").toBe(commit.sha);
@@ -84,7 +84,7 @@ test("Select, pick two, Delete: the confirm page lists exactly those, then one c
   await expect(owner.locator(".flash")).toHaveText("Saved");
   await shot(owner, "two notes deleted");
 
-  expect(commitsSince(world, world.knowledge, before)).toEqual(["Delete 2 memory notes in Atlas"]);
+  expect(commitsSince(world, world.knowledge, before)).toEqual(["Delete 2 memory notes in Mixtape"]);
   const commit = lastCommit(world, world.knowledge);
   expect(commit.files.sort()).toEqual(["memory/scratch-b.md", "memory/scratch-c.md"]);
   expect(onDisk(world, "scratch-b")).toBe(false);

@@ -37,6 +37,13 @@
   /* The same in both themes: the brand and the rail sit on tape black. */
   --cream: #FFF4DC;
   --tape: #0A0A0C;
+  --tape-text: #D6D2DC;
+  /* Diff lines sit on --code-bg, which is dark in both themes. */
+  --diff-add: #8FDCEB;
+  --diff-del: #FF9C94;
+  --diff-hunk: #A29DAA;
+  --diff-add-bg: rgba(62, 198, 224, 0.18);
+  --diff-del-bg: rgba(255, 107, 96, 0.22);
   --rail-text: #D6D2DC;
   --rail-muted: #ADA8B5;
   --rail-active-bg: #232127;
@@ -515,7 +522,7 @@ details[open] > summary .chev::before { transform: rotate(45deg); }
   text-shadow: 0 0 10px rgba(255, 236, 200, 0.4);
 }
 .lede { margin: 4px 0 0; font-size: 14.5px; color: var(--ink-soft); }
-.banner .lede { margin: 0; font-size: 15px; color: #D6D2DC; }
+.banner .lede { margin: 0; font-size: 15px; color: var(--tape-text); }
 .tiles {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
   margin-bottom: 18px;
@@ -805,9 +812,9 @@ fieldset.choice-row > legend { float: left; padding: 0; margin-right: 12px; }
 .update-choice { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 0; border: 0; }
 .update-choice label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; cursor: pointer; }
 .diff { max-height: 60vh; overflow: auto; }
-.diff .add { color: #8FDCEB; }
-.diff .del { color: #FF9C94; }
-.diff .hunk { color: #A29DAA; }
+.diff .add { color: var(--diff-add); }
+.diff .del { color: var(--diff-del); }
+.diff .hunk { color: var(--diff-hunk); }
 .update-state { white-space: normal; }
 
 .instr-actions { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0; padding: 10px 14px; border-top: 1px solid var(--hair); }
@@ -947,9 +954,9 @@ fieldset.choice-row > legend { float: left; padding: 0; margin-right: 12px; }
 .file-name { margin: 4px 0 0; color: var(--muted); }
 .ink-block.diff { padding: 8px 0; }
 .ink-block.diff span { display: block; padding: 0 12px; min-height: 1.55em; }
-.d-add { background: rgba(62, 198, 224, 0.18); }
-.d-del { background: rgba(255, 107, 96, 0.22); }
-.d-hunk { color: #A29DAA; }
+.d-add { background: var(--diff-add-bg); }
+.d-del { background: var(--diff-del-bg); }
+.d-hunk { color: var(--diff-hunk); }
 .d-file { color: #FFF4DC; font-weight: 500; }
 .mark.warn { color: var(--problem); }
 .confirm-bar { padding-inline: 14px; }

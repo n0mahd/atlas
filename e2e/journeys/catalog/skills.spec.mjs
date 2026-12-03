@@ -139,7 +139,7 @@ test("saving a private skill commits it to Knowledge and sends it", async ({ own
 
   const commit = lastCommit(world, world.knowledge);
   expect(commit.sha).not.toBe(before);
-  expect(commit.subject).toBe("Edit skill deploy in Atlas");
+  expect(commit.subject).toBe("Edit skill deploy in Mixtape");
   expect(commit.files).toEqual([rel]);
   expect(atHead(world, world.knowledge, rel)).toContain("watch the logs for five minutes");
   // Sending pushed Knowledge to its remote.
@@ -162,7 +162,7 @@ test("saving a public skill commits to the Skills repo and never pushes it", asy
   await shot(owner, "public skill saved");
 
   const commit = lastCommit(world, world.publicSkills);
-  expect(commit.subject).toBe("Edit skill review in Atlas");
+  expect(commit.subject).toBe("Edit skill review in Mixtape");
   expect(commit.files).toEqual(["review/SKILL.md"]);
   expect(atHead(world, world.publicSkills, "review/SKILL.md")).toContain("Read every changed line twice.");
   expect(git(world, path.join(world.remotes, "Skills.git"), "rev-parse", "main")).toBe(remoteBefore);
@@ -180,7 +180,7 @@ test("saving a project skill commits to the project's main", async ({ owner, wor
   await shot(owner, "project skill saved");
 
   const commit = lastCommit(world, shop);
-  expect(commit.subject).toBe("Edit skill stock in Atlas");
+  expect(commit.subject).toBe("Edit skill stock in Mixtape");
   expect(commit.files).toEqual([".agents/skills/stock/SKILL.md"]);
   expect(git(world, shop, "branch", "--show-current")).toBe("main");
   // Pushing after save is off by default.

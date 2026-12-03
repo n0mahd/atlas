@@ -45,7 +45,7 @@ harnesses = ["claude-code"]</pre>
               <dt>File</dt><dd class="mono">{{ crate::views::breakable(h.path)|safe }}</dd>
             </dl>
             {% if !h.machines_problem.is_empty() %}<p class="problem-line">{% include "problem_icon.html" %}<span>It {{ h.machines_problem }}.</span></p>{% endif %}
-            {% if !h.calls_outside.is_empty() %}<p class="problem-line">{% include "problem_icon.html" %}<span>Calls <span class="mono">{{ crate::views::breakable(h.calls_outside)|safe }}</span>, outside Mixtape; see To Review on Home.</span></p>{% endif %}
+            {% if !h.calls_outside.is_empty() %}<p class="problem-line">{% include "problem_icon.html" %}<span>Calls <span class="mono">{{ crate::views::breakable(h.calls_outside)|safe }}</span>, outside Mixtape; see To review on Home.</span></p>{% endif %}
             {% if page.signed_in %}
             <div class="drawer-foot">
               <details class="confirm-remove">

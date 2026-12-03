@@ -893,7 +893,7 @@ pub(crate) async fn save(
         &headers,
         field(&form, "csrf"),
         field(&form, "base"),
-        format!("{verb} the MCP server {name} in Atlas"),
+        format!("{verb} the MCP server {name} in Mixtape"),
         Box::new(move |text| {
             atlas_fs::mcp::set_server(text, old_name.as_deref(), &edit_name, &input)
                 .map_err(|e| e.0)
@@ -918,7 +918,7 @@ pub(crate) async fn remove(
         &headers,
         field(&form, "csrf"),
         field(&form, "base"),
-        format!("Remove the MCP server {name} in Atlas"),
+        format!("Remove the MCP server {name} in Mixtape"),
         Box::new(move |text| atlas_fs::mcp::remove_server(text, &target).map_err(|e| e.0)),
     )
     .await;
@@ -1003,7 +1003,7 @@ pub(crate) async fn bring_in(
         &headers,
         field(&form, "csrf"),
         field(&form, "base"),
-        format!("Bring the MCP server {name} into Atlas"),
+        format!("Bring the MCP server {name} into Mixtape"),
         Box::new(move |text| {
             atlas_fs::mcp::set_server(text, None, &new_name, &input).map_err(|e| e.0)
         }),
@@ -1122,7 +1122,7 @@ mod tests {
             text.contains("harnesses = { except = [\"antigravity\"] }"),
             "{text}"
         );
-        assert_eq!(last_commit(&hub), "Add the MCP server browser in Atlas");
+        assert_eq!(last_commit(&hub), "Add the MCP server browser in Mixtape");
 
         let body = page(&hub).await;
         for t in [
@@ -1171,7 +1171,7 @@ mod tests {
         let (status, body) = call(&hub.app, post(&hub, "/mcp/web/remove", &form(&hub, &[]))).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(!mcp_toml(&hub).contains("[servers.web]"));
-        assert_eq!(last_commit(&hub), "Remove the MCP server web in Atlas");
+        assert_eq!(last_commit(&hub), "Remove the MCP server web in Mixtape");
     }
 
     #[tokio::test]
@@ -1389,7 +1389,7 @@ mod tests {
         );
         assert!(text.contains("args = [\"--root\", \"~/docs\"]"), "{text}");
         assert!(!text.contains(&home), "no home path in git: {text}");
-        assert_eq!(last_commit(&hub), "Bring the MCP server docs into Atlas");
+        assert_eq!(last_commit(&hub), "Bring the MCP server docs into Mixtape");
         let body = page(&hub).await;
         assert!(body.contains("Also in Mixtape"), "{body}");
     }

@@ -96,7 +96,7 @@ test("a hook brought in before is flagged, skipped where its script is missing, 
   await shot(owner, "repaired");
 
   const commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toBe("Bring legacy's script ~/.claude/hooks/legacy.sh into Atlas");
+  expect(commit.subject).toBe("Bring legacy's script ~/.claude/hooks/legacy.sh into Mixtape");
   expect(commit.files.sort()).toEqual(["hooks/legacy/legacy.sh", "hooks/legacy/run.sh"]);
   expect(atHead(world, world.knowledge, "hooks/legacy/run.sh")).toBe(wrapper('bash "$(dirname "$0")/legacy.sh"').trimEnd());
   expect(git(world, world.knowledge, "ls-files", "-s", "hooks/legacy/legacy.sh")).toMatch(/^100755 /);
@@ -130,7 +130,7 @@ test("bringing in a hook that calls a script carries it, shows it before sending
     await expect(check.locator("[data-carries] [aria-label='Problem']")).toHaveCount(1);
     await shot(owner, "check before sending shows the carried script");
     const commit = lastCommit(world, world.knowledge);
-    expect(commit.subject).toBe("Bring the hook guard into Atlas from ~/.claude/settings.json");
+    expect(commit.subject).toBe("Bring the hook guard into Mixtape from ~/.claude/settings.json");
     expect(commit.files.sort()).toEqual(["hooks/guard/guard.sh", "hooks/guard/hook.toml", "hooks/guard/run.sh"]);
     expect(atHead(world, world.knowledge, "hooks/guard/hook.toml")).not.toContain("machines");
     await owner.locator("section[data-pending] [data-action='send']").click();
