@@ -1,6 +1,6 @@
 //! What should be installed for this login, read from the local copies: global skills,
 //! where each goes (`mixtape/placements.toml`), the global instructions, the global hooks,
-//! Claude Code's subagents and the MCP servers.
+//! slash commands, subagents and the MCP servers.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -10,7 +10,8 @@ use mixtape_core::catalog::hook_command::{self, PathAt};
 use mixtape_core::catalog::mcp::LocalServer;
 use mixtape_core::catalog::mcp_gateway::GatewayServer;
 use mixtape_core::catalog::{
-    ClaudeAgentsMd, HookManifest, MCP_FILE, PLACEMENTS_FILE, Placement, Placements,
+    ClaudeAgentsMd, DefKind, Definition, HookManifest, MCP_FILE, PLACEMENTS_FILE, Placement,
+    Placements,
 };
 use mixtape_core::kernel::{HarnessKind, Slug};
 use mixtape_fs::library::LibraryError;
@@ -73,6 +74,14 @@ fn resolve(home: &Path, path: &PathAt) -> Option<PathBuf> {
     }
 }
 
+/// A slash command or subagent in the knowledge copy.
+#[derive(Clone, Debug)]
+pub struct Def {
+    /// Its file in the knowledge copy.
+    pub path: PathBuf,
+    pub def: Definition,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Desired {
     /// Skill name → its folder in a local copy.
@@ -88,8 +97,10 @@ pub struct Desired {
     /// leaves Claude Code's setting as it is.
     pub claude_agents_md: Option<ClaudeAgentsMd>,
     pub hooks: Vec<HookSpec>,
-    /// Subagent file name (`<name>.md`) → the file in the knowledge copy.
-    pub agents: BTreeMap<String, PathBuf>,
+    /// Slash commands, by name (the file's stem).
+    pub commands: BTreeMap<String, Def>,
+    /// Subagents, by name (the file's stem).
+    pub agents: BTreeMap<String, Def>,
     /// None when `mcp.toml` as a whole can't be read: Mixtape's MCP entries then stay as
     /// they are. No file is an empty list.
     pub mcp: Option<McpDesired>,
@@ -104,6 +115,24 @@ impl Desired {
             .ok()
             .and_then(|s| self.placements.global.get(&s).cloned())
             .unwrap_or_default()
+    }
+
+    /// The commands or the subagents.
+    #[must_use]
+    pub const fn defs(&self, kind: DefKind) -> &BTreeMap<String, Def> {
+        match kind {
+            DefKind::Command => &self.commands,
+            DefKind::Agent => &self.agents,
+        }
+    }
+
+    /// Where a command or subagent goes; the default when it isn't listed.
+    #[must_use]
+    pub fn def_placement(&self, kind: DefKind, name: &str) -> Placement {
+        Slug::new(name).map_or_else(
+            |_| Placement::default(),
+            |s| self.placements.of_def(kind, &s).clone(),
+        )
     }
 
     /// Keeps only the hooks that can run on this machine (`machine`, the name it was
@@ -183,9 +212,18 @@ pub(crate) fn skills_in(dir: &Path, problems: &mut Vec<String>) -> BTreeMap<Stri
     out
 }
 
-/// Regular `<name>.md` files directly under `dir`, by file name. Hidden files, links and
-/// names that aren't slugs are skipped, the last two reported.
-fn agents_in(dir: &Path, problems: &mut Vec<String>) -> BTreeMap<String, PathBuf> {
+/// Regular `<name>.md` files directly under `dir`, by stem: each must pass the
+/// installable rule for text (`mixtape_fs::library::installable_text`: no link out, UTF-8,
+/// bounded), match the bytes pinned by the update, and parse. Hidden files are skipped;
+/// links, other names, unpinned bytes and files that don't parse are reported and skipped.
+fn defs_in(
+    dir: &Path,
+    kind: DefKind,
+    committed: &Committed,
+    problems: &mut Vec<String>,
+) -> BTreeMap<String, Def> {
+    let noun = kind.noun();
+    let store_dir = kind.store_dir();
     let mut out = BTreeMap::new();
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let Ok(name) = entry.file_name().into_string() else {
@@ -198,17 +236,35 @@ fn agents_in(dir: &Path, problems: &mut Vec<String>) -> BTreeMap<String, PathBuf
             continue;
         }
         let path = entry.path();
-        if let Err(why) = mixtape_fs::library::installable_file(&path, dir) {
-            problems.push(format!("subagent {name} skipped: {why}"));
-            continue;
-        }
+        let text = match mixtape_fs::library::installable_text(&path, dir) {
+            Ok(text) => text,
+            Err(why) => {
+                problems.push(format!("{noun} {name} skipped: {why}"));
+                continue;
+            }
+        };
         if Slug::new(stem).is_err() {
             problems.push(format!(
-                "subagent {name} skipped: its name isn't lowercase-with-hyphens"
+                "{noun} {name} skipped: its name isn't lowercase-with-hyphens"
             ));
             continue;
         }
-        out.insert(name, path);
+        // A command or subagent is what the agent reads as its instructions: held to the
+        // pinned bytes.
+        if let Err(why) = committed.check(
+            &format!("{store_dir}/{name}"),
+            text.as_bytes(),
+            mixtape_fs::library::MAX_DEFINITION,
+        ) {
+            problems.push(format!("{noun} {name} skipped: {why}"));
+            continue;
+        }
+        match mixtape_harness::commands::parse(&text) {
+            Ok(def) => {
+                out.insert(stem.to_owned(), Def { path, def });
+            }
+            Err(why) => problems.push(format!("{noun} {name} skipped: {why}")),
+        }
     }
     out
 }
@@ -528,7 +584,7 @@ pub fn read(knowledge: Option<&Path>, public_skills: Option<&Path>) -> Desired {
                 other => format!("{PLACEMENTS_FILE} can't be read: {other}"),
             };
             d.problems.push(format!(
-                "{why}; no skill links, switches or Claude Code setting change until it is fixed"
+                "{why}; no skill, command or subagent links, switches or Claude Code setting change until it is fixed"
             ));
         }
     }
@@ -537,26 +593,18 @@ pub fn read(knowledge: Option<&Path>, public_skills: Option<&Path>) -> Desired {
         d.instructions = Some(agents);
     }
     let committed = Committed::of(knowledge);
-    d.agents = agents_in(&knowledge.join("agents"), &mut d.problems);
-    // A subagent is what the agent reads as its instructions: held to the pinned bytes.
-    d.agents.retain(|name, path| {
-        let checked = fs::read(&*path)
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| {
-                committed.check(
-                    &format!("agents/{name}"),
-                    &bytes,
-                    mixtape_fs::library::MAX_BYTES,
-                )
-            });
-        match checked {
-            Ok(()) => true,
-            Err(e) => {
-                d.problems.push(format!("subagent {name} skipped: {e}"));
-                false
-            }
-        }
-    });
+    d.commands = defs_in(
+        &knowledge.join(DefKind::Command.store_dir()),
+        DefKind::Command,
+        &committed,
+        &mut d.problems,
+    );
+    d.agents = defs_in(
+        &knowledge.join(DefKind::Agent.store_dir()),
+        DefKind::Agent,
+        &committed,
+        &mut d.problems,
+    );
     d.mcp = mcp(knowledge, &mut d.problems);
     let hooks_dir = knowledge.join("hooks");
     if case_variant(knowledge, "hooks").is_some() {

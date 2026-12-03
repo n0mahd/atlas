@@ -10,6 +10,7 @@ use mixtape_core::catalog::{
 };
 use mixtape_core::kernel::{HarnessKind, Scope, Slug};
 use mixtape_core::untrusted::{Markdown, Untrusted};
+use mixtape_harness::commands::quote_plain_values;
 use serde::de::DeserializeOwned;
 
 use crate::paths::Sources;
@@ -593,31 +594,6 @@ fn join(base: &str, rest: &str) -> String {
     } else {
         format!("{base}/{rest}")
     }
-}
-
-/// Quotes top-level `key: value` lines whose value YAML would reject as plain text,
-/// such as one with `: ` inside it.
-fn quote_plain_values(yaml: &str) -> String {
-    yaml.lines()
-        .map(|line| {
-            let Some((key, value)) = line.split_once(": ") else {
-                return line.to_owned();
-            };
-            let value = value.trim();
-            let plain_key = !key.is_empty() && !key.starts_with([' ', '\t', '-', '#']);
-            let already =
-                value.is_empty() || value.starts_with(['"', '\'', '[', '{', '|', '>', '&', '*']);
-            if plain_key && !already {
-                format!(
-                    "{key}: \"{}\"",
-                    value.replace('\\', "\\\\").replace('"', "\\\"")
-                )
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

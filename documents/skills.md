@@ -70,6 +70,24 @@ the owner's. Each skill to switch off is a `SwitchOff { name, path }`, `path` be
 must carry one), so same-named skills in two projects, or a global one and a project's, are
 switched separately; the other formats are keyed by name. Others have no switch; the UI says so and why.
 
+## Slash commands and subagents
+
+Kept once in Knowledge, in Claude Code's format: `commands/<name>.md` and
+`agents/<name>.md`. Each agent that has them gets them in its own format
+(`mixtape_harness::commands`; facts in `HARNESSES.md`): Claude Code, Grok Build and Pi
+(commands) read the store file through a link; OpenCode's commands and subagents and
+Codex's subagents (`.codex/agents/<name>.toml`) are rendered into mixtaped's own read-only
+folder (`~/.local/share/mixtape/sources/rendered/`) and linked. Something that wouldn't carry
+over exactly (a subagent's `tools`, a command's `context: fork`) isn't written for that
+agent, and the pass says why. Placements are `[command.<name>]` and `[agent.<name>]` with
+`off` only; folders come from the same solver (`Reach::Commands`, `Reach::Agents`), and as
+no agent can switch one off, Grok Build is reported as stuck on when a command is off for
+it but on for Claude Code. An own file at a wanted name stays and is reported, unless it is
+the same bytes as Mixtape's, when it becomes the link. Bringing them in:
+`mixtape_fs::outside::scan` lists them (`Outside::defs`), with the store file a Bring-in
+would write and a clash with Mixtape's same-named one. Decision "Slash commands and
+cross-agent subagents".
+
 ## Projects on each machine
 
 An update names each registered project and its git remote (`Manifest::projects`, not

@@ -110,6 +110,25 @@ pub enum Action {
         /// The lines of `was` the new text no longer has, as they were.
         dropped: Vec<String>,
     },
+    /// A file mixtaped renders in its own folder for an agent that doesn't read the store's
+    /// format (`OpenCode`'s and Codex's subagents, `OpenCode`'s commands), planned from `was`;
+    /// it is written read-only and linked from the agent's folder. `keep`: `was` is
+    /// copied first, because it was made writable, so someone may have edited it.
+    Render {
+        path: PathBuf,
+        was: Option<Vec<u8>>,
+        bytes: Vec<u8>,
+        /// Whose copy of what, in words.
+        what: String,
+        keep: bool,
+    },
+    /// A rendered file nothing links to any more goes, if it still holds `was`. `keep` as
+    /// for [`Action::Render`].
+    RemoveRendered {
+        path: PathBuf,
+        was: Vec<u8>,
+        keep: bool,
+    },
     /// An agent's own instruction file whose every line is in `target` becomes a link to
     /// it, if it still holds `was` and `target` still holds every line of it. `keep`:
     /// `was` is copied first, because `target` doesn't hold the same bytes.
@@ -142,7 +161,9 @@ impl Action {
             | Self::RemoveFile { keep, .. }
             | Self::AdoptDir { keep, .. }
             | Self::WriteInstruction { keep, .. }
-            | Self::FileToLink { keep, .. } => *keep,
+            | Self::FileToLink { keep, .. }
+            | Self::Render { keep, .. }
+            | Self::RemoveRendered { keep, .. } => *keep,
             Self::CreateDir(_)
             | Self::CreateLink { .. }
             | Self::ReplaceLink { .. }
@@ -210,6 +231,10 @@ impl Action {
                 d(path),
                 d(target)
             ),
+            Self::Render { path, what, .. } => format!("write {} ({what})", d(path)),
+            Self::RemoveRendered { path, .. } => {
+                format!("remove {} (nothing uses Mixtape's copy now)", d(path))
+            }
         }
     }
 }
@@ -368,9 +393,9 @@ pub fn present(home: &Path) -> Vec<&'static Layout> {
         .collect()
 }
 
-/// Plans every present harness: skill and subagent links, skill switches, instruction
-/// files and hook configs. Links into `managed_roots` are Mixtape's; the first is its own
-/// local copies, which only mixtaped links into.
+/// Plans every present harness: skill, command and subagent links, skill switches,
+/// instruction files and hook configs. Links into `managed_roots` are Mixtape's; the first
+/// is its own local copies, which only mixtaped links into.
 #[must_use]
 pub fn plan(home: &Path, desired: &Desired, managed_roots: &[PathBuf]) -> Plan {
     plan_machine(home, desired, managed_roots, &Machine::default())
@@ -418,15 +443,10 @@ pub fn plan_machine(
     if let Some(placed) = home_placed {
         home_links(&mut plan, home, &harnesses, placed, managed, &mut digests);
     }
-    harness_files(
-        &mut plan,
-        home,
-        &harnesses,
-        desired,
-        managed,
-        &mut slots,
-        &mut digests,
-    );
+    if skills_on {
+        crate::defs::plan_defs(&mut plan, home, &harnesses, desired, managed, &mut digests);
+    }
+    harness_files(&mut plan, home, &harnesses, desired, managed, &mut slots);
     let claude = harnesses.iter().any(|l| l.kind == HarnessKind::ClaudeCode);
     for ((co, placed), slot_files) in machine
         .checkouts
@@ -520,8 +540,8 @@ fn home_links(
     plan.conflicts.extend(placed.stuck);
 }
 
-/// Each present harness's subagent links, instruction files and hook file (with Claude
-/// Code's switches, which share it).
+/// Each present harness's instruction files and hook file (with Claude Code's switches,
+/// which share it).
 fn harness_files(
     plan: &mut Plan,
     home: &Path,
@@ -529,7 +549,6 @@ fn harness_files(
     desired: &Desired,
     managed: &[PathBuf],
     slots: &mut Slots,
-    digests: &mut Digests,
 ) {
     let claude = harnesses.iter().any(|l| l.kind == HarnessKind::ClaudeCode);
     let store_text = desired
@@ -537,18 +556,6 @@ fn harness_files(
         .as_deref()
         .map(|s| read_store_text(plan, home, s));
     for layout in harnesses {
-        // Subagents: only Claude Code's format is known so far (HARNESSES.md).
-        if let Some(dir) = layout.agent_dir {
-            link_dir(
-                plan,
-                home,
-                &home.join(dir),
-                &desired.agents,
-                managed,
-                digests,
-                "subagent",
-            );
-        }
         if let (Some(store), Some(text)) = (&desired.instructions, &store_text) {
             for file in layout.instruction_files {
                 instruction(
@@ -872,7 +879,7 @@ pub(crate) fn link_conflict(home: &Path, shown: &str, noun: &str, c: SkillConfli
 
 /// Links `wanted` (entry name → source) into `dir` by the skill-link rules; `noun` says
 /// what they are in the conflicts.
-fn link_dir(
+pub(crate) fn link_dir(
     plan: &mut Plan,
     home: &Path,
     dir: &Path,
@@ -932,7 +939,7 @@ fn link_dir(
 
 /// Removes every link into `own` from a folder Mixtape no longer places skills in. Nothing
 /// else there is touched or reported.
-fn unlink_all(plan: &mut Plan, dir: &Path, own: &Path) {
+pub(crate) fn unlink_all(plan: &mut Plan, dir: &Path, own: &Path) {
     plan.look_for_leftovers(dir);
     let Ok(Some(current)) = current_entries(dir, "", "skill") else {
         return;

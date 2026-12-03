@@ -175,8 +175,14 @@ impl World {
                 ("skills/gamma/SKILL.md", "---\nname: gamma\n---\n"),
                 ("hooks/guard/hook.toml", HOOK),
                 ("hooks/guard/run.sh", "#!/bin/sh\nexit 0\n"),
-                ("agents/reviewer.md", "---\nname: reviewer\n---\nReview.\n"),
-                ("agents/planner.md", "---\nname: planner\n---\nPlan.\n"),
+                (
+                    "agents/reviewer.md",
+                    "---\nname: reviewer\ndescription: Reviews code.\n---\nReview.\n",
+                ),
+                (
+                    "agents/planner.md",
+                    "---\nname: planner\ndescription: Plans work.\n---\nPlan.\n",
+                ),
             ],
         );
         let public = repo(
@@ -836,20 +842,28 @@ fn subagents_are_linked_for_claude_and_pruned_when_removed() {
     let first = signed(&w.manifest(1, &[&key]), &key);
     let pass = w.run(&first, false);
     assert!(!pass.failed, "{:?}", pass.problems);
-    for name in ["reviewer.md", "planner.md"] {
+    for name in ["reviewer", "planner"] {
+        let md = format!("{name}.md");
         assert_eq!(
-            link(&h.join(".claude/agents").join(name)),
-            w.copy("knowledge/agents").join(name)
+            link(&h.join(".claude/agents").join(&md)),
+            w.copy("knowledge/agents").join(&md)
         );
+        // Codex gets its own file, rendered into Mixtape's copies and linked.
+        let toml = format!("{name}.toml");
+        let rendered = w.copy("rendered/codex/agents").join(&toml);
+        assert_eq!(link(&h.join(".codex/agents").join(&toml)), rendered);
+        let text = fs::read_to_string(&rendered).unwrap();
+        assert!(
+            text.contains(&format!("name = \"{name}\"")) && text.contains("developer_instructions"),
+            "{text}"
+        );
+        let mode = fs::metadata(&rendered).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o444, "Mixtape's rendered copies are read-only");
     }
-    assert!(
-        !h.join(".codex/agents").exists(),
-        "only Claude Code gets them"
-    );
     let claude = &pass.report.harnesses[0];
     assert_eq!(claude.kind, HarnessKind::ClaudeCode);
     assert_eq!(claude.agents_from_mixtape, 2);
-    assert_eq!(pass.report.harnesses[1].agents_from_mixtape, 0);
+    assert_eq!(pass.report.harnesses[1].agents_from_mixtape, 2);
 
     let before = snapshot(w.home());
     let again = w.run(&first, false);
@@ -871,7 +885,13 @@ fn subagents_are_linked_for_claude_and_pruned_when_removed() {
     );
     assert!(fs::symlink_metadata(h.join(".claude/agents/planner.md")).is_err());
     assert!(h.join(".claude/agents/reviewer.md").is_file());
+    assert!(fs::symlink_metadata(h.join(".codex/agents/planner.toml")).is_err());
+    assert!(
+        !w.copy("rendered/codex/agents/planner.toml").exists(),
+        "the rendered copy goes with it"
+    );
     assert_eq!(pass.report.harnesses[0].agents_from_mixtape, 1);
+    assert_eq!(pass.report.harnesses[1].agents_from_mixtape, 1);
     let dry = w.run(&next, true);
     assert_eq!(dry.lines, vec!["Nothing to change.".to_owned()]);
 }
@@ -933,20 +953,25 @@ fn own_subagent_files_stay_and_adopted_links_move() {
 }
 
 #[test]
-fn no_claude_code_means_no_subagents() {
+fn without_claude_code_only_codex_gets_subagents() {
     let key = Key::new(1, "Laptop");
     let mut w = World::new(&key);
     let h = w.home().to_path_buf();
     fs::remove_dir_all(h.join(".claude")).unwrap();
     let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
     assert!(!pass.failed, "{:?}", pass.problems);
-    assert!(!h.join(".claude").exists());
     assert!(
-        pass.report
-            .harnesses
-            .iter()
-            .all(|r| r.agents_from_mixtape == 0)
+        !h.join(".claude").exists(),
+        "nothing is made for Claude Code"
     );
+    let counts: Vec<(HarnessKind, u32)> = pass
+        .report
+        .harnesses
+        .iter()
+        .filter(|r| r.agents_from_mixtape > 0)
+        .map(|r| (r.kind, r.agents_from_mixtape))
+        .collect();
+    assert_eq!(counts, [(HarnessKind::Codex, 2)], "Codex still gets them");
 }
 
 #[test]
@@ -966,7 +991,7 @@ fn only_plain_top_level_markdown_files_are_subagents() {
     symlink("/etc/passwd", k.join("agents/link.md")).unwrap();
     check_in(k);
     let d = mixtape_client::desired::read(Some(k), None);
-    assert_eq!(d.agents.keys().collect::<Vec<_>>(), ["good.md"]);
+    assert_eq!(d.agents.keys().collect::<Vec<_>>(), ["good"]);
     for name in ["Bad_Name.md", "folder.md", "link.md"] {
         assert!(
             d.problems
@@ -1900,6 +1925,7 @@ fn files_that_run_must_be_exactly_what_the_update_pins() {
             ("hooks/other/hook.toml", HOOK),
             ("hooks/other/run.sh", "#!/bin/sh\n. ./lib.sh\n"),
             ("hooks/other/lib.sh", "exit 0\n"),
+            ("commands/check.md", "Check.\n"),
             ("agents/review.md", "Review.\n"),
         ],
     );
@@ -1911,15 +1937,19 @@ fn files_that_run_must_be_exactly_what_the_update_pins() {
         d.problems
     );
     assert_eq!(d.hooks.len(), 2, "{:?}", d.problems);
+    assert_eq!(d.commands.len(), 1, "{:?}", d.problems);
     assert_eq!(d.agents.len(), 1, "{:?}", d.problems);
-    // A helper beside a hook's script, or a subagent, changed on disk: refused too.
+    // A helper beside a hook's script, a command, or a subagent, changed on disk: refused too.
     write(&k.join("hooks/other/lib.sh"), "echo other\n");
+    write(&k.join("commands/check.md"), "Other.\n");
     write(&k.join("agents/review.md"), "Other.\n");
     let d = mixtape_client::desired::read(Some(&k), None);
     assert_eq!(d.hooks.len(), 1, "{:?}", d.problems);
+    assert!(d.commands.is_empty(), "{:?}", d.problems);
     assert!(d.agents.is_empty(), "{:?}", d.problems);
     for words in [
         "hooks/other/lib.sh on disk isn't exactly what the update pins",
+        "commands/check.md on disk isn't exactly what the update pins",
         "agents/review.md on disk isn't exactly what the update pins",
     ] {
         assert!(

@@ -1,6 +1,7 @@
 //! The Catalog context: skills, instruction files, memory, hooks and MCP servers as they
 //! sit in git.
 
+pub mod definition;
 pub mod edit;
 mod frontmatter;
 mod hook;
@@ -12,6 +13,7 @@ pub mod placement;
 pub mod secret;
 mod skill;
 
+pub use definition::{DefKind, Definition};
 pub use frontmatter::{Frontmatter, FrontmatterError, split_frontmatter};
 pub use hook::{HookDef, HookEvent, HookManifest};
 pub use mcp::{LocalServer, MCP_FILE};

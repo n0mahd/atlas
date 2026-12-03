@@ -22,6 +22,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | Where a skill goes (agents, projects) | `documents/skills.md`, `crates/mixtape-core/src/catalog/placement.rs`, `crates/mixtape-harness/src/placement.rs`, `crates/mixtape-web/src/skills_place.rs` |
 | A change that touches several files | `crates/mixtape-web/src/change.rs`, `crates/mixtape-fs/src/library.rs` |
 | Per-agent skill switches | `crates/mixtape-harness/src/switches.rs`, `crates/mixtape-harness/HARNESSES.md` |
+| Slash commands and subagents | `crates/mixtape-harness/src/commands.rs` (formats), `crates/mixtape-client/src/defs.rs` (mixtaped), `crates/mixtape-core/src/catalog/definition.rs` |
 | Creating, moving, deleting skills | `crates/mixtape-web/src/skill_ops.rs`, `crates/mixtape-web/src/library_pages.rs` |
 | Deleting memory notes and hooks | `crates/mixtape-web/src/memory_ops.rs`, `crates/mixtape-web/src/import.rs` (`delete_hook`) |
 | Editing, adding, renaming a skill's files | `crates/mixtape-fs/src/skill_files.rs`, `crates/mixtape-web/src/skill_files.rs` |
@@ -96,7 +97,7 @@ query the store directly instead of going through use cases.
 
 ## Contexts
 In `mixtape-core` today:
-- **Catalog**: skills, instruction files, memory, hooks, placements, MCP servers.
+- **Catalog**: skills, instruction files, memory, hooks, slash commands, subagents, placements, MCP servers.
 - **Release**: numbered, signed snapshots of what goes out to machines.
 - **Distribution**: what a machine reports and what pairing exchanges.
 - **Shared kernel** (kept tiny): IDs, `Scope`, `HarnessKind`, `TreeHash`.
@@ -320,7 +321,8 @@ to run it and how to read the evidence, and its `features/` map defines coverage
 | Memory | `<knowledge>/memory/**.md` (frontmatter: name, description, metadata.type/host); Claude Code's per-repo notes under `memory/projects/<project>/` |
 | Where each skill goes | `<knowledge>/mixtape/placements.toml`: only exceptions (agents off, only-projects, items kept outside); see `documents/skills.md` |
 | Hooks | `<knowledge>/hooks/<name>/` and `<repo>/.agents/hooks/<name>/`: a manifest (event, matcher, harnesses, optional machines) plus its script and any script it carries |
-| Subagents | `<knowledge>/agents/<name>.md`, linked into `~/.claude/agents` (Claude Code only, decision 0028) |
+| Slash commands | `<knowledge>/commands/<name>.md` in Claude Code's format; linked, or rendered into mixtaped's `sources/rendered/` and linked, for each agent that has commands (`crates/mixtape-harness/HARNESSES.md`) |
+| Subagents | `<knowledge>/agents/<name>.md` in Claude Code's format, placed the same way for Claude Code, Codex, OpenCode and Grok Build (decision 0028 and "Slash commands and cross-agent subagents") |
 | MCP servers | `<knowledge>/mcp.toml`: local (stdio) servers, written into each harness's MCP config by mixtaped (decision 0055); hub and remote servers, which the hub's gateway serves only from the commit the latest signed update pins, and which mixtaped writes into Claude Code's, OpenCode's and Pi's configs as the gateway's address plus a reference to the machine's token file |
 | MCP keys | `<state>/keystore/<name>.age` and `identity.txt` on the hub, never in git |
 | A hub-run server's own folder | `<state>/mcp-servers/<name>/`: `home` (its `HOME` and download cache) and `work` (where it starts); the only part of the hub's files it sees |

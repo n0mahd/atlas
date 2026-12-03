@@ -77,32 +77,33 @@ fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) ->
             }
             fs::remove_file(path)
         }
+        // The copy first, then the check, then the write, so the write follows the
+        // check as closely as it can. Planned from other bytes (the agent saved a
+        // setting meanwhile): left as it is now, and the next run plans from that.
         Action::WriteFile {
             path,
             was,
             bytes,
             keep,
             ..
-        } => {
-            // The copy first, then the check, then the write, so the write follows the
-            // check as closely as it can. Planned from other bytes (the agent saved a
-            // setting meanwhile): left as it is now, and the next run plans from that.
-            if *keep && was.is_some() {
-                keep_file(keeper, path, kept)?;
-            }
-            if !still(path, was.as_deref())? {
-                return Err(io::Error::other(NEXT_RUN));
-            }
-            fsx::write_atomic(path, bytes, None)
-        }
-        Action::RemoveFile { path, was, keep } => {
-            if *keep {
-                keep_file(keeper, path, kept)?;
-            }
-            if !still(path, Some(was))? {
-                return Err(io::Error::other(NEXT_RUN));
-            }
-            fs::remove_file(path)
+        } => write_planned(path, (was.as_deref(), bytes), *keep, None, (keeper, kept)),
+        // Mixtape's own rendered copies: read-only, so an agent that saves through the link
+        // fails rather than editing what the next run would replace.
+        Action::Render {
+            path,
+            was,
+            bytes,
+            keep,
+            ..
+        } => write_planned(
+            path,
+            (was.as_deref(), bytes),
+            *keep,
+            Some(0o444),
+            (keeper, kept),
+        ),
+        Action::RemoveFile { path, was, keep } | Action::RemoveRendered { path, was, keep } => {
+            remove_planned(path, was, *keep, (keeper, kept))
         }
         Action::RemoveDir { path, .. } => remove_empty_dir(path),
         Action::AdoptDir {
@@ -162,6 +163,40 @@ fn step(action: &Action, keeper: &Keeper, kept: &mut Vec<(PathBuf, PathBuf)>) ->
             fsx::replace_link(path, target)
         }
     }
+}
+
+/// Writes `bytes` (`mode`, or the file's own) over a file planned from `was`, keeping a
+/// copy of the current file first when `keep`.
+fn write_planned(
+    path: &Path,
+    (was, bytes): (Option<&[u8]>, &[u8]),
+    keep: bool,
+    mode: Option<u32>,
+    (keeper, kept): (&Keeper, &mut Vec<(PathBuf, PathBuf)>),
+) -> io::Result<()> {
+    if keep && was.is_some() {
+        keep_file(keeper, path, kept)?;
+    }
+    if !still(path, was)? {
+        return Err(io::Error::other(NEXT_RUN));
+    }
+    fsx::write_atomic(path, bytes, mode)
+}
+
+/// Removes a file planned from `was`, keeping a copy of the current file first when `keep`.
+fn remove_planned(
+    path: &Path,
+    was: &[u8],
+    keep: bool,
+    (keeper, kept): (&Keeper, &mut Vec<(PathBuf, PathBuf)>),
+) -> io::Result<()> {
+    if keep {
+        keep_file(keeper, path, kept)?;
+    }
+    if !still(path, Some(was))? {
+        return Err(io::Error::other(NEXT_RUN));
+    }
+    fs::remove_file(path)
 }
 
 /// Swaps the folder at `path` for a link to `target`, only if it still holds exactly what

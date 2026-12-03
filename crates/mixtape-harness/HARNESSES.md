@@ -25,15 +25,43 @@ used, so their rows are `docs`.
 | T3 Code | none: runs the harnesses above and reads their files | none | none |
 | Herdr | none: a terminal workspace that runs other harnesses | none | none of its own; `herdr integration install` adds status hooks to other harnesses · verified |
 
-## Subagents
+## Slash commands and subagents
 
-| Harness | Subagent definitions |
-|---|---|
-| Claude Code | `.claude/agents`, one `<name>.md` (YAML frontmatter + prompt) per subagent · docs (code.claude.com/docs/en/sub-agents) |
-| Every other harness | not handled yet: Mixtape writes no subagents for them until each one's format is checked |
+What `LAYOUTS` (`command_dirs`, `agent_dirs`) and `src/commands.rs` rely on. Checked
+2026-11-28 against Claude Code 2.1.332, Codex CLI 0.172.0, OpenCode 2.4.2, Pi 1.7.0,
+Antigravity CLI 1.5.19, Amp 0.0.1795867242, Muse Code 1.4.25 and Grok Build 1.0.92, each
+with a throwaway home holding probe files (real files and links) unless the row says
+otherwise. Home folders, in the harness's own order.
 
-mixtaped links `<knowledge>/agents/<name>.md` into `.claude/agents` with the same rules as
-skill links (decision 0028).
+| Harness | Slash commands | Subagents |
+|---|---|---|
+| Claude Code | `.claude/commands`, one `<name>.md`: frontmatter `description`, `argument-hint`, `allowed-tools`, `model`, `disable-model-invocation`; the body takes `$ARGUMENTS`, `$ARGUMENTS[N]`, `$N`, and runs each `` !`command` `` before the prompt when `allowed-tools` lets it · verified (binary strings and embedded docs) | `.claude/agents`, one `<name>.md`: frontmatter `name`, `description`, `tools`, `model`, `permissionMode`, `hooks`, …; the body is the prompt · verified (binary strings); docs (code.claude.com/docs/en/sub-agents) |
+| Codex | none: custom prompts (`~/.codex/prompts`) have no loader in 0.167.0 to 0.172.0; skills replaced them · verified (binaries) | `.codex/agents`, one `<name>.toml` with `name`, `description` and `developer_instructions` (each required, non-empty); a linked file loads, a `.md` there doesn't · verified (`codex debug prompt-input` lists the roles in its spawn tool) |
+| OpenCode | `.config/opencode/commands` (also `command/`, nested folders): frontmatter `description`, `agent`, `model`, `subtask`; the body is the template, with `$ARGUMENTS`, `$N` and `` !`command` `` (its output is put in) · verified (binary: the scan pattern, which follows links, and the field schema); not seen listed, as 2.4.2's API listed no commands in a throwaway home | `.config/opencode/agents` (also `agent/`), one `<name>.md`: frontmatter `description`, `mode: subagent`; the body is the prompt. A linked file loads; a Claude-format file with `tools: Read, Grep` or `model: sonnet` is dropped without a word · verified (`opencode debug agents`) |
+| Pi | `.pi/agent/prompts`, direct `<name>.md` children: frontmatter `description`, `argument-hint`; `$N`, `$@`/`$ARGUMENTS`, `${1:-default}`. A linked file loads and Claude's other keys are ignored · verified (`get_commands` over `pi --mode rpc`; docs shipped with 1.7.0) | none of its own: only an example extension reads `.pi/agent/agents` · verified (shipped docs) |
+| Antigravity | none: workflows (`.gemini/config/global_workflows/*.md`) are deprecated and migrated to skills · verified (docs embedded in the binary) | not written: custom agents are an `agent.md` per folder (a project's `.agents/agents/<name>/agent.md`, or `agents/<name>.md` in a plugin) with `name`, `description`, `subagent`, `mainAgent` and `tools` in its own tool names; the home folder couldn't be confirmed (`agy agents` needs a sign-in) · verified (binary strings), home unconfirmed |
+| Amp | none: commands come only from TypeScript plugins (`registerCommand`) · verified (binary) | none: custom agents come only from plugins · verified (binary) |
+| Muse | not written: custom commands appear inside plugin bundles (`commands/<name>.md`); no home folder for them in 1.4.25 · verified (binary), home unconfirmed | not written: agent definitions must be reviewed before they are active, and no home folder was found · unconfirmed |
+| Grok Build | `.grok/commands`, `.agents/commands`, `.claude/commands`, `.cursor/commands`, in Claude Code's format (listed as user-invocable skills); links load; `.grok/prompts` and `.codex/prompts` aren't read · verified (`grok inspect --json`) | `.grok/agents`, `.claude/agents`, in Claude Code's format; links load; `.agents/agents` and `.cursor/agents` aren't read · verified (`grok inspect --json`) |
+| T3 Code, Herdr | none: hosts | none: hosts |
+
+What Mixtape does with these (decision "Slash commands and cross-agent subagents"):
+
+- A command or subagent is kept once, in Claude Code's format, at
+  `<knowledge>/commands/<name>.md` and `<knowledge>/agents/<name>.md`. Where a harness reads
+  that format (Claude Code, Grok Build, and Pi for commands), mixtaped links the store file.
+  Otherwise `mixtape_harness::commands` renders the harness's own file, mixtaped writes it to
+  its own folder (`~/.local/share/mixtape/sources/rendered/`) and links that, so every entry
+  Mixtape makes in a harness folder is a link into its own folders, as for skills.
+- Rendering keeps only what carries over exactly. OpenCode gets `description` and the
+  body; Codex gets `name`, `description` and the body as `developer_instructions`. A
+  subagent whose `tools` limit it isn't rendered for OpenCode or Codex (their tool names
+  differ, and dropping the limit would give it every tool); `model` is dropped (each
+  harness names models its own way). What isn't rendered is reported.
+- Folders are picked by `mixtape_harness::placement::solve`, as for skills: Grok Build reads
+  Claude Code's folders, so one link can reach both. No harness has a per-command or
+  per-subagent off switch, so an agent that reads a wanted agent's only folder is
+  reported as stuck on.
 
 ## MCP servers
 

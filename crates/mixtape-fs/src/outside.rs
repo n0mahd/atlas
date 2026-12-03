@@ -1,8 +1,9 @@
 //! What sits in this login's agent folders outside Mixtape, and whether Mixtape can bring it in
 //! (decision 0027, `documents/skills.md` "Bringing things in").
 //!
-//! [`scan`] looks at every harness's skill folders, the skills that come with an agent or
-//! one of its plugins, the hooks the harness scan found and Claude Code's per-repo memory,
+//! [`scan`] looks at every harness's skill, slash command and subagent folders, the skills
+//! that come with an agent or one of its plugins, the hooks the harness scan found and
+//! Claude Code's per-repo memory,
 //! and says for each item what it is. The rules are pure functions of paths and text
 //! ([`place_of`], [`hook_owner`]) so they are tested without a disk. [`hook_manifest`],
 //! [`hook_script`] and [`notes_index`] give the files an import writes.
@@ -18,10 +19,11 @@ use std::path::{Component, Path, PathBuf};
 
 use mixtape_core::catalog::hook_command::PathAt;
 use mixtape_core::catalog::{
-    Catalog, HookEvent, HookManifest, Keep, KeepKind, Placements, SkillHome,
+    Catalog, DefKind, HookEvent, HookManifest, Keep, KeepKind, Placements, SkillHome,
 };
 use mixtape_core::distribution::{FoundHook, HarnessView};
 use mixtape_core::kernel::{HarnessKind, Scope, Slug};
+use mixtape_harness::commands::{Format, format_of, to_store};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -91,6 +93,8 @@ fn agent_folders() -> (BTreeSet<&'static str>, BTreeSet<&'static str>) {
         let paths = l
             .skill_dirs
             .iter()
+            .chain(l.command_dirs)
+            .chain(l.agent_dirs)
             .chain(l.instruction_files)
             .chain(l.hook_config.iter())
             .chain(std::iter::once(&l.marker));
@@ -305,6 +309,67 @@ pub struct SwitchedOff {
     pub agents: Vec<HarnessKind>,
 }
 
+// ---------------------------------------------------------------- commands and subagents
+
+/// A command or subagent with the same name in the store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DefClash {
+    /// What a bring-in would write is the store file byte for byte, or the file is what
+    /// Mixtape renders from the store for its agent: nothing to copy, and mixtaped makes it
+    /// the link with the next update.
+    pub same: bool,
+}
+
+/// One slash command or subagent file outside Mixtape, however many agent folders show it.
+#[derive(Clone, Debug)]
+pub struct OutsideDef {
+    pub kind: DefKind,
+    /// `command:<first entry>` or `agent:<first entry>`, the id in requests and `[keep]`.
+    pub key: String,
+    /// The file's stem, which Mixtape names it by.
+    pub name: String,
+    /// The agent-folder entries that show it, as `~/...` paths.
+    pub entries: Vec<String>,
+    /// Agents set up here that read one of those entries.
+    pub kinds: Vec<HarnessKind>,
+    /// `OwnFolder` here is a real file in the agent's folder.
+    pub origin: Origin,
+    /// The format of the folder it was found in.
+    pub format: Format,
+    /// The real file (links resolved), when there is one.
+    pub real: Option<PathBuf>,
+    pub shown_real: String,
+    /// What Bring into Mixtape writes to `<knowledge>/<commands|agents>/<name>.md`, or why
+    /// it can't be brought in.
+    pub store_text: Result<String, String>,
+    pub clash: Option<DefClash>,
+    pub kept: bool,
+}
+
+impl OutsideDef {
+    /// Why it can't be brought in as it is, or None when it can.
+    #[must_use]
+    pub fn blocked(&self) -> Option<String> {
+        if !self.origin.importable() {
+            return Some(match &self.origin {
+                Origin::Broken { .. } => "Broken link".to_owned(),
+                Origin::Tool { tool: Some(t), .. } => format!("Installed by {t}"),
+                _ => "Installed by a tool".to_owned(),
+            });
+        }
+        if Slug::new(self.name.as_str()).is_err() {
+            return Some("Its name isn't lowercase-with-hyphens; rename it first".to_owned());
+        }
+        self.store_text.as_ref().err().map(|why| {
+            let mut s = why.clone();
+            if let Some(first) = s.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            s
+        })
+    }
+}
+
 // ---------------------------------------------------------------- hooks
 
 /// Who put a hook in a harness's config.
@@ -425,6 +490,8 @@ pub struct WrappedHook {
 #[derive(Clone, Debug, Default)]
 pub struct Outside {
     pub skills: Vec<OutsideSkill>,
+    /// Slash commands and subagents.
+    pub defs: Vec<OutsideDef>,
     pub built_in: Vec<BuiltIn>,
     pub hooks: Vec<OutsideHook>,
     /// Hooks in Mixtape that still call a script outside it.
@@ -441,6 +508,7 @@ impl Outside {
     #[must_use]
     pub fn kept(&self) -> usize {
         self.skills.iter().filter(|s| s.kept).count()
+            + self.defs.iter().filter(|d| d.kept).count()
             + self.hooks.iter().filter(|h| h.kept).count()
             + self
                 .memory
@@ -543,6 +611,7 @@ pub fn scan(
     };
     let mut out = Outside::default();
     skills(&ctx, catalog, &mut out);
+    defs(&ctx, &mut out);
     built_in(&ctx, &mut out);
     hooks(&ctx, catalog, harnesses, &mut out);
     wrapped(&ctx, catalog, &mut out);
@@ -649,6 +718,179 @@ fn skills(ctx: &Ctx, catalog: &Catalog, out: &mut Outside) {
     }
     out.skills
         .sort_by(|a, b| (&a.name, &a.key).cmp(&(&b.name, &b.key)));
+}
+
+/// The files in every agent's command and subagent folders that aren't Mixtape's links.
+fn defs(ctx: &Ctx, out: &mut Outside) {
+    let mixtape_copies = ctx.home.join(".local/share/mixtape");
+    let store: Vec<(DefKind, PathBuf)> = DefKind::ALL
+        .into_iter()
+        .filter_map(|k| {
+            fs::canonicalize(ctx.sources.knowledge.join(k.store_dir()))
+                .ok()
+                .map(|p| (k, p))
+        })
+        .collect();
+    let mut found: BTreeMap<(DefKind, PathBuf), OutsideDef> = BTreeMap::new();
+    for layout in mixtape_harness::layouts() {
+        let present = ctx.sources.home.join(layout.marker).exists();
+        for kind in DefKind::ALL {
+            let dirs = match kind {
+                DefKind::Command => layout.command_dirs,
+                DefKind::Agent => layout.agent_dirs,
+            };
+            for d in dirs {
+                let Some(format) = format_of(kind, d) else {
+                    continue;
+                };
+                let ext = if format == Format::Codex {
+                    "toml"
+                } else {
+                    "md"
+                };
+                for (file, path) in list_dir(&ctx.sources.home.join(d)) {
+                    let Some(name) = file
+                        .strip_suffix(ext)
+                        .and_then(|n| n.strip_suffix('.'))
+                        .filter(|n| !n.is_empty() && !file.starts_with('.'))
+                    else {
+                        continue;
+                    };
+                    let Some((key, origin, real)) =
+                        classify_def(ctx, (&store, &mixtape_copies), kind, &path)
+                    else {
+                        continue;
+                    };
+                    let shown = ctx.shown(&path);
+                    let item = found.entry((kind, key)).or_insert_with(|| {
+                        let store_text = real.as_deref().map_or_else(
+                            || Err("there is no file to bring in".to_owned()),
+                            |r| read_def(r).and_then(|t| to_store(kind, format, name, &t)),
+                        );
+                        OutsideDef {
+                            kind,
+                            key: Keep::key(keep_kind(kind), &shown),
+                            name: name.to_owned(),
+                            entries: Vec::new(),
+                            kinds: Vec::new(),
+                            origin,
+                            format,
+                            shown_real: real.as_deref().map_or_else(String::new, |r| ctx.shown(r)),
+                            real,
+                            clash: None,
+                            store_text,
+                            kept: false,
+                        }
+                    });
+                    if !item.entries.contains(&shown) {
+                        item.entries.push(shown);
+                    }
+                    if present && !item.kinds.contains(&layout.kind) {
+                        item.kinds.push(layout.kind);
+                    }
+                }
+            }
+        }
+    }
+    for mut item in found.into_values() {
+        item.kept = item
+            .entries
+            .iter()
+            .any(|e| ctx.kept(keep_kind(item.kind), e));
+        item.clash = def_clash(ctx, &item);
+        out.defs.push(item);
+    }
+    out.defs
+        .sort_by(|a, b| (a.kind, &a.name, &a.key).cmp(&(b.kind, &b.name, &b.key)));
+}
+
+const fn keep_kind(kind: DefKind) -> KeepKind {
+    match kind {
+        DefKind::Command => KeepKind::Command,
+        DefKind::Agent => KeepKind::Agent,
+    }
+}
+
+/// A command or subagent file's text, bounded like what mixtaped installs.
+fn read_def(path: &Path) -> Result<String, String> {
+    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("it isn't a file".to_owned());
+    }
+    if meta.len() > library::MAX_DEFINITION {
+        return Err("it is larger than 256 KiB".to_owned());
+    }
+    String::from_utf8(fs::read(path).map_err(|e| e.to_string())?)
+        .map_err(|_| "it isn't text (UTF-8)".to_owned())
+}
+
+/// What one entry of an agent's command or subagent folder is, as [`classify_entry`] does
+/// for skills. None for Mixtape's own links (into the store or mixtaped's copies) and for
+/// things that aren't files.
+fn classify_def(
+    ctx: &Ctx,
+    (store, mixtape_copies): (&[(DefKind, PathBuf)], &Path),
+    kind: DefKind,
+    path: &Path,
+) -> Option<(PathBuf, Origin, Option<PathBuf>)> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    let link = meta.file_type().is_symlink();
+    if !link && !meta.is_file() {
+        return None;
+    }
+    let target = if link {
+        fs::read_link(path).map_or_else(|_| "?".to_owned(), |t| ctx.sources.display(&t))
+    } else {
+        String::new()
+    };
+    let Ok(real) = fs::canonicalize(path) else {
+        return link.then(|| (path.to_path_buf(), Origin::Broken { target }, None));
+    };
+    let in_store = store
+        .iter()
+        .any(|(k, dir)| *k == kind && real.parent() == Some(dir.as_path()));
+    if !real.is_file() || in_store || real.starts_with(mixtape_copies) {
+        return None;
+    }
+    Some(match place_of(&ctx.home, ctx.rules, &real) {
+        Place::Owner if link => (real.clone(), Origin::Linked { target }, Some(real)),
+        Place::Owner => (real.clone(), Origin::OwnFolder, Some(real)),
+        Place::Tool(tool) => {
+            let target = if link { target } else { ctx.shown(&real) };
+            (real, Origin::Tool { tool, target }, None)
+        }
+        Place::ClaudePlugin | Place::CodexSystem => (
+            real,
+            Origin::Tool {
+                tool: Some("a Claude Code plugin".to_owned()),
+                target,
+            },
+            None,
+        ),
+    })
+}
+
+/// The store's command or subagent of the same name, if there is one, and whether the
+/// outside file is already what Mixtape holds.
+fn def_clash(ctx: &Ctx, item: &OutsideDef) -> Option<DefClash> {
+    let store = ctx
+        .sources
+        .knowledge
+        .join(item.kind.store_dir())
+        .join(format!("{}.md", item.name));
+    let held = read_def(&store).ok()?;
+    let same_text = item.store_text.as_ref().is_ok_and(|t| *t == held);
+    let rendered = || {
+        let real = item.real.as_deref()?;
+        let def = mixtape_harness::commands::parse(&held).ok()?;
+        match mixtape_harness::commands::render(item.kind, item.format, &item.name, &def) {
+            mixtape_harness::commands::Rendered::File(bytes) => Some(fs::read(real).ok()? == bytes),
+            _ => None,
+        }
+    };
+    Some(DefClash {
+        same: same_text || rendered().unwrap_or(false),
+    })
 }
 
 /// What one entry of an agent's skills folder is: the grouping key (its real folder, or

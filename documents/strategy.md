@@ -3,8 +3,9 @@
 ## Purpose
 One place for your complete agent setup: skills, instruction files, memory, hooks and MCP
 servers, kept once in your own hub and carried to every machine, harness and login.
-Subagent definitions are in scope for Claude Code (decision 0028); other harnesses'
-subagents and slash commands are planned next.
+Slash commands and subagent definitions are in scope for every agent that has them
+(decisions 0028 and "Slash commands and cross-agent subagents"); mixtaped places them, and
+the hub's pages for commands and cross-agent subagents follow.
 Permissions and harness defaults (allowed tools, model, sandbox) need their own decision
 first, because they are security-sensitive.
 
@@ -154,6 +155,11 @@ Then the standing items:
   overlaps (OpenCode reads both `~/.claude/skills` and `~/.agents/skills`, as before
   0027); harnesses show the copy once by name, but it is untidy. `mixtape/placements.toml`
   is rewritten by Mixtape, so comments in it are lost.
+- Slash commands and subagents: the hub has no Commands or Subagents pages yet, the check
+  before sending doesn't list a command or subagent that can run something by itself
+  (`Definition::runs_by_itself` is ready for it), and mixtaped's report from other machines
+  doesn't name the ones outside Mixtape there. Antigravity's and Muse's subagents aren't
+  written until a home folder for them is confirmed.
 - The check before sending (decision 0040) covers hooks and trusted passkeys. Phase 4's
   local MCP servers (`mcp.toml`) run by themselves too and must join the "runs by itself"
   group in `mixtape-web::review` when they land.
