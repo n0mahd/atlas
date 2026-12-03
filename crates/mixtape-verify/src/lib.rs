@@ -18,8 +18,8 @@ use base64::Engine as _;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 pub use mixtape_core::release::TrustLevel;
 use mixtape_core::release::{
-    Delegation, DelegationScope, FORMAT, KeyAlg, MAX_DELEGATION_TTL, Manifest, OwnerKey,
-    ReleaseRejected, Signature, SignedDelegation, SignedRelease,
+    DELEGATION_CHALLENGE_DOMAIN, Delegation, DelegationScope, FORMAT, KeyAlg, MAX_DELEGATION_TTL,
+    Manifest, OwnerKey, ReleaseRejected, Signature, SignedDelegation, SignedRelease,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -89,6 +89,9 @@ pub enum VerifyError {
     /// The delegation's expiry time has passed.
     #[error("the delegation has expired")]
     DelegationExpired,
+    /// The delegation was issued before a newer owner-signed revocation epoch.
+    #[error("the delegation was revoked by a newer owner update")]
+    DelegationRevoked,
     /// The delegation payload broke a validity rule.
     #[error("invalid delegation: {0}")]
     DelegationInvalid(&'static str),
@@ -521,10 +524,26 @@ fn parse_hub(hub: &str) -> Result<(String, String), VerifyError> {
     Ok((format!("{scheme}://{authority}"), host))
 }
 
+/// Computes the domain-separated WebAuthn challenge for a serialised [`Delegation`]:
+/// `SHA-256(DELEGATION_CHALLENGE_DOMAIN || bytes)`.
+///
+/// Keeping this distinct from [`Manifest`]'s bare `SHA-256(manifest_bytes)` prevents any
+/// cross-protocol signature confusion between release signing and delegation authorisation.
+#[must_use]
+pub fn delegation_challenge(bytes: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(DELEGATION_CHALLENGE_DOMAIN);
+    hasher.update(bytes);
+    hasher.finalize().into()
+}
+
 /// Verifies an owner-signed timed delegation against `keys` for `hub` at Unix time `now`.
 ///
-/// The owner passkey WebAuthn assertion over `SHA-256(delegation.bytes)` is checked before
+/// The owner passkey WebAuthn assertion over [`delegation_challenge`] is checked before
 /// parsing the delegation payload.
+///
+/// Note on wall-clock trust: delegation expiry (`now >= expires_at`) and future-issuance
+/// skew (`issued_at > now + 300`) rest on the verifier's (client machine's) local clock.
 ///
 /// # Errors
 /// The first verification or validity rule that fails.
@@ -534,8 +553,34 @@ pub fn verify_delegation(
     keys: &[OwnerKey],
     now: u64,
 ) -> Result<Delegation, VerifyError> {
+    verify_delegation_at(delegation, hub, keys, now, None)
+}
+
+/// Verifies an owner-signed timed delegation against `keys` for `hub` at Unix time `now`,
+/// also enforcing an optional client-side revocation epoch `delegations_not_before`
+/// (rejecting any delegation with `issued_at < cutoff` as [`VerifyError::DelegationRevoked`]).
+///
+/// # Errors
+/// The first verification or validity rule that fails.
+pub fn verify_delegation_at(
+    delegation: &SignedDelegation,
+    hub: &str,
+    keys: &[OwnerKey],
+    now: u64,
+    delegations_not_before: Option<u64>,
+) -> Result<Delegation, VerifyError> {
+    verify_delegation_inner(delegation, hub, keys, Some(now), delegations_not_before)
+}
+
+fn verify_delegation_inner(
+    delegation: &SignedDelegation,
+    hub: &str,
+    keys: &[OwnerKey],
+    now: Option<u64>,
+    delegations_not_before: Option<u64>,
+) -> Result<Delegation, VerifyError> {
     let (origin, rp_id) = parse_hub(hub)?;
-    let challenge: [u8; 32] = Sha256::digest(&delegation.bytes).into();
+    let challenge = delegation_challenge(&delegation.bytes);
     let expected = Expected {
         rp_id: &rp_id,
         origin: &origin,
@@ -566,11 +611,18 @@ pub fn verify_delegation(
     if parsed.expires_at - parsed.issued_at > MAX_DELEGATION_TTL {
         return Err(VerifyError::DelegationInvalid("duration exceeds 24 hours"));
     }
-    if parsed.issued_at > now.saturating_add(DELEGATION_CLOCK_SKEW_SECS) {
-        return Err(VerifyError::DelegationInvalid("issued in the future"));
+    if let Some(cutoff) = delegations_not_before
+        && parsed.issued_at < cutoff
+    {
+        return Err(VerifyError::DelegationRevoked);
     }
-    if now >= parsed.expires_at {
-        return Err(VerifyError::DelegationExpired);
+    if let Some(now) = now {
+        if parsed.issued_at > now.saturating_add(DELEGATION_CLOCK_SKEW_SECS) {
+            return Err(VerifyError::DelegationInvalid("issued in the future"));
+        }
+        if now >= parsed.expires_at {
+            return Err(VerifyError::DelegationExpired);
+        }
     }
     Ok(parsed)
 }
@@ -599,9 +651,11 @@ fn parse(signed: &SignedRelease, bytes: &[u8]) -> Result<Manifest, ReleaseRefuse
 
 /// Checks a signed update (either owner-signed or delegated) against `keys` for `hub`,
 /// enforcing release rules (`Manifest::check`), monotonic numbering after `last_applied`,
-/// and timed delegation rules at Unix time `now`.
+/// timed delegation rules at Unix time `now`, and any client-side revocation epoch
+/// `delegations_not_before`.
 ///
-/// Signatures are always checked before parsing the manifest bytes.
+/// Signatures are always checked before parsing the manifest bytes. Note that delegation
+/// expiry enforcement relies on the caller's local wall clock (`now`).
 ///
 /// # Errors
 /// The first check that fails.
@@ -611,6 +665,45 @@ pub fn verify_release_at(
     keys: &[OwnerKey],
     last_applied: Option<u64>,
     now: u64,
+    delegations_not_before: Option<u64>,
+) -> Result<VerifiedRelease, ReleaseError> {
+    verify_release_inner(
+        release,
+        hub,
+        keys,
+        last_applied,
+        Some(now),
+        delegations_not_before,
+    )
+}
+
+/// Verifies an already-stored release on the hub for serving its pinned trees
+/// (`/api/source/{key}/{commit}`), checking the full cryptographic signature chain,
+/// `Manifest::check`, `owner_keys` freeze, `MAX_DELEGATION_TTL`, and
+/// `manifest.created <= delegation.expires_at`, without rejecting solely because a
+/// previously-valid delegation's wall-clock `expires_at` has since passed.
+///
+/// Never use this on `mixtaped` when adopting a new release — use [`verify_release_at`]
+/// so wall-clock expiry and revocation epochs are strictly enforced.
+///
+/// # Errors
+/// The first check that fails.
+pub fn verify_stored_release(
+    release: &SignedRelease,
+    hub: &str,
+    keys: &[OwnerKey],
+    last_applied: Option<u64>,
+) -> Result<VerifiedRelease, ReleaseError> {
+    verify_release_inner(release, hub, keys, last_applied, None, None)
+}
+
+fn verify_release_inner(
+    release: &SignedRelease,
+    hub: &str,
+    keys: &[OwnerKey],
+    last_applied: Option<u64>,
+    now: Option<u64>,
+    delegations_not_before: Option<u64>,
 ) -> Result<VerifiedRelease, ReleaseError> {
     let (bytes, digest) = manifest_bytes(release)?;
     match (&release.signature, &release.delegated) {
@@ -637,8 +730,9 @@ pub fn verify_release_at(
             if last_applied.is_none() {
                 return Err(ReleaseRefused::DelegatedFirstRelease);
             }
-            let delegation = verify_delegation(&del.delegation, hub, keys, now)
-                .map_err(ReleaseRefused::Signature)?;
+            let delegation =
+                verify_delegation_inner(&del.delegation, hub, keys, now, delegations_not_before)
+                    .map_err(ReleaseRefused::Signature)?;
             let pk_bytes = decode(&delegation.delegate_public_key, "delegate public key")
                 .map_err(ReleaseRefused::Signature)?;
             let key = Key::parse(KeyAlg::EdDsa, &pk_bytes).map_err(ReleaseRefused::Signature)?;
@@ -719,11 +813,22 @@ pub fn already_applied(
     if signed.number != number || hex(&digest) != digest_hex {
         return Err(ReleaseRefused::NotApplied);
     }
+    let trust = match (&signed.signature, &signed.delegated) {
+        (Some(_), None) => TrustLevel::Owner,
+        (None, Some(del)) => {
+            let parsed: Delegation = serde_json::from_slice(&del.delegation.bytes)
+                .map_err(|_| ReleaseRefused::NotApplied)?;
+            TrustLevel::Delegated {
+                expires_at: parsed.expires_at,
+            }
+        }
+        (Some(_), Some(_)) | (None, None) => return Err(ReleaseRefused::AmbiguousSignature),
+    };
     let manifest = parse(&signed, &bytes)?;
     Ok(ApplicableRelease {
         signed,
         manifest,
         digest,
-        trust: TrustLevel::Owner,
+        trust,
     })
 }

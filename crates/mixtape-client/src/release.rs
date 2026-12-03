@@ -101,6 +101,7 @@ pub fn check_at(
         &state.owner_keys,
         state.last_applied,
         now,
+        state.delegations_not_before,
     )
     .map_err(|e| match e {
         ReleaseRefused::Rejected(ReleaseRejected::NotNewer { applied, got }) => {
@@ -139,6 +140,7 @@ mod tests {
             sources: Vec::new(),
             owner_keys: Vec::new(),
             projects: Vec::new(),
+            delegations_not_before: None,
         };
         let bytes = serde_json::to_vec(&manifest).unwrap();
         let digest = Sha256::digest(&bytes);
@@ -162,6 +164,7 @@ mod tests {
             })),
             last_projects: Vec::new(),
             last_sources: Vec::new(),
+            delegations_not_before: None,
         };
         let err = check(&signed, &state, hub).unwrap_err();
         assert!(err.contains("isn't a hub address"), "{err}");

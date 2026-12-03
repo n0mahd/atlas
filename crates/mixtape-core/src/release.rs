@@ -17,6 +17,11 @@ pub const FORMAT: u32 = 1;
 /// Maximum lifetime of a timed passkey delegation (24 hours, in seconds).
 pub const MAX_DELEGATION_TTL: u64 = 24 * 3600;
 
+/// Domain-separation prefix hashed before [`Delegation`] bytes when computing the WebAuthn
+/// challenge, so a delegation assertion can never be confused with a release [`Manifest`]
+/// assertion (`SHA-256(manifest_bytes)`).
+pub const DELEGATION_CHALLENGE_DOMAIN: &[u8] = b"mixtape-delegation-v1\0";
+
 /// What a timed passkey delegation permits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -29,8 +34,9 @@ pub enum DelegationScope {
 
 /// An owner-authorised timed delegation granting an ephemeral hub Ed25519 key permission
 /// to sign routine updates until `expires_at`. Serialised once; the owner's passkey signs
-/// SHA-256 of those exact bytes.
+/// `SHA-256(DELEGATION_CHALLENGE_DOMAIN || bytes)`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Delegation {
     pub format: u32,
     /// The hub's origin; the owner's passkey assertion is checked against it.
@@ -45,12 +51,13 @@ pub struct Delegation {
 }
 
 /// A serialised [`Delegation`] together with the owner passkey assertion over
-/// `SHA-256(bytes)`.
+/// `SHA-256(DELEGATION_CHALLENGE_DOMAIN || bytes)`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedDelegation {
     /// Exact JSON bytes of the [`Delegation`] that the owner's passkey signed.
     pub bytes: Vec<u8>,
-    /// Owner passkey WebAuthn assertion with challenge `SHA-256(bytes)`.
+    /// Owner passkey WebAuthn assertion with challenge
+    /// `SHA-256(DELEGATION_CHALLENGE_DOMAIN || bytes)`.
     pub signature: Signature,
 }
 
@@ -163,6 +170,22 @@ pub struct Source {
     pub tree: TreeHash,
 }
 
+impl Source {
+    /// Whether `self` and `other` describe the exact same source repository and metadata
+    /// (every field other than `commit` and `tree`). Used to freeze source identities
+    /// across delegated updates.
+    #[must_use]
+    pub fn same_identity(&self, other: &Self) -> bool {
+        let Self {
+            id,
+            remote,
+            commit: _,
+            tree: _,
+        } = self;
+        id == &other.id && remote == &other.remote
+    }
+}
+
 /// An owner passkey's public key, so clients can check later releases. A release can add
 /// or drop keys; the client only trusts a new set once a release signed by a key it
 /// already trusts carries it. The one owner-key type: the hub's signer makes these,
@@ -245,6 +268,12 @@ pub struct Manifest {
     /// projects has the same bytes as before the field existed; older clients ignore it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub projects: Vec<ProjectRef>,
+    /// Optional client-side delegation revocation epoch (Unix seconds). When present in an
+    /// owner-signed update, clients advance their stored cutoff monotonically and reject any
+    /// delegated release whose `Delegation::issued_at` is strictly less than this timestamp.
+    /// Omitted when `None` for full backward compatibility.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegations_not_before: Option<u64>,
 }
 
 /// The remote as machines may see it in an update. A user name alone is dropped from
@@ -465,6 +494,7 @@ mod tests {
                 name: "Laptop".into(),
             }],
             projects: Vec::new(),
+            delegations_not_before: None,
         }
     }
 
@@ -682,5 +712,27 @@ mod tests {
             serde_json::from_str::<SignedRelease>(&serialized).unwrap(),
             del_release
         );
+
+        // L7: Unknown fields in Delegation JSON must be rejected.
+        let with_extra = format!(
+            r#"{{"format":1,"hub":"https://hub.example","delegate_public_key":"pk","issued_at":1000,"expires_at":{},"scope":"routine-only","extra":"nope"}}"#,
+            1000 + MAX_DELEGATION_TTL
+        );
+        assert!(
+            serde_json::from_str::<Delegation>(&with_extra).is_err(),
+            "Delegation must reject unknown fields"
+        );
+
+        // M4: delegations_not_before is omitted when None and round-trips when Some.
+        let mut m_rev = manifest(6);
+        assert!(
+            !serde_json::to_string(&m_rev)
+                .unwrap()
+                .contains("delegations_not_before")
+        );
+        m_rev.delegations_not_before = Some(1_700_000_500);
+        let rev_json = serde_json::to_string(&m_rev).unwrap();
+        assert!(rev_json.contains(r#""delegations_not_before":1700000500"#));
+        assert_eq!(serde_json::from_str::<Manifest>(&rev_json).unwrap(), m_rev);
     }
 }

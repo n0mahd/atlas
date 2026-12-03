@@ -169,16 +169,19 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
 - The hub proposes; the user's passkey authorises (decision 0007). Nobody can send a
   change to the machines without a tap from the owner's passkey: not a stolen session,
   not another device on the Tailscale network, not GitHub. With timed delegation enabled
-  (one passkey tap, at most 24 hours, stored at `<state>/delegation.json` mode `0600` with
-  a zeroized ephemeral Ed25519 key), the hub may auto-release strictly routine updates
-  (skills, instructions, memory, placements, non-executing commands/subagents). Every
+  (one passkey tap over a domain-separated challenge, at most 24 hours, stored at
+  `<state>/delegation.json` mode `0600` with an OS-CSPRNG zeroized ephemeral Ed25519 key),
+  the hub may auto-release strictly routine UI updates (skills, instructions, memory,
+  restrictive-only `placements.toml` changes, read-only subagents and plain commands; agent
+  writes via `/gateway/mixtape` never auto-release and always wait for a passkey tap). Every
   client machine (`crates/mixtape-client/src/scope.rs`) cryptographically verifies the
-  delegation and independently diffs the new tree against `refs/mixtape/applied^{tree}`:
-  the first update on a machine, hooks, `mcp.toml`, key changes, project remote changes,
-  new sources, executable (`100755`) files, symlinks (`120000`), `runs_by_itself`
-  commands/subagents, frontmatter hooks, files over 1 MiB, and any content-scanner-flagged
-  file are refused without modifying any copy or harness and always require an owner
-  passkey tap.
+  delegation (enforcing expiry on its local clock and any owner-signed revocation epoch
+  `delegations_not_before`), checks frozen `owner_keys`, `projects`, and full `Source`
+  identities (failing closed if `last_sources` is empty), and independently diffs the new
+  tree against `refs/mixtape/applied^{tree}` against a strict path, mode (`100644`), UTF-8/NUL,
+  shebang, extension, case-collision, hook-reference, frontmatter/YAML, `placements.toml`,
+  1 MiB, and zero-scanner-flag allow-list. Any violation is refused without modifying any
+  copy or harness and always requires an owner passkey tap.
 - The limit of that promise: the hub serves the page that asks for the tap, so a hub
   machine or account that has itself been taken over can misuse the owner's next tap.
   The passkey protects against everyone who cannot get the owner to tap; it does not

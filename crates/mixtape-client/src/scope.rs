@@ -6,13 +6,15 @@
 //!
 //! 1. Trusted owner keys are unchanged (`manifest.owner_keys == state.owner_keys`).
 //! 2. Registered project remotes are unchanged (`manifest.projects == state.last_projects`).
-//! 3. No new source repository is introduced (every source already has a previously applied
-//!    tree at `refs/mixtape/applied^{tree}` and was present in `state.last_sources`).
+//! 3. Source repositories and their remotes/metadata are unchanged (every source matches
+//!    `state.last_sources` in every field other than `commit` and `tree`, and upgraded
+//!    clients without `last_sources` fail closed until an owner-signed update is applied).
 //! 4. Every added, modified, deleted, or mode-changed path between the previously applied
-//!    tree and the newly fetched verified tree passes [`mixtape_fs::review::routine_diff_reasons`]:
-//!    no `hooks/`, no `mcp.toml`, no skill auto-start files, no executable (`100755`) files,
-//!    no symlinks (`120000`), no `commands/` or `agents/` that fail to parse or can run by
-//!    themselves, no frontmatter hooks, no file over 1 MiB, and zero content-scanner flags.
+//!    tree and the newly fetched verified tree passes [`mixtape_fs::review::routine_diff_reasons`]
+//!    (strict path allow-list, no case collisions, mode `100644` only, NUL-free UTF-8 `<= 1 MiB`,
+//!    no shebangs or executable/code extensions, strict frontmatter key allow-lists and YAML
+//!    differential protection, strict `mixtape/placements.toml` policy, no files referenced by
+//!    existing hooks, and zero content-scanner flags).
 //!
 //! If any check fails, the entire release is refused without modifying any harness, copy,
 //! or client state.
@@ -54,15 +56,31 @@ pub fn check_manifest(manifest: &Manifest, state: &State) -> Result<(), String> 
                 .to_owned(),
         );
     }
-    if !state.last_sources.is_empty() {
-        for source in &manifest.sources {
-            if !state.last_sources.contains(&source.id) {
-                return Err(format!(
-                    "delegated updates cannot introduce a new source repo ({}); tap your passkey on the hub to send this update",
-                    source_label(&source.id)
-                ));
-            }
+    if state.last_sources.is_empty() {
+        return Err(
+            "this machine needs an owner-signed update after upgrading before accepting delegated updates; tap your passkey on the hub to send an update"
+                .to_owned(),
+        );
+    }
+    for source in &manifest.sources {
+        let Some(prev) = state.last_sources.iter().find(|s| s.id == source.id) else {
+            return Err(format!(
+                "delegated updates cannot introduce a new source repo ({}); tap your passkey on the hub to send this update",
+                source_label(&source.id)
+            ));
+        };
+        if !source.same_identity(prev) {
+            return Err(format!(
+                "delegated updates cannot change the remote or metadata of {}; tap your passkey on the hub to send this update",
+                source_label(&source.id)
+            ));
         }
+    }
+    if manifest.sources.len() != state.last_sources.len() {
+        return Err(
+            "delegated updates cannot add or remove source repos; tap your passkey on the hub to send this update"
+                .to_owned(),
+        );
     }
     Ok(())
 }

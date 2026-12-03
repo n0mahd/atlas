@@ -56,10 +56,8 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   listed). Elsewhere convention.
 - The hub serves and runs user-configured MCP servers only from the latest owner-signed
   update; the built-in `mixtape` MCP server (`/gateway/mixtape`) commits changes locally to
-  git (`Mixtape-Change: mcp`) and auto-releases strictly routine changes only when an
-  active 24-hour passkey delegation is unlocked (hooks, MCP servers, keys, projects,
-  executables, symlinks, `runs_by_itself` commands/subagents and scanner-flagged files
-  always wait for a passkey tap). Enforced by
+  git (`Mixtape-Change: mcp`) and never auto-releases them — agent-written changes always
+  wait for an owner passkey tap. Enforced by
   `the_hub_runs_a_command_only_from_the_signed_update` in `crates/mixtape-web/src/gateway.rs`,
   `crates/mixtape-web/tests/core_mcp.rs` and `crates/mixtape-web/src/delegation.rs`.
 - A hub-run MCP server runs only walled off, out of sight of the hub's keystore, state,

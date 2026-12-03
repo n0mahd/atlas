@@ -234,6 +234,7 @@ impl World {
             sources: self.sources.clone(),
             owner_keys: keys.iter().map(|k| k.owner()).collect(),
             projects: Vec::new(),
+            delegations_not_before: None,
         }
     }
 

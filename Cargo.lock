@@ -2550,6 +2550,7 @@ dependencies = [
  "diffy",
  "ed25519-dalek",
  "form_urlencoded",
+ "getrandom 0.4.3",
  "http-body",
  "mixtape-client",
  "mixtape-core",

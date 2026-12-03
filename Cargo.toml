@@ -23,6 +23,7 @@ sha2 = "0.11"
 tempfile = "3"
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 ed25519-dalek = "3"
+getrandom = "0.4"
 zeroize = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "fs", "sync"] }
 toml = "1"

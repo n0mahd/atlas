@@ -52,7 +52,6 @@ pub fn pinned_tree(
         return None;
     }
     let needle = commit.as_bytes();
-    let now = crate::clients::now();
     let numbers = store.numbers();
     let first_owner = numbers
         .iter()
@@ -68,7 +67,7 @@ pub fn pinned_tree(
         }
         let verified = if signed.delegated.is_some() {
             let prior = first_owner.filter(|first| *first < n)?;
-            mixtape_verify::verify_release_at(&signed, hub.origin, keys, Some(prior), now).ok()?
+            mixtape_verify::verify_stored_release(&signed, hub.origin, keys, Some(prior)).ok()?
         } else {
             mixtape_verify::verify_release(signed, keys, hub).ok()?
         };

@@ -1889,36 +1889,60 @@ and marks, built in from `crates/mixtape-web/`.
   or CTAP2 signing) is the owner's call.
 
 ## 00XX · 2026-12-03 · Timed 24-hour passkey delegation for routine background sync
-Routine edits (skills, instructions, memory notes, skill placements, read-only subagents
-and plain slash commands) made in the hub UI or through the built-in `mixtape` MCP server
-can auto-release in the background for up to 24 hours after a single owner passkey tap,
-while every security-sensitive change continues to require a direct passkey tap — enforced
+Routine edits (skills, instructions, memory notes, restrictive-only skill placements,
+read-only subagents and plain slash commands) made in the hub UI can auto-release in the
+background for up to 24 hours after a single owner passkey tap, while every
+security-sensitive change — and every agent-written change via `/gateway/mixtape`
+(`Mixtape-Change: mcp`) — continues to require a direct passkey tap, enforced
 cryptographically on every client machine (`mixtaped`).
-- **Wire format (`mixtape-core`)**: `Delegation` (`format`, `hub`, `delegate_public_key`,
-  `issued_at`, `expires_at`, `scope: "routine-only"`), `SignedDelegation` (owner WebAuthn
-  assertion over `SHA-256(bytes)`), and `DelegatedSignature` (Ed25519 signature over
-  `SHA-256(manifest_bytes)`). `SignedRelease` keeps owner-signed JSON byte-identical
-  (`signature: Option<Signature>`, `delegated: Option<DelegatedSignature>`).
-- **Cryptographic verification (`mixtape-verify`)**: `verify_delegation` checks the owner
-  passkey signature before parsing `Delegation`, bounds TTL to `MAX_DELEGATION_TTL` (24h)
-  with 5-minute `issued_at` skew, and rejects expiry (`now >= expires_at`).
-  `verify_release_at` rejects ambiguous/missing signatures, refuses delegated first
-  releases (`last_applied.is_none()`), refuses key rotation (`manifest.owner_keys != keys`),
-  verifies the Ed25519 signature strictly (`verify_strict`), checks `manifest.created <=
-  delegation.expires_at`, and labels the result `TrustLevel::Delegated { expires_at }`.
-- **Client-side scope enforcement (`mixtape-client::scope`)**: `mixtaped` never trusts the
-  hub's claim that a delegated update is routine. Before checking out any copy or touching
-  any harness, it verifies `owner_keys`, `last_projects`, no new source repos, and diffs
-  each fetched verified tree against `refs/mixtape/applied^{tree}` (`mixtape_fs::review::routine_diff_reasons`).
-  Any change to `hooks/` or `mcp.toml` (including deletions and case variants), skill
-  auto-start files, executable (`100755`) files, symlinks (`120000`), `commands/` or
-  `agents/` failing to parse or triggering `runs_by_itself`, frontmatter hooks, files over
-  1 MiB, or any `mixtape_core::scan` flag causes total refusal with zero side effects.
-- **Hub store and routes (`mixtape-web::delegation`)**: `<state>/delegation.json` (mode
-  `0600`, zeroized in memory via `zeroize::Zeroizing`, never logged or exposed in HTTP
-  responses or `Debug`), cleared automatically on expiry, revoke, or passkey removal.
-  `POST /delegation/start`, `POST /delegation/finish`, `POST /delegation/revoke`, and
-  `GET /delegation/status` manage the delegation lifecycle; `distribute::try_auto_release`
-  runs after unlock, routine UI saves (`edit.rs`, `change.rs`), and Core MCP writes
-  (`core_mcp/write.rs`). The MCP gateway (`gateway::signed_servers`) continues reading
-  `mcp.toml` only from the latest owner-signed release.
+- **Wire format (`mixtape-core`)**: `Delegation` (`#[serde(deny_unknown_fields)]`: `format`,
+  `hub`, `delegate_public_key`, `issued_at`, `expires_at`, `scope: "routine-only"`),
+  `SignedDelegation` (owner WebAuthn assertion over domain-separated
+  `SHA-256(b"mixtape-delegation-v1\0" || bytes)`), and `DelegatedSignature` (Ed25519
+  signature over `SHA-256(manifest_bytes)`). `SignedRelease` keeps owner-signed JSON
+  byte-identical (`signature: Option<Signature>`, `delegated: Option<DelegatedSignature>`).
+  `Manifest::delegations_not_before` (optional Unix seconds, omitted when `None`) carries a
+  monotonic client-side revocation epoch from owner-signed releases.
+- **Cryptographic verification (`mixtape-verify`)**: `verify_delegation_at` checks the owner
+  passkey signature over `delegation_challenge(&bytes)` before parsing `Delegation`, bounds
+  TTL to `MAX_DELEGATION_TTL` (24h) with 5-minute `issued_at` skew, rejects expiry
+  (`now >= expires_at`), and rejects delegations issued before `delegations_not_before`
+  (`VerifyError::DelegationRevoked`). `verify_release_at` rejects ambiguous/missing
+  signatures, refuses delegated first releases (`last_applied.is_none()`), refuses key
+  rotation (`manifest.owner_keys != keys`), verifies the Ed25519 signature strictly
+  (`verify_strict`), checks `manifest.created <= delegation.expires_at`, and labels the
+  result `TrustLevel::Delegated { expires_at }`. `already_applied` preserves the real
+  `TrustLevel`. The hub's tree server (`mixtape-web::trees`) uses `verify_stored_release`
+  so an already-applied delegated release remains servable for drift repair after 24h while
+  still verifying the full cryptographic signature chain and TTL bounds.
+- **Client-side scope enforcement (`mixtape-client::scope` & `mixtape-fs::review`)**:
+  `mixtaped` never trusts the hub's claim that a delegated update is routine. Before
+  checking out any copy or touching any harness, it verifies `owner_keys`, `last_projects`,
+  frozen full `Source` identities (minus `commit`/`tree`, failing closed if `last_sources`
+  is empty on an upgraded client), and diffs each fetched verified tree against
+  `refs/mixtape/applied^{tree}` using a strict allow-list (`routine_diff_reasons`):
+  whole-tree case-collision detection, reserved top-level spelling checks, no top-level
+  dot-paths, strict per-source routine paths, mode `100644` only, NUL-free UTF-8 `<= 1 MiB`,
+  no shebangs, no executable/script/code/binary extensions, no paths referenced by existing
+  hooks, strict frontmatter key allow-lists for `SKILL.md`/`commands/*.md`/`agents/*.md`
+  with raw YAML anchor/alias/merge-key/tag refusal and fail-closed parsing (plus inline
+  `` !`…` `` rejection and non-empty read-only `tools` enforcement on agents), strict
+  `mixtape/placements.toml` policy (no deletion, no `claude-reads-agents-md` or `[keep]` or
+  `only-projects` changes, `off` may only grow), and zero `mixtape_core::scan` flags. Any
+  violation causes total refusal with zero side effects.
+- **Hub store, revocation, and routes (`mixtape-web::delegation`)**: `<state>/delegation.json`
+  (written atomically via `create_new` unique temp files mode `0600`, OS CSPRNG seed via
+  `getrandom`, `Zeroizing` in memory for both raw and base64 secret keys, never logged or
+  exposed in HTTP responses or `Debug`). Immediate hub-side revocation (`POST /delegation/revoke`
+  or removing a passkey) deletes `<state>/delegation.json`, zeroizes the key, and persists a
+  monotonic `revoked_before` cutoff in `<state>/delegation-revoked.json`; the next owner-tap
+  update embeds `delegations_not_before` so every paired machine cryptographically rejects
+  earlier delegations even if the hub key was previously stolen. `GET /delegation/status`
+  requires an authenticated passkey session (`401 Unauthorized` otherwise).
+  `distribute::try_auto_release` runs only after unlock and routine UI saves (`edit.rs`,
+  `change.rs`), never for Core MCP writes (`core_mcp/write.rs`).
+- **Clock trust and residual risk**: Delegation expiry rests on each client machine's local
+  wall clock (`now`); a machine whose clock is set far behind cannot detect expiry until an
+  owner-signed revocation epoch arrives. Plain text edits to instructions, memory notes, or
+  skill markdown remain within routine scope and are gated by the content scanner (whose
+  pattern-based limits are documented in the debt register).

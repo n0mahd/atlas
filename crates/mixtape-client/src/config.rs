@@ -4,7 +4,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use mixtape_core::release::{OwnerKey, ProjectRef, SourceId};
+use mixtape_core::release::{OwnerKey, ProjectRef, Source};
 use serde::{Deserialize, Serialize};
 
 use crate::fsx;
@@ -216,10 +216,15 @@ pub struct State {
     /// add, remove, or repoint project remotes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub last_projects: Vec<ProjectRef>,
-    /// Sources present in the last applied owner-signed release, so a delegated update
-    /// cannot introduce a new source repo.
+    /// Sources from the last applied owner-signed release, so a delegated update cannot
+    /// introduce a new source repo, drop one, or alter a source's remote or metadata.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub last_sources: Vec<SourceId>,
+    pub last_sources: Vec<Source>,
+    /// Client-side delegation revocation epoch (Unix seconds). Advanced monotonically
+    /// whenever an owner-signed release carries `delegations_not_before`; any delegated
+    /// release whose delegation was issued before this timestamp is rejected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegations_not_before: Option<u64>,
 }
 
 impl State {

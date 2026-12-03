@@ -423,7 +423,15 @@ fn prepare(
     if public_unpushed {
         notes.push("Public skills reach your machines after you push them.".to_owned());
     }
-    let (manifest, skipped) = release::build(sources, number, origin, keys, crate::clients::now())?;
+    let (mut manifest, skipped) =
+        release::build(sources, number, origin, keys, crate::clients::now())?;
+    manifest.delegations_not_before = [
+        writer.delegation.revoked_before(),
+        previous.and_then(|p| p.delegations_not_before),
+    ]
+    .into_iter()
+    .flatten()
+    .max();
     notes.extend(
         skipped
             .iter()
@@ -486,6 +494,7 @@ async fn build_pending(
         p.sources == manifest.sources
             && p.owner_keys == manifest.owner_keys
             && p.projects == manifest.projects
+            && p.delegations_not_before == manifest.delegations_not_before
     }) {
         return Ok(Built::Nothing(note));
     }
@@ -744,6 +753,17 @@ fn auto_release_reasons(
     candidate: &Manifest,
 ) -> Result<Vec<String>, String> {
     let mut reasons = Vec::new();
+    if candidate.owner_keys != previous.owner_keys {
+        reasons.push("trusted owner passkeys changed (requires a passkey tap)".to_owned());
+    }
+    if candidate.projects != previous.projects {
+        reasons.push(
+            "registered projects or their remotes changed (requires a passkey tap)".to_owned(),
+        );
+    }
+    if candidate.sources.len() != previous.sources.len() {
+        reasons.push("source repositories changed (requires a passkey tap)".to_owned());
+    }
     for src in &candidate.sources {
         let Some(prev_src) = previous.source(&src.id) else {
             reasons.push(format!(
@@ -752,6 +772,13 @@ fn auto_release_reasons(
             ));
             continue;
         };
+        if !src.same_identity(prev_src) {
+            reasons.push(format!(
+                "source {} remote or metadata changed (requires a passkey tap)",
+                release::label(&src.id)
+            ));
+            continue;
+        }
         if prev_src.tree == src.tree {
             continue;
         }
@@ -866,7 +893,7 @@ fn run_auto_release(
     }
 
     let number = latest_signed.number + 1;
-    let (candidate, _skipped) = match release::build(
+    let (mut candidate, _skipped) = match release::build(
         sources,
         number,
         writer.origin(),
@@ -876,6 +903,7 @@ fn run_auto_release(
         Ok(built) => built,
         Err(e) => return AutoReleaseOutcome::NeedsPasskey(vec![e]),
     };
+    candidate.delegations_not_before = previous.delegations_not_before;
 
     if candidate.projects != previous.projects {
         return AutoReleaseOutcome::NeedsPasskey(vec![
@@ -912,6 +940,7 @@ fn run_auto_release(
         &current_keys,
         Some(latest_signed.number),
         now,
+        writer.delegation.revoked_before(),
     ) {
         Ok(v) => v,
         Err(e) => {
@@ -4201,6 +4230,7 @@ pub(crate) mod tests {
             }],
             owner_keys: hub.writer().signer.owner_keys(),
             projects: Vec::new(),
+            delegations_not_before: None,
         };
         let forged_signed = super::SignedRelease::owner(
             99,

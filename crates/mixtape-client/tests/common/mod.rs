@@ -270,6 +270,7 @@ impl World {
             sources: self.sources.clone(),
             owner_keys: keys.iter().map(|k| k.owner()).collect(),
             projects: self.projects.clone(),
+            delegations_not_before: None,
         }
     }
 

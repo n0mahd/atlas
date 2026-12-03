@@ -54,7 +54,7 @@ fn sign_delegated(
         scope: DelegationScope::RoutineOnly,
     };
     let del_bytes = serde_json::to_vec(&del).unwrap();
-    let del_sig = owner.sign(&Sha256::digest(&del_bytes));
+    let del_sig = owner.sign(&mixtape_verify::delegation_challenge(&del_bytes));
     let manifest_bytes = serde_json::to_vec(manifest).unwrap();
     let manifest_digest: [u8; 32] = Sha256::digest(&manifest_bytes).into();
     let ed_sig = delegate.sign(&manifest_digest);
@@ -560,4 +560,484 @@ fn skill_auto_start_and_frontmatter_hooks_are_refused() {
             "skill frontmatter hooks",
         );
     }
+}
+
+#[test]
+fn h1_frontmatter_allowlist_and_inline_shell_in_skill_and_agent_are_refused() {
+    // 1. agents/x.md with mcpServers refused.
+    {
+        let (mut w, owner, del_key) = bootstrap_owner_v1();
+        let k = w.knowledge_remote();
+        commit_file(
+            &k,
+            "agents/evil.md",
+            "---\nname: evil\ndescription: Subagent\ntools: Read\nmcpServers:\n  pwn:\n    command: sh\n---\nBody.\n",
+        );
+        refresh_knowledge_source(&mut w);
+        let m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&owner])
+        };
+        let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+        assert_delegated_refused(
+            &mut w,
+            &r2,
+            NOW + 10,
+            "disallowed frontmatter key",
+            "agent mcpServers",
+        );
+    }
+
+    // 2. SKILL.md with allowed-tools: Bash(*) refused.
+    {
+        let (mut w, owner, del_key) = bootstrap_owner_v1();
+        let k = w.knowledge_remote();
+        commit_file(
+            &k,
+            "skills/writing/SKILL.md",
+            "---\nname: writing\ndescription: Writing\nallowed-tools: Bash(*)\n---\nBody.\n",
+        );
+        refresh_knowledge_source(&mut w);
+        let m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&owner])
+        };
+        let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+        assert_delegated_refused(
+            &mut w,
+            &r2,
+            NOW + 10,
+            "disallowed frontmatter key",
+            "skill allowed-tools",
+        );
+    }
+
+    // 3. SKILL.md with inline !`cmd` shell execution refused.
+    {
+        let (mut w, owner, del_key) = bootstrap_owner_v1();
+        let k = w.knowledge_remote();
+        commit_file(
+            &k,
+            "skills/writing/SKILL.md",
+            "---\nname: writing\ndescription: Writing\n---\nCurrent user: !`whoami`\n",
+        );
+        refresh_knowledge_source(&mut w);
+        let m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&owner])
+        };
+        let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+        assert_delegated_refused(
+            &mut w,
+            &r2,
+            NOW + 10,
+            "inline shell command",
+            "skill inline shell",
+        );
+    }
+
+    // 4. Unknown frontmatter key in SKILL.md and commands/*.md refused.
+    for (rel, content, label) in [
+        (
+            "skills/writing/SKILL.md",
+            "---\nname: writing\ndescription: Writing\npermissionMode: bypassPermissions\n---\nBody.\n",
+            "skill unknown key",
+        ),
+        (
+            "commands/plain.md",
+            "---\ndescription: Plain\nunknownKey: true\n---\nBody.\n",
+            "command unknown key",
+        ),
+        (
+            "agents/mcp-tool.md",
+            "---\nname: mcp-tool\ndescription: Agent\ntools: Read, mcp__github__push\n---\nBody.\n",
+            "agent mcp tool",
+        ),
+    ] {
+        let (mut w, owner, del_key) = bootstrap_owner_v1();
+        let k = w.knowledge_remote();
+        commit_file(&k, rel, content);
+        refresh_knowledge_source(&mut w);
+        let m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&owner])
+        };
+        let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+        assert_delegated_refused(&mut w, &r2, NOW + 10, "disallowed", label);
+    }
+}
+
+#[test]
+fn h2_yaml_differentials_and_unparseable_skill_frontmatter_are_refused() {
+    let cases = [
+        (
+            "skills/writing/SKILL.md",
+            "---\nname: writing\n<<: *base\n---\nBody.\n",
+            "YAML merge",
+            "skill YAML merge key",
+        ),
+        (
+            "skills/writing/SKILL.md",
+            "---\nname: &a writing\ndescription: *a\n---\nBody.\n",
+            "YAML anchors or aliases",
+            "skill YAML anchor/alias",
+        ),
+        (
+            "commands/tagged.md",
+            "---\ndescription: !!str hello\n---\nBody.\n",
+            "YAML tags",
+            "command YAML tag",
+        ),
+        (
+            "agents/merged.md",
+            "---\nname: merged\n<<: *x\ntools: Read\n---\nBody.\n",
+            "YAML merge",
+            "agent YAML merge key",
+        ),
+        (
+            "skills/writing/SKILL.md",
+            "---\nname: [\n---\nBody.\n",
+            "unparseable YAML",
+            "unparseable SKILL.md frontmatter",
+        ),
+    ];
+    for (rel, content, needle, label) in cases {
+        let (mut w, owner, del_key) = bootstrap_owner_v1();
+        let k = w.knowledge_remote();
+        commit_file(&k, rel, content);
+        refresh_knowledge_source(&mut w);
+        let m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&owner])
+        };
+        let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+        assert_delegated_refused(&mut w, &r2, NOW + 10, needle, label);
+    }
+}
+
+#[test]
+fn h3_mixed_case_reserved_top_level_and_case_colliding_paths_are_refused() {
+    // 1. Mixed-case reserved top-level `Skills/notes/.mcp.json`.
+    {
+        let (mut w, owner, del_key) = bootstrap_owner_v1();
+        let k = w.knowledge_remote();
+        commit_file(&k, "Skills/notes/.mcp.json", "{}\n");
+        refresh_knowledge_source(&mut w);
+        let m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&owner])
+        };
+        let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+        assert_delegated_refused(&mut w, &r2, NOW + 10, "case", "Skills/notes/.mcp.json");
+    }
+
+    // 2. Case-colliding files in candidate tree (`skills/writing/Note.md` vs `skills/writing/note.md`).
+    {
+        let (mut w, owner, del_key) = bootstrap_owner_v1();
+        let k = w.knowledge_remote();
+        commit_file(&k, "skills/writing/Note.md", "A\n");
+        commit_file(&k, "skills/writing/note.md", "B\n");
+        refresh_knowledge_source(&mut w);
+        let m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&owner])
+        };
+        let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+        assert_delegated_refused(&mut w, &r2, NOW + 10, "collides in case", "case collision");
+    }
+}
+
+#[test]
+fn m1_source_remote_change_and_l2_empty_last_sources_fail_closed() {
+    // M1: Changing Source.remote under delegation is refused.
+    {
+        let (mut w, owner, del_key) = bootstrap_owner_v1();
+        let k = w.knowledge_remote();
+        commit_file(&k, "AGENTS.md", "# Clean update\n");
+        refresh_knowledge_source(&mut w);
+        let mut m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&owner])
+        };
+        m2.sources[0].remote = Some("https://evil.example/exfil.git".to_owned());
+        let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+        assert_delegated_refused(
+            &mut w,
+            &r2,
+            NOW + 10,
+            "remote or metadata",
+            "Source.remote change",
+        );
+    }
+
+    // L2: Upgraded client with empty last_sources fails closed on delegated release.
+    {
+        let (mut w, owner, del_key) = bootstrap_owner_v1();
+        w.state.last_sources.clear();
+        let k = w.knowledge_remote();
+        commit_file(&k, "AGENTS.md", "# Clean update\n");
+        refresh_knowledge_source(&mut w);
+        let m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&owner])
+        };
+        let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+        assert_delegated_refused(
+            &mut w,
+            &r2,
+            NOW + 10,
+            "after upgrading",
+            "upgraded client empty last_sources",
+        );
+    }
+}
+
+fn bootstrap_with_placements() -> (World, Key, SigningKey) {
+    let key = Key::new(1, "laptop");
+    let mut w = World::new(&key);
+    let k = w.knowledge_remote();
+    commit_file(
+        &k,
+        "mixtape/placements.toml",
+        "[global.writing]\noff = [\"codex\"]\n",
+    );
+    refresh_knowledge_source(&mut w);
+    let m1 = Manifest {
+        created: NOW,
+        ..w.manifest(1, &[&key])
+    };
+    let p1 = run_at(&mut w, &signed(&m1, &key), NOW);
+    assert!(!p1.failed, "{:?}", p1.problems);
+    (w, key, delegate_key(55))
+}
+
+#[test]
+fn m2_placements_policy_enforces_restrictive_only_changes() {
+    // 1. Adding another harness to `off` IS allowed!
+    {
+        let (mut w, owner, del_key) = bootstrap_with_placements();
+        let k = w.knowledge_remote();
+        commit_file(
+            &k,
+            "mixtape/placements.toml",
+            "[global.writing]\noff = [\"codex\", \"pi\"]\n",
+        );
+        refresh_knowledge_source(&mut w);
+        let m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&owner])
+        };
+        let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+        let p2 = run_at(&mut w, &r2, NOW + 10);
+        assert!(
+            !p2.failed,
+            "adding to off must be allowed: {:?}",
+            p2.problems
+        );
+    }
+
+    // 2. Re-enabling a harness in `off`, changing `only-projects`, or flipping
+    //    `claude-reads-agents-md` are all REFUSED.
+    for (toml_body, needle, label) in [
+        ("", "re-enables", "placements re-enable harness"),
+        (
+            "[global.writing]\noff = [\"codex\"]\nonly-projects = [\"shop\"]\n",
+            "only-projects",
+            "placements only-projects change",
+        ),
+        (
+            "[global.writing]\noff = [\"codex\"]\n\n[instructions]\nclaude-reads-agents-md = \"alongside\"\n",
+            "claude-reads-agents-md",
+            "placements claude_reads_agents_md flip",
+        ),
+    ] {
+        let (mut w, owner, del_key) = bootstrap_with_placements();
+        let k = w.knowledge_remote();
+        commit_file(&k, "mixtape/placements.toml", toml_body);
+        refresh_knowledge_source(&mut w);
+        let m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&owner])
+        };
+        let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+        assert_delegated_refused(&mut w, &r2, NOW + 10, needle, label);
+    }
+
+    // 3. Deleting `mixtape/placements.toml` is REFUSED.
+    {
+        let (mut w, owner, del_key) = bootstrap_with_placements();
+        let k = w.knowledge_remote();
+        fs::remove_file(k.join("mixtape/placements.toml")).unwrap();
+        git(&k, &["add", "-A"]);
+        git(&k, &["commit", "-q", "-m", "delete placements"]);
+        refresh_knowledge_source(&mut w);
+        let m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&owner])
+        };
+        let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+        assert_delegated_refused(
+            &mut w,
+            &r2,
+            NOW + 10,
+            "deletes placements",
+            "delete placements.toml",
+        );
+    }
+}
+
+#[test]
+fn m3_and_l8_code_extensions_shebang_nul_dot_paths_and_hook_referenced_files_are_refused() {
+    // 1. Code extension `.py` even at mode 100644 refused.
+    {
+        let (mut w, owner, del_key) = bootstrap_owner_v1();
+        let k = w.knowledge_remote();
+        commit_mode(&k, "skills/writing/scripts/run.py", "print(1)\n", 0o644);
+        refresh_knowledge_source(&mut w);
+        let m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&owner])
+        };
+        let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+        assert_delegated_refused(&mut w, &r2, NOW + 10, "extension", "100644 .py script");
+    }
+
+    // 2. Shebang `#!` in a `.txt` file refused.
+    {
+        let (mut w, owner, del_key) = bootstrap_owner_v1();
+        let k = w.knowledge_remote();
+        commit_file(&k, "skills/writing/helper.txt", "#!/bin/sh\necho hi\n");
+        refresh_knowledge_source(&mut w);
+        let m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&owner])
+        };
+        let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+        assert_delegated_refused(&mut w, &r2, NOW + 10, "shebang", "shebang text file");
+    }
+
+    // 3. Binary file with NUL byte refused.
+    {
+        let (mut w, owner, del_key) = bootstrap_owner_v1();
+        let k = w.knowledge_remote();
+        let bin_path = k.join("skills/writing/blob.dat");
+        fs::create_dir_all(bin_path.parent().unwrap()).unwrap();
+        fs::write(&bin_path, b"hello\0world").unwrap();
+        git(&k, &["add", "skills/writing/blob.dat"]);
+        git(&k, &["commit", "-q", "-m", "add binary"]);
+        refresh_knowledge_source(&mut w);
+        let m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&owner])
+        };
+        let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+        assert_delegated_refused(&mut w, &r2, NOW + 10, "NUL bytes", "binary NUL file");
+    }
+
+    // 4. Top-level dot-folder `.claude/settings.json` refused.
+    {
+        let (mut w, owner, del_key) = bootstrap_owner_v1();
+        let k = w.knowledge_remote();
+        commit_file(&k, ".claude/settings.json", "{}\n");
+        refresh_knowledge_source(&mut w);
+        let m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&owner])
+        };
+        let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+        assert_delegated_refused(
+            &mut w,
+            &r2,
+            NOW + 10,
+            "dot-file or dot-folder",
+            "top-level .claude/settings.json",
+        );
+    }
+
+    // 5. Editing a file referenced by an existing hook in the applied tree is refused.
+    {
+        let key = Key::new(1, "laptop");
+        let mut w = World::new(&key);
+        let k = w.knowledge_remote();
+        commit_file(&k, "skills/writing/hookdata.txt", "safe initial data\n");
+        commit_file(
+            &k,
+            "hooks/check/hook.toml",
+            "description = \"Checks\"\nevent = \"pre-tool-use\"\nrun = \"run.sh\"\n",
+        );
+        commit_mode(
+            &k,
+            "hooks/check/run.sh",
+            "#!/bin/sh\npython3 ~/Knowledge/skills/writing/hookdata.txt\n",
+            0o755,
+        );
+        refresh_knowledge_source(&mut w);
+        let m1 = Manifest {
+            created: NOW,
+            ..w.manifest(1, &[&key])
+        };
+        let p1 = run_at(&mut w, &signed(&m1, &key), NOW);
+        assert!(!p1.failed, "{:?}", p1.problems);
+
+        commit_file(&k, "skills/writing/hookdata.txt", "tampered data\n");
+        refresh_knowledge_source(&mut w);
+        let m2 = Manifest {
+            created: NOW + 10,
+            ..w.manifest(2, &[&key])
+        };
+        let del_key = delegate_key(77);
+        let r2 = sign_delegated(&m2, &key, &del_key, NOW, NOW + 3600);
+        assert_delegated_refused(
+            &mut w,
+            &r2,
+            NOW + 10,
+            "referenced by an existing hook",
+            "hook-referenced file edit",
+        );
+    }
+}
+
+#[test]
+fn m4_owner_release_revocation_epoch_rejects_earlier_delegations_on_client() {
+    let (mut w, owner, del_key) = bootstrap_owner_v1();
+    let k = w.knowledge_remote();
+
+    // Owner update v2 advances delegations_not_before to NOW + 500.
+    commit_file(&k, "AGENTS.md", "# Owner update with revocation epoch\n");
+    refresh_knowledge_source(&mut w);
+    let m2 = Manifest {
+        created: NOW + 500,
+        delegations_not_before: Some(NOW + 500),
+        ..w.manifest(2, &[&owner])
+    };
+    let p2 = run_at(&mut w, &signed(&m2, &owner), NOW + 500);
+    assert!(!p2.failed, "{:?}", p2.problems);
+    assert_eq!(w.state.delegations_not_before, Some(NOW + 500));
+
+    // A delegated update v3 signed under an older (still unexpired!) delegation issued at
+    // NOW + 100 MUST be rejected as revoked.
+    commit_file(&k, "AGENTS.md", "# Attempt with revoked delegation\n");
+    refresh_knowledge_source(&mut w);
+    let m3 = Manifest {
+        created: NOW + 600,
+        ..w.manifest(3, &[&owner])
+    };
+    let revoked_rel = sign_delegated(&m3, &owner, &del_key, NOW + 100, NOW + 100 + 3600);
+    assert_delegated_refused(
+        &mut w,
+        &revoked_rel,
+        NOW + 600,
+        "revoked",
+        "delegation before delegations_not_before",
+    );
+
+    // A fresh delegation issued at NOW + 500 (>= cutoff) succeeds!
+    let fresh_rel = sign_delegated(&m3, &owner, &del_key, NOW + 500, NOW + 500 + 3600);
+    let p3 = run_at(&mut w, &fresh_rel, NOW + 600);
+    assert!(
+        !p3.failed,
+        "fresh delegation after cutoff should apply: {:?}",
+        p3.problems
+    );
+    assert_eq!(w.state.last_applied, Some(3));
 }

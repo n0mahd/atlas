@@ -48,7 +48,7 @@ fn repo_label(kind: &RepoKind) -> String {
     }
 }
 
-async fn write_response(
+fn write_response(
     s: &AppState,
     outcome: Outcome,
     repo_name: &str,
@@ -75,49 +75,6 @@ async fn write_response(
             } else {
                 kinds.iter().map(repo_label).collect()
             };
-            if kinds.contains(&RepoKind::Knowledge) {
-                match crate::distribute::try_auto_release(s).await {
-                    crate::distribute::AutoReleaseOutcome::Released(update) => {
-                        let next_step = format!(
-                            "Committed to git and auto-released as Update {update} via active 24-hour delegation. Paired machines will apply it automatically on their next sync."
-                        );
-                        return ToolOutcome::ok(json!({
-                            "committed": true,
-                            "repo": repo_name,
-                            "repos": repos,
-                            "files": files,
-                            "commit_sha": sha,
-                            "sent_to_machines": true,
-                            "update": update,
-                            "hub_url": hub_url,
-                            "review_url": review_url,
-                            "next_step": next_step,
-                        }));
-                    }
-                    crate::distribute::AutoReleaseOutcome::NeedsPasskey(reasons) => {
-                        let why = reasons.join("; ");
-                        let next_step = format!(
-                            "Committed to git on the hub, but waiting for a passkey tap ({why}). Open {hub_url} (review endpoint: {review_url}) and tap your passkey once to review and send this update to all machines."
-                        );
-                        return ToolOutcome::ok(json!({
-                            "committed": true,
-                            "repo": repo_name,
-                            "repos": repos,
-                            "files": files,
-                            "commit_sha": sha,
-                            "sent_to_machines": false,
-                            "update": Value::Null,
-                            "needs_passkey_reasons": reasons,
-                            "hub_url": hub_url,
-                            "review_url": review_url,
-                            "next_step": next_step,
-                        }));
-                    }
-                    crate::distribute::AutoReleaseOutcome::NotDelegated
-                    | crate::distribute::AutoReleaseOutcome::UpToDate
-                    | crate::distribute::AutoReleaseOutcome::Failed(_) => {}
-                }
-            }
             let next_step = format!(
                 "Committed to git on the hub (not yet sent to machines). Open {hub_url} (review endpoint: {review_url}) and tap your passkey once to review and send this update to all machines."
             );
@@ -326,7 +283,7 @@ pub(super) async fn upsert_skill(s: &AppState, machine: &str, args: Value) -> To
     });
 
     match change::commit_mcp(s, machine, repos, apply).await {
-        Ok(outcome) => write_response(s, outcome, &repo_name, &written_paths).await,
+        Ok(outcome) => write_response(s, outcome, &repo_name, &written_paths),
         Err(e) => change_err(e),
     }
 }
@@ -364,7 +321,7 @@ pub(super) async fn delete_skill(s: &AppState, machine: &str, args: Value) -> To
         SkillHome::Public => unreachable!(),
     };
     match crate::skill_ops::delete_skills_mcp(s, machine, vec![(home, slug)]).await {
-        Ok(outcome) => write_response(s, outcome, &repo_name, &[rel]).await,
+        Ok(outcome) => write_response(s, outcome, &repo_name, &[rel]),
         Err(e) => change_err(e),
     }
 }
@@ -512,7 +469,7 @@ pub(super) async fn set_skill_placement(s: &AppState, machine: &str, args: Value
         })
     });
     match change::commit_mcp(s, machine, repos, apply).await {
-        Ok(outcome) => write_response(s, outcome, "knowledge", &[PLACEMENTS_FILE.to_owned()]).await,
+        Ok(outcome) => write_response(s, outcome, "knowledge", &[PLACEMENTS_FILE.to_owned()]),
         Err(e) => change_err(e),
     }
 }
@@ -810,7 +767,7 @@ pub(super) async fn upsert_hook(s: &AppState, machine: &str, args: Value) -> Too
         Ok(())
     });
     match change::commit_mcp(s, machine, repos, apply).await {
-        Ok(outcome) => write_response(s, outcome, "knowledge", &files).await,
+        Ok(outcome) => write_response(s, outcome, "knowledge", &files),
         Err(e) => change_err(e),
     }
 }
@@ -899,7 +856,7 @@ pub(super) async fn upsert_instruction(s: &AppState, machine: &str, args: Value)
         library::write_file(&root, &rel, content.as_bytes()).map_err(|e| format!("{e}."))
     });
     match change::commit_mcp(s, machine, repos, apply).await {
-        Ok(outcome) => write_response(s, outcome, &repo_name, &[file_name]).await,
+        Ok(outcome) => write_response(s, outcome, &repo_name, &[file_name]),
         Err(e) => change_err(e),
     }
 }
@@ -1000,7 +957,7 @@ pub(super) async fn upsert_memory(s: &AppState, machine: &str, args: Value) -> T
         library::write_file(&root, &rel_for_apply, content.as_bytes()).map_err(|e| format!("{e}."))
     });
     match change::commit_mcp(s, machine, repos, apply).await {
-        Ok(outcome) => write_response(s, outcome, "knowledge", &[rel]).await,
+        Ok(outcome) => write_response(s, outcome, "knowledge", &[rel]),
         Err(e) => change_err(e),
     }
 }

@@ -256,7 +256,13 @@ fn run_checked(
             let manifest = checked.release.into_manifest();
             next.owner_keys = manifest.owner_keys;
             next.last_projects = manifest.projects;
-            next.last_sources = manifest.sources.into_iter().map(|s| s.id).collect();
+            next.last_sources = manifest.sources;
+            if let Some(cutoff) = manifest.delegations_not_before {
+                next.delegations_not_before = Some(
+                    next.delegations_not_before
+                        .map_or(cutoff, |prev| prev.max(cutoff)),
+                );
+            }
         }
         if changed {
             out.lines.push(format!("Update {n} is applied."));

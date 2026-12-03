@@ -108,6 +108,7 @@ fn universe() -> Vec<Offer> {
                     sources: Vec::new(),
                     owner_keys: keys.iter().map(|w| owner_key(*w)).collect(),
                     projects: Vec::new(),
+                    delegations_not_before: None,
                 };
                 let bytes = serde_json::to_vec(&manifest).unwrap();
                 let digest = Sha256::digest(&bytes)
@@ -154,6 +155,7 @@ impl Node {
             last_digest: self.digest.clone(),
             last_projects: Vec::new(),
             last_sources: Vec::new(),
+            delegations_not_before: None,
         }
     }
 }
