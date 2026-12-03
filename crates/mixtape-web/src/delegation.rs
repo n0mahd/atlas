@@ -193,7 +193,11 @@ impl DelegationStore {
     /// `<state>/delegation.json`, and advancing the persisted `revoked_before` epoch so
     /// the next owner-signed update cryptographically revokes earlier delegations on all
     /// paired machines.
-    pub fn revoke(&self) {
+    ///
+    /// # Errors
+    /// If persisting `<state>/delegation-revoked.json` fails (the active hub key is still
+    /// cleared in memory and removed from disk first).
+    pub fn revoke(&self) -> Result<(), String> {
         let active_issued = self
             .active
             .lock()
@@ -206,15 +210,15 @@ impl DelegationStore {
         if let Ok(mut guard) = self.revoked_before.lock() {
             let next = guard.map_or(min_cutoff, |prev| prev.max(min_cutoff));
             *guard = Some(next);
-            if let Err(e) = write_private_json(
+            write_private_json(
                 &self.revoked_path,
                 &StoredRevocation {
                     revoked_before: next,
                 },
-            ) {
-                tracing::error!("couldn't persist delegation revocation epoch: {e}");
-            }
+            )
+            .map_err(|e| format!("couldn't persist delegation revocation epoch: {e}"))?;
         }
+        Ok(())
     }
 
     /// Starts a delegation ceremony: generates a fresh ephemeral Ed25519 keypair, builds
@@ -615,7 +619,24 @@ pub(crate) async fn revoke(
     if !w.authorised(&headers, csrf) {
         return Ok(forbidden("Sign in again to lock background sync.\n"));
     }
-    w.delegation.revoke();
+    if let Err(e) = w.delegation.revoke() {
+        tracing::error!("{e}");
+        return Ok(if wants_json(&headers) {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({
+                    "error": "Background sync was locked in memory, but the revocation timestamp couldn't be saved to disk."
+                })),
+            )
+                .into_response()
+        } else {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Background sync was locked in memory, but the revocation timestamp couldn't be saved to disk.\n",
+            )
+                .into_response()
+        });
+    }
     tracing::warn!("timed background sync delegation revoked");
     if wants_json(&headers) {
         Ok(Json(DelegationStatus {
@@ -798,12 +819,17 @@ mod tests {
         let hub = SendHub::new();
         seed_owner_v1(&hub).await;
 
-        // Commit a routine change BEFORE unlocking: unlocking should auto-release it as Update 2!
+        // Commit a routine hub UI change BEFORE unlocking: unlocking should auto-release it as Update 2!
         std::fs::write(hub.knowledge.join("AGENTS.md"), "# Updated before unlock\n").unwrap();
         git(&hub.knowledge, &["add", "AGENTS.md"]);
         git(
             &hub.knowledge,
-            &["commit", "-q", "-m", "routine pre-unlock"],
+            &[
+                "commit",
+                "-q",
+                "-m",
+                "routine pre-unlock\n\nMixtape-Change: hub",
+            ],
         );
 
         let unlocked = unlock(&hub).await;
@@ -1067,7 +1093,7 @@ mod tests {
 
         // M4: Revoking delegation persists revoked_before, and the next owner-signed
         // release automatically embeds `delegations_not_before` even with no file edits!
-        hub.writer().delegation.revoke();
+        hub.writer().delegation.revoke().unwrap();
         let expected_cutoff = hub.writer().delegation.revoked_before().unwrap();
         hub.send_all().await;
         let rel2 = hub.writer().releases.get(2).unwrap();
@@ -1076,5 +1102,88 @@ mod tests {
             serde_json::from_slice(&crate::distribute::decode_b64(&rel2.manifest).unwrap())
                 .unwrap();
         assert_eq!(m2.delegations_not_before, Some(expected_cutoff));
+    }
+
+    #[tokio::test]
+    async fn h4_mcp_and_outside_commits_cannot_ride_along_on_ui_save_or_unlock() {
+        // Case A & B: MCP write before unlock, then unlock + subsequent hub UI save.
+        let hub = SendHub::new();
+        seed_owner_v1(&hub).await;
+        let (_client_token, gw_token) = mint_mcp_tokens(&hub).await;
+
+        let inner = call_mcp_tool(
+            &hub,
+            &gw_token,
+            "upsert_memory",
+            serde_json::json!({
+                "name": "ride-along",
+                "content": "---\nname: ride-along\ndescription: From agent\n---\nAgent note.\n",
+            }),
+        )
+        .await;
+        assert_eq!(inner["committed"], true);
+        assert_eq!(hub.writer().releases.numbers(), vec![1]);
+
+        // Unlocking delegation while an MCP commit is pending MUST NOT auto-release it.
+        let finish_body = unlock(&hub).await;
+        assert!(
+            finish_body["released"].is_null(),
+            "unlock must not auto-release pending MCP commit: {finish_body}"
+        );
+        assert_eq!(hub.writer().releases.numbers(), vec![1]);
+
+        // A later routine hub UI commit MUST NOT carry the pending MCP commit along.
+        std::fs::write(hub.knowledge.join("AGENTS.md"), "# Routine UI edit\n").unwrap();
+        git(&hub.knowledge, &["add", "AGENTS.md"]);
+        git(
+            &hub.knowledge,
+            &[
+                "commit",
+                "-q",
+                "-m",
+                "Edit AGENTS.md\n\nMixtape-Change: hub",
+            ],
+        );
+        let outcome = crate::distribute::try_auto_release(&hub.state).await;
+        assert!(
+            matches!(
+                outcome,
+                crate::distribute::AutoReleaseOutcome::NeedsPasskey(_)
+            ),
+            "UI save must not carry pending MCP commit: {outcome:?}"
+        );
+        assert_eq!(hub.writer().releases.numbers(), vec![1]);
+
+        // Case C: After an owner tap clears the queue, an outside git commit (no trailer)
+        // also cannot ride along on a later hub UI commit.
+        hub.send_all().await;
+        assert_eq!(hub.writer().releases.numbers(), vec![1, 2]);
+        std::fs::write(hub.knowledge.join("AGENTS.md"), "# Outside commit\n").unwrap();
+        git(&hub.knowledge, &["add", "AGENTS.md"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "manual git edit"]);
+        std::fs::write(
+            hub.knowledge.join("AGENTS.md"),
+            "# Hub edit after outside\n",
+        )
+        .unwrap();
+        git(&hub.knowledge, &["add", "AGENTS.md"]);
+        git(
+            &hub.knowledge,
+            &[
+                "commit",
+                "-q",
+                "-m",
+                "Edit AGENTS.md\n\nMixtape-Change: hub",
+            ],
+        );
+        let outcome = crate::distribute::try_auto_release(&hub.state).await;
+        assert!(
+            matches!(
+                outcome,
+                crate::distribute::AutoReleaseOutcome::NeedsPasskey(_)
+            ),
+            "outside git commit must not ride along: {outcome:?}"
+        );
+        assert_eq!(hub.writer().releases.numbers(), vec![1, 2]);
     }
 }

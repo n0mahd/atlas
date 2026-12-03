@@ -610,14 +610,17 @@ pub struct AutoUpdateTickReport {
 }
 
 /// Hook invoked after a clean, unflagged skill auto-update commits cleanly.
-/// Ready to invoke Track 1's `try_auto_release` when merged.
-fn on_clean_auto_update(_state: &AppState, applied: &AutoUpdateApplied) {
+/// Triggers `distribute::try_auto_release` so the update syncs automatically when an
+/// unexpired 24-hour delegation is active (and otherwise waits for an owner passkey tap).
+async fn on_clean_auto_update(state: &AppState, applied: &AutoUpdateApplied) {
+    let release = crate::distribute::try_auto_release(state).await;
     tracing::info!(
         skill = %applied.name,
         home = %applied.home_key,
         repo = ?applied.repo_kind,
         source = %applied.source,
         commit = %applied.sha,
+        release = ?release,
         "auto-update committed clean skill update"
     );
 }
@@ -946,7 +949,8 @@ async fn commit_clean_auto_update(
                     repo_kind: skill.kind.clone(),
                     sha,
                 },
-            );
+            )
+            .await;
         }
         Ok(change::Outcome::Unchanged) => {}
         Err(e) => {

@@ -1040,7 +1040,9 @@ pub(crate) async fn remove_key(
     let flash = match w.signer.remove(&id) {
         Ok(()) => {
             let ended = w.auth.end_sessions_of(&id);
-            w.delegation.revoke();
+            if let Err(e) = w.delegation.revoke() {
+                tracing::error!("{e}");
+            }
             tracing::warn!("passkey removed; {ended} of its sessions ended");
             "removed"
         }

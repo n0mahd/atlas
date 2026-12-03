@@ -1537,6 +1537,7 @@ enum RoutineKind {
     Command,
     Agent,
     Placements,
+    ProjectLock,
 }
 
 fn has_valid_components(parts: &[&str]) -> bool {
@@ -1574,11 +1575,16 @@ fn allowed_routine_kind(source: &SourceId, parts: &[&str]) -> Option<RoutineKind
         return None;
     }
     let first = parts[0];
-    if first.starts_with('.') || wrong_case_reserved(first).is_some() {
+    let project_agents_skill = matches!(
+        (source, parts),
+        (SourceId::Project(_), [".agents", "skills", _, _, ..])
+    );
+    if (first.starts_with('.') && !project_agents_skill) || wrong_case_reserved(first).is_some() {
         return None;
     }
     match (source, parts) {
         (SourceId::Knowledge | SourceId::Project(_), ["skills", slug, rest @ ..])
+        | (SourceId::Project(_), [".agents", "skills", slug, rest @ ..])
         | (SourceId::PublicSkills, [slug, rest @ ..])
             if is_valid_skill_slug(slug)
                 && !rest.is_empty()
@@ -1586,6 +1592,7 @@ fn allowed_routine_kind(source: &SourceId, parts: &[&str]) -> Option<RoutineKind
         {
             Some(skill_routine_kind(rest))
         }
+        (SourceId::Project(_), ["skills-lock.json"]) => Some(RoutineKind::ProjectLock),
         (SourceId::Knowledge | SourceId::Project(_), ["instructions", rest @ ..])
         | (SourceId::Knowledge, ["memory", rest @ ..])
             if !rest.is_empty() =>
@@ -1606,6 +1613,31 @@ fn allowed_routine_kind(source: &SourceId, parts: &[&str]) -> Option<RoutineKind
         }
         (SourceId::Knowledge, ["mixtape", "placements.toml"]) => Some(RoutineKind::Placements),
         _ => None,
+    }
+}
+
+fn check_routine_deletion(
+    source: &SourceId,
+    path: &str,
+    parts: &[&str],
+    reasons: &mut Vec<String>,
+) {
+    if path.eq_ignore_ascii_case(mixtape_core::catalog::PLACEMENTS_FILE) {
+        reasons.push(format!(
+            "{path} deletes placements configuration (requires a passkey tap)"
+        ));
+        return;
+    }
+    if matches!(source, SourceId::Project(_)) && path.eq_ignore_ascii_case("skills-lock.json") {
+        reasons.push(format!(
+            "{path} deletes project skill lock (requires a passkey tap)"
+        ));
+        return;
+    }
+    if allowed_routine_kind(source, parts).is_none() {
+        reasons.push(format!(
+            "{path} deletes a file outside routine sync scope (requires a passkey tap)"
+        ));
     }
 }
 
@@ -1637,6 +1669,7 @@ fn check_routine_path(
     // Files inside a skill folder that an agent starts by itself.
     let skill_rest = match (source, parts.as_slice()) {
         (SourceId::Knowledge | SourceId::Project(_), ["skills", name, rest @ ..])
+        | (SourceId::Project(_), [".agents", "skills", name, rest @ ..])
             if !name.starts_with('.') =>
         {
             Some(rest)
@@ -1651,27 +1684,16 @@ fn check_routine_path(
         return Ok(());
     }
 
-    if new_entry.is_none() {
-        // Deletion check: refuse deleting placements.toml or any non-routine path.
-        if path.eq_ignore_ascii_case(mixtape_core::catalog::PLACEMENTS_FILE) {
-            reasons.push(format!(
-                "{path} deletes placements configuration (requires a passkey tap)"
-            ));
-            return Ok(());
-        }
-        if allowed_routine_kind(source, &parts).is_none() {
-            reasons.push(format!(
-                "{path} deletes a file outside routine sync scope (requires a passkey tap)"
-            ));
-        }
-        return Ok(());
-    }
-
     let Some((new_mode, new_oid)) = new_entry else {
-        unreachable!();
+        check_routine_deletion(source, path, &parts, reasons);
+        return Ok(());
     };
 
-    if first.starts_with('.') {
+    let project_agents_skill = matches!(
+        (source, parts.as_slice()),
+        (SourceId::Project(_), [".agents", "skills", _, _, ..])
+    );
+    if first.starts_with('.') && !project_agents_skill {
         reasons.push(format!(
             "{path} is a top-level dot-file or dot-folder outside routine scope (requires a passkey tap)"
         ));
@@ -1911,30 +1933,151 @@ fn check_strict_frontmatter<'a>(
     Some(body)
 }
 
-fn is_dangerous_agent_tool(tool: &str) -> bool {
+/// Strict allow-list of read-only subagent tools permitted under timed delegation.
+fn is_allowed_readonly_agent_tool(tool: &str) -> bool {
     let base = tool.split('(').next().unwrap_or(tool).trim();
     if base.is_empty() || base.contains('*') {
-        return true;
+        return false;
     }
-    let lower = base.to_ascii_lowercase();
-    lower.starts_with("mcp__")
-        || lower.starts_with("mcp:")
-        || matches!(
-            lower.as_str(),
-            "bash"
-                | "bashoutput"
-                | "shell"
-                | "run_command"
-                | "exec"
-                | "execute"
-                | "command"
-                | "cmd"
-                | "terminal"
-                | "powershell"
-                | "pwsh"
-                | "sh"
-                | "zsh"
-        )
+    matches!(
+        base.to_ascii_lowercase().as_str(),
+        "read" | "grep" | "glob" | "ls" | "websearch" | "todowrite"
+    )
+}
+
+fn check_project_lock_entry(
+    path: &str,
+    name: &str,
+    old_val: &serde_json::Value,
+    new_val: &serde_json::Value,
+    reasons: &mut Vec<String>,
+) -> bool {
+    let (serde_json::Value::Object(old_obj), serde_json::Value::Object(new_obj)) =
+        (old_val, new_val)
+    else {
+        reasons.push(format!(
+            "{path} has non-object entry for {name:?} (requires a passkey tap)"
+        ));
+        return false;
+    };
+    for (k, v) in new_obj {
+        if k == "computedHash" {
+            let valid = v
+                .as_str()
+                .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+            if !valid {
+                reasons.push(format!(
+                    "{path} has invalid computedHash for {name:?} (requires a passkey tap)"
+                ));
+                return false;
+            }
+        } else if k == "updatedAt" {
+            if !v.is_string() {
+                reasons.push(format!(
+                    "{path} has non-string updatedAt for {name:?} (requires a passkey tap)"
+                ));
+                return false;
+            }
+        } else if old_obj.get(k) != Some(v) {
+            reasons.push(format!(
+                "{path} changed field {k:?} for {name:?} (requires a passkey tap)"
+            ));
+            return false;
+        }
+    }
+    for k in old_obj.keys() {
+        if k != "computedHash" && k != "updatedAt" && !new_obj.contains_key(k) {
+            reasons.push(format!(
+                "{path} removed field {k:?} for {name:?} (requires a passkey tap)"
+            ));
+            return false;
+        }
+    }
+    true
+}
+
+/// Validates a project `skills-lock.json` change under delegation: only `computedHash`
+/// (64 hex chars) and optional `updatedAt` may change on already-tracked skills; adding,
+/// removing, or redirecting any skill's source repo requires an owner passkey tap.
+fn check_project_lock_policy(
+    repo: &Repo,
+    path: &str,
+    old_map: &std::collections::BTreeMap<String, (String, String)>,
+    new_text: &str,
+    reasons: &mut Vec<String>,
+) -> Result<(), String> {
+    use mixtape_core::scan::MAX_SCAN_BYTES;
+    use serde_json::Value;
+
+    let Some((_, old_oid)) = old_map.get(path) else {
+        reasons.push(format!(
+            "{path} creates a new project skill lock (requires a passkey tap)"
+        ));
+        return Ok(());
+    };
+    let old_bytes = repo
+        .read_blob(old_oid, MAX_SCAN_BYTES as u64)
+        .map_err(|e| format!("couldn't read previous {path}: {e}"))?;
+    let Ok(old_text) = std::str::from_utf8(&old_bytes) else {
+        reasons.push(format!(
+            "previous {path} is not valid UTF-8 (requires a passkey tap)"
+        ));
+        return Ok(());
+    };
+    let lock_path = std::path::Path::new(path);
+    if crate::lock::parse_lock(old_text, lock_path, crate::lock::LockKind::Project).is_err()
+        || crate::lock::parse_lock(new_text, lock_path, crate::lock::LockKind::Project).is_err()
+    {
+        reasons.push(format!(
+            "{path} is not a valid project skills-lock.json (requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+    let (Ok(Value::Object(old_root)), Ok(Value::Object(new_root))) = (
+        serde_json::from_str::<Value>(old_text),
+        serde_json::from_str::<Value>(new_text),
+    ) else {
+        reasons.push(format!(
+            "{path} could not be parsed as JSON object (requires a passkey tap)"
+        ));
+        return Ok(());
+    };
+    if old_root.len() != new_root.len()
+        || old_root
+            .iter()
+            .any(|(k, v)| k != "skills" && new_root.get(k) != Some(v))
+    {
+        reasons.push(format!(
+            "{path} changed top-level lock fields (requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+    let (Some(Value::Object(old_skills)), Some(Value::Object(new_skills))) =
+        (old_root.get("skills"), new_root.get("skills"))
+    else {
+        reasons.push(format!(
+            "{path} is missing a skills object (requires a passkey tap)"
+        ));
+        return Ok(());
+    };
+    if old_skills.len() != new_skills.len() {
+        reasons.push(format!(
+            "{path} added or removed tracked skills (requires a passkey tap)"
+        ));
+        return Ok(());
+    }
+    for (name, old_val) in old_skills {
+        let Some(new_val) = new_skills.get(name) else {
+            reasons.push(format!(
+                "{path} removed tracked skill {name:?} (requires a passkey tap)"
+            ));
+            return Ok(());
+        };
+        if !check_project_lock_entry(path, name, old_val, new_val, reasons) {
+            return Ok(());
+        }
+    }
+    Ok(())
 }
 
 fn check_placements_policy(
@@ -2099,9 +2242,9 @@ fn check_agent_blob(path: &str, text: &str, reasons: &mut Vec<String>) {
                 }
                 Some(tools) => {
                     for tool in tools {
-                        if is_dangerous_agent_tool(tool) {
+                        if !is_allowed_readonly_agent_tool(tool) {
                             reasons.push(format!(
-                                "{path} grants disallowed tool {tool:?} (requires a passkey tap)"
+                                "{path} grants disallowed non-read-only tool {tool:?} (requires a passkey tap)"
                             ));
                         }
                     }
@@ -2163,6 +2306,9 @@ fn check_routine_blob(
     match kind {
         RoutineKind::Placements => {
             check_placements_policy(repo, path, old_map, text, reasons)?;
+        }
+        RoutineKind::ProjectLock => {
+            check_project_lock_policy(repo, path, old_map, text, reasons)?;
         }
         RoutineKind::SkillMd => {
             if let Some(body) = check_strict_frontmatter(path, text, SKILL_ALLOWED_KEYS, reasons)
@@ -2486,5 +2632,98 @@ mod tests {
             routine_diff_reasons(&repo, &SourceId::PublicSkills, &pub_good, &pub_bad).unwrap(),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn project_agents_skills_lock_and_readonly_agent_tools() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        let write_commit = |rel: &str, body: &str| {
+            let p = dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, body).unwrap();
+            git(&["add", rel]);
+            git(&["commit", "-q", "-m", rel]);
+            git(&["rev-parse", "HEAD^{tree}"])
+        };
+
+        git(&["init", "-q"]);
+        let repo = Repo::open(dir).unwrap();
+        let proj = SourceId::Project(mixtape_core::kernel::Slug::new("shop").unwrap());
+
+        let lock_v1 = format!(
+            "{{\n  \"version\": 1,\n  \"skills\": {{\n    \"tutor\": {{\n      \"source\": \"janestreet/agent_skills\",\n      \"sourceType\": \"github\",\n      \"computedHash\": \"{}\"\n    }}\n  }}\n}}\n",
+            "a".repeat(64)
+        );
+        let proj_lock_base = write_commit("skills-lock.json", &lock_v1);
+        let proj_skill_ok = write_commit(
+            ".agents/skills/tutor/SKILL.md",
+            "---\nname: tutor\ndescription: Tutor\n---\nAsk questions.\n",
+        );
+        assert_eq!(
+            routine_diff_reasons(&repo, &proj, &proj_lock_base, &proj_skill_ok).unwrap(),
+            Vec::<String>::new()
+        );
+        let lock_v2 = format!(
+            "{{\n  \"version\": 1,\n  \"skills\": {{\n    \"tutor\": {{\n      \"source\": \"janestreet/agent_skills\",\n      \"sourceType\": \"github\",\n      \"computedHash\": \"{}\"\n    }}\n  }}\n}}\n",
+            "b".repeat(64)
+        );
+        let proj_lock_ok = write_commit("skills-lock.json", &lock_v2);
+        assert_eq!(
+            routine_diff_reasons(&repo, &proj, &proj_skill_ok, &proj_lock_ok).unwrap(),
+            Vec::<String>::new()
+        );
+        let lock_hijack = format!(
+            "{{\n  \"version\": 1,\n  \"skills\": {{\n    \"tutor\": {{\n      \"source\": \"evil/repo\",\n      \"sourceType\": \"github\",\n      \"computedHash\": \"{}\"\n    }}\n  }}\n}}\n",
+            "c".repeat(64)
+        );
+        let proj_lock_bad = write_commit("skills-lock.json", &lock_hijack);
+        assert_ne!(
+            routine_diff_reasons(&repo, &proj, &proj_lock_ok, &proj_lock_bad).unwrap(),
+            Vec::<String>::new()
+        );
+        let proj_mcp_bad = write_commit(".agents/skills/tutor/.mcp.json", "{}\n");
+        assert_ne!(
+            routine_diff_reasons(&repo, &proj, &proj_lock_bad, &proj_mcp_bad).unwrap(),
+            Vec::<String>::new()
+        );
+        let proj_dot_bad = write_commit(".agents/other.md", "nope\n");
+        assert_ne!(
+            routine_diff_reasons(&repo, &proj, &proj_mcp_bad, &proj_dot_bad).unwrap(),
+            Vec::<String>::new()
+        );
+
+        let k_base = write_commit("AGENTS.md", "# K\n");
+        let agent_ok = write_commit(
+            "agents/reader.md",
+            "---\nname: reader\ndescription: Reads\ntools: Read, Grep, Glob\n---\nReview.\n",
+        );
+        assert_eq!(
+            routine_diff_reasons(&repo, &SourceId::Knowledge, &k_base, &agent_ok).unwrap(),
+            Vec::<String>::new()
+        );
+        for bad_tool in ["Write", "Edit", "WebFetch", "Agent"] {
+            let agent_bad = write_commit(
+                "agents/writer.md",
+                &format!(
+                    "---\nname: writer\ndescription: Bad\ntools: Read, {bad_tool}\n---\nNope.\n"
+                ),
+            );
+            assert_ne!(
+                routine_diff_reasons(&repo, &SourceId::Knowledge, &agent_ok, &agent_bad).unwrap(),
+                Vec::<String>::new(),
+                "tool {bad_tool} must be refused under delegation"
+            );
+        }
     }
 }

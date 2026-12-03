@@ -746,6 +746,46 @@ pub(crate) enum AutoReleaseOutcome {
     Failed(String),
 }
 
+/// Verifies every commit between `prev_src` and `src` was written by the hub UI
+/// (`Mixtape-Change: hub`) or clean skill auto-update (`Mixtape-Change: auto-update`).
+/// Agent MCP commits (`mcp`) and outside git commits must never ride along.
+fn check_commit_provenance(
+    repo: &mixtape_git::Repo,
+    prev_src: &mixtape_core::release::Source,
+    src: &mixtape_core::release::Source,
+    reasons: &mut Vec<String>,
+) -> bool {
+    match repo.commit_change_trailers(prev_src.commit.as_str(), src.commit.as_str(), 128) {
+        Err(e) => {
+            reasons.push(format!(
+                "could not verify commit provenance for {} ({e}; requires a passkey tap)",
+                release::label(&src.id)
+            ));
+            false
+        }
+        Ok(commits) => {
+            if commits.is_empty() && prev_src.tree != src.tree {
+                reasons.push(format!(
+                    "{} tree changed without traceable commits (requires a passkey tap)",
+                    release::label(&src.id)
+                ));
+                return false;
+            }
+            let untrusted = commits.iter().any(|(_, trailers)| {
+                trailers.is_empty() || !trailers.iter().all(|t| t == "hub" || t == "auto-update")
+            });
+            if untrusted {
+                reasons.push(format!(
+                    "{} contains MCP or outside commits (requires a passkey tap)",
+                    release::label(&src.id)
+                ));
+                return false;
+            }
+            true
+        }
+    }
+}
+
 /// Evaluates whether the diff between `previous` and `candidate` is strictly routine.
 fn auto_release_reasons(
     sources: &mixtape_fs::Sources,
@@ -779,13 +819,17 @@ fn auto_release_reasons(
             ));
             continue;
         }
-        if prev_src.tree == src.tree {
+        if prev_src.commit == src.commit && prev_src.tree == src.tree {
             continue;
         }
         let repo_root = match &src.id {
             SourceId::Knowledge => Some(sources.knowledge.as_path()),
             SourceId::PublicSkills => sources.public_skills.as_deref(),
-            SourceId::Project(_) => None,
+            SourceId::Project(slug) => sources
+                .projects
+                .iter()
+                .find(|p| p.name == *slug)
+                .map(|p| p.root.as_path()),
         };
         let Some(root) = repo_root else {
             reasons.push(format!(
@@ -795,6 +839,12 @@ fn auto_release_reasons(
             continue;
         };
         let repo = mixtape_git::Repo::open(root).map_err(|e| e.to_string())?;
+        if !check_commit_provenance(&repo, prev_src, src, &mut reasons) {
+            continue;
+        }
+        if prev_src.tree == src.tree {
+            continue;
+        }
         reasons.extend(mixtape_fs::review::routine_diff_reasons(
             &repo,
             &src.id,

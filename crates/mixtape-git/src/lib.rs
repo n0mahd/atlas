@@ -2278,6 +2278,65 @@ impl Repo {
             .collect())
     }
 
+    /// Walks commits reachable from `head` and not from `base`, verifying `base` is an
+    /// ancestor of `head` and returning each commit's OID plus every trimmed
+    /// `Mixtape-Change` trailer value. Fails closed if `base` is not an ancestor of `head`
+    /// or if more than `max_commits` commits lie between them.
+    ///
+    /// # Errors
+    /// Invalid OIDs, non-ancestor `base`, too many commits, or git failure.
+    pub fn commit_change_trailers(
+        &self,
+        base: &str,
+        head: &str,
+        max_commits: usize,
+    ) -> Result<Vec<(String, Vec<String>)>, GitError> {
+        check_oid(base)?;
+        check_oid(head)?;
+        let anc = self.run(&["merge-base", "--is-ancestor", base, head], LOCAL_TIMEOUT)?;
+        if !anc.status.success() {
+            return Err(GitError::Command {
+                args: vec!["merge-base".to_owned(), "--is-ancestor".to_owned()],
+                stderr: format!("{base} is not an ancestor of {head}"),
+            });
+        }
+        let max_arg = format!("--max-count={}", max_commits.saturating_add(1));
+        let format = format!(
+            "--format=%H%x09%(trailers:key={MIXTAPE_TRAILER_KEY},valueonly,separator=%x2C)"
+        );
+        let out = self.git(
+            &[
+                "log",
+                "--no-color",
+                "--no-show-signature",
+                &max_arg,
+                &format,
+                &format!("{base}..{head}"),
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        let mut commits = Vec::new();
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let Some((id, trailer)) = line.split_once('\t') else {
+                continue;
+            };
+            let values: Vec<String> = trailer
+                .split(',')
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+                .collect();
+            commits.push((id.to_owned(), values));
+        }
+        if commits.len() > max_commits {
+            return Err(GitError::Command {
+                args: vec!["log".to_owned()],
+                stderr: format!("more than {max_commits} commits between {base} and {head}"),
+            });
+        }
+        Ok(commits)
+    }
+
     /// The files `commit` changed compared with its first parent.
     ///
     /// # Errors
