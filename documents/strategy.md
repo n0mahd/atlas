@@ -50,8 +50,11 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   `Secret<T>`; enforced by the tests in `crates/mixtape-keystore/tests/` and
   `crates/mixtape-gateway/tests/` (no key in any answer, log or file, `expose()` call sites
   listed). Elsewhere convention.
-- The hub serves and runs MCP servers only from the latest signed update. Enforced by
-  `the_hub_runs_a_command_only_from_the_signed_update` in `crates/mixtape-web/src/gateway.rs`.
+- The hub serves and runs user-configured MCP servers only from the latest signed update;
+  the built-in `mixtape` MCP server (`/gateway/mixtape`) commits changes locally to git
+  (`Mixtape-Change: mcp`) and never signs or stores a `VerifiedRelease` without a passkey tap.
+  Enforced by `the_hub_runs_a_command_only_from_the_signed_update` in
+  `crates/mixtape-web/src/gateway.rs` and `crates/mixtape-web/tests/core_mcp.rs`.
 - A hub-run MCP server runs only walled off, out of sight of the hub's keystore, state,
   config, home and repos, and dies with its server; without a working bubblewrap none
   runs. Enforced by `crates/mixtape-gateway/tests/sandbox.rs` and

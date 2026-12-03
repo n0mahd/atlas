@@ -1570,3 +1570,30 @@ markers (`mixtape-mcp`, `# mixtape:`, `mixtape:` JSON keys), web assets and sess
 identifiers (`/static/mixtape.css`, `/static/mixtape.js`, `__Host-mixtape`, `mixtape-csrf`,
 `X-Mixtape-CSRF`), deploy/CI workflows, E2E suite (`mixtape-verify`), and documentation now
 use Mixtape consistently throughout with zero legacy brand references remaining.
+
+## 00XX · 2026-12-03 · Built-in Mixtape MCP server
+The hub exposes a built-in Streamable HTTP JSON-RPC MCP server at `/gateway/mixtape`
+(`crates/mixtape-web/src/core_mcp/`) so the owner and their AI agents on any paired machine
+can read and propose changes to Mixtape directly from chat.
+
+- **Auth and reserved name.** Requests authenticate strictly with each paired machine's
+  `atg_…` gateway token (`Authorization: Bearer <token>`, verified against
+  `GatewayTokens::authenticate`); client tokens, CLI tokens, cookies and unauthenticated
+  requests are refused with 401. The server name `"mixtape"` is reserved in
+  `mixtape-core::catalog::mcp::BUILTIN_SERVER` so `mcp.toml` entries cannot collide with it.
+  Every `tools/call` is recorded in `<state>/gateway-log.jsonl` (machine, server `"mixtape"`,
+  tool name, verdict — never tool arguments or results).
+- **Passkey trust model preserved.** Read tools (`mixtape_status`, `list_skills`,
+  `read_skill`, `list_hooks`, `read_hook`, `list_instructions`, `read_instruction`,
+  `list_memory`, `read_memory`, `list_mcp_servers`, `list_machines`) inspect the store and
+  paired clients. Write tools (`upsert_skill`, `delete_skill`, `set_skill_placement`,
+  `upsert_hook`, `upsert_instruction`, `upsert_memory`) validate slugs, safe cap-std paths,
+  size caps and secret detection on hook scripts (`mixtape_core::catalog::secret::secret_line`),
+  commit atomically via `mixtape-web::change::commit_mcp` with the `Mixtape-Change: mcp`
+  trailer without pushing, invalidate the hub cache, and return the hub review URL so the
+  owner taps their passkey once to review and send the update to machines. No `VerifiedRelease`
+  is ever signed or stored by an MCP call.
+- **Auto-wiring in `mixtaped`.** When a paired machine has its gateway token files on disk
+  (also fetched at `mixtaped pair` time when reachable), `mixtaped` automatically includes
+  `"mixtape"` (`<hub>/gateway/mixtape` with the token file reference) in Claude Code, OpenCode
+  and Pi configs alongside any gateway servers from `mcp.toml`.

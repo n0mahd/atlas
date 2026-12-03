@@ -433,3 +433,47 @@ fn a_broken_file_is_reported_by_place_never_by_what_it_holds() {
         .to_string();
     assert!(!e.contains(fake), "{e}");
 }
+
+#[test]
+fn builtin_mixtape_entry_renders_for_claude_opencode_and_pi() {
+    use mixtape_harness::mcp::GatewayRef;
+
+    let entry = McpEntry::builtin_mixtape(GatewayRef {
+        url: "https://hub.example/gateway/mixtape".into(),
+        token_file: "/home/u/.local/state/mixtape-client/gateway/token".into(),
+        auth_file: "/home/u/.local/state/mixtape-client/gateway/auth".into(),
+        headers_file: "/home/u/.local/state/mixtape-client/gateway/headers.json".into(),
+    });
+    assert_eq!(entry.name.as_str(), "mixtape");
+
+    let ClaudePlugin::Write {
+        servers: Some(claude_bytes),
+        ..
+    } = claude_plugin(None, None, std::slice::from_ref(&entry)).unwrap()
+    else {
+        panic!("expected Claude plugin write");
+    };
+    let claude_text = text(&claude_bytes);
+    assert!(claude_text.contains("\"mixtape\""), "{claude_text}");
+    assert!(
+        claude_text.contains("https://hub.example/gateway/mixtape"),
+        "{claude_text}"
+    );
+
+    let oc = written(render(OpenCode, None, std::slice::from_ref(&entry)).change);
+    let oc_text = text(&oc);
+    assert!(
+        oc_text.contains(
+            "\"mixtape\": {\"type\":\"remote\",\"url\":\"https://hub.example/gateway/mixtape\""
+        ),
+        "{oc_text}"
+    );
+
+    let pi = written(render(Pi, None, std::slice::from_ref(&entry)).change);
+    let pi_text = text(&pi);
+    assert!(pi_text.contains("\"mixtape\""), "{pi_text}");
+    assert!(
+        pi_text.contains("https://hub.example/gateway/mixtape"),
+        "{pi_text}"
+    );
+}

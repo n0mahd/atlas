@@ -204,23 +204,22 @@ pub(super) fn plan(
             .filter(|s| s.wants(kind))
             .map(|s| resolve(s, &home_str))
             .collect();
-        // Hub and remote servers: only the gateway's address and a reference to this
-        // login's token files, for the agents that read a token from a file.
+        // Built-in Core Mixtape MCP server plus hub and remote servers: only the gateway's
+        // address and a reference to this login's token files, for the agents that read a
+        // token from a file (Claude Code, OpenCode, Pi).
         if reads_token_file(kind)
             && let Some(access) = &desired.access
         {
+            let builtin = mixtape_core::catalog::mcp::BUILTIN_SERVER;
+            if !entries.iter().any(|e| e.name.as_str() == builtin) {
+                entries.push(McpEntry::builtin_mixtape(access.reference(builtin)));
+            }
             entries.extend(
                 desired
                     .gateway
                     .iter()
                     .filter(|s| s.wants(kind) && s.allows_machine(&desired.machine))
-                    .map(|s| McpEntry {
-                        name: s.name.clone(),
-                        command: String::new(),
-                        args: Vec::new(),
-                        env: BTreeMap::new(),
-                        gateway: Some(access.reference(s.name.as_str())),
-                    }),
+                    .map(|s| McpEntry::gateway(s.name.clone(), access.reference(s.name.as_str()))),
             );
         }
         if kind == HarnessKind::ClaudeCode {
@@ -230,6 +229,7 @@ pub(super) fn plan(
             // Without a token, gateway entries written before stay as they are.
             let mut leave = desired.skipped.clone();
             if desired.access.is_none() {
+                leave.insert(mixtape_core::catalog::mcp::BUILTIN_SERVER.to_owned());
                 leave.extend(desired.gateway.iter().map(|s| s.name.to_string()));
             }
             let (step, p) = harness_step(plan, home, kind, &path, entries, &leave);

@@ -1999,6 +1999,14 @@ machines = ["desk"]
 
     let claude = read_json(&h.join(".claude/skills/mixtape-mcp/.mcp.json"));
     assert_eq!(
+        claude["mcpServers"]["mixtape"],
+        serde_json::json!({
+            "type": "http",
+            "url": format!("{HUB}/gateway/mixtape"),
+            "headersHelper": format!("cat '{}'", gw("headers.json")),
+        })
+    );
+    assert_eq!(
         claude["mcpServers"]["search"],
         serde_json::json!({
             "type": "http",
@@ -2017,6 +2025,13 @@ machines = ["desk"]
 
     let pi = read_json(&h.join(".pi/agent/mcp.json"));
     assert_eq!(
+        pi["mcpServers"]["mixtape"],
+        serde_json::json!({
+            "url": format!("{HUB}/gateway/mixtape"),
+            "headers": { "Authorization": format!("!cat '{}'", gw("auth")) },
+        })
+    );
+    assert_eq!(
         pi["mcpServers"]["github"],
         serde_json::json!({
             "url": format!("{HUB}/gateway/github"),
@@ -2025,6 +2040,13 @@ machines = ["desk"]
     );
 
     let opencode = fs::read_to_string(h.join(".config/opencode/opencode.jsonc")).unwrap();
+    assert!(
+        opencode.contains(&format!(
+            r#""mixtape": {{"type":"remote","url":"{HUB}/gateway/mixtape","headers":{{"Authorization":"Bearer {{file:{}}}"}},"enabled":true}}"#,
+            gw("token")
+        )),
+        "{opencode}"
+    );
     assert!(
         opencode.contains(&format!(
             r#""search": {{"type":"remote","url":"{HUB}/gateway/search","headers":{{"Authorization":"Bearer {{file:{}}}"}},"enabled":true}}"#,
@@ -2074,4 +2096,53 @@ fn without_a_gateway_token_gateway_servers_wait() {
     );
     assert!(!h.join(".claude/skills/mixtape-mcp/.mcp.json").exists());
     assert!(!h.join(mixtape_client::gateway::DIR).exists());
+}
+
+/// Even with no `mcp.toml` at all, a paired machine that has its gateway token gets the
+/// built-in `mixtape` MCP server automatically wired into Claude Code, `OpenCode` and Pi.
+#[test]
+fn paired_machine_with_gateway_token_auto_wires_builtin_mixtape_mcp() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let h = w.home().to_path_buf();
+    for marker in [".config/opencode", ".pi/agent", ".gemini/config"] {
+        fs::create_dir_all(h.join(marker)).unwrap();
+    }
+    let token = format!("atg_{}", "b".repeat(64));
+    mixtape_client::gateway::store(&h, &token).unwrap();
+
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+
+    let dir = h.join(mixtape_client::gateway::DIR);
+    let gw = |f: &str| dir.join(f).display().to_string();
+
+    let claude = read_json(&h.join(".claude/skills/mixtape-mcp/.mcp.json"));
+    assert_eq!(
+        claude["mcpServers"]["mixtape"],
+        serde_json::json!({
+            "type": "http",
+            "url": format!("{HUB}/gateway/mixtape"),
+            "headersHelper": format!("cat '{}'", gw("headers.json")),
+        })
+    );
+    let pi = read_json(&h.join(".pi/agent/mcp.json"));
+    assert_eq!(
+        pi["mcpServers"]["mixtape"],
+        serde_json::json!({
+            "url": format!("{HUB}/gateway/mixtape"),
+            "headers": { "Authorization": format!("!cat '{}'", gw("auth")) },
+        })
+    );
+    let opencode = fs::read_to_string(h.join(".config/opencode/opencode.jsonc")).unwrap();
+    assert!(
+        opencode.contains(&format!(
+            r#""mixtape": {{"type":"remote","url":"{HUB}/gateway/mixtape","headers":{{"Authorization":"Bearer {{file:{}}}"}},"enabled":true}}"#,
+            gw("token")
+        )),
+        "{opencode}"
+    );
+    // Codex and Antigravity do not support token file references.
+    assert!(!h.join(".codex/config.toml").exists());
+    assert!(!h.join(".gemini/config/mcp_config.json").exists());
 }

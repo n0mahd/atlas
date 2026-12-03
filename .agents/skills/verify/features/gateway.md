@@ -6,7 +6,7 @@ bridges to a stdio command it runs itself (hub servers). Servers come only from 
 signed update's `mcp.toml`.
 
 ## Routes
-- /gateway/{server}, routed for any method: POST for messages, GET and DELETE passed through for remote servers (the map test reads only get/post routes)
+- /gateway/{server}, routed for any method: POST for messages, GET and DELETE passed through for remote servers, and /gateway/mixtape for the built-in Core Mixtape MCP server (the map test reads only get/post routes)
 - `POST /api/gateway/token`
 - `POST /machines/{id}/gateway/revoke`
 - `GET /mcp/bring-in/key`
@@ -34,6 +34,7 @@ signed update's `mcp.toml`.
 - **Revoke**: Machines, per client, "Revoke gateway", behind a fresh passkey tap.
 - **Keys on the MCP page**: Keys section, Add a key (name + write-only field) and per key Set/Replace and Remove, each behind a fresh passkey tap (`set_key`, `drop_key:<name>`). The answer is a redirect; the page never holds a key, not even as a value attribute.
 - **Bring in with its key**: Outside Mixtape, a server whose Pi, Antigravity or Codex config holds one key gets "Bring in with its key"; the confirmation page names each step (store the key, add to mcp.toml, remove the entry from the agent's file, keep a copy without the key) and a fresh tap (`bring_in_key`) does them. The agent's file must hold the bytes the page was made from, checked before anything moves and again before it is rewritten. Claude Code's `~/.claude.json` is never edited.
+- **Built-in Mixtape MCP server (`/gateway/mixtape`)**: Streamable HTTP JSON-RPC endpoint authenticated strictly by each machine's `atg_…` gateway token, reserving the server name `"mixtape"`. Exposes read tools (`mixtape_status`, `list_skills`, `read_skill`, `list_hooks`, `read_hook`, `list_instructions`, `read_instruction`, `list_memory`, `read_memory`, `list_mcp_servers`, `list_machines`) and write/propose tools (`upsert_skill`, `delete_skill`, `set_skill_placement`, `upsert_hook`, `upsert_instruction`, `upsert_memory`) that validate inputs (including secret detection on hooks/scripts), commit atomically via `mixtape-web::change` with `Mixtape-Change: mcp`, log every `tools/call` to the gateway use log without arguments/results, and never sign or store a release without a passkey tap. `mixtaped` auto-wires `"mixtape"` into Claude Code, OpenCode, and Pi when a paired machine has a gateway token.
 - **CLI**: `mixtape-hub keystore list|set|remove|export|restore`.
 
 ## How to get to it (owner's view)
@@ -45,7 +46,8 @@ Machines → a paired client's "Gateway:" line; Settings → MCP gateway use.
 hub-run server walled off, and a hub that can't wall one off.
 Rust: `crates/mixtape-gateway/tests/` (remote.rs, hub_run.rs, sandbox.rs, sdk.rs against rmcp at both
 protocol versions), `crates/mixtape-web/src/gateway.rs` tests (signed-only servers,
-revocation, the log page), `crates/mixtape-hub/tests/keystore_cli.rs`.
+revocation, the log page), `crates/mixtape-web/tests/core_mcp.rs` (built-in Mixtape MCP auth,
+tools, secret refusal, git commits, no-release invariant, audit log), `crates/mixtape-hub/tests/keystore_cli.rs`.
 
 ## Evidence
 Screenshots of Machines with a gateway line and the revoke tap, and of Settings' use log.

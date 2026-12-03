@@ -8,6 +8,7 @@
 mod auth;
 mod change;
 pub mod clients;
+mod core_mcp;
 mod distribute;
 mod edit;
 mod gateway;

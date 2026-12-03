@@ -48,6 +48,31 @@ pub struct McpEntry {
     pub gateway: Option<GatewayRef>,
 }
 
+impl McpEntry {
+    /// A gateway-served MCP server entry (URL + token file reference).
+    #[must_use]
+    pub const fn gateway(name: Slug, gateway: GatewayRef) -> Self {
+        Self {
+            name,
+            command: String::new(),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            gateway: Some(gateway),
+        }
+    }
+
+    /// The built-in Core Mixtape MCP server entry (`<hub>/gateway/mixtape`).
+    ///
+    /// # Panics
+    /// Never panics because [`mixtape_core::catalog::mcp::BUILTIN_SERVER`] is a valid slug.
+    #[must_use]
+    pub fn builtin_mixtape(gateway: GatewayRef) -> Self {
+        let name = Slug::new(mixtape_core::catalog::mcp::BUILTIN_SERVER)
+            .expect("built-in server name is a valid slug");
+        Self::gateway(name, gateway)
+    }
+}
+
 /// How an agent reaches one server through the hub's gateway: its URL, and the files
 /// mixtaped keeps this machine's gateway token in (0600). Each agent is pointed at the file
 /// in the form it reads: Claude Code runs `headersHelper` (`cat` of a JSON headers file),

@@ -30,7 +30,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | Instruction files | `crates/mixtape-harness/src/readers.rs`, `crates/mixtape-harness/src/instructions.rs`, `crates/mixtape-web/src/instructions_manage.rs` |
 | Skill updates from GitHub | `crates/mixtape-fs/src/lock.rs`, `crates/mixtape-web/src/updates.rs` |
 | Projects and memory on each machine | `crates/mixtape-client/src/project.rs`, `crates/mixtape-client/src/tree.rs` |
-| The MCP gateway and keys | `crates/mixtape-gateway/src/lib.rs` (one request), `crates/mixtape-gateway/src/stdio.rs` and `crates/mixtape-gateway/src/sandbox.rs` (hub-run servers and their walls), `crates/mixtape-web/src/gateway.rs` (signed servers, tokens, pages), `crates/mixtape-keystore/src/lib.rs` |
+| The MCP gateway and keys | `crates/mixtape-gateway/src/lib.rs` (one request), `crates/mixtape-gateway/src/stdio.rs` and `crates/mixtape-gateway/src/sandbox.rs` (hub-run servers and their walls), `crates/mixtape-web/src/gateway.rs` (signed servers, tokens, pages), `crates/mixtape-web/src/core_mcp/mod.rs` (built-in Mixtape MCP server at `/gateway/mixtape`), `crates/mixtape-keystore/src/lib.rs` |
 
 ## Components
 - **mixtape-hub**: runs on whichever machine the user picks. Web UI over Tailscale, git
@@ -105,8 +105,8 @@ Elsewhere or planned:
   a passkey and creating a CLI token also need a fresh tap, which yields a single-use
   grant for that action and session (decision 0038). One-time codes are checked and used
   under one lock (decision 0039). There is no audit log yet.
-- **Gateway** (`mixtape-gateway`, wired in `mixtape-web::gateway`): MCP servers from the latest
-  signed update, tool allowlists, a gateway token per paired client and the use log.
+- **Gateway** (`mixtape-gateway`, wired in `mixtape-web::gateway` and `mixtape-web::core_mcp`): MCP servers from the latest
+  signed update, the built-in Mixtape MCP server at `/gateway/mixtape` (read tools and git-committed proposals that still wait for a passkey tap), tool allowlists, a gateway token per paired client and the use log.
 
 ## How a change travels
 1. An edit in the UI becomes a git commit.
@@ -301,7 +301,7 @@ to run it and how to read the evidence, and its `features/` map defines coverage
 | Where each skill goes | `<knowledge>/mixtape/placements.toml`: only exceptions (agents off, only-projects, items kept outside); see `documents/skills.md` |
 | Hooks | `<knowledge>/hooks/<name>/` and `<repo>/.agents/hooks/<name>/`: a manifest (event, matcher, harnesses, optional machines) plus its script and any script it carries |
 | Subagents | `<knowledge>/agents/<name>.md`, linked into `~/.claude/agents` (Claude Code only, decision 0028) |
-| MCP servers | `<knowledge>/mcp.toml`: local (stdio) servers, written into each harness's MCP config by mixtaped (decision 0055); hub and remote servers, which the hub's gateway serves only from the commit the latest signed update pins, and which mixtaped writes into Claude Code's, OpenCode's and Pi's configs as the gateway's address plus a reference to the machine's token file |
+| MCP servers | `<knowledge>/mcp.toml`: local (stdio) servers, written into each harness's MCP config by mixtaped (decision 0055); hub and remote servers, which the hub's gateway serves only from the commit the latest signed update pins, plus the built-in `mixtape` server (`/gateway/mixtape`), which mixtaped writes into Claude Code's, OpenCode's and Pi's configs as the gateway's address plus a reference to the machine's token file |
 | MCP keys | `<state>/keystore/<name>.age` and `identity.txt` on the hub, never in git |
 | A hub-run server's own folder | `<state>/mcp-servers/<name>/`: `home` (its `HOME` and download cache) and `work` (where it starts); the only part of the hub's files it sees |
 | A machine's gateway token | `~/.local/state/mixtape-client/gateway/` on each machine (0600): the token in the three forms agents read it in; agents' configs name the files |

@@ -153,6 +153,7 @@ fn pair(
             adopt.push(dir);
         }
     }
+    let client_token = resp.token.clone();
     Config {
         hub: resp.hub,
         client_id: resp.client_id,
@@ -173,6 +174,13 @@ fn pair(
         last_digest: None,
     }
     .save(&paths.state)?;
+    // Mint this machine's gateway token while the hub is reachable so the built-in
+    // `mixtape` MCP server is wired automatically on the first pass.
+    if let Ok(gw_token) = http::gateway_token(&origin, &client_token)
+        && let Err(e) = mixtape_client::gateway::store(&paths.home, &gw_token)
+    {
+        eprintln!("note: {e}");
+    }
     println!(
         "Paired {} ({}) with {origin}.",
         request.machine, request.user

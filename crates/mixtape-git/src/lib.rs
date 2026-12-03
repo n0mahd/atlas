@@ -17,14 +17,31 @@ pub const MIXTAPE_TRAILER_KEY: &str = "Mixtape-Change";
 /// The trailer every commit the hub makes ends with, so later reads can tell the owner's
 /// own commits (made by hand) from Mixtape's, whatever its subject says.
 pub const MIXTAPE_TRAILER: &str = "Mixtape-Change: hub";
+/// The trailer commits made through the built-in Mixtape MCP server carry.
+pub const MIXTAPE_MCP_TRAILER: &str = "Mixtape-Change: mcp";
 
-/// `message` with [`MIXTAPE_TRAILER`] as its last paragraph (once).
+fn has_mixtape_trailer(message: &str) -> bool {
+    let prefix = format!("{MIXTAPE_TRAILER_KEY}:");
+    message.lines().any(|l| l.trim().starts_with(&prefix))
+}
+
+/// `message` with [`MIXTAPE_TRAILER`] as its last paragraph (once), preserving any
+/// existing `Mixtape-Change:` trailer such as [`MIXTAPE_MCP_TRAILER`].
 #[must_use]
 pub fn with_mixtape_trailer(message: &str) -> String {
-    if message.lines().any(|l| l.trim() == MIXTAPE_TRAILER) {
+    if has_mixtape_trailer(message) {
         return message.to_owned();
     }
     format!("{}\n\n{MIXTAPE_TRAILER}", message.trim_end())
+}
+
+/// `message` with [`MIXTAPE_MCP_TRAILER`] as its last paragraph (once).
+#[must_use]
+pub fn with_mcp_trailer(message: &str) -> String {
+    if has_mixtape_trailer(message) {
+        return message.to_owned();
+    }
+    format!("{}\n\n{MIXTAPE_MCP_TRAILER}", message.trim_end())
 }
 const PUSH_TIMEOUT: Duration = Duration::from_secs(90);
 

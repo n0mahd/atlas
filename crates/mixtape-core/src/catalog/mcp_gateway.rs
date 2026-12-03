@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
-use super::mcp::{HarnessFilter, McpError, McpKind, filled_in};
+use super::mcp::{BUILTIN_SERVER, HarnessFilter, McpError, McpKind, filled_in};
 use super::secret::{key_like_name, looks_secret, secret_env, secret_in_command};
 use crate::kernel::{HarnessKind, Slug};
 
@@ -221,6 +221,11 @@ impl GatewayServer {
                     .to_owned(),
             )
         })?;
+        if name.as_str() == BUILTIN_SERVER {
+            return Err(McpError::Invalid(format!(
+                "the name {BUILTIN_SERVER:?} is reserved for Mixtape's built-in MCP server"
+            )));
+        }
         if looks_secret(name.as_str()) {
             return Err(McpError::Secret("its name".to_owned()));
         }
@@ -541,5 +546,10 @@ mod tests {
         assert!(GatewayServer::new("x", d).is_err());
         assert_eq!(secret_ref("{secret:ok}"), Some("ok"));
         assert_eq!(secret_ref("{secret:Bad}"), None);
+
+        let mut reserved = def(McpKind::Remote);
+        reserved.url = Some("https://example.com/mcp".into());
+        let err = GatewayServer::new(BUILTIN_SERVER, reserved).unwrap_err();
+        assert!(err.to_string().contains("reserved"), "{err}");
     }
 }
