@@ -78,9 +78,9 @@ item, or as one gilt sparkles mark when every agent does; detail opens inline. M
 list machines, each with a row per agent. Project memory is the agent's own per-repo notes
 (Claude Code's `~/.claude/projects/<repo>/memory`), shown read-only.
 
-## 0015 · 2026-11-27 · Flat engraved Mixtape medallion logo
+## 0015 · 2026-11-27 · Flat engraved medallion logo (superseded by 0064)
 Replaced the placeholder SVG armillary sphere with a flat 2D maximalist engraved medallion
-inspired by the crouching verdigris Mixtape statue holding a gilt armillary sphere inside a
+inspired by a crouching verdigris statue holding a gilt armillary sphere inside a
 Greek-key ring with acanthus and star corners. Master multi-size PNGs live in `assets/logo/`
 (for desktop/Tauri packaging and launcher icons); `mixtape-web` embeds quantized web assets
 at `crates/mixtape-web/static/logo.png` and `favicon.png`.
@@ -101,8 +101,8 @@ per-repo memory stays read-only because it isn't in git.
 ## 0017 · 2026-11-27 · Public site is static, on Cloudflare
 The landing page (`site/`) is one static HTML page in the hub's design language, with no
 script. It leads with the problem (each agent keeps its own copy of the setup, so copies
-drift), then shows the fix. It is served by the Cloudflare Worker `mixtape-site` (assets
-only) at mixtape.abdlh.com, so it never depends on a home machine. Deploy: `npx wrangler
+drift), then shows the fix. It is served by a Cloudflare Worker (assets
+only; moved to `mixtapeai.dev` in decision 0065), so it never depends on a home machine. Deploy: `npx wrangler
 deploy` from `site/` with Cloudflare credentials in the environment. Fonts, grain, key and
 logo are copies of `mixtape-web`'s; change both together. The zone caches static files for
 hours, so rename an asset rather than editing it in place.
@@ -1559,7 +1559,7 @@ repo's history uses the product's name, alongside the `Mixtape-Change: hub` trai
 "changed outside Mixtape" count (decision 0040) still leaves out older trailer-less commits
 by subject (`review::hub_subject`).
 
-## 00XX · 2026-12-03 · Complete codebase and runtime rename to Mixtape
+## 0072 · 2026-12-03 · Complete codebase and runtime rename to Mixtape
 All crates (`crates/mixtape-*`), binaries (`mixtape-hub`, `mixtaped`), systemd and launchd
 units (`mixtape-hub.service`, `mixtaped.service`, `mixtaped.timer`, `mixtaped.plist` with
 label `dev.mixtapeai.mixtaped`), config/state/share/socket paths (`~/.config/mixtape`,
