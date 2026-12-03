@@ -167,7 +167,7 @@ exec "${shims}/../run-as" "$host" "$home" "$cmd"
     path.join(bin, "run-as"),
     `#!/bin/sh
 host="$1"; home="$2"; cmd="$3"
-exec setsid env -i PATH="${shims}:/usr/local/bin:/usr/bin:/bin" HOME="$home" USER=verify LANG=C.UTF-8 \\
+exec setsid -w env -i PATH="${shims}:/usr/local/bin:/usr/bin:/bin" HOME="$home" USER=verify LANG=C.UTF-8 \\
   XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" XDG_STATE_HOME="$home/.local/state" \\
   XDG_CACHE_HOME="$home/.cache" GIT_CONFIG_GLOBAL="$home/.gitconfig" GIT_CONFIG_NOSYSTEM=1 \\
   unshare -r -u sh -c 'hostname "$1" && exec sh -c "$2"' sh "$host" "$cmd"
