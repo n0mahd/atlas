@@ -1,10 +1,10 @@
 # Security
 
 The threats in `documents/architecture.md`, the trust model, `documents/guide/security.md`
-and the debt register's security notes, each driven against a real hub and a real atlasd.
+and the debt register's security notes, each driven against a real hub and a real mixtaped.
 These journeys play attackers, so they use raw HTTP (`request`, `rawRequest`); each test
 says which attacker it plays. They assert through public interfaces only (HTTP, the UI,
-atlasd, git remotes), never the hub's file layout: a compromised hub is played by
+mixtaped, git remotes), never the hub's file layout: a compromised hub is played by
 intercepting `GET /api/release` at the test proxy (`interceptRelease`), and expiry is
 driven by a clock shim (`e2e/lib/clock-shim.c`, `restartHubWithClock`, `advanceClock`).
 Only the secrets journey looks at files on disk, because leaked files are its subject. Tests marked `test.fail()` carry a `bug` annotation and are expected to fail
@@ -66,7 +66,7 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 | Passkey enrolment | `enrolment.spec.mjs`: first run claimed once; enrol needs a session and its CSRF token once a passkey exists; setup link works once; `enrolment-clock.spec.mjs`: first-run window closes, setup link expires |
 | Another tailnet device | `identity.spec.mjs` (no login, near-miss logins, socket 0600 in a 0700 folder); `stranger.spec.mjs` (login not allowed, forged header replaced by the proxy, no first-run enrolment); `sessions.spec.mjs`; `client-api.spec.mjs` |
 | Hub web process starting SSH sessions | `sessions.spec.mjs`: `POST /machines/pair/ssh` refused without session, CSRF or same origin |
-| Poisoned content (skills, memory, hooks) | `poisoned.spec.mjs` (sanitised rendering, CSP stops a beacon, editor shows text; scanner test); `paths.spec.mjs` (escaping hook flagged on the hub and never installed by atlasd) |
+| Poisoned content (skills, memory, hooks) | `poisoned.spec.mjs` (sanitised rendering, CSP stops a beacon, editor shows text; scanner test); `paths.spec.mjs` (escaping hook flagged on the hub and never installed by mixtaped) |
 | Secret leaks | `secrets.spec.mjs`: passkey private key, session cookie, CSRF token and used pairing code appear in no file of the world; each token only in its own 0600 machine file; hub state 0600/0700 |
 | Bad client writes | `updates.spec.mjs`: every refusal leaves the machine's files byte-identical; `paths.spec.mjs` |
 | Replay of an old release | `updates.spec.mjs`: update 1 after update 2 refused (no rollbacks); update 1 relabelled as 3 refused |
@@ -78,20 +78,20 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 | Another process on the hub machine | `socket.spec.mjs`: with the default `serve_uid` (root), the owner's login sent straight to the socket by a process of the hub's user is refused on pages, `/install`, the API and sign-in, and so is the proxy; the hub logs the refused user id; the same bytes get in when `serve_uid` is that user (control) |
 | Links in the store (debt register) | `paths.spec.mjs`: links out of the repo and to hidden files skipped and flagged; a link to a plain file inside the repo followed |
 | Path traversal | `paths.spec.mjs`: 25 encoded and plain traversals across every parameterised route read nothing; saves to traversal paths write nothing |
-| A compromised MCP package run on the hub | Rust: `crates/atlas-gateway/src/sandbox.rs` tests (`only_narrow_unhidden_paths_are_read`: `~`, `/`, `~/.ssh`, credential and agent stores, `~/.bash_history`, the state folder, a parent of it or a link into it, sockets, `/run`, `/dev`, `/proc`, `/sys` are never shown; `a_home_behind_a_link_is_walled_off_the_same`; `only_a_bubblewrap_root_alone_can_change_is_used`), `tests/sandbox.rs` `a_home_behind_a_link_hides_the_keystore_the_same`, `tests/hub_run.rs` (`each_start_gets_its_own_work_folder`, `a_changed_command_starts_with_an_empty_home`); `hub-sandbox.spec.mjs`: a hub server reads none of the keystore, its identity, `hub.toml`, the repos or `~/.ssh`, sees only its own folder of the state, and still answers a tool call with its key; `hub-sandbox-refused.spec.mjs`: without bubblewrap none starts; Rust: `crates/atlas-gateway/tests/sandbox.rs` (its `/tmp` and work folder are its own, the network works, a daemon dies with its server) |
+| A compromised MCP package run on the hub | Rust: `crates/mixtape-gateway/src/sandbox.rs` tests (`only_narrow_unhidden_paths_are_read`: `~`, `/`, `~/.ssh`, credential and agent stores, `~/.bash_history`, the state folder, a parent of it or a link into it, sockets, `/run`, `/dev`, `/proc`, `/sys` are never shown; `a_home_behind_a_link_is_walled_off_the_same`; `only_a_bubblewrap_root_alone_can_change_is_used`), `tests/sandbox.rs` `a_home_behind_a_link_hides_the_keystore_the_same`, `tests/hub_run.rs` (`each_start_gets_its_own_work_folder`, `a_changed_command_starts_with_an_empty_home`); `hub-sandbox.spec.mjs`: a hub server reads none of the keystore, its identity, `hub.toml`, the repos or `~/.ssh`, sees only its own folder of the state, and still answers a tool call with its key; `hub-sandbox-refused.spec.mjs`: without bubblewrap none starts; Rust: `crates/mixtape-gateway/tests/sandbox.rs` (its `/tmp` and work folder are its own, the network works, a daemon dies with its server) |
 
 ## How to get to it (owner's view)
 - Send: Settings → Updates → **Send now** (one passkey tap), or save an edit with
   "Send changes to my machines when I save" on.
 - Pair: Machines → **Pair** shows `curl … | sh -s -- <code>`; the journeys run
-  `atlasd pair <hub> <code>` with that code.
+  `mixtaped pair <hub> <code>` with that code.
 - CLI token: Settings → CLI tokens → name → **Create token**; revoke with the bin icon.
 - Unpair: Machines → **Unpair** on a client row.
 - Problems: the front page's **To Review**; hooks show **Script missing**.
 
 ## Journeys
-- `e2e/journeys/security/gateway.spec.mjs` (MCP part 2; desktop only): a machine's gateway token reaches only the servers its `machines` list allows and only their `tools`, and each key goes only to its own server (with positive controls); an unsent edit to mcp.toml is never served (a repointed address gets no request, so no key; a new server isn't reachable); the use log holds no arguments or results, and no key is in any file, git history or page; no token, a made-up one or an atlasd token is refused at the gateway, and a gateway token can't fetch updates.
-- `e2e/journeys/security/mcp.spec.mjs` (MCP slice 1; desktop only, nothing depends on the width): a key typed into the MCP form reaches no file, commit or log; a key held by a server set up by hand stays in that one file after Send and an atlasd run; a server written into mcp.toml outside Atlas is shown on "Check before sending" before it can be signed, with a right-to-left override shown as `\u{202E}`; a server pushed while the check page is open is not sent, and waits for its own look.
+- `e2e/journeys/security/gateway.spec.mjs` (MCP part 2; desktop only): a machine's gateway token reaches only the servers its `machines` list allows and only their `tools`, and each key goes only to its own server (with positive controls); an unsent edit to mcp.toml is never served (a repointed address gets no request, so no key; a new server isn't reachable); the use log holds no arguments or results, and no key is in any file, git history or page; no token, a made-up one or a mixtaped token is refused at the gateway, and a gateway token can't fetch updates.
+- `e2e/journeys/security/mcp.spec.mjs` (MCP slice 1; desktop only, nothing depends on the width): a key typed into the MCP form reaches no file, commit or log; a key held by a server set up by hand stays in that one file after Send and a mixtaped run; a server written into mcp.toml outside Mixtape is shown on "Check before sending" before it can be signed, with a right-to-left override shown as `\u{202E}`; a server pushed while the check page is open is not sent, and waits for its own look.
 - `e2e/journeys/security/hub-sandbox.spec.mjs` (desktop; screenshots at 1280 and 390, light and dark): a compromised hub-run MCP server, set up through the real hub with its key and sent in a signed update, tries to read the keystore identity, its own key's age file, `hub.toml`, the knowledge, skills and projects folders and `~/.ssh` and reads none; of the state folder it sees only `mcp-servers`; its tool call through the gateway still works and its key arrived; the check page flags it, by a red "!", with "Runs on the hub. Can use the network, read what Mixtape shows, and reach other services on this machine." (also the title of its "Hub" mark on the MCP page); a fake `bwrap` first on the hub's PATH is never run; the child's environment holds none of the hub's (its config path, `STATE_DIRECTORY`, a token) and a PATH of only folders it can see; the MCP page shows no warning.
 - `e2e/journeys/security/hub-sandbox-refused.spec.mjs` (desktop; screenshots at 1280 and 390, light and dark): a hub whose PATH has no `bwrap` logs that hub-run servers won't start, never starts one (not even its folder), and the MCP page marks it with a red "!" titled "Not started: this hub can't isolate servers (install bubblewrap)"; also the short Outside Mixtape notes.
 - `e2e/journeys/security/identity.spec.mjs`: no Tailscale login: every route is refused; a login that differs from an allowed one is refused; the socket is closed to other users.
@@ -115,11 +115,11 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
   Machines page listing each machine's refusal reason, To Review listing skipped links
   and the escaping hook, the poisoned pages rendered inert, a stranger refused, the
   framed hub replaced by Chromium's error page.
-- Side effects asserted: atlasd's exit code and its "refused release N: …" line; a hash
+- Side effects asserted: mixtaped's exit code and its "refused release N: …" line; a hash
   of every file in the machine's home before and after a refused run; the hub state
   folder and each repo's HEAD before and after 128 refused writes; files under the world
   root searched for each secret; file modes of the state folder and token files.
-- Annotations: `atlasd said` (substitution case), `atlasd` (paths), `frame url`, and
+- Annotations: `mixtaped said` (substitution case), `mixtaped` (paths), `frame url`, and
   `bug` on expected failures.
 
 ## Paper only: green here doesn't mean covered
@@ -130,23 +130,23 @@ says why, so a green run isn't read as proof of them.
 - **Tailscale identity (`tailscale serve`)**: the test proxy stands in for Tailscale and
   always adds the identity, so removing Tailscale's own check fails nothing. The proxy
   runs as the same user as the test, so a connection from a different user id that is
-  accepted (real tailscaled, as root) is never made; `crates/atlas-web/tests/peer.rs`
+  accepted (real tailscaled, as root) is never made; `crates/mixtape-web/tests/peer.rs`
   has the same limit.
 - **SSH target check and the target after `--`**: there is no real SSH host to attack; the
   fake `ssh` runs whatever it is given.
 - **`Secret<T>` (no Debug/Display/Serialize, zeroed on drop)**: a type-level rule; the
   secrets journey only sees what reaches a file or log, not values held in memory.
-- **Atomic writes in atlasd**: nothing injects a crash mid-write, so a non-atomic write
+- **Atomic writes in mixtaped**: nothing injects a crash mid-write, so a non-atomic write
   would still pass every journey.
-- **atlasd's own tree-hash comparison**: git's object check refuses a tampered tree
-  first, so removing atlasd's comparison fails no journey.
+- **mixtaped's own tree-hash comparison**: git's object check refuses a tampered tree
+  first, so removing mixtaped's comparison fails no journey.
 - **Supply chain (cargo-deny, locked deps, pinned actions, signed binaries)**: outside
   what an end-to-end run can exercise.
 - **Content scanner**: not built yet (architecture.md marks it planned);
   `poisoned.spec.mjs` asserts its flag as an expected failure until it exists.
 
 ## Gaps
-- atlasd's own tree-hash comparison is not reached: an object stored under the pinned id
+- mixtaped's own tree-hash comparison is not reached: an object stored under the pinned id
   is refused earlier by git's object hash check. Reaching it needs a SHA-1 collision.
 - Session expiry (12 hours), passkey-flow expiry (5 minutes) and pending-update expiry
   (10 minutes) aren't driven yet; the clock shim could drive them.
@@ -156,12 +156,12 @@ says why, so a green run isn't read as proof of them.
 - MCP keys and the keystore don't exist yet.
 
 ## Gotchas
-- atlasd must run asynchronously: the proxy runs in the test's own event loop, so a
-  synchronous atlasd that talks to the hub deadlocks. These specs use `atlasd(m, ...)`
+- mixtaped must run asynchronously: the proxy runs in the test's own event loop, so a
+  synchronous mixtaped that talks to the hub deadlocks. These specs use `mixtaped(m, ...)`
   from `e2e/lib/security.mjs`.
 - Before restarting a stopped hub, delete its stale socket, or the wait for the socket
   returns before the new hub listens.
-- atlasd writes nothing on a machine without a harness; `pairedMachine` creates
+- mixtaped writes nothing on a machine without a harness; `pairedMachine` creates
   `~/.claude` so a run has something to write.
 - To make a pinned commit unreachable, amend it (rewrite history); a commit on top keeps
   it reachable and `git gc` won't prune it.
@@ -171,7 +171,7 @@ says why, so a green run isn't read as proof of them.
 - `test.use` with worker options must be top-level, so the stranger world is its own file.
 - One virtual authenticator can't enrol a second passkey for the same hub (WebAuthn's
   excludeCredentials); add a fresh authenticator, as the owner would use another device.
-- The clock shim moves the wall clock and the monotonic clock. Run `atlas-hub setup`
+- The clock shim moves the wall clock and the monotonic clock. Run `mixtape-hub setup`
   through `hubCliWithClock` so the link is issued on the hub's clock.
 - Header values are trimmed by HTTP, so `"owner@github "` is the allowed login, not a
   near miss.

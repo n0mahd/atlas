@@ -1,16 +1,16 @@
 // A read-only look at a real, deployed hub: every screen renders for this machine's
 // Tailscale login, with no console errors or CSP violations, and desktop styles applied.
 // It never signs in and refuses to send anything but GET for a page, so it cannot change
-// the hub. Runs only when ATLAS_VERIFY_LIVE is the hub's address (never written in the
+// the hub. Runs only when MIXTAPE_VERIFY_LIVE is the hub's address (never written in the
 // repo); screenshots of the real data stay in the run folder, which git ignores.
 //
-//   ATLAS_VERIFY_LIVE=https://<hub> npx playwright test journeys/live --project desktop
+//   MIXTAPE_VERIFY_LIVE=https://<hub> npx playwright test journeys/live --project desktop
 
 import { test as base, expect } from "@playwright/test";
 
-const LIVE = process.env.ATLAS_VERIFY_LIVE;
+const LIVE = process.env.MIXTAPE_VERIFY_LIVE;
 const test = base;
-test.skip(!LIVE, "set ATLAS_VERIFY_LIVE to a deployed hub's address to run this");
+test.skip(!LIVE, "set MIXTAPE_VERIFY_LIVE to a deployed hub's address to run this");
 test.use({ baseURL: LIVE, ignoreHTTPSErrors: false });
 
 const SCREENS = ["/", "/skills", "/instructions", "/memory", "/hooks", "/mcp", "/machines"];

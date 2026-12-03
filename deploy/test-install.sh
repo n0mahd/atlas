@@ -28,15 +28,15 @@ make_release() {
   local dir="$1" arch
   arch="$(uname -m)"
   mkdir -p "$dir"
-  printf '#!/usr/bin/env bash\necho "Open this link to add a passkey (works once, for 15 minutes):"\necho\necho "  https://hub.example.ts.net:7443/setup/0123abcd"\n' >"$dir/atlas-hub-linux-$arch"
-  chmod +x "$dir/atlas-hub-linux-$arch"
+  printf '#!/usr/bin/env bash\necho "Open this link to add a passkey (works once, for 15 minutes):"\necho\necho "  https://hub.example.ts.net:7443/setup/0123abcd"\n' >"$dir/mixtape-hub-linux-$arch"
+  chmod +x "$dir/mixtape-hub-linux-$arch"
   local f
-  for f in atlasd-linux-x86_64 atlasd-linux-aarch64 atlasd-macos-x86_64 atlasd-macos-aarch64; do
+  for f in mixtaped-linux-x86_64 mixtaped-linux-aarch64 mixtaped-macos-x86_64 mixtaped-macos-aarch64; do
     printf 'prebuilt %s\n' "$f" >"$dir/$f"
     chmod +x "$dir/$f"
   done
-  tar -C "$repo" -czf "$dir/atlas-deploy.tar.gz" deploy/install.sh deploy/atlas-hub.service deploy/hub.example.toml
-  (cd "$dir" && LC_ALL=C sha256sum atlas-deploy.tar.gz "atlas-hub-linux-$arch" atlasd-linux-x86_64 atlasd-linux-aarch64 atlasd-macos-x86_64 atlasd-macos-aarch64 >SHA256SUMS)
+  tar -C "$repo" -czf "$dir/mixtape-deploy.tar.gz" deploy/install.sh deploy/mixtape-hub.service deploy/hub.example.toml
+  (cd "$dir" && LC_ALL=C sha256sum mixtape-deploy.tar.gz "mixtape-hub-linux-$arch" mixtaped-linux-x86_64 mixtaped-linux-aarch64 mixtaped-macos-x86_64 mixtaped-macos-aarch64 >SHA256SUMS)
 }
 
 # A fresh world: $home, $bin, $log. Pass tool names to leave out.
@@ -68,9 +68,9 @@ done
 [[ -z "${STUB_CURL_FAIL:-}" ]] || { echo "curl: (7) Failed to connect" >&2; exit 7; }
 if [[ "$url" == */releases/latest ]]; then
   if [[ -n "${STUB_RELEASE_DIR:-}" ]]; then
-    eff="https://github.com/n0mahd/atlas/releases/tag/${STUB_RELEASE_TAG:-v0.1.0}"
+    eff="https://github.com/n0mahd/mixtape/releases/tag/${STUB_RELEASE_TAG:-v0.1.0}"
   else
-    eff="https://github.com/n0mahd/atlas/releases"
+    eff="https://github.com/n0mahd/mixtape/releases"
   fi
   [[ -n "$write_out" ]] && printf "%s" "$eff"
   exit 0
@@ -91,7 +91,7 @@ case "$*" in
   "--user show-environment") [[ -z "${STUB_NO_USER_BUS:-}" ]] || { echo "Failed to connect to bus" >&2; exit 1; } ;;
   "--user is-active"*) [[ -z "${STUB_INACTIVE:-}" ]] ;;
 esac'
-  stub journalctl 'echo "atlas-hub: allowed_logins is empty, so nobody could get in"'
+  stub journalctl 'echo "mixtape-hub: allowed_logins is empty, so nobody could get in"'
   stub loginctl 'echo "loginctl $*" >>"$STUB_LOG"; [[ -z "${STUB_NO_LINGER:-}" ]]'
   stub sudo 'echo "sudo $*" >>"$STUB_LOG"; exec "$@"'
   stub rustup '[[ -n "${STUB_MUSL:-}" ]] && echo "$(uname -m)-unknown-linux-musl"; echo "$(uname -m)-unknown-linux-gnu"'
@@ -100,12 +100,12 @@ esac'
 t=""; p=""; while (($#)); do case "$1" in --target) t="$2/"; shift ;; -p) p="$2" ;; esac; shift; done
 [[ -n "$t" && -n "${STUB_MUSL_FAILS:-}" ]] && { echo "error: linking with cc failed" >&2; exit 101; }
 d="$CARGO_TARGET_DIR/${t}release"; mkdir -p "$d"
-if [[ "$p" == atlas-hub ]]; then
-  printf "#!/usr/bin/env bash\necho \"Open this link to add a passkey (works once, for 15 minutes):\"\necho\necho \"  https://hub.example.ts.net:7443/setup/0123abcd\"\n" >"$d/atlas-hub"
+if [[ "$p" == mixtape-hub ]]; then
+  printf "#!/usr/bin/env bash\necho \"Open this link to add a passkey (works once, for 15 minutes):\"\necho\necho \"  https://hub.example.ts.net:7443/setup/0123abcd\"\n" >"$d/mixtape-hub"
 else
-  echo "atlasd ${t:-native}" >"$d/atlasd"
+  echo "mixtaped ${t:-native}" >"$d/mixtaped"
 fi
-chmod +x "$d/atlas-hub" "$d/atlasd" 2>/dev/null || true'
+chmod +x "$d/mixtape-hub" "$d/mixtaped" 2>/dev/null || true'
   for t in "$@"; do rm -f "$bin/$t"; done
 }
 
@@ -171,13 +171,13 @@ check "starter repo has one commit" test "$("$real_git" -C "$k" rev-list --count
 check "starter repo is on main" test "$("$real_git" -C "$k" branch --show-current 2>/dev/null)" = main
 check "starter repo has the layout" test -f "$k/AGENTS.md" -a -d "$k/skills" -a -d "$k/memory" -a -d "$k/hooks"
 check "tells you to push it" says "push -u origin main"
-check "config lets in the Tailscale login" grep -q 'allowed_logins = \["you@example"\]' "$home/.config/atlas/hub.toml"
+check "config lets in the Tailscale login" grep -q 'allowed_logins = \["you@example"\]' "$home/.config/mixtape/hub.toml"
 check "says the machine's own login is let in" says "can open the hub through this machine's own Tailscale login"
-check "config has no public_skills" bash -c "! grep -q public_skills '$home/.config/atlas/hub.toml'"
-check "config has no projects_dir" bash -c "! grep -q projects_dir '$home/.config/atlas/hub.toml'"
-check "unit is a copy, not a link" test -f "$home/.config/systemd/user/atlas-hub.service" -a ! -L "$home/.config/systemd/user/atlas-hub.service"
-check "atlasd build is where the hub serves it" test -x "$w/state/atlas-hub/dist/atlasd-linux-$(uname -m)"
-check "says a native atlasd suits similar systems" says "similar or newer Linux"
+check "config has no public_skills" bash -c "! grep -q public_skills '$home/.config/mixtape/hub.toml'"
+check "config has no projects_dir" bash -c "! grep -q projects_dir '$home/.config/mixtape/hub.toml'"
+check "unit is a copy, not a link" test -f "$home/.config/systemd/user/mixtape-hub.service" -a ! -L "$home/.config/systemd/user/mixtape-hub.service"
+check "mixtaped build is where the hub serves it" test -x "$w/state/mixtape-hub/dist/mixtaped-linux-$(uname -m)"
+check "says a native mixtaped suits similar systems" says "similar or newer Linux"
 check "shows tailscale serve's output" says "Available within your tailnet"
 check "prints the setup link" says "/setup/0123abcd"
 check "no Skills or Projects folders made" test ! -e "$home/Skills" -a ! -e "$home/Projects"
@@ -186,8 +186,8 @@ case_name=optional-folders
 world "$case_name"
 mkdir "$home/Skills" "$home/Projects"
 run
-check "config names ~/Skills" grep -q 'public_skills = "~/Skills"' "$home/.config/atlas/hub.toml"
-check "config names ~/Projects" grep -q 'projects_dir = "~/Projects"' "$home/.config/atlas/hub.toml"
+check "config names ~/Skills" grep -q 'public_skills = "~/Skills"' "$home/.config/mixtape/hub.toml"
+check "config names ~/Projects" grep -q 'projects_dir = "~/Projects"' "$home/.config/mixtape/hub.toml"
 
 case_name=existing-knowledge
 world "$case_name"
@@ -205,12 +205,12 @@ check "notes the missing upstream" says "has no upstream branch"
 
 case_name=existing-config
 world "$case_name"
-mkdir -p "$home/.config/atlas" "$home/Knowledge"
-printf 'allowed_logins = ["someone@else"]\nknowledge = "~/Knowledge"\npublic_url = "https://hub.example.ts.net:7443"\n' >"$home/.config/atlas/hub.toml"
-before="$(cat "$home/.config/atlas/hub.toml")"
+mkdir -p "$home/.config/mixtape" "$home/Knowledge"
+printf 'allowed_logins = ["someone@else"]\nknowledge = "~/Knowledge"\npublic_url = "https://hub.example.ts.net:7443"\n' >"$home/.config/mixtape/hub.toml"
+before="$(cat "$home/.config/mixtape/hub.toml")"
 run
 check "succeeds" test "$status" -eq 0
-check "config untouched" test "$(cat "$home/.config/atlas/hub.toml")" = "$before"
+check "config untouched" test "$(cat "$home/.config/mixtape/hub.toml")" = "$before"
 check "says it keeps the config" says "keep your existing"
 
 case_name=serve-fails
@@ -240,13 +240,13 @@ run STUB_MUSL=1 STUB_MUSL_FAILS=1
 check "succeeds" test "$status" -eq 0
 check "tried the static build" grep -q -- '--target .*-unknown-linux-musl' "$log"
 check "falls back to a native build" says "static build didn't link"
-check "native build is served" grep -q native "$w/state/atlas-hub/dist/atlasd-linux-$(uname -m)"
+check "native build is served" grep -q native "$w/state/mixtape-hub/dist/mixtaped-linux-$(uname -m)"
 
 case_name=musl-works
 world "$case_name"
 run STUB_MUSL=1
 check "succeeds" test "$status" -eq 0
-check "static build is served" grep -q musl "$w/state/atlas-hub/dist/atlasd-linux-$(uname -m)"
+check "static build is served" grep -q musl "$w/state/mixtape-hub/dist/mixtaped-linux-$(uname -m)"
 
 case_name=bad-url
 world "$case_name"
@@ -294,7 +294,7 @@ make_tagged_clone() {
   local dir="$1" tag="$2"
   mkdir -p "$dir/deploy"
   touch "$dir/Cargo.toml"
-  cp "$repo/deploy/install.sh" "$repo/deploy/atlas-hub.service" "$repo/deploy/hub.example.toml" "$dir/deploy/"
+  cp "$repo/deploy/install.sh" "$repo/deploy/mixtape-hub.service" "$repo/deploy/hub.example.toml" "$dir/deploy/"
   "$real_git" -C "$dir" init -q -b main
   "$real_git" -C "$dir" add -A
   HOME="$home" "$real_git" -C "$dir" commit -q -m "release $tag"
@@ -323,12 +323,12 @@ out="$(env -i HOME="$home" PATH="$bin" USER=tester STUB_LOG="$log" \
   bash "$clone/deploy/install.sh" https://hub.example.ts.net:7443 </dev/null 2>&1)" || status=$?
 check "succeeds on matching tag without cargo" test "$status" -eq 0
 check "did not build" no_build
-check "hub binary installed" test -x "$home/.local/bin/atlas-hub"
-check "all four atlasd builds installed" test \
-  -x "$w/state/atlas-hub/dist/atlasd-linux-x86_64" \
-  -a -x "$w/state/atlas-hub/dist/atlasd-linux-aarch64" \
-  -a -x "$w/state/atlas-hub/dist/atlasd-macos-x86_64" \
-  -a -x "$w/state/atlas-hub/dist/atlasd-macos-aarch64"
+check "hub binary installed" test -x "$home/.local/bin/mixtape-hub"
+check "all four mixtaped builds installed" test \
+  -x "$w/state/mixtape-hub/dist/mixtaped-linux-x86_64" \
+  -a -x "$w/state/mixtape-hub/dist/mixtaped-linux-aarch64" \
+  -a -x "$w/state/mixtape-hub/dist/mixtaped-macos-x86_64" \
+  -a -x "$w/state/mixtape-hub/dist/mixtaped-macos-aarch64"
 
 case_name=clone-matching-tag-falls-back
 world "$case_name"
@@ -353,12 +353,12 @@ check "did not build" no_build
 check "resolves latest tag once" test "$(grep -c '/releases/latest' "$log")" -eq 1
 check "uses resolved tag URL for downloads" grep -q '/releases/download/v0.1.0/SHA256SUMS' "$log"
 check "all curl calls enforce https/tls1.2" all_curl_https
-check "hub binary installed" test -x "$home/.local/bin/atlas-hub"
-check "all four atlasd builds installed" test \
-  -x "$w/state/atlas-hub/dist/atlasd-linux-x86_64" \
-  -a -x "$w/state/atlas-hub/dist/atlasd-linux-aarch64" \
-  -a -x "$w/state/atlas-hub/dist/atlasd-macos-x86_64" \
-  -a -x "$w/state/atlas-hub/dist/atlasd-macos-aarch64"
+check "hub binary installed" test -x "$home/.local/bin/mixtape-hub"
+check "all four mixtaped builds installed" test \
+  -x "$w/state/mixtape-hub/dist/mixtaped-linux-x86_64" \
+  -a -x "$w/state/mixtape-hub/dist/mixtaped-linux-aarch64" \
+  -a -x "$w/state/mixtape-hub/dist/mixtaped-macos-x86_64" \
+  -a -x "$w/state/mixtape-hub/dist/mixtaped-macos-aarch64"
 check "prints the setup link" says "/setup/0123abcd"
 
 case_name=build-flag-ignores-release
@@ -374,27 +374,27 @@ case_name=download-bad-hub-checksum
 world "$case_name" cargo
 rel="$w/release"
 make_release "$rel"
-printf 'tampered\n' >>"$rel/atlas-hub-linux-$(uname -m)"
+printf 'tampered\n' >>"$rel/mixtape-hub-linux-$(uname -m)"
 run_install STUB_RELEASE_DIR="$rel" -- --download
 check "exits non-zero" failed
 check "reports checksum mismatch" says "Checksum mismatch"
-check "hub not installed" test ! -e "$home/.local/bin/atlas-hub"
-check "config not written" test ! -e "$home/.config/atlas/hub.toml"
+check "hub not installed" test ! -e "$home/.local/bin/mixtape-hub"
+check "config not written" test ! -e "$home/.config/mixtape/hub.toml"
 check "knowledge repo not created" test ! -e "$home/Knowledge"
-check "dist not populated" test ! -e "$w/state/atlas-hub/dist"
+check "dist not populated" test ! -e "$w/state/mixtape-hub/dist"
 check "tailscale serve not called" bash -c "! grep -q '^tailscale serve' '$log'"
 
-case_name=download-bad-atlasd-checksum
+case_name=download-bad-mixtaped-checksum
 world "$case_name" cargo
 rel="$w/release"
 make_release "$rel"
-printf 'tampered\n' >>"$rel/atlasd-macos-aarch64"
+printf 'tampered\n' >>"$rel/mixtaped-macos-aarch64"
 run_install STUB_RELEASE_DIR="$rel" -- --download
 check "exits non-zero" failed
 check "reports checksum mismatch" says "Checksum mismatch"
-check "hub not installed when atlasd fails" test ! -e "$home/.local/bin/atlas-hub"
-check "dist not populated" test ! -e "$w/state/atlas-hub/dist"
-check "service not written" test ! -e "$home/.config/systemd/user/atlas-hub.service"
+check "hub not installed when mixtaped fails" test ! -e "$home/.local/bin/mixtape-hub"
+check "dist not populated" test ! -e "$w/state/mixtape-hub/dist"
+check "service not written" test ! -e "$home/.config/systemd/user/mixtape-hub.service"
 
 case_name=empty-sha256sums-install
 world "$case_name" cargo
@@ -404,22 +404,22 @@ make_release "$rel"
 run_install STUB_RELEASE_DIR="$rel" -- --download
 check "exits non-zero" failed
 check "says SHA256SUMS has no entry" says "SHA256SUMS has no entry"
-check "hub not installed" test ! -e "$home/.local/bin/atlas-hub"
+check "hub not installed" test ! -e "$home/.local/bin/mixtape-hub"
 
 case_name=missing-hub-line-sha256sums
 world "$case_name" cargo
 rel="$w/release"
 make_release "$rel"
-grep -v "atlas-hub-linux-$(uname -m)" "$rel/SHA256SUMS" >"$rel/SHA256SUMS.new"
+grep -v "mixtape-hub-linux-$(uname -m)" "$rel/SHA256SUMS" >"$rel/SHA256SUMS.new"
 mv "$rel/SHA256SUMS.new" "$rel/SHA256SUMS"
 run_install STUB_RELEASE_DIR="$rel" -- --download
 check "exits non-zero" failed
-check "says SHA256SUMS has no entry for hub" says "SHA256SUMS has no entry for atlas-hub-linux-$(uname -m)"
-check "hub not installed" test ! -e "$home/.local/bin/atlas-hub"
+check "says SHA256SUMS has no entry for hub" says "SHA256SUMS has no entry for mixtape-hub-linux-$(uname -m)"
+check "hub not installed" test ! -e "$home/.local/bin/mixtape-hub"
 
 case_name=non-https-release-url-install
 world "$case_name" cargo
-run_install ATLAS_RELEASE_URL="http://example.com/rel" -- --download
+run_install MIXTAPE_RELEASE_URL="http://example.com/rel" -- --download
 check "exits non-zero" failed
 check "refuses non-https URL" says "must start with https://"
 check "did not curl" bash -c "! grep -q '^curl' '$log'"
@@ -431,35 +431,35 @@ make_release "$rel"
 run_get STUB_RELEASE_DIR="$rel" STUB_RELEASE_TAG=v0.1.0
 check "succeeds without a clone or cargo" test "$status" -eq 0
 check "resolves latest release only once across get.sh and install.sh" test "$(grep -c '/releases/latest' "$log")" -eq 1
-check "uses resolved tag URL for archive and binaries" grep -q '/releases/download/v0.1.0/atlas-deploy.tar.gz' "$log"
+check "uses resolved tag URL for archive and binaries" grep -q '/releases/download/v0.1.0/mixtape-deploy.tar.gz' "$log"
 check "all curl calls enforce https/tls1.2" all_curl_https
-check "hub binary installed" test -x "$home/.local/bin/atlas-hub"
-check "all four atlasd builds installed" test \
-  -x "$w/state/atlas-hub/dist/atlasd-linux-x86_64" \
-  -a -x "$w/state/atlas-hub/dist/atlasd-linux-aarch64" \
-  -a -x "$w/state/atlas-hub/dist/atlasd-macos-x86_64" \
-  -a -x "$w/state/atlas-hub/dist/atlasd-macos-aarch64"
-check "unit installed" test -f "$home/.config/systemd/user/atlas-hub.service"
+check "hub binary installed" test -x "$home/.local/bin/mixtape-hub"
+check "all four mixtaped builds installed" test \
+  -x "$w/state/mixtape-hub/dist/mixtaped-linux-x86_64" \
+  -a -x "$w/state/mixtape-hub/dist/mixtaped-linux-aarch64" \
+  -a -x "$w/state/mixtape-hub/dist/mixtaped-macos-x86_64" \
+  -a -x "$w/state/mixtape-hub/dist/mixtaped-macos-aarch64"
+check "unit installed" test -f "$home/.config/systemd/user/mixtape-hub.service"
 check "prints the setup link" says "/setup/0123abcd"
 
 case_name=get-sh-no-release-yet
 world "$case_name" cargo
 run_get
 check "exits non-zero" failed
-check "says no release published yet" says "No Atlas release has been published yet"
+check "says no release published yet" says "No Mixtape release has been published yet"
 check "tells user to run deploy/install.sh --build" says "deploy/install.sh --build"
-check "hub not installed" test ! -e "$home/.local/bin/atlas-hub"
+check "hub not installed" test ! -e "$home/.local/bin/mixtape-hub"
 
 case_name=get-sh-bad-checksum
 world "$case_name" cargo
 rel="$w/release"
 make_release "$rel"
-printf 'tampered\n' >>"$rel/atlas-deploy.tar.gz"
+printf 'tampered\n' >>"$rel/mixtape-deploy.tar.gz"
 run_get STUB_RELEASE_DIR="$rel"
 check "exits non-zero" failed
 check "reports checksum mismatch" says "Checksum mismatch"
-check "hub not installed" test ! -e "$home/.local/bin/atlas-hub"
-check "config not written" test ! -e "$home/.config/atlas/hub.toml"
+check "hub not installed" test ! -e "$home/.local/bin/mixtape-hub"
+check "config not written" test ! -e "$home/.config/mixtape/hub.toml"
 
 case_name=get-sh-empty-sha256sums
 world "$case_name" cargo
@@ -468,23 +468,23 @@ make_release "$rel"
 : >"$rel/SHA256SUMS"
 run_get STUB_RELEASE_DIR="$rel"
 check "exits non-zero" failed
-check "says SHA256SUMS has no entry" says "SHA256SUMS has no entry for atlas-deploy.tar.gz"
-check "hub not installed" test ! -e "$home/.local/bin/atlas-hub"
+check "says SHA256SUMS has no entry" says "SHA256SUMS has no entry for mixtape-deploy.tar.gz"
+check "hub not installed" test ! -e "$home/.local/bin/mixtape-hub"
 
 case_name=get-sh-missing-archive-line
 world "$case_name" cargo
 rel="$w/release"
 make_release "$rel"
-grep -v 'atlas-deploy.tar.gz' "$rel/SHA256SUMS" >"$rel/SHA256SUMS.new"
+grep -v 'mixtape-deploy.tar.gz' "$rel/SHA256SUMS" >"$rel/SHA256SUMS.new"
 mv "$rel/SHA256SUMS.new" "$rel/SHA256SUMS"
 run_get STUB_RELEASE_DIR="$rel"
 check "exits non-zero" failed
-check "says SHA256SUMS has no entry" says "SHA256SUMS has no entry for atlas-deploy.tar.gz"
-check "hub not installed" test ! -e "$home/.local/bin/atlas-hub"
+check "says SHA256SUMS has no entry" says "SHA256SUMS has no entry for mixtape-deploy.tar.gz"
+check "hub not installed" test ! -e "$home/.local/bin/mixtape-hub"
 
 case_name=non-https-release-url-get
 world "$case_name" cargo
-run_get ATLAS_RELEASE_URL="http://example.com/rel"
+run_get MIXTAPE_RELEASE_URL="http://example.com/rel"
 check "exits non-zero" failed
 check "refuses non-https URL" says "must start with https://"
 check "did not curl" bash -c "! grep -q '^curl' '$log'"
@@ -502,12 +502,12 @@ if mawk_path="$(command -v mawk 2>/dev/null)"; then
   make_release "$rel"
   run_get STUB_RELEASE_DIR="$rel" STUB_RELEASE_TAG=v0.1.0
   check "get.sh + install.sh succeed under mawk" test "$status" -eq 0
-  check "hub installed under mawk" test -x "$home/.local/bin/atlas-hub"
-  check "all four atlasd builds installed under mawk" test \
-    -x "$w/state/atlas-hub/dist/atlasd-linux-x86_64" \
-    -a -x "$w/state/atlas-hub/dist/atlasd-linux-aarch64" \
-    -a -x "$w/state/atlas-hub/dist/atlasd-macos-x86_64" \
-    -a -x "$w/state/atlas-hub/dist/atlasd-macos-aarch64"
+  check "hub installed under mawk" test -x "$home/.local/bin/mixtape-hub"
+  check "all four mixtaped builds installed under mawk" test \
+    -x "$w/state/mixtape-hub/dist/mixtaped-linux-x86_64" \
+    -a -x "$w/state/mixtape-hub/dist/mixtaped-linux-aarch64" \
+    -a -x "$w/state/mixtape-hub/dist/mixtaped-macos-x86_64" \
+    -a -x "$w/state/mixtape-hub/dist/mixtaped-macos-aarch64"
 fi
 
 if dash_path="$(command -v dash 2>/dev/null)"; then
@@ -519,7 +519,7 @@ if dash_path="$(command -v dash 2>/dev/null)"; then
   make_release "$rel"
   run_get --sh "$dash_path" STUB_RELEASE_DIR="$rel" STUB_RELEASE_TAG=v0.1.0
   check "get.sh succeeds under dash" test "$status" -eq 0
-  check "hub installed under dash" test -x "$home/.local/bin/atlas-hub"
+  check "hub installed under dash" test -x "$home/.local/bin/mixtape-hub"
 fi
 
 if busybox_path="$(command -v busybox 2>/dev/null)"; then
@@ -532,7 +532,7 @@ if busybox_path="$(command -v busybox 2>/dev/null)"; then
     make_release "$rel"
     run_get STUB_RELEASE_DIR="$rel" STUB_RELEASE_TAG=v0.1.0
     check "get.sh + install.sh succeed under busybox awk" test "$status" -eq 0
-    check "hub installed under busybox awk" test -x "$home/.local/bin/atlas-hub"
+    check "hub installed under busybox awk" test -x "$home/.local/bin/mixtape-hub"
   fi
   if "$busybox_path" sh -c 'exit 0' 2>/dev/null; then
     tested_interpreters+=("busybox-sh=$busybox_path")
@@ -542,7 +542,7 @@ if busybox_path="$(command -v busybox 2>/dev/null)"; then
     make_release "$rel"
     run_get --sh "$busybox_path sh" STUB_RELEASE_DIR="$rel" STUB_RELEASE_TAG=v0.1.0
     check "get.sh succeeds under busybox sh" test "$status" -eq 0
-    check "hub installed under busybox sh" test -x "$home/.local/bin/atlas-hub"
+    check "hub installed under busybox sh" test -x "$home/.local/bin/mixtape-hub"
   fi
 fi
 

@@ -67,14 +67,14 @@ export async function strangerPage(browser, world, info, credentials = []) {
 }
 
 /**
- * Runs atlasd on machine `m` without blocking. `m.atlasd()` uses execFileSync, which
- * stalls this process's event loop, and with it the world's proxy, so any atlasd command
+ * Runs mixtaped on machine `m` without blocking. `m.mixtaped()` uses execFileSync, which
+ * stalls this process's event loop, and with it the world's proxy, so any mixtaped command
  * that talks to the hub (pair, run) can't get an answer. Resolves to { code, out, ms }.
  */
-export function atlasdAsync(m, ...args) {
+export function mixtapedAsync(m, ...args) {
   return new Promise((resolve) => {
     const t0 = Date.now();
-    const p = spawn(path.join(BIN, "atlasd"), args, { env: sandboxEnv(m.home), stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn(path.join(BIN, "mixtaped"), args, { env: sandboxEnv(m.home), stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     p.stdout.on("data", (c) => (out += c));
     p.stderr.on("data", (c) => (out += c));
@@ -82,14 +82,14 @@ export function atlasdAsync(m, ...args) {
   });
 }
 
-/** The one-time code inside `atlas-hub pair-code`'s printed install command. */
+/** The one-time code inside `mixtape-hub pair-code`'s printed install command. */
 export function pairCodeFrom(output) {
   const m = output.match(/sh -s -- (\S+)/);
   if (!m) throw new Error(`no pairing code in:\n${output}`);
   return m[1];
 }
 
-/** The setup link `atlas-hub setup` prints. */
+/** The setup link `mixtape-hub setup` prints. */
 export function setupLinkFrom(output) {
   const m = output.match(/(https?:\/\/\S+\/setup\/\S+)/);
   if (!m) throw new Error(`no setup link in:\n${output}`);

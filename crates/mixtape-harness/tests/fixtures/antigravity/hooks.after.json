@@ -1,0 +1,65 @@
+{
+  "lint-checker": {
+    "PostToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/lint.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "mixtape:format-on-save": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/mixtape/store/hooks/format-on-save/run.sh",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  },
+  "safety-gate": {
+    "enabled": false,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "command": "./scripts/safety-check.sh"
+          }
+        ]
+      }
+    ]
+  },
+  "mixtape:guard": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/mixtape/store/hooks/guard/run.sh",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  },
+  "mixtape:session-note": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "/opt/mixtape/store/hooks/session-note/run.sh"
+      }
+    ]
+  }
+}

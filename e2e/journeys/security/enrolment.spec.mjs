@@ -1,6 +1,6 @@
 // Passkey enrolment: the first passkey comes from the allowed Tailscale login during the
 // first-run window, once. After that, another passkey needs a session or a one-time
-// setup link from `atlas-hub setup` on the hub. Attacker: another device on the owner's
+// setup link from `mixtape-hub setup` on the hub. Attacker: another device on the owner's
 // tailnet (so the login passes) with no session, trying to add its own passkey.
 
 import { swapAuthenticator } from "../../lib/catalog.mjs";
@@ -61,7 +61,7 @@ test("a signed-in owner adds a second passkey; its session's CSRF token is requi
   // confirms the action (decision 0038: a fresh tap from an enrolled passkey) and, since it
   // already holds a credential for this hub, WebAuthn registers the new one on the second.
   await swapAuthenticator(owner, auth);
-  const wrong = await enrolStart(world, { token: "", name: "x" }, { cookie: `__Host-atlas=${cookie.value}`, "x-atlas-csrf": "0".repeat(64) });
+  const wrong = await enrolStart(world, { token: "", name: "x" }, { cookie: `__Host-mixtape=${cookie.value}`, "x-mixtape-csrf": "0".repeat(64) });
   expect(wrong.status).toBe(403);
   await owner.goto("/settings");
   await owner.getByPlaceholder("Name the new passkey").fill("Owner phone");

@@ -1,6 +1,6 @@
 Machines
 2 machines · 1 reporting
-Add a machineGives you one command to paste on it. It installs atlasd and pairs it.
+Add a machineGives you one command to paste on it. It installs mixtaped and pairs it.
 Add a machine
 verify-hub
 Hub

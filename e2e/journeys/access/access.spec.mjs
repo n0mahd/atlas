@@ -18,7 +18,7 @@ async function signOut(page) {
   if (await button.isVisible()) await button.click();
   else await page.locator('form[action="/auth/signout"]').evaluate((f) => f.requestSubmit());
   await page.waitForLoadState("load");
-  await expect(page.locator('meta[name="atlas-csrf"]')).toHaveCount(0);
+  await expect(page.locator('meta[name="mixtape-csrf"]')).toHaveCount(0);
 }
 
 async function signInHere(page) {
@@ -115,12 +115,12 @@ test("a cancelled passkey prompt says so, and trying again works", async ({ owne
   await expect(error).toBeVisible();
   await expect(error).toHaveText("The passkey prompt was closed. Try again.");
   await expect(owner).toHaveURL(/\/signin/);
-  await expect(owner.locator('meta[name="atlas-csrf"]')).toHaveCount(0);
+  await expect(owner.locator('meta[name="mixtape-csrf"]')).toHaveCount(0);
   await shot(owner, "sign in cancelled");
 
   await auth.refuse(false);
   await signInHere(owner);
-  await expect(owner.locator('meta[name="atlas-csrf"]')).toHaveCount(1);
+  await expect(owner.locator('meta[name="mixtape-csrf"]')).toHaveCount(1);
 });
 
 test("a setup link adds a passkey from another device, once", async ({ owner, world, browser }, testInfo) => {
@@ -249,7 +249,7 @@ test("a CLI token is shown once, works, and stops working when revoked", async (
   const tokens = owner.locator("#cli-tokens");
   await expect(tokens.getByRole("status")).toContainText("Token for workstation (shown once)");
   const command = await tokens.locator("pre.ink-block").innerText();
-  const raw = command.match(new RegExp(`^atlasd auth ${world.url} (\\S+)$`))?.[1];
+  const raw = command.match(new RegExp(`^mixtaped auth ${world.url} (\\S+)$`))?.[1];
   expect(raw, command).toBeTruthy();
   await expect(tokens.getByRole("button", { name: "Copy" })).toBeVisible();
   await expect(tokens.locator("ul.rows .row-name")).toHaveText(["workstation"]);
@@ -283,7 +283,7 @@ test("Sign out everywhere ends every session, this one too", async ({ owner, wor
   await phone.goto("/signin?next=%2Fsettings");
   await phone.getByRole("button", { name: /Sign in with a passkey/ }).click();
   await phone.waitForURL(/\/settings/);
-  await expect(phone.locator('meta[name="atlas-csrf"]')).toHaveCount(1);
+  await expect(phone.locator('meta[name="mixtape-csrf"]')).toHaveCount(1);
   // Sync the counter back, or the hub rightly refuses the laptop's older count as a clone.
   for (const credential of await phoneAuth.credentials()) {
     await auth.cdp.send("WebAuthn.removeCredential", { authenticatorId: auth.authenticatorId, credentialId: credential.credentialId });
@@ -298,11 +298,11 @@ test("Sign out everywhere ends every session, this one too", async ({ owner, wor
   await shot(owner, "this browser signed out");
   await phone.reload();
   await expect(phone).toHaveURL(/\/signin/);
-  await expect(phone.locator('meta[name="atlas-csrf"]')).toHaveCount(0);
+  await expect(phone.locator('meta[name="mixtape-csrf"]')).toHaveCount(0);
   await other.close();
 
   // The passkey still works: sign back in.
   await owner.getByRole("button", { name: /Sign in with a passkey/ }).click();
   await owner.waitForURL((u) => !u.pathname.startsWith("/signin"));
-  await expect(owner.locator('meta[name="atlas-csrf"]')).toHaveCount(1);
+  await expect(owner.locator('meta[name="mixtape-csrf"]')).toHaveCount(1);
 });

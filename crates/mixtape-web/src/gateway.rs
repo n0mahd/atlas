@@ -1,0 +1,675 @@
+//! The MCP gateway in the hub: where its servers come from, its routes, the machine
+//! gateway tokens and the use log on the hub's pages.
+//!
+//! **What the gateway serves, and what the hub runs, comes only from the latest stored
+//! signed update.** [`signed_servers`] takes the newest release in the hub's store, checks
+//! its passkey signature again against the hub's enrolled keys, takes the Knowledge commit
+//! it pins, checks that commit's tree against the pinned tree hash, and reads `mcp.toml`
+//! from that commit with `git cat-file` (never from the working copy or HEAD). Only that
+//! list reaches [`mixtape_gateway::Gateway::set_servers`], which is also what starts and
+//! stops hub-run commands. An entry that is only in the working copy, in an unsent commit
+//! or in a release that fails the check is never served and never run.
+
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, Method, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::{Form, Json};
+use mixtape_core::release::{SignedRelease, SourceId};
+use mixtape_gateway::Gateway;
+use mixtape_verify::VerifiedRelease;
+use serde::{Deserialize, Serialize};
+
+use crate::AppState;
+use crate::edit::Writer;
+
+/// The largest `mcp.toml` the hub reads.
+const MAX_MCP_TOML: u64 = 256 * 1024;
+
+/// The confirmation action for revoking a client's gateway token.
+pub(crate) fn confirm_revoke(client: &str) -> String {
+    format!("revoke_gateway:{client}")
+}
+
+/// Checks the release's signature against the hub's enrolled keys for this hub's origin,
+/// returning a [`VerifiedRelease`] whose manifest was read from the exact signed bytes.
+fn verify_stored(w: &Writer, release: SignedRelease) -> Result<VerifiedRelease, String> {
+    let rp_id = mixtape_signer::Url::parse(w.origin())
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_default();
+    let hub = mixtape_verify::Hub {
+        origin: w.origin(),
+        rp_id: &rp_id,
+    };
+    mixtape_verify::verify_release(release, &w.signer.owner_keys(), &hub)
+        .map_err(|e| format!("its signature doesn't check out against this hub's passkeys ({e})"))
+}
+
+/// The gateway's servers from the latest signed update, and a sentence per problem. No
+/// update, or one that fails a check, means no servers.
+pub(crate) fn signed_servers(
+    w: &Writer,
+    knowledge: &std::path::Path,
+) -> (Vec<mixtape_gateway::Server>, Vec<String>) {
+    let Some(release) = w.releases.latest() else {
+        return (Vec::new(), Vec::new());
+    };
+    let number = release.number;
+    let refuse = |why: String| {
+        (
+            Vec::new(),
+            vec![format!("Update {number} isn't used for MCP servers: {why}")],
+        )
+    };
+    let verified = match verify_stored(w, release) {
+        Ok(v) => v,
+        Err(e) => return refuse(e),
+    };
+    let Some(source) = verified.manifest().source(&SourceId::Knowledge) else {
+        return (Vec::new(), Vec::new());
+    };
+    let commit = source.commit.as_str();
+    let repo = match mixtape_git::Repo::open(knowledge) {
+        Ok(r) => r,
+        Err(e) => return refuse(e.to_string()),
+    };
+    if !repo.has_commit(commit)
+        && let Err(e) = repo.fetch_commit(commit)
+    {
+        return refuse(format!("its Knowledge commit isn't here: {e}"));
+    }
+    match repo.tree_of(commit) {
+        Ok(tree) if tree == source.tree.as_str() => {}
+        Ok(_) => return refuse("its Knowledge commit doesn't match the signed tree".to_owned()),
+        Err(e) => return refuse(e.to_string()),
+    }
+    match repo.file_at(commit, "mcp.toml", MAX_MCP_TOML) {
+        Ok(Some(bytes)) => mixtape_gateway::parse(&String::from_utf8_lossy(&bytes)),
+        Ok(None) => (Vec::new(), Vec::new()),
+        Err(e) => refuse(e.to_string()),
+    }
+}
+
+/// Whether a hub-run command would run files from a checkout of the knowledge or public
+/// skills repo: its command (and where it resolves on the PATH), its arguments and its
+/// plain env values, by path. The hub runs no such command, as machines run no such
+/// local server.
+pub(crate) fn runs_from_repo(
+    sources: &mixtape_fs::Sources,
+    command: &mixtape_gateway::stdio::HubCommand,
+) -> bool {
+    use mixtape_core::catalog::mcp_gateway::EnvValue;
+    let home = sources.home.to_string_lossy();
+    let values = std::iter::once(command.command.as_str())
+        .chain(command.args.iter().map(String::as_str))
+        .chain(command.env.values().filter_map(|v| match v {
+            EnvValue::Plain(p) => Some(p.as_str()),
+            EnvValue::Secret(_) => None,
+        }));
+    let mut paths = mixtape_core::catalog::mcp::paths_in(values, &home);
+    if let Some(at) = mixtape_gateway::stdio::resolve(&command.command, &sources.home) {
+        paths.push(at.to_string_lossy().into_owned());
+        if let Ok(real) = std::fs::canonicalize(&at) {
+            paths.push(real.to_string_lossy().into_owned());
+        }
+    }
+    mixtape_fs::mcp::Unpinned::for_hub(sources).holds(&paths)
+}
+
+/// The hub's rule for what it runs, checked when servers load and again just before each
+/// child starts.
+pub(crate) fn guard(sources: Arc<mixtape_fs::Sources>) -> mixtape_gateway::stdio::Guard {
+    Arc::new(move |command| {
+        if runs_from_repo(&sources, command) {
+            Err(
+                "it runs files from the knowledge or public skills repo, which the hub doesn't run"
+                    .to_owned(),
+            )
+        } else {
+            Ok(())
+        }
+    })
+}
+
+/// Reloads the gateway's servers from the latest signed update: at start and after each
+/// update is stored.
+pub(crate) async fn reload(s: &AppState) {
+    let (Some(w), Some(gw)) = (s.writer.clone(), s.gateway.clone()) else {
+        return;
+    };
+    let knowledge = s.sources.knowledge.clone();
+    let sources = Arc::clone(&s.sources);
+    gw.reload_with(async move || {
+        let number = w.releases.numbers().last().copied().unwrap_or(0);
+        let (mut servers, problems) =
+            tokio::task::spawn_blocking(move || signed_servers(&w, &knowledge))
+                .await
+                .ok()?;
+        servers.retain(|sv| match &sv.kind {
+            mixtape_core::catalog::mcp_gateway::GatewayKind::Hub { command, args, env } => {
+                let cmd = mixtape_gateway::stdio::HubCommand {
+                    command: command.clone(),
+                    args: args.clone(),
+                    env: env.clone(),
+                };
+                let from_repo = runs_from_repo(&sources, &cmd);
+                if from_repo {
+                    tracing::warn!(
+                        "hub server {} not run: it runs files from the knowledge or public skills repo",
+                        sv.name
+                    );
+                }
+                !from_repo
+            }
+            mixtape_core::catalog::mcp_gateway::GatewayKind::Remote { .. } => true,
+        });
+        for p in &problems {
+            tracing::warn!("mcp.toml: {p}");
+        }
+        tracing::info!(
+            "gateway serves {} MCP servers from the latest update",
+            servers.len()
+        );
+        Some((number, servers))
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------- routes
+
+/// `/gateway/<server>`: Streamable HTTP for agents, with their machine's gateway token.
+pub(crate) async fn serve(
+    State(s): State<AppState>,
+    Path(server): Path<String>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    match &s.gateway {
+        Some(gw) => gw.handle(&server, method, headers, body).await,
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Serialize)]
+struct Issued {
+    token: String,
+    /// Agents reach server `x` at `<url>x`.
+    url: String,
+}
+
+/// `POST /api/gateway/token`: mixtaped, with its own client token, gets its machine's
+/// gateway token. Each call replaces the last; a revoked client gets none.
+pub(crate) async fn api_token(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    let (Some(w), Some(gw)) = (&s.writer, &s.gateway) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(client) = w.clients.authenticate(&headers) else {
+        return (StatusCode::UNAUTHORIZED, "Unknown client token.\n").into_response();
+    };
+    match gw.tokens.issue(&client.id, &client.machine, &client.user) {
+        Ok(token) => Json(Issued {
+            token,
+            url: format!("{}/gateway/", w.origin()),
+        })
+        .into_response(),
+        Err(mixtape_gateway::tokens::IssueError::Revoked) => (
+            StatusCode::FORBIDDEN,
+            "This machine's gateway token was revoked. Pair it again to get a new one.\n",
+        )
+            .into_response(),
+        Err(mixtape_gateway::tokens::IssueError::Save(e)) => {
+            tracing::warn!("gateway token not saved: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RevokeForm {
+    #[serde(default)]
+    csrf: String,
+    /// A fresh tap from an enrolled passkey.
+    #[serde(default)]
+    grant: String,
+}
+
+/// Revokes a client's gateway token after a fresh passkey tap (decision 0038's pattern).
+pub(crate) async fn revoke(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(f): Form<RevokeForm>,
+) -> Result<Response, crate::AppError> {
+    let w = crate::edit::writer(&s)?;
+    let Some(session) = w
+        .authorised(&headers, &f.csrf)
+        .then(|| w.auth.session_key(&headers))
+        .flatten()
+    else {
+        return Ok(crate::edit::forbidden(
+            "Sign in again to revoke a gateway token.\n",
+        ));
+    };
+    if !w.auth.use_grant(&f.grant, &session, &confirm_revoke(&id)) {
+        return Ok(Redirect::to("/machines?flash=unconfirmed").into_response());
+    }
+    let Some(gw) = &s.gateway else {
+        return Err(crate::AppError::NotFound);
+    };
+    gw.tokens.revoke(&id).map_err(crate::AppError::Bad)?;
+    tracing::warn!("gateway token revoked for client {id}");
+    Ok(Redirect::to("/machines?flash=revoked").into_response())
+}
+
+/// Drops the gateway tokens of clients that are no longer paired. Called wherever a
+/// client or machine is removed, and when pairing replaces a client.
+pub(crate) fn forget_unpaired(s: &AppState) {
+    if let (Some(w), Some(gw)) = (&s.writer, &s.gateway) {
+        let paired: Vec<String> = w.clients.list().into_iter().map(|c| c.id).collect();
+        if let Err(e) = gw.tokens.keep_only(&paired) {
+            tracing::warn!("gateway tokens not saved: {e}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------- on the pages
+
+/// One client's gateway token, as the Machines page shows it.
+pub(crate) fn token_line(gw: Option<&Arc<Gateway>>, client: &str) -> (String, bool) {
+    let Some(r) = gw.and_then(|g| g.tokens.list().into_iter().find(|r| r.client == client)) else {
+        return ("No gateway token".to_owned(), false);
+    };
+    if let Some(at) = r.revoked {
+        return (
+            format!("Gateway token revoked {}", crate::edit::day_month(at)),
+            false,
+        );
+    }
+    (
+        r.last_used.map_or_else(
+            || format!("Gateway token · {}", crate::edit::day_month(r.issued)),
+            |t| format!("Gateway token · used {}", crate::edit::day_month(t)),
+        ),
+        true,
+    )
+}
+
+/// A row of the use log in Settings.
+pub(crate) struct LogRow {
+    pub when: String,
+    pub machine: String,
+    pub server: String,
+    pub tool: String,
+    pub allowed: bool,
+    pub reason: String,
+}
+
+/// The newest entries of the use log.
+pub(crate) fn log_rows(s: &AppState, n: usize) -> Vec<LogRow> {
+    s.gateway.as_ref().map_or_else(Vec::new, |gw| {
+        gw.log
+            .recent(n)
+            .into_iter()
+            .map(|e| LogRow {
+                when: crate::edit::when(e.at),
+                machine: e.machine,
+                server: e.server,
+                tool: if e.tool.is_empty() {
+                    "—".to_owned()
+                } else {
+                    e.tool
+                },
+                allowed: e.allowed,
+                reason: e.reason,
+            })
+            .collect()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::time::Duration;
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+
+    use crate::distribute::tests::{LOGIN, ORIGIN, SendHub, call, git};
+
+    const KEY: &str = "test-key-not-real-0001";
+
+    fn starts(marker: &Path) -> usize {
+        std::fs::read_to_string(marker).map_or(0, |t| t.lines().count())
+    }
+
+    fn served(hub: &SendHub) -> Vec<String> {
+        hub.state
+            .gateway
+            .as_ref()
+            .unwrap()
+            .servers()
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    /// A hub server that, when started, notes it in its own folder (the one the hub can
+    /// see; [`marker`]) and stays up.
+    fn hub_entry(name: &str) -> String {
+        format!(
+            "[servers.{name}]\nkind = \"hub\"\ncommand = \"/bin/sh\"\nargs = [\"-c\", \"echo started >> ../home/started; exec sleep 60\"]\n"
+        )
+    }
+
+    /// Where hub server `name` notes its starts.
+    fn marker(hub: &SendHub, name: &str) -> std::path::PathBuf {
+        hub.writer()
+            .state_dir
+            .join("mcp-servers")
+            .join(name)
+            .join("home/started")
+    }
+
+    /// Walls hub-run servers off as the hub does at start.
+    fn walled(hub: &SendHub) {
+        let isolation = mixtape_gateway::sandbox::Isolation::detect(None);
+        assert!(
+            matches!(isolation, mixtape_gateway::sandbox::Isolation::Bwrap(_)),
+            "this test needs bubblewrap (bwrap) in /usr/bin or /bin: {isolation:?}"
+        );
+        hub.state
+            .gateway
+            .as_ref()
+            .unwrap()
+            .set_walls(mixtape_gateway::sandbox::Walls {
+                isolation,
+                hidden: Vec::new(),
+            });
+    }
+
+    fn write_mcp(hub: &SendHub, text: &str) {
+        std::fs::write(
+            hub.knowledge.join("mcp.toml"),
+            format!("version = 1\n{text}"),
+        )
+        .unwrap();
+    }
+
+    fn commit_all(hub: &SendHub, msg: &str) {
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", msg]);
+    }
+
+    async fn eventually(mut ok: impl FnMut() -> bool) {
+        for _ in 0..100 {
+            if ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("timed out");
+    }
+
+    /// The guarantee in this module's header: the hub runs a command only from the
+    /// latest signed update's pinned `mcp.toml`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_hub_runs_a_command_only_from_the_signed_update() {
+        let hub = SendHub::new();
+        walled(&hub);
+        let unsigned = marker(&hub, "early");
+        let signed = marker(&hub, "tools");
+
+        // In the working copy only, then committed but not sent: never run.
+        write_mcp(&hub, &hub_entry("early"));
+        hub.state.load_gateway().await;
+        commit_all(&hub, "an unsent hub server");
+        hub.state.load_gateway().await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert_eq!(starts(&unsigned), 0);
+        assert_eq!(served(&hub), Vec::<String>::new());
+
+        // Signed and sent: it runs, once.
+        write_mcp(&hub, &hub_entry("tools"));
+        commit_all(&hub, "a hub server");
+        hub.send_all().await;
+        eventually(|| starts(&signed) == 1).await;
+        assert_eq!(served(&hub), ["tools"]);
+
+        // A later edit, committed but unsent, changes nothing that runs.
+        write_mcp(
+            &hub,
+            &format!("{}{}", hub_entry("tools"), hub_entry("early")),
+        );
+        commit_all(&hub, "another, unsent");
+        hub.state.load_gateway().await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert_eq!(starts(&unsigned), 0);
+        assert_eq!(served(&hub), ["tools"]);
+
+        // A stored update whose signature no longer checks out serves nothing.
+        let w = hub.writer();
+        let n = w.releases.numbers().last().copied().unwrap();
+        let path = w.state_dir.join(format!("releases/{n:08}.json"));
+        let mut release: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        release["signature"]["signature"] = "AAAA".into();
+        std::fs::write(&path, release.to_string()).unwrap();
+        hub.state.load_gateway().await;
+        assert_eq!(served(&hub), Vec::<String>::new());
+    }
+
+    /// The hub runs no command that lives in, or reads from, the knowledge repo: those files
+    /// change without a signed update.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_hub_runs_nothing_from_the_knowledge_repo() {
+        let hub = SendHub::new();
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("ran");
+        let script = hub.knowledge.join("bin/server.sh");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho ran >> {}\nexec sleep 60\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        write_mcp(
+            &hub,
+            &format!(
+                "[servers.inrepo]\nkind = \"hub\"\ncommand = \"{}\"\n\n[servers.reads]\nkind = \"hub\"\ncommand = \"/bin/sh\"\nargs = [\"{}\"]\n",
+                script.display(),
+                script.display()
+            ),
+        );
+        commit_all(&hub, "hub servers from the repo");
+        hub.send_all().await;
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        assert_eq!(served(&hub), Vec::<String>::new());
+        assert_eq!(starts(&marker), 0);
+
+        // And the guard refuses it just before a start, whatever was loaded.
+        let cmd = mixtape_gateway::stdio::HubCommand {
+            command: script.display().to_string(),
+            args: Vec::new(),
+            env: std::collections::BTreeMap::new(),
+        };
+        assert!((super::guard(std::sync::Arc::clone(&hub.state.sources)))(&cmd).is_err());
+        let fine = mixtape_gateway::stdio::HubCommand {
+            command: "/bin/true".to_owned(),
+            args: Vec::new(),
+            env: std::collections::BTreeMap::new(),
+        };
+        assert!((super::guard(std::sync::Arc::clone(&hub.state.sources)))(&fine).is_ok());
+    }
+
+    fn bearer(path: &str, token: &str, body: &str) -> Request<Body> {
+        Request::post(path)
+            .header("tailscale-user-login", LOGIN)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_owned()))
+            .unwrap()
+    }
+
+    fn form(hub: &SendHub, path: &str, body: &str) -> Request<Body> {
+        Request::post(path)
+            .header("tailscale-user-login", LOGIN)
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(
+                header::COOKIE,
+                format!("{}={}", crate::auth::COOKIE, hub.cookie),
+            )
+            .body(Body::from(body.to_owned()))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_machine_gets_a_gateway_token_and_revoking_it_needs_a_fresh_tap() {
+        let hub = SendHub::new();
+        let w = hub.writer();
+        let (client, client_token) = w.clients.pair("laptop", "me").unwrap();
+
+        // mixtaped asks with its own token; the gateway token is a different one.
+        let (status, body) = call(&hub.app, bearer("/api/gateway/token", &client_token, "")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let issued: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let token = issued["token"].as_str().unwrap().to_owned();
+        assert!(token.starts_with("atg_") && !token.contains(&client_token));
+        assert_eq!(issued["url"], format!("{ORIGIN}/gateway/"));
+        let (status, _) = call(&hub.app, bearer("/api/gateway/token", &token, "")).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "a gateway token can't mint tokens"
+        );
+
+        // The gateway knows the token (no servers yet, so: not found, not unauthorised).
+        let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        let (status, _) = call(&hub.app, bearer("/gateway/x", &token, list)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // The Machines page offers revoking, behind a passkey confirmation.
+        let (_, page) = call(&hub.app, hub.get("/machines")).await;
+        assert!(
+            page.contains(&format!("data-confirm=\"revoke_gateway:{client}\"")),
+            "{page}"
+        );
+        assert!(page.contains("Gateway token · "));
+        assert!(!page.contains(&token[4..]), "the token is never shown");
+
+        let csrf = &hub.csrf;
+        let path = format!("/machines/{client}/gateway/revoke");
+        let (status, _) = call(
+            &hub.app,
+            form(&hub, &path, &format!("csrf={csrf}&grant=made-up")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let (status, _) = call(&hub.app, bearer("/gateway/x", &token, list)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "still live without a tap");
+
+        let mut h = axum::http::HeaderMap::new();
+        h.insert(
+            header::COOKIE,
+            format!("{}={}", crate::auth::COOKIE, hub.cookie)
+                .parse()
+                .unwrap(),
+        );
+        let session = w.auth.session_key(&h).unwrap();
+        let wrong = w.auth.grant(&session, "create_token");
+        let (_, _) = call(
+            &hub.app,
+            form(&hub, &path, &format!("csrf={csrf}&grant={wrong}")),
+        )
+        .await;
+        let (status, _) = call(&hub.app, bearer("/gateway/x", &token, list)).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "a grant for another action doesn't do"
+        );
+
+        let grant = w.auth.grant(&session, &super::confirm_revoke(&client));
+        let (status, _) = call(
+            &hub.app,
+            form(&hub, &path, &format!("csrf={csrf}&grant={grant}")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let (status, _) = call(&hub.app, bearer("/gateway/x", &token, list)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "revoked at once");
+        let (status, _) = call(&hub.app, bearer("/api/gateway/token", &client_token, "")).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "and mixtaped can't get another"
+        );
+        let (_, page) = call(&hub.app, hub.get("/machines")).await;
+        assert!(page.contains("token revoked"));
+
+        // Pairing again (a new client) gets a token; removing the machine drops it.
+        let (client2, client_token2) = w.clients.pair("laptop", "me").unwrap();
+        crate::gateway::forget_unpaired(&hub.state);
+        let (status, body) = call(&hub.app, bearer("/api/gateway/token", &client_token2, "")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let token2: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let token2 = token2["token"].as_str().unwrap().to_owned();
+        let (status, _) = call(
+            &hub.app,
+            form(
+                &hub,
+                &format!("/machines/{client2}/remove"),
+                &format!("csrf={csrf}"),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let (status, _) = call(&hub.app, bearer("/gateway/x", &token2, list)).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "removing the machine revokes it"
+        );
+    }
+
+    /// The use log shows in Settings, and neither it nor the page holds a key or the
+    /// arguments of a call.
+    #[tokio::test]
+    async fn the_use_log_shows_in_settings_without_keys_or_arguments() {
+        let hub = SendHub::new();
+        let gw = hub.state.gateway.as_ref().unwrap();
+        gw.keystore()
+            .set("search", &mixtape_keystore::Secret::new(KEY.to_owned()))
+            .unwrap();
+        let (servers, _) = mixtape_gateway::parse(
+            "version = 1\n[servers.search]\nkind = \"remote\"\nurl = \"https://127.0.0.1:9/mcp\"\nkey = \"search\"\ntools = [\"search\"]\n",
+        );
+        gw.set_servers(servers);
+        let token = gw.tokens.issue("c1", "laptop", "me").unwrap();
+        let call_body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete","arguments":{"q":"private words"}}}"#;
+        let (status, body) = call(&hub.app, bearer("/gateway/search", &token, call_body)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("doesn't allow"));
+
+        let (status, page) = call(&hub.app, hub.get("/settings")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(page.contains("<h2>Gateway use</h2>"));
+        assert!(page.contains("<td class=\"mono\">delete</td>"), "{page}");
+        assert!(page.contains("Refused"));
+        assert!(!page.contains(KEY) && !page.contains("private words"));
+        let log =
+            std::fs::read_to_string(hub.writer().state_dir.join("gateway-log.jsonl")).unwrap();
+        assert!(!log.contains(KEY) && !log.contains("private words"));
+    }
+}

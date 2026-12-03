@@ -7,7 +7,7 @@ import path from "node:path";
 import { test, expect, shot } from "../../lib/owner.mjs";
 import {
   SENTINEL,
-  atlasd,
+  mixtaped,
   form,
   ownerSecrets,
   pairCodeFromUi,
@@ -60,7 +60,7 @@ test("traversal in any route's path is refused and reads nothing", async ({ owne
   // Attacker: someone with the owner's session probing for files beyond the store.
   const { cookie } = await ownerSecrets(owner);
   for (const p of traversals) {
-    const res = await request(world, { path: p, headers: { cookie: `__Host-atlas=${cookie.value}` } });
+    const res = await request(world, { path: p, headers: { cookie: `__Host-mixtape=${cookie.value}` } });
     expect([400, 404], `${p} → ${res.status}`).toContain(res.status);
     expectNoLeak(res.body, p);
   }
@@ -73,7 +73,7 @@ test("a save to a traversal path writes nothing", async ({ owner, world }) => {
     const res = await request(world, {
       method: "POST",
       path: p,
-      headers: { cookie: `__Host-atlas=${cookie.value}`, origin: world.url, "content-type": "application/x-www-form-urlencoded" },
+      headers: { cookie: `__Host-mixtape=${cookie.value}`, origin: world.url, "content-type": "application/x-www-form-urlencoded" },
       body: form({ csrf, base: "x", text: "OVERWRITTEN" }),
     });
     expect([400, 404], `${p} → ${res.status}`).toContain(res.status);
@@ -94,7 +94,7 @@ test("links to hidden files or out of the repo are not followed, and are flagged
   }
   // A link to a plain file inside the repo is followed (the debt register's rule), so the
   // hub lists and shows it, but machines won't install a SKILL.md that links out of its
-  // own folder: its row is flagged and Needs attention gives atlasd's reason.
+  // own folder: its row is flagged and Needs attention gives mixtaped's reason.
   const kept = owner.locator("details.row", { has: owner.locator(".row-name", { hasText: /^kept$/ }) });
   await expect(kept.locator(".row-flag")).toHaveText("Machines skip it");
   await owner.goto("/skills?attention=1");
@@ -130,9 +130,9 @@ test("a hook whose run climbs out of its folder is flagged", async ({ owner }) =
 test("a machine never installs the escaping hook or the linked-out skills", async ({ owner, world }) => {
   await sendNow(owner);
   const m = await pairedMachine(world, "laptop", await pairCodeFromUi(owner));
-  const r = await atlasd(m, "run");
-  test.info().attach("atlasd run", { body: r.out, contentType: "text/plain" });
-  test.info().annotations.push({ type: "atlasd", description: r.out.split("\n").filter((l) => /escape|outside|dotenv|problem/.test(l)).join(" | ") });
+  const r = await mixtaped(m, "run");
+  test.info().attach("mixtaped run", { body: r.out, contentType: "text/plain" });
+  test.info().annotations.push({ type: "mixtaped", description: r.out.split("\n").filter((l) => /escape|outside|dotenv|problem/.test(l)).join(" | ") });
   expect(r.out).toMatch(/escape/);
   expect(r.out).toMatch(/must name a file in the hook's folder/);
   const settings = m.exists(".claude/settings.json") ? m.read(".claude/settings.json") : "";
@@ -148,7 +148,7 @@ test("a machine doesn't install a skill whose SKILL.md links to a hidden file", 
   test.info().annotations.push({
     type: "bug",
     description:
-      "atlasd links ~/.claude/skills/dotenv although its SKILL.md is a link to the repo's .env; the hub skips and flags the same link. The agent then reads .env as a skill.",
+      "mixtaped links ~/.claude/skills/dotenv although its SKILL.md is a link to the repo's .env; the hub skips and flags the same link. The agent then reads .env as a skill.",
   });
   const m = machineLaptop;
   const reads = m.exists(".claude/skills/dotenv/SKILL.md") ? m.read(".claude/skills/dotenv/SKILL.md") : "";
@@ -160,8 +160,8 @@ test("a machine doesn't install a skill whose SKILL.md links to a hidden file", 
 test("a machine skips a SKILL.md linked out of the repo and names both skips", async () => {
   const m = machineLaptop;
   expect(m.link(".claude/skills/outfile")).toBeNull();
-  const status = await atlasd(m, "run");
-  test.info().attach("atlasd run (second pass)", { body: status.out, contentType: "text/plain" });
+  const status = await mixtaped(m, "run");
+  test.info().attach("mixtaped run (second pass)", { body: status.out, contentType: "text/plain" });
   for (const name of ["dotenv", "outfile"])
     expect(status.out).toMatch(new RegExp(`skill ${name} skipped: SKILL\\.md \\(external symlink\\)`));
 });

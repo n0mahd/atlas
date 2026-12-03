@@ -21,7 +21,7 @@ machine that is usually on. You do this once.
 - `bwrap` ([bubblewrap](https://github.com/containers/bubblewrap), the `bubblewrap` package)
   if the hub will run MCP servers itself (`kind = "hub"`): each runs walled off in it, and
   without it the hub starts none. The hub uses `/usr/bin/bwrap` or `/bin/bwrap`, never one
-  on its PATH; set `ATLAS_HUB_BWRAP` for one installed elsewhere, owned by root.
+  on its PATH; set `MIXTAPE_HUB_BWRAP` for one installed elsewhere, owned by root.
 
 ## The knowledge repo
 
@@ -35,7 +35,7 @@ it; machines fetch it from its remote. Everything in it is plain files:
 | `memory/**.md` | Memory pages your agents read and write |
 | `hooks/<name>/` | Hooks: a `hook.toml` (event, matcher, which agents) and its script |
 | `agents/<name>.md` | Subagents, for Claude Code |
-| `atlas/placements.toml` | Written by Mixtape: which agents get which skills, where that differs from the default |
+| `mixtape/placements.toml` | Written by Mixtape: which agents get which skills, where that differs from the default |
 
 Any of these can be missing. If you have no knowledge repo yet, the install script makes
 a starter one in `~/Knowledge`, on branch `main`, with one commit. Then give it a remote
@@ -55,7 +55,7 @@ instructions.
 Without cloning the repo, pick a port and run:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/n0mahd/atlas/main/deploy/get.sh \
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/n0mahd/mixtape/main/deploy/get.sh \
   | sh -s -- https://hub.example.ts.net:7443
 ```
 
@@ -80,15 +80,15 @@ without asking.
 
 It then:
 
-1. downloads `atlas-hub` for this CPU from the latest release, checks its SHA-256 against
-   `SHA256SUMS`, and installs it as `~/.local/bin/atlas-hub` (or builds it with `cargo`
+1. downloads `mixtape-hub` for this CPU from the latest release, checks its SHA-256 against
+   `SHA256SUMS`, and installs it as `~/.local/bin/mixtape-hub` (or builds it with `cargo`
    when building from source),
-2. downloads all four `atlasd` client builds (`linux-x86_64`, `linux-aarch64`,
+2. downloads all four `mixtaped` client builds (`linux-x86_64`, `linux-aarch64`,
    `macos-x86_64`, `macos-aarch64`), checks their SHA-256 sums, and puts them where the
-   hub hands them out (see [atlasd builds](#give-the-hub-atlasd-builds-to-hand-out); when
+   hub hands them out (see [mixtaped builds](#give-the-hub-mixtaped-builds-to-hand-out); when
    building from source it builds only this machine's CPU),
 3. makes the starter knowledge repo, if `~/Knowledge` doesn't exist,
-4. writes `~/.config/atlas/hub.toml`, if there isn't one, letting in your Tailscale
+4. writes `~/.config/mixtape/hub.toml`, if there isn't one, letting in your Tailscale
    login,
 5. installs and starts the user service, and sets it to keep running after you log out,
 6. puts the hub on your tailnet with `tailscale serve`,
@@ -105,13 +105,13 @@ The steps below do the same by hand from source.
 ### 1. Build
 
 ```sh
-cargo build --release -p atlas-hub
-install -Dm755 target/release/atlas-hub ~/.local/bin/atlas-hub
+cargo build --release -p mixtape-hub
+install -Dm755 target/release/mixtape-hub ~/.local/bin/mixtape-hub
 ```
 
 ### 2. Write the config
 
-Copy `deploy/hub.example.toml` to `~/.config/atlas/hub.toml` and edit it:
+Copy `deploy/hub.example.toml` to `~/.config/mixtape/hub.toml` and edit it:
 
 ```toml
 allowed_logins = ["you@github"]       # your Tailscale login
@@ -128,9 +128,9 @@ read-only.
 ### 3. Start the service
 
 ```sh
-install -Dm644 deploy/atlas-hub.service ~/.config/systemd/user/atlas-hub.service
+install -Dm644 deploy/mixtape-hub.service ~/.config/systemd/user/mixtape-hub.service
 systemctl --user daemon-reload
-systemctl --user enable --now atlas-hub
+systemctl --user enable --now mixtape-hub
 loginctl enable-linger "$USER"        # keep it running after you log out
 ```
 
@@ -140,7 +140,7 @@ hub. The hub listens on a private socket, not a network port.
 ### 4. Put it on your tailnet
 
 ```sh
-tailscale serve --bg --https=7443 "unix:$XDG_RUNTIME_DIR/atlas/hub.sock"
+tailscale serve --bg --https=7443 "unix:$XDG_RUNTIME_DIR/mixtape/hub.sock"
 ```
 
 If Tailscale says you lack permission, run it with `sudo`.
@@ -161,7 +161,7 @@ the passkey and tap **Create passkey**.
 Missed the window, or lost your passkeys? On the hub run:
 
 ```sh
-atlas-hub setup
+mixtape-hub setup
 ```
 
 It prints a link and a QR code that work once, for 15 minutes. Scan the QR code to add
@@ -170,12 +170,12 @@ your phone.
 Add a second passkey in **Settings → Passkeys** (a phone or a security key), so losing
 one device doesn't lock you out. Adding it asks for a tap from your first passkey.
 
-## Give the hub atlasd builds to hand out
+## Give the hub mixtaped builds to hand out
 
-Machines install atlasd from the hub, so the hub needs a build for each kind of machine.
-It keeps them in `~/.local/state/atlas-hub/dist/` (the hub's state folder; `state_dir`
-in the config changes it), named `atlasd-<os>-<cpu>`: `atlasd-linux-x86_64`,
-`atlasd-linux-aarch64`, `atlasd-macos-x86_64`, `atlasd-macos-aarch64`. You only need the
+Machines install mixtaped from the hub, so the hub needs a build for each kind of machine.
+It keeps them in `~/.local/state/mixtape-hub/dist/` (the hub's state folder; `state_dir`
+in the config changes it), named `mixtaped-<os>-<cpu>`: `mixtaped-linux-x86_64`,
+`mixtaped-linux-aarch64`, `mixtaped-macos-x86_64`, `mixtaped-macos-aarch64`. You only need the
 ones for the machines you use.
 
 When you install from a GitHub release (`deploy/get.sh` or `deploy/install.sh --download`,
@@ -197,29 +197,29 @@ For other CPUs, build static binaries with
 cargo install cargo-zigbuild
 rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 for arch in x86_64 aarch64; do
-  cargo zigbuild --release -p atlas-client --target $arch-unknown-linux-musl
-  install -Dm755 target/$arch-unknown-linux-musl/release/atlasd \
-    ~/.local/state/atlas-hub/dist/atlasd-linux-$arch
+  cargo zigbuild --release -p mixtape-client --target $arch-unknown-linux-musl
+  install -Dm755 target/$arch-unknown-linux-musl/release/mixtaped \
+    ~/.local/state/mixtape-hub/dist/mixtaped-linux-$arch
 done
 ```
 
 For Macs, build on a Mac (Apple silicon shown; use `x86_64` for Intel) and copy the
-result to the hub. atlasd links Apple's Security framework, so it can't be cross-built
+result to the hub. mixtaped links Apple's Security framework, so it can't be cross-built
 from Linux:
 
 ```sh
-cargo build --release -p atlas-client
-scp target/release/atlasd <hub>:.local/state/atlas-hub/dist/atlasd-macos-aarch64
+cargo build --release -p mixtape-client
+scp target/release/mixtaped <hub>:.local/state/mixtape-hub/dist/mixtaped-macos-aarch64
 ```
 
-Repeat this when atlasd changes; machines get the new build the next time you install it
+Repeat this when mixtaped changes; machines get the new build the next time you install it
 on them.
 
 ## Check it
 
 ```sh
-systemctl --user status atlas-hub
-journalctl --user -u atlas-hub -n 20
+systemctl --user status mixtape-hub
+journalctl --user -u mixtape-hub -n 20
 ```
 
 Open the page. **Machines** should list the hub with the agents it found. Next:
@@ -231,13 +231,13 @@ To remove the hub later, see [removing the hub](add-a-machine.md#removing-the-hu
 ## Keys for MCP servers
 
 Keys that MCP servers need (API keys, tokens) stay on the hub, in its keystore
-(`~/.local/state/atlas-hub/keystore/`). Each key is its own encrypted file; the hub uses a
+(`~/.local/state/mixtape-hub/keystore/`). Each key is its own encrypted file; the hub uses a
 key only to reach the server it belongs to, and never shows it again.
 
 ```sh
-atlas-hub keystore set search        # type the key; it isn't echoed
-atlas-hub keystore list              # names only
-atlas-hub keystore remove search
+mixtape-hub keystore set search        # type the key; it isn't echoed
+mixtape-hub keystore list              # names only
+mixtape-hub keystore remove search
 ```
 
 ### Back up the keystore
@@ -245,8 +245,8 @@ atlas-hub keystore remove search
 Keep a backup off the hub, so a lost or replaced machine doesn't lose your keys:
 
 ```sh
-atlas-hub keystore export ~/atlas-keys.age              # asks for a passphrase, twice
-atlas-hub keystore export ~/atlas-keys.age --to age1…   # or encrypt to your own age key
+mixtape-hub keystore export ~/mixtape-keys.age              # asks for a passphrase, twice
+mixtape-hub keystore export ~/mixtape-keys.age --to age1…   # or encrypt to your own age key
 ```
 
 The file is encrypted to that passphrase or age recipient, holds every key, and is
@@ -254,8 +254,8 @@ written only if it doesn't exist yet. Move it somewhere safe, such as a password
 or an offline drive. On the new hub:
 
 ```sh
-atlas-hub keystore restore atlas-keys.age                       # asks for the passphrase
-atlas-hub keystore restore atlas-keys.age --identity key.txt    # or opens it with your age identity
+mixtape-hub keystore restore mixtape-keys.age                       # asks for the passphrase
+mixtape-hub keystore restore mixtape-keys.age --identity key.txt    # or opens it with your age identity
 ```
 
 Restoring replaces keys of the same name and leaves the others.
@@ -264,7 +264,7 @@ Restoring replaces keys of the same name and leaves the others.
 
 Open the hub page in Chrome, Chromium, Brave or Edge and choose **Install Mixtape** (the
 install icon at the end of the address bar, or the browser menu's *Cast, save and share →
-Install page as app*). The browser adds an Mixtape launcher with the Mixtape icon, opens it in
+Install page as app*). The browser adds a Mixtape launcher with the Mixtape icon, opens it in
 its own window, and keeps that window grouped under the same icon in your dock or task bar.
 
 A launcher made by hand, such as Omarchy's *Install Web App*, gets the icon too, but it has

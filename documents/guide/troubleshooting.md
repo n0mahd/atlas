@@ -11,22 +11,22 @@ missing. The rest:
 - **"couldn't keep your services running after you log out".** Run
   `sudo loginctl enable-linger $USER`, or the hub stops each time you log out.
 - **"The hub service isn't running".** The lines after it are from the hub's log; most
-  often `hub.toml` has a mistake. Fix it, then `systemctl --user restart atlas-hub`.
+  often `hub.toml` has a mistake. Fix it, then `systemctl --user restart mixtape-hub`.
 - **"Couldn't tell which Tailscale login this machine uses".** The machine is a tagged
-  device, which has no login. Write `~/.config/atlas/hub.toml` yourself from
+  device, which has no login. Write `~/.config/mixtape/hub.toml` yourself from
   `deploy/hub.example.toml`, with your own login in `allowed_logins`.
 
 ## Adding a machine
 
-### `command not found: atlasd`
+### `command not found: mixtaped`
 
-atlasd isn't installed on this machine yet, or the shell can't see it.
+mixtaped isn't installed on this machine yet, or the shell can't see it.
 
 - Use the whole install command from **Machines → Add a machine**
   (`curl -fsSL https://hub.example.ts.net:7443/install | sh -s -- <code>`). It installs
-  atlasd and pairs it in one go. Don't run `atlasd pair` on its own first.
-- atlasd lives in `~/.local/bin`. If that folder isn't on your `PATH`, run it as
-  `~/.local/bin/atlasd`, or add the folder to `PATH` in your shell's startup file.
+  mixtaped and pairs it in one go. Don't run `mixtaped pair` on its own first.
+- mixtaped lives in `~/.local/bin`. If that folder isn't on your `PATH`, run it as
+  `~/.local/bin/mixtaped`, or add the folder to `PATH` in your shell's startup file.
 
 ### "That pairing code is wrong, has expired or was already used"
 
@@ -52,18 +52,18 @@ always get a 403; sign the machine in as yourself instead.
 
 ### `curl: (22) … error: 400`
 
-Most often the hub has no atlasd builds yet. Put them in
-`~/.local/state/atlas-hub/dist/` on the hub ([install the hub](install-hub.md)).
+Most often the hub has no mixtaped builds yet. Put them in
+`~/.local/state/mixtape-hub/dist/` on the hub ([install the hub](install-hub.md)).
 
-### "atlasd isn't available for …"
+### "mixtaped isn't available for …"
 
-atlasd runs on Linux and macOS, on x86_64 and ARM (aarch64). Other systems and CPUs
+mixtaped runs on Linux and macOS, on x86_64 and ARM (aarch64). Other systems and CPUs
 aren't supported yet.
 
-### "This hub has no atlasd build for … on …"
+### "This hub has no mixtaped build for … on …"
 
 The hub has builds for other kinds of machine, but not this one. Add it to
-`~/.local/state/atlas-hub/dist/` on the hub ([install the hub](install-hub.md#give-the-hub-atlasd-builds-to-hand-out)).
+`~/.local/state/mixtape-hub/dist/` on the hub ([install the hub](install-hub.md#give-the-hub-mixtaped-builds-to-hand-out)).
 
 ## Passkeys
 
@@ -91,41 +91,41 @@ Use a current browser, on the hub's `https://` address. Passkeys don't work over
 
 ### Locked out
 
-On the hub machine, run `atlas-hub setup` and open the link it prints (or scan the QR
+On the hub machine, run `mixtape-hub setup` and open the link it prints (or scan the QR
 code). It works once, for 15 minutes.
 
 ## A machine isn't picking up changes
 
 First check the hub: **Machines** shows each account's last update and when it was last
-seen. "Hasn't applied an update" or a growing "seen … ago" means atlasd isn't running or
+seen. "Hasn't applied an update" or a growing "seen … ago" means mixtaped isn't running or
 can't reach the hub.
 
 On the machine:
 
 ```sh
-systemctl --user status atlasd.timer        # is the timer running?
-journalctl --user -u atlasd -n 50           # what did the last runs say?
-atlasd run --dry-run                        # run once now, changing nothing
+systemctl --user status mixtaped.timer        # is the timer running?
+journalctl --user -u mixtaped -n 50           # what did the last runs say?
+mixtaped run --dry-run                        # run once now, changing nothing
 ```
 
 On macOS:
 
 ```sh
-launchctl print gui/$(id -u)/atlasd | grep -E 'state|last exit'   # is the agent loaded?
-tail -n 50 ~/Library/Logs/atlasd.log                               # what did the last runs say?
-~/.local/bin/atlasd run --dry-run
+launchctl print gui/$(id -u)/dev.mixtapeai.mixtaped | grep -E 'state|last exit'   # is the agent loaded?
+tail -n 50 ~/Library/Logs/mixtaped.log                               # what did the last runs say?
+~/.local/bin/mixtaped run --dry-run
 ```
 
 If the timer is inactive:
 
 ```sh
-systemctl --user enable --now atlasd.timer
+systemctl --user enable --now mixtaped.timer
 loginctl enable-linger "$USER"   # keep running after you log out
 ```
 
 ### "couldn't reach the hub … harnesses keep using the local copies"
 
-The machine is offline, or the hub is down. That's safe: atlasd changes nothing, and your
+The machine is offline, or the hub is down. That's safe: mixtaped changes nothing, and your
 agents keep working from the copies they already have. It catches up on the next run.
 
 ### "couldn't fetch the knowledge repo"
@@ -135,7 +135,7 @@ hub's copy uses). Check that `git clone <that URL>` works from this account.
 
 ### "refused release …"
 
-atlasd calls an update a release in its messages. It checks every update's signature and
+mixtaped calls an update a release in its messages. It checks every update's signature and
 number. It refuses one that isn't signed by a passkey it trusts, or that is older than
 one it already applied.
 
@@ -147,15 +147,15 @@ one update with an older passkey first. If that's lost, pair the machine again.
 
 Two tools are managing the same links. Usually it's an older link script or dotfiles
 tool you set up before Mixtape, run by hand, a timer or a sync job. On a machine with
-atlasd, stop the old script from running; atlasd does that job now.
+mixtaped, stop the old script from running; mixtaped does that job now.
 
 ### "… is your own folder or file" or "… was left alone"
 
-atlasd only changes links it made (or was told to take over). Your own folders, files and
+mixtaped only changes links it made (or was told to take over). Your own folders, files and
 links elsewhere are left alone and reported on the Machines page. Move yours aside if you
 want Mixtape to manage that place. To hand over links an older script made into a folder,
-add that folder to `adopt` in `~/.config/atlas/client.toml`, for example
-`adopt = ["~/Knowledge"]`, or pair with `atlasd pair <hub-url> <code> --adopt ~/Knowledge`.
+add that folder to `adopt` in `~/.config/mixtape/client.toml`, for example
+`adopt = ["~/Knowledge"]`, or pair with `mixtaped pair <hub-url> <code> --adopt ~/Knowledge`.
 The installer doesn't adopt any folder on its own.
 
 ## Saving

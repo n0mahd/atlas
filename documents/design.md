@@ -49,7 +49,7 @@ inside a sentence. No all-caps outside the wordmark and the landing page's tagli
 
 Logo: `assets/logo/` holds `mixtape-emblem.svg` (full emblem: cassette in a cyan and yellow
 double outline), `mixtape-mark.svg` (the cassette alone, for the rail) and `mixtape-icon.svg`
-(cassette on a black rounded square, for favicons and app icons), plus PNG renders. `atlas-web`
+(cassette on a black rounded square, for favicons and app icons), plus PNG renders. `mixtape-web`
 serves them as `/static/emblem.svg`, `/static/mark.svg`, `/static/logo.png`,
 `/static/favicon.png` and `/static/icon-*.png`.
 

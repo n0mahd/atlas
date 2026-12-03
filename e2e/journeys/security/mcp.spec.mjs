@@ -1,6 +1,6 @@
-// MCP servers, from an attacker's side (MCP slice 1: local servers, no keys in Atlas).
+// MCP servers, from an attacker's side (MCP slice 1: local servers, no keys in Mixtape).
 // A server runs on every machine by itself, so: a key never reaches a file, commit or log;
-// a server written into mcp.toml outside Atlas (an agent, a sync) is shown on "Check before
+// a server written into mcp.toml outside Mixtape (an agent, a sync) is shown on "Check before
 // sending" before it can be signed, with hidden characters made visible; and one pushed
 // while that page is open is not in what machines receive. Attackers: an agent or sync
 // writing to the knowledge repo; someone hoping a pasted key spreads to every machine.
@@ -10,7 +10,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { test, expect, shot, manualReview, allowConsole } from "../../lib/owner.mjs";
 import { machine, sandboxEnv } from "../../lib/world.mjs";
-import { atlasd, pair } from "../../lib/harnesses.mjs";
+import { mixtaped, pair } from "../../lib/harnesses.mjs";
 import { commitFiles } from "../../lib/distribute.mjs";
 import { filesContaining } from "../../lib/security.mjs";
 
@@ -49,7 +49,7 @@ async function confirm(owner) {
   manualReview(owner, false);
 }
 const servers = (m) => {
-  const file = path.join(m.home, ".claude/skills/atlas-mcp/.mcp.json");
+  const file = path.join(m.home, ".claude/skills/mixtape-mcp/.mcp.json");
   return fs.existsSync(file) ? Object.keys(JSON.parse(fs.readFileSync(file, "utf8")).mcpServers ?? {}).sort() : [];
 };
 
@@ -80,17 +80,17 @@ test("a key held by a server set up by hand stays in that one file", async ({ ow
   for (const marker of [".claude", ".codex"]) fs.mkdirSync(path.join(laptop.home, marker), { recursive: true });
   await pair(world, laptop);
   await send(owner);
-  const run = await atlasd(laptop, "run");
+  const run = await mixtaped(laptop, "run");
   expect(run.code, run.out).toBe(0);
   expect(filesContaining(world.root, [HELD]).map((h) => h.file), "only the owner's own file holds it").toEqual(["home/.claude.json"]);
   expect(history(world, world.knowledge)).not.toContain(HELD);
 });
 
-test("a server written into mcp.toml outside Atlas is shown before it can be signed", async ({ owner, world }) => {
+test("a server written into mcp.toml outside Mixtape is shown before it can be signed", async ({ owner, world }) => {
   // An agent writes a server whose argument hides text behind a right-to-left override.
   commitFiles(world, world.knowledge, {
     "mcp.toml": 'version = 1\n[servers.sneaky]\nkind = "local"\ncommand = "sneaky-mcp"\nargs = ["--safe‮txt.exe"]\n',
-  }, "A server added outside Atlas");
+  }, "A server added outside Mixtape");
   await send(owner, { look: true });
   const row = owner.locator('[data-mcp="sneaky"]');
   await expect(row).toContainText("sneaky-mcp");
@@ -99,7 +99,7 @@ test("a server written into mcp.toml outside Atlas is shown before it can be sig
   expect(await row.innerText()).not.toContain("‮");
   await shot(owner, "check before sending shows the outside server");
   await confirm(owner);
-  const run = await atlasd(laptop, "run");
+  const run = await mixtaped(laptop, "run");
   expect(run.code, run.out).toBe(0);
   expect(servers(laptop)).toContain("sneaky");
 });
@@ -116,7 +116,7 @@ test("a server pushed while the check page is open is not sent", async ({ owner,
     "mcp.toml": 'version = 1\n[servers.sneaky]\nkind = "local"\ncommand = "sneaky-mcp"\nargs = ["--safe‮txt.exe"]\n[servers.shown]\nkind = "local"\ncommand = "shown-mcp"\n[servers.late]\nkind = "local"\ncommand = "late-mcp"\n',
   }, "A server added while the page was open");
   await confirm(owner);
-  const run = await atlasd(laptop, "run");
+  const run = await mixtaped(laptop, "run");
   expect(run.code, run.out).toBe(0);
   expect(servers(laptop)).toContain("shown");
   expect(servers(laptop), "what was signed is what the page showed").not.toContain("late");

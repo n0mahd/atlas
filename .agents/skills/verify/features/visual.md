@@ -30,12 +30,12 @@ the rail picks between them.
   detail, instructions list and detail, memory list, memory with Select on, the memory
   confirm page (two notes), memory detail, hooks, MCP, machines, machines with a pairing
   command, settings, the edit page, Tidy up (shop's copy of pdf-tools).
-- Sign-in in each mode: passkey sign-in, setup link (`atlas-hub setup`), first run (no
+- Sign-in in each mode: passkey sign-in, setup link (`mixtape-hub setup`), first run (no
   passkey, window open), closed (no passkey, window over).
 - The rail collapsed on desktop, and remembered on the next page.
 - The System / Light / Dark switch: each press sets `data-theme` on `<html>` (System
   removes it) and `aria-pressed`, the ground really changes (#F6F5F0 ↔ #131416), and the
-  choice survives a reload and other pages (localStorage `atlas.theme`). Dark picked and a
+  choice survives a reload and other pages (localStorage `mixtape.theme`). Dark picked and a
   dark device give identical colour tokens.
 - Structure: the design's fixed points (rail, ground, type, sheets, buttons, switches,
   segmented filters, the red !, no numerals or grain) as computed styles at 1280px.
@@ -86,7 +86,7 @@ Baselines in `e2e/baselines/{desktop,phone}/journeys/visual/screens.spec.mjs/*.p
   own world (a Save or Send from another spec on the same worker would change the front
   page and Settings), with shop's copy of pdf-tools so Tidy up has something to show.
 - `theme.spec.mjs` shares that world and the owner's page with the baselines: it removes
-  `atlas.theme` after each test, or a later screenshot comes out in the picked theme.
+  `mixtape.theme` after each test, or a later screenshot comes out in the picked theme.
 - `sign-in: passkey` must request `owner`, or the world has no passkey and shows first run.
 - Update baselines with `--update-snapshots` only after an intended design change, and
   look at every changed image before committing.

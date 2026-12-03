@@ -37,7 +37,7 @@ function makeCertificates(dir) {
   fs.mkdirSync(dir, { recursive: true });
   const ssl = (...args) => execFileSync("openssl", args, { cwd: dir, stdio: "pipe" });
   ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "2",
-    "-subj", "/CN=Atlas verify stand-in CA",
+    "-subj", "/CN=Mixtape verify stand-in CA",
     "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign");
   ssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "leaf.key", "-out", "leaf.csr", "-subj", `/CN=${HOST}`);
   fs.writeFileSync(

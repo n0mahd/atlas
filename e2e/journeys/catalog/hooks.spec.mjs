@@ -1,5 +1,5 @@
-// Hooks: Atlas's own hooks with their manifest facts, hooks an agent on the hub machine has
-// of its own, listed as outside Atlas, and deleting an Atlas hook from its drawer.
+// Hooks: Mixtape's own hooks with their manifest facts, hooks an agent on the hub machine has
+// of its own, listed as outside Mixtape, and deleting a Mixtape hook from its drawer.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -9,13 +9,13 @@ import { press, remoteHead } from "../../lib/library.mjs";
 
 const section = (page, name) => page.locator("section.section", { has: page.locator("h2", { hasText: name }) });
 
-test("hooks in Atlas show their manifest; none outside", async ({ owner }) => {
+test("hooks in Mixtape show their manifest; none outside", async ({ owner }) => {
   await owner.goto("/");
   await owner.getByRole("link", { name: "Hooks" }).first().click();
   await expect(owner.locator("header.masthead h1")).toHaveText("Hooks");
   await expect(owner.locator(".title-totals")).toContainText("1 in Mixtape · 0 outside");
-  const atlas = section(owner, "In Mixtape");
-  const row = atlas.locator("details.row", { hasText: "no-rm" });
+  const mixtape = section(owner, "In Mixtape");
+  const row = mixtape.locator("details.row", { hasText: "no-rm" });
   // Rows show the name and one flag; the rest is in the drawer (782c185).
   await expect(row.locator(".row-flag")).toHaveCount(0);
   await row.locator(":scope > summary").click();
@@ -35,7 +35,7 @@ test("hooks in Atlas show their manifest; none outside", async ({ owner }) => {
   await shot(owner, "hooks");
 });
 
-test("a hand-made agent hook shows outside Atlas", async ({ owner, world }) => {
+test("a hand-made agent hook shows outside Mixtape", async ({ owner, world }) => {
   const claude = path.join(world.home, ".claude");
   fs.mkdirSync(claude, { recursive: true });
   fs.writeFileSync(
@@ -58,14 +58,14 @@ test("a hand-made agent hook shows outside Atlas", async ({ owner, world }) => {
     await row.locator("summary").click();
     await expect(row.locator(".drawer")).toContainText("~/.claude/settings.json");
     await expect(row.locator(".drawer")).toContainText("times out after");
-    await shot(owner, "hook outside Atlas");
+    await shot(owner, "hook outside Mixtape");
   } finally {
     fs.rmSync(claude, { recursive: true, force: true });
     await owner.waitForTimeout(SNAPSHOT_TTL_MS);
   }
 });
 
-test("signed out, an Atlas hook has no Delete hook", async ({ browser, world }, info) => {
+test("signed out, a Mixtape hook has no Delete hook", async ({ browser, world }, info) => {
   const context = await browser.newContext({ ...info.project.use, baseURL: world.url });
   const page = await context.newPage();
   try {
@@ -80,7 +80,7 @@ test("signed out, an Atlas hook has no Delete hook", async ({ browser, world }, 
 });
 
 // Last in the file: it deletes the seed's only hook.
-test("Delete hook in its drawer removes it from Atlas in one commit", async ({ owner, world }) => {
+test("Delete hook in its drawer removes it from Mixtape in one commit", async ({ owner, world }) => {
   const before = lastCommit(world, world.knowledge).sha;
   await owner.goto("/hooks");
   const row = section(owner, "In Mixtape").locator("details.row", { hasText: "no-rm" });

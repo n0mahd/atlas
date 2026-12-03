@@ -1,5 +1,5 @@
-// Installing atlasd over SSH from the hub: Other ways on the Machines page and
-// `atlas-hub add-machine`.
+// Installing mixtaped over SSH from the hub: Other ways on the Machines page and
+// `mixtape-hub add-machine`.
 // The hub's PATH starts with a fake `ssh` that runs the install command locally as the
 // machine named by the target (its own HOME and hostname, systemctl shimmed).
 
@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, expect, shot } from "../../lib/owner.mjs";
 import { machine } from "../../lib/world.mjs";
-import { addMachineSection, atlasd, hubCommand, pairCode, publishBuild, writeFakeBin } from "../../lib/distribute.mjs";
+import { addMachineSection, mixtaped, hubCommand, pairCode, publishBuild, writeFakeBin } from "../../lib/distribute.mjs";
 
 test.use({
   worldOptions: {
@@ -35,7 +35,7 @@ test("Install over SSH from the Machines page", async ({ owner, world }) => {
   await shot(owner, "ssh address typed");
   await form.getByRole("button", { name: "Install" }).click();
   await expect(owner.getByRole("status")).toHaveText(
-    "Installed and paired on verify@box. It shows here once atlasd reports, within a minute.",
+    "Installed and paired on verify@box. It shows here once mixtaped reports, within a minute.",
     { timeout: 60000 },
   );
   await shot(owner, "installed over ssh");
@@ -44,13 +44,13 @@ test("Install over SSH from the Machines page", async ({ owner, world }) => {
   expect(line).toMatch(
     new RegExp(`^-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -- verify@box curl -fsSL ${world.url}/install \\| sh -s -- \\S+$`),
   );
-  expect(m.read(".config/atlas/client.toml")).toContain('machine = "box"');
-  expect(m.exists(".local/bin/atlasd")).toBe(true);
+  expect(m.read(".config/mixtape/client.toml")).toContain('machine = "box"');
+  expect(m.exists(".local/bin/mixtaped")).toBe(true);
 
   await owner.goto("/machines");
   await expect(ledgerOf(owner, "box").locator(".ledger-sum")).toHaveText("1 paired");
   await shot(owner, "box paired");
-  expect((await atlasd(m, ["status"])).out).toContain("Machine: box");
+  expect((await mixtaped(m, ["status"])).out).toContain("Machine: box");
 });
 
 test("A failed SSH install explains itself and offers the command to run by hand", async ({ owner, world }) => {
@@ -79,16 +79,16 @@ test("A failed SSH install explains itself and offers the command to run by hand
   await shot(owner, "bad ssh address refused");
 });
 
-test("atlas-hub add-machine installs over SSH from the hub's terminal", async ({ owner, world }) => {
+test("mixtape-hub add-machine installs over SSH from the hub's terminal", async ({ owner, world }) => {
   publishBuild(world);
   const m = machine(world, "clibox");
   const r = await hubCommand(world, "add-machine", "verify@clibox");
-  test.info().attach("atlas-hub add-machine", { body: r.out });
+  test.info().attach("mixtape-hub add-machine", { body: r.out });
   expect(r.code, r.out).toBe(0);
-  expect(r.out).toContain("Installing atlasd on verify@clibox over SSH");
+  expect(r.out).toContain("Installing mixtaped on verify@clibox over SSH");
   expect(r.out).toContain("Paired clibox (verify)");
   expect(r.out).toContain("Installed and paired on verify@clibox.");
-  expect(m.read(".config/atlas/client.toml")).toContain('machine = "clibox"');
+  expect(m.read(".config/mixtape/client.toml")).toContain('machine = "clibox"');
 
   const bad = await hubCommand(world, "add-machine", "verify@nowhere");
   expect(bad.code).not.toBe(0);

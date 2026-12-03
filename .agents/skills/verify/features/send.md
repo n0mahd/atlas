@@ -34,13 +34,13 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
   `an_unchanged_mcp_toml_is_one_tap_and_a_removed_server_needs_no_look`,
   `links_in_mcp_are_flagged`.
 - A key in `mcp.toml`, at HEAD or in any commit not yet pushed, stops the send before the
-  push ("…so Atlas won't push or send it"; an earlier commit asks for a rewrite), and so
+  push ("…so Mixtape won't push or send it"; an earlier commit asks for a rewrite), and so
   does a history git can't read. Rust: `distribute::tests`
   `an_mcp_toml_holding_a_key_is_never_pushed_or_sent`,
   `a_knowledge_history_that_cant_be_read_is_never_pushed_or_sent`.
 - A server whose command is a shell or interpreter given inline code (`sh -c`, `node -e`,
   `python -c`, `perl -e`, `deno eval`, `env -C`) gets the problem mark and "Runs shell
-  code: check it yourself" (Atlas doesn't read that code). Removing `MCP.toml` in another
+  code: check it yourself" (Mixtape doesn't read that code). Removing `MCP.toml` in another
   case needs a look. Rust: `distribute::tests` `inline_code_is_left_to_the_owner`,
   `removing_a_case_variant_mcp_toml_needs_a_look`.
 - Settings → Updates lists "Update N · date · passkey name", newest first.
@@ -82,9 +82,9 @@ Also used by every other distribute journey (`sendNow` in `e2e/lib/distribute.mj
 
 ## Gotchas
 - A first update lists every hook, so after a worker restarts (a failed test gives a fresh world) the next Send shows the check page again.
-- Hook scripts must be committed executable (`git update-index --chmod=+x`), or atlasd skips them and the page flags them; `seed.mjs` commits `*.sh` as 0755.
+- Hook scripts must be committed executable (`git update-index --chmod=+x`), or mixtaped skips them and the page flags them; `seed.mjs` commits `*.sh` as 0755.
 - With nothing new, Send now answers "Your machines already have everything." in place, with no navigation.
-- The hub reuses a read of the store for 3 s; after a commit made by hand outside Atlas,
+- The hub reuses a read of the store for 3 s; after a commit made by hand outside Mixtape,
   wait 3 s before expecting Home's "N changes" count to move (Send itself invalidates).
 - `auth.refuse()` must be undone in a `finally`, or every later tap in the worker fails.
 - Update numbers are shared by every test in a file (one world per worker): read the count

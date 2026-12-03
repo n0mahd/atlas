@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, expect, shot } from "../../lib/owner.mjs";
 import { hubCli, machine } from "../../lib/world.mjs";
-import { addMachineSection, atlasd, installHarnesses, pairCode, pairMachine, sendNow } from "../../lib/distribute.mjs";
+import { addMachineSection, mixtaped, installHarnesses, pairCode, pairMachine, sendNow } from "../../lib/distribute.mjs";
 
 test.use({ worldOptions: { tag: "machines" } });
 
@@ -42,17 +42,17 @@ test("Add a machine shows one install command that works once", async ({ owner, 
   expect(second.code, "each press gives a fresh code").not.toBe(code);
 
   const a = machine(world, "first");
-  const ok = await atlasd(a, ["pair", world.url, code, "--machine", "first"]);
+  const ok = await mixtaped(a, ["pair", world.url, code, "--machine", "first"]);
   expect(ok.code, ok.out).toBe(0);
   const b = machine(world, "second");
-  const again = await atlasd(b, ["pair", world.url, code, "--machine", "second"]);
+  const again = await mixtaped(b, ["pair", world.url, code, "--machine", "second"]);
   expect(again.code).not.toBe(0);
   expect(again.out).toContain("That pairing code is wrong, has expired or was already used");
-  expect(b.exists(".config/atlas/client.toml")).toBe(false);
+  expect(b.exists(".config/mixtape/client.toml")).toBe(false);
 
-  const wrongHub = await atlasd(b, ["pair", world.url.replace("localhost", "127.0.0.1"), second.code, "--machine", "second"]);
+  const wrongHub = await mixtaped(b, ["pair", world.url.replace("localhost", "127.0.0.1"), second.code, "--machine", "second"]);
   expect(wrongHub.out, "a wrong address is refused before the code is spent").toContain(`This hub's address is ${world.url}`);
-  expect((await atlasd(b, ["pair", world.url, second.code, "--machine", "second"])).code).toBe(0);
+  expect((await mixtaped(b, ["pair", world.url, second.code, "--machine", "second"])).code).toBe(0);
 
   await owner.goto("/machines");
   await expect(ledgerOf(owner, "first").locator(".ledger-sum")).toHaveText("1 paired");
@@ -82,7 +82,7 @@ test("Unpair a client: its token stops working", async ({ owner, world }) => {
   installHarnesses(m, ["claude"]);
   await sendNow(owner);
   await pairMachine(owner, world, m);
-  expect((await atlasd(m, ["run"])).code).toBe(0);
+  expect((await mixtaped(m, ["run"])).code).toBe(0);
   const files = m.read(".claude/CLAUDE.md");
 
   await owner.goto("/machines");
@@ -97,8 +97,8 @@ test("Unpair a client: its token stops working", async ({ owner, world }) => {
   await expect(owner.getByRole("heading", { name: "spare", exact: true })).toHaveCount(0);
   await shot(owner, "spare unpaired");
 
-  const after = await atlasd(m, ["run"]);
-  test.info().attach("atlasd after unpairing", { body: after.out });
+  const after = await mixtaped(m, ["run"]);
+  test.info().attach("mixtaped after unpairing", { body: after.out });
   expect(after.out).toContain("this login isn't paired with");
   expect(m.read(".claude/CLAUDE.md"), "the machine's files stay").toBe(files);
 });
@@ -106,11 +106,11 @@ test("Unpair a client: its token stops working", async ({ owner, world }) => {
 test("T3 Code and Herdr host agents but aren't listed as agents", async ({ owner, world }) => {
   const m = machine(world, "studio");
   installHarnesses(m, ["claude"]);
-  // The folders that make atlasd see T3 Code and Herdr (Layout::marker).
+  // The folders that make mixtaped see T3 Code and Herdr (Layout::marker).
   for (const dir of [".t3", ".config/herdr"]) fs.mkdirSync(path.join(m.home, dir), { recursive: true });
   await sendNow(owner);
   await pairMachine(owner, world, m);
-  expect((await atlasd(m, ["run"])).code).toBe(0);
+  expect((await mixtaped(m, ["run"])).code).toBe(0);
 
   await owner.goto("/machines");
   const ledger = ledgerOf(owner, "studio");
@@ -126,7 +126,7 @@ test("T3 Code and Herdr host agents but aren't listed as agents", async ({ owner
 test("Removing a paired machine also unpairs its clients", async ({ owner, world }) => {
   const m = machine(world, "desk");
   const { code } = await pairCode(owner);
-  expect((await atlasd(m, ["pair", world.url, code, "--machine", "desk"])).code).toBe(0);
+  expect((await mixtaped(m, ["pair", world.url, code, "--machine", "desk"])).code).toBe(0);
   await owner.goto("/machines");
   const ledger = ledgerOf(owner, "desk");
   await expect(ledger.locator(".ledger-sum")).toHaveText("1 paired");
@@ -136,7 +136,7 @@ test("Removing a paired machine also unpairs its clients", async ({ owner, world
   await expect(confirm.locator(".confirm-text")).toHaveText("Remove desk? Paired accounts stop working; files on it stay.");
   await confirm.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(owner.getByRole("heading", { name: "desk", exact: true })).toHaveCount(0);
-  expect((await atlasd(m, ["run"])).out).toContain("this login isn't paired with");
+  expect((await mixtaped(m, ["run"])).out).toContain("this login isn't paired with");
 });
 
 test("The open Machines page picks up a newly paired machine without a reload", async ({ owner, world }) => {
@@ -148,7 +148,7 @@ test("The open Machines page picks up a newly paired machine without a reload", 
   await shot(owner, "machines open, poller not paired");
 
   const m = machine(world, "poller");
-  const paired = await atlasd(m, ["pair", world.url, code, "--machine", "poller"]);
+  const paired = await mixtaped(m, ["pair", world.url, code, "--machine", "poller"]);
   expect(paired.code, paired.out).toBe(0);
 
   // The list polls /machines/list every 10 s and swaps itself in place.

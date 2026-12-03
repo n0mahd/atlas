@@ -1,5 +1,5 @@
 // Headers: every response carries the hub's strict CSP and the other headers
-// security_headers() in crates/atlas-web/src/lib.rs promises, and no served HTML holds
+// security_headers() in crates/mixtape-web/src/lib.rs promises, and no served HTML holds
 // inline script, inline handlers or inline style that the CSP would have to allow.
 
 import http from "node:http";
@@ -19,7 +19,7 @@ const pages = [
   "/skills/private/deploy/edit", "/memory/user-tz/edit", "/instructions/global/AGENTS.md/edit",
 ];
 // Everything else a GET can reach, including redirects and errors.
-const others = ["/releases", "/install", "/install/atlasd", "/setup/0000", "/no-such-page", "/static/atlas.css", "/static/atlas.js", "/static/fonts/inter.woff2"];
+const others = ["/releases", "/install", "/install/mixtaped", "/setup/0000", "/no-such-page", "/static/mixtape.css", "/static/mixtape.js", "/static/fonts/inter.woff2"];
 
 function expectHeaders(res, p) {
   const h = res.headers;
@@ -44,7 +44,7 @@ function expectNoInline(html, p) {
 
 test("every page, signed in and signed out, carries the headers and no inline script", async ({ owner, world }) => {
   const { cookie } = await ownerSecrets(owner);
-  for (const session of [{ cookie: `__Host-atlas=${cookie.value}` }, {}]) {
+  for (const session of [{ cookie: `__Host-mixtape=${cookie.value}` }, {}]) {
     for (const p of [...pages, ...others]) {
       const res = await request(world, { path: p, headers: session });
       expectHeaders(res, p);

@@ -1,6 +1,6 @@
 // The seed store every world starts from: enough of each kind of item that every screen
 // has something real to show. Each repo is pushed to a local bare remote, so Send can push
-// and atlasd can fetch exactly as with GitHub.
+// and mixtaped can fetch exactly as with GitHub.
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";

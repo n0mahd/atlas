@@ -5,9 +5,9 @@ None. No hub page shows subagents.
 
 ## Sub-features
 - Store: `<knowledge>/agents/<name>.md` (the seed has `agents/reviewer.md`), linked by
-  atlasd into `~/.claude/agents` (decision 0028).
+  mixtaped into `~/.claude/agents` (decision 0028).
 - The hub shows them only as a count in a machine's report line on the Machines page
-  ("2 subagents"), from what atlasd reports.
+  ("2 subagents"), from what mixtaped reports.
 
 ## How to get to it (owner's view)
 Not reachable: there is no Subagents section, list, page or editor.

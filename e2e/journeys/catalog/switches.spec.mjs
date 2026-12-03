@@ -1,7 +1,7 @@
 // Who gets a skill (documents/skills.md, "Where each skill goes"): the per-agent switches
-// and "Use in…" on a skill's page. Each change is one commit of atlas/placements.toml in
+// and "Use in…" on a skill's page. Each change is one commit of mixtape/placements.toml in
 // Knowledge (sent with a passkey tap), except "This project only", which moves the folder.
-// What atlasd does with the file is distribute/placements.spec.mjs.
+// What mixtaped does with the file is distribute/placements.spec.mjs.
 //
 // Seed: Claude Code, Codex and Pi set up on the hub's machine (switches show only for
 // agents set up there) and a second project, notes.
@@ -40,7 +40,7 @@ test("a per-agent switch turns a skill off and back on for that agent, one commi
 
   let commit = lastCommit(world, world.knowledge);
   expect(commit.subject).toBe("Turn pdf-tools off for Codex in Mixtape");
-  expect(commit.files).toEqual(["atlas/placements.toml"]);
+  expect(commit.files).toEqual(["mixtape/placements.toml"]);
   expect(tomlTable(placements(world), "global.pdf-tools")).toMatch(/^off = \["codex"\]$/m);
   expect(remoteHead(world, "Knowledge"), "the change was sent").toBe(commit.sha);
 
@@ -60,7 +60,7 @@ test("turning every agent off toggles directly without another page", async ({ o
   await shot(owner, "deploy off for every agent");
   const commit = lastCommit(world, world.knowledge);
   expect(commit.subject).toBe("Turn deploy off for every agent in Mixtape");
-  expect(commit.files).toEqual(["atlas/placements.toml"]);
+  expect(commit.files).toEqual(["mixtape/placements.toml"]);
   const off = tomlTable(placements(world), "global.deploy");
   for (const id of ["claude-code", "codex", "pi"]) expect(off).toContain(`"${id}"`);
 
@@ -88,7 +88,7 @@ test("on the Skills list, a row's switch toggles in place: no confirm page, one 
   let commit = lastCommit(world, world.knowledge);
   expect(commit.sha).not.toBe(before);
   expect(commit.subject).toBe("Turn pdf-tools off for every agent in Mixtape");
-  expect(commit.files).toEqual(["atlas/placements.toml"]);
+  expect(commit.files).toEqual(["mixtape/placements.toml"]);
   for (const id of ["claude-code", "codex", "pi"]) expect(tomlTable(placements(world), "global.pdf-tools")).toContain(`"${id}"`);
   expect(remoteHead(world, "Knowledge"), "the change was sent").toBe(commit.sha);
 
@@ -129,7 +129,7 @@ test("Use in… only these projects records them; Globally takes it back", async
   await shot(owner, "deploy only in notes");
   let commit = lastCommit(world, world.knowledge);
   expect(commit.subject).toBe("Use deploy only in notes in Mixtape");
-  expect(commit.files).toEqual(["atlas/placements.toml"]);
+  expect(commit.files).toEqual(["mixtape/placements.toml"]);
   expect(tomlTable(placements(world), "global.deploy")).toMatch(/^only-projects = \["notes"\]$/m);
 
   await owner.getByText("Use in…").click();

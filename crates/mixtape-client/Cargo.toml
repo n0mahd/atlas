@@ -1,0 +1,32 @@
+[package]
+name = "mixtape-client"
+description = "mixtaped: pulls signed releases from the hub, checks them, and writes each harness's links and config for one login."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mixtaped"
+path = "src/main.rs"
+
+[dependencies]
+mixtape-core = { path = "../mixtape-core" }
+mixtape-fs = { path = "../mixtape-fs" }
+mixtape-git = { path = "../mixtape-git" }
+mixtape-harness = { path = "../mixtape-harness" }
+mixtape-verify = { path = "../mixtape-verify" }
+base64.workspace = true
+# reqwest 0.13 renamed 0.12's `rustls-tls` feature to `rustls`.
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+p256.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

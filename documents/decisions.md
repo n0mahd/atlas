@@ -1,7 +1,7 @@
 # Decisions
 
 ## 0001 · 2026-11-26 · One project owns everything
-Atlas manages skills, instructions, memory and MCPs itself, MCP gateway included. No
+Mixtape manages skills, instructions, memory and MCPs itself, MCP gateway included. No
 Toolport or other tool alongside it; Toolport supplied ideas only. A forked T3 Code was
 ruled out because custom builds broke stock updates. Obsidian alone was ruled out because
 it edits only the local machine.
@@ -29,8 +29,8 @@ Hermes Agent's structure (rules, spaced uppercase labels, numbered entries, grai
 not its colours. See `documents/design.md`.
 
 ## 0007 · 2026-11-27 · Hexagonal architecture; the user's passkey signs releases
-A pure `atlas-core` with ports, adapter crates, and two composition roots (`atlas-hub`,
-`atlasd`). Releases are signed by the user's passkey, not by a key the hub holds, so a
+A pure `mixtape-core` with ports, adapter crates, and two composition roots (`mixtape-hub`,
+`mixtaped`). Releases are signed by the user's passkey, not by a key the hub holds, so a
 compromised hub cannot push changes to machines. The hub can run on any machine;
 clients learn its address at pairing. A local desktop app (Tauri) edits local files and
 sends global edits to the hub as proposals. See `architecture.md`.
@@ -45,14 +45,14 @@ signed. Hub-only was ruled out because servers that need local files, a browser 
 couldn't work.
 
 ## 0010 · 2026-11-27 · Hooks are in scope
-Atlas manages harness hooks alongside skills, instructions, memory and MCPs: one hook
+Mixtape manages harness hooks alongside skills, instructions, memory and MCPs: one hook
 definition, rendered into each harness's own hook config by its adapter, global or per
 project. Hooks run commands on the machine, so like local MCP servers they reach a
 machine only through a signed release, and the scanner flags every hook change.
 
 ## 0011 · 2026-11-27 · One `hook.toml` per hook
 A hook is a folder (`hooks/<name>/` in the knowledge repo, `.agents/hooks/<name>/` in a
-project) holding its script and a `hook.toml`: `description`, `event` (Atlas's own names:
+project) holding its script and a `hook.toml`: `description`, `event` (Mixtape's own names:
 `session-start`, `user-prompt`, `pre-tool-use`, `post-tool-use`, `stop`), optional
 `matcher`, `run` (a file in the folder, never a path out of it), optional `timeout` and
 optional `harnesses`. Each harness adapter maps the event to the harness's own name and
@@ -65,7 +65,7 @@ the logins in its config. Passkey sign-in, CSRF tokens and cookies arrive with e
 phase 2, when there is something to protect beyond reading. Recorded as debt.
 
 ## 0013 · 2026-11-27 · The fifth harness is Antigravity
-The Google harness Atlas manages is Antigravity (`antigravity`), not the Gemini CLI. Its
+The Google harness Mixtape manages is Antigravity (`antigravity`), not the Gemini CLI. Its
 folders come from T3 Code's Antigravity driver: skills in `~/.gemini/config/skills` and
 `~/.gemini/antigravity-cli/skills`, instructions in `~/.gemini/config/AGENTS.md`, project
 skills in `.gemini/skills`, `.agents/skills` and `.agent/skills`.
@@ -78,12 +78,12 @@ item, or as one gilt sparkles mark when every agent does; detail opens inline. M
 list machines, each with a row per agent. Project memory is the agent's own per-repo notes
 (Claude Code's `~/.claude/projects/<repo>/memory`), shown read-only.
 
-## 0015 · 2026-11-27 · Flat engraved Atlas medallion logo
+## 0015 · 2026-11-27 · Flat engraved Mixtape medallion logo
 Replaced the placeholder SVG armillary sphere with a flat 2D maximalist engraved medallion
-inspired by the crouching verdigris Atlas statue holding a gilt armillary sphere inside a
+inspired by the crouching verdigris Mixtape statue holding a gilt armillary sphere inside a
 Greek-key ring with acanthus and star corners. Master multi-size PNGs live in `assets/logo/`
-(for desktop/Tauri packaging and launcher icons); `atlas-web` embeds quantized web assets
-at `crates/atlas-web/static/logo.png` and `favicon.png`.
+(for desktop/Tauri packaging and launcher icons); `mixtape-web` embeds quantized web assets
+at `crates/mixtape-web/static/logo.png` and `favicon.png`.
 
 ## 0016 · 2026-11-27 · Editing behind passkeys; commit, push optional
 Skills, store memory notes and instruction files can be edited in the hub. The owner chose
@@ -101,17 +101,17 @@ per-repo memory stays read-only because it isn't in git.
 ## 0017 · 2026-11-27 · Public site is static, on Cloudflare
 The landing page (`site/`) is one static HTML page in the hub's design language, with no
 script. It leads with the problem (each agent keeps its own copy of the setup, so copies
-drift), then shows the fix. It is served by the Cloudflare Worker `atlas-site` (assets
-only) at atlas.abdlh.com, so it never depends on a home machine. Deploy: `npx wrangler
+drift), then shows the fix. It is served by the Cloudflare Worker `mixtape-site` (assets
+only) at mixtape.abdlh.com, so it never depends on a home machine. Deploy: `npx wrangler
 deploy` from `site/` with Cloudflare credentials in the environment. Fonts, grain, key and
-logo are copies of `atlas-web`'s; change both together. The zone caches static files for
+logo are copies of `mixtape-web`'s; change both together. The zone caches static files for
 hours, so rename an asset rather than editing it in place.
 
 ## 0018 · 2026-11-27 · First passkey without a code
 The log setup code from 0016 is gone. While a hub has no passkey, an allowed Tailscale login
 can create the first one from the browser for 30 minutes after the hub starts
 (`first_run_minutes`, 0 turns it off); finishing re-checks, so first run is claimed once.
-Otherwise, and to recover lost passkeys, `atlas-hub setup` on the hub prints a link and QR
+Otherwise, and to recover lost passkeys, `mixtape-hub setup` on the hub prints a link and QR
 code that work once for 15 minutes; the state folder keeps only the token's hash. Running
 it needs the hub machine, which is the trust the owner already has. Each passkey records
 how it was added. `deploy/install.sh` installs the hub and opens a setup link.
@@ -121,28 +121,28 @@ A release is a JSON manifest: a number, the hub's origin, each store repo's git 
 commit and tree, and the owner's passkey public keys. The hub serialises it once; the
 owner's passkey signs SHA-256 of those exact bytes as an ordinary WebAuthn assertion whose
 challenge is the digest (user verification required). The hub checks the signature with
-the same verifier clients use (`atlas-verify`) before storing it, and numbers are never
+the same verifier clients use (`mixtape-verify`) before storing it, and numbers are never
 reused. Clients trust the keys they got at pairing, and a new key set only once a release
 signed by an already-trusted key carries it. They fetch content from the git remotes,
 which are untrusted storage: what counts is the pinned tree. Pairing: the signed-in owner
-gets a one-time code (15 minutes) and runs `atlasd pair <hub> <code>` on the machine; the
+gets a one-time code (15 minutes) and runs `mixtaped pair <hub> <code>` on the machine; the
 client gets its own token (stored on the hub only as a hash). Clients call `/api/release`
 and `/api/report` with that token, behind the same Tailscale login check as the UI.
 
-## 0020 · 2026-11-27 · How Atlas writes harness files
-`atlas-harness` holds one pure function per format (current bytes + desired entries → new
+## 0020 · 2026-11-27 · How Mixtape writes harness files
+`mixtape-harness` holds one pure function per format (current bytes + desired entries → new
 bytes), golden-tested on synthetic configs, with a facts table (`HARNESSES.md`) marking
 each path as verified on an installed harness or taken from docs. Hooks: Claude Code
-(`settings.json`) and Codex (`hooks.json`) get one matcher group per Atlas hook whose
-command ends in a shell comment `# atlas:<name>`, so Atlas can find and update only its
-own entries; Antigravity (`~/.gemini/config/hooks.json`) uses keys named `atlas:<name>`.
-OpenCode and Pi have hooks only as code plugins, so Atlas doesn't write them. Atlas never
+(`settings.json`) and Codex (`hooks.json`) get one matcher group per Mixtape hook whose
+command ends in a shell comment `# mixtape:<name>`, so Mixtape can find and update only its
+own entries; Antigravity (`~/.gemini/config/hooks.json`) uses keys named `mixtape:<name>`.
+OpenCode and Pi have hooks only as code plugins, so Mixtape doesn't write them. Mixtape never
 writes Codex's hook trust record: approving a new hook stays the owner's step in Codex.
-Skill links and instruction files only ever change links into roots Atlas manages; a
+Skill links and instruction files only ever change links into roots Mixtape manages; a
 user's own folder or file is reported as a conflict, never overwritten.
 
 ## 0021 · 2026-11-27 · Amp and Muse are harnesses; Herdr is a host
-Atlas adds Amp (`amp`), Muse Code (`muse`) and Herdr (`herdr`). Paths are relative to the
+Mixtape adds Amp (`amp`), Muse Code (`muse`) and Herdr (`herdr`). Paths are relative to the
 login's home; "repo" means inside a project.
 - **Amp**, from its manual (ampcode.com/docs: Skills, AGENTS.md, Configuration, MCP,
   Plugins; Nov 2026) and the CLI's strings. Skills, in Amp's precedence order:
@@ -151,10 +151,10 @@ login's home; "repo" means inside a project.
   Instructions: both `~/.config/amp/AGENTS.md` and `~/.config/AGENTS.md`; in a repo
   `AGENTS.md`, else `AGENT.md` or `CLAUDE.md`. MCP: `amp.mcpServers` in
   `~/.config/amp/settings.json` (or `.jsonc`) and the repo's `.amp/settings.json`, which
-  needs approval; a skill can also carry an `mcp.json`. Hooks: none Atlas can render.
+  needs approval; a skill can also carry an `mcp.json`. Hooks: none Mixtape can render.
   Amp's event handlers are TypeScript plugins (`~/.config/amp/plugins/`, repo
   `.amp/plugins/`), which are code, not a command config. Memory: none local; personal and
-  workspace skills live in Amp-hosted git repos outside Atlas. Not checked against a live
+  workspace skills live in Amp-hosted git repos outside Mixtape. Not checked against a live
   install, because every Amp command needs a sign-in.
 - **Muse Code** (Meta), checked against Muse Code 1.4.25 itself with a throwaway home: what
   `muse skills list --json` found, which probe files reached a session, what
@@ -170,13 +170,13 @@ login's home; "repo" means inside a project.
 - **Herdr** is a terminal workspace that runs the other agents (`herdr --help`, its
   `config.toml`), so it is modelled like T3 Code: a marker (`~/.config/herdr`) and no files
   of its own. Its `herdr integration install <agent>` adds a status hook to other
-  harnesses' configs, which Atlas sees as hooks outside Atlas.
+  harnesses' configs, which Mixtape sees as hooks outside Mixtape.
 
 Marks: Amp's and Muse's one-colour icons from the Agent Client Protocol registry; Herdr gets
 a monogram like T3 Code. `Layout` has no MCP or memory fields yet; phase 4 adds MCP paths.
 
 ## 0022 · 2026-11-27 · Grok Build is a harness
-Atlas adds xAI's Grok Build (id `grok`, command `grok`). Its `--help`, docs.x.ai/build and
+Mixtape adds xAI's Grok Build (id `grok`, command `grok`). Its `--help`, docs.x.ai/build and
 its ACP registry entry all call it Grok Build; "Grok Bot" is a different xAI product. Checked against Grok Build 1.0.92
 with a throwaway home: what `grok inspect --json` found from probe files, with and without
 folder trust, and what `grok mcp add` wrote. Paths are relative to the login's home.
@@ -185,16 +185,16 @@ folder trust, and what `grok mcp add` wrote. Paths are relative to the login's h
 - Instructions: `~/.grok/AGENTS.md`, `Agents.md` and `CLAUDE.md`, every `*.md` in
   `~/.grok/rules/`, and Claude Code's `~/.claude/CLAUDE.md` and `~/.claude/rules/`. In each
   directory from the repo root down it loads every one of `AGENTS.md`, `Agents.md`,
-  `AGENT.md`, `CLAUDE.md`, `Claude.md` and `CLAUDE.local.md`, not the first. Atlas links
-  `~/.grok/AGENTS.md`, which a link satisfies. Whether Grok expands the `@` import Atlas
+  `AGENT.md`, `CLAUDE.md`, `Claude.md` and `CLAUDE.local.md`, not the first. Mixtape links
+  `~/.grok/AGENTS.md`, which a link satisfies. Whether Grok expands the `@` import Mixtape
   puts in `CLAUDE.md` is unknown (that needs a signed-in session), so the global file may
   reach a session twice on a machine that also has Claude Code.
 - Hooks: a folder, `~/.grok/hooks/*.json` (repo `.grok/hooks/`, trusted folders only), each
   file in Claude Code's shape, plus Claude Code's and Cursor's hook files. `Layout`'s
-  `hook_config` may now name a folder; the reader reads its JSON files in name order. Atlas
-  doesn't write there: Grok already runs the hooks Atlas puts in `~/.claude/settings.json`,
+  `hook_config` may now name a folder; the reader reads its JSON files in name order. Mixtape
+  doesn't write there: Grok already runs the hooks Mixtape puts in `~/.claude/settings.json`,
   and a second copy would run twice. A machine with Grok but no Claude Code, or a hook
-  limited to `grok`, therefore gets no Atlas hook yet.
+  limited to `grok`, therefore gets no Mixtape hook yet.
 - MCP: `[mcp_servers.<name>]` in `~/.grok/config.toml` (`command`/`args` or `url`, with
   `enabled = true`), which `grok mcp add` writes; `--scope project` writes the repo's
   `.grok/config.toml`. It also loads `~/.claude.json`, `.cursor/mcp.json` and a repo's
@@ -204,20 +204,20 @@ folder trust, and what `grok mcp add` wrote. Paths are relative to the login's h
 
 Mark: the one-colour `grok-build.svg` from xAI's Agent Client Protocol registry entry.
 
-## 0023 · 2026-11-27 · How atlasd applies a release
-`atlasd` (crate `atlas-client`) runs as each OS account, from a systemd user timer every
+## 0023 · 2026-11-27 · How mixtaped applies a release
+`mixtaped` (crate `mixtape-client`) runs as each OS account, from a systemd user timer every
 10 minutes (every minute since decision 0042), never as root. Each run: fetch
 the latest signed release, check it against the
 keys trusted at pairing (or carried by an applied release), refuse rollbacks and reused
-numbers, fetch every pinned repo into `~/.local/share/atlas/sources/` and check each tree
+numbers, fetch every pinned repo into `~/.local/share/mixtape/sources/` and check each tree
 before checking any out, then plan and apply: skill links in one folder per harness (a
 harness that already reads a linked folder gets nothing more, so no skill appears twice),
 the global `AGENTS.md` linked or, for Claude Code, imported once in `CLAUDE.md` (an older
-import pointing into a managed root is replaced, not duplicated), and Atlas's hooks in
-each harness's own hook file. Only entries in roots Atlas manages are changed; `adopt`
+import pointing into a managed root is replaced, not duplicated), and Mixtape's hooks in
+each harness's own hook file. Only entries in roots Mixtape manages are changed; `adopt`
 roots in `client.toml` let it take over links made by earlier scripts. New keys and the
 release number are saved only after everything applied. With the hub unreachable nothing
-changes, so harnesses keep working from the local copies. On a machine running atlasd,
+changes, so harnesses keep working from the local copies. On a machine running mixtaped,
 `~/Knowledge/bin/sync` must stop calling `link-agents`, or both would manage the same links.
 
 ## 0024 · 2026-11-27 · Save sends; updates instead of releases in the UI
@@ -228,24 +228,24 @@ that tap both saves and sends: the page posts the form, then builds the update a
 passkey sign it. Without the setting, or without JavaScript, Save only saves; a "Send"
 button (on the saved page, in Settings and on Home when changes are waiting) runs the same
 flow. Underneath nothing weakens: the update is the signed release of 0019, a WebAuthn
-assertion over SHA-256 of the manifest bytes, checked with `atlas-verify` before it is
+assertion over SHA-256 of the manifest bytes, checked with `mixtape-verify` before it is
 stored; numbering, storage and the client API are unchanged. An update pins only what
-atlasd uses, Knowledge and public skills, each at its upstream's commit (what a machine can
+mixtaped uses, Knowledge and public skills, each at its upstream's commit (what a machine can
 fetch); project repos are out of the manifest, and a source with no upstream is left out
 with a plain reason. Push rules: sending pushes Knowledge first when it has unpushed
-commits; Atlas never pushes public skills (they reach machines after the owner pushes them
+commits; Mixtape never pushes public skills (they reach machines after the owner pushes them
 by hand, 0016); the "Also push project repos after saving" setting applies only to project
 repos. If nothing changed since the latest update, sending asks for no tap.
 
-## 0025 · 2026-11-27 · Installing atlasd over SSH from the hub
+## 0025 · 2026-11-27 · Installing mixtaped over SSH from the hub
 The owner can pair a machine without sitting at it: on the Machines page ("Or install it
-from here over SSH", an address such as `you@laptop`) or with `atlas-hub add-machine
+from here over SSH", an address such as `you@laptop`) or with `mixtape-hub add-machine
 you@laptop`. The hub issues a fresh pairing code and runs the hub account's own `ssh`:
 `ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new --
 <target> "curl -fsSL <hub>/install | sh -s -- <code>"`, the same command the page shows
 for running by hand, with stdin closed, a 3-minute limit and the output kept (the end of
 it, with the code masked). Signing in uses whatever that account already has: Tailscale
-SSH on the target (`sudo tailscale set --ssh`) or a key the owner added. Atlas holds no
+SSH on the target (`sudo tailscale set --ssh`) or a key the owner added. Mixtape holds no
 SSH keys of its own. The address is checked strictly (`user@host` or `host`, letters,
 digits, `.`, `-`, `_`; no leading `-`) and passed as one argument after `--`, never
 through a local shell. `accept-new` trusts a machine's host key the first time: the
@@ -253,7 +253,7 @@ connection runs over Tailscale's WireGuard, already authenticated to the tailnet
 key that later changes is still refused. Trade-off: the hub's web process can now start
 SSH sessions as its user, so anyone holding a passkey session can run the installer on
 any machine that account can reach; it needs the passkey session and CSRF token like
-every other change. `atlas-hub pair-code` prints the command for copying by hand.
+every other change. `mixtape-hub pair-code` prints the command for copying by hand.
 
 The hub's systemd unit drops `PrivateTmp`, `ProtectSystem` and `ProtectKernelTunables`.
 In a user service they imply a user namespace in which root's files appear owned by
@@ -264,40 +264,40 @@ own user, who can't write `/usr`, `/etc` or `/proc/sys`, and home must stay writ
 The seccomp filter, `NoNewPrivileges`, `MemoryDenyWriteExecute` and the address-family
 limit stay.
 
-## 0026 · 2026-11-27 · Atlas writes Grok Build's hooks to its own file
-atlasd keeps Atlas's Grok Build hooks in `~/.grok/hooks/atlas.json`, a file it owns beside
+## 0026 · 2026-11-27 · Mixtape writes Grok Build's hooks to its own file
+mixtaped keeps Mixtape's Grok Build hooks in `~/.grok/hooks/mixtape.json`, a file it owns beside
 the owner's files in that folder, in Claude Code's shape (Grok reads every `*.json` there).
 Grok also runs the hooks in `~/.claude/settings.json`, so when Claude Code is set up for the
 login the file holds only hooks Claude's copy doesn't carry (those limited to `grok`), and
 otherwise every hook meant for Grok. When Claude Code appears later the duplicates leave
-`atlas.json`, and the file is removed once it holds nothing. Replaces 0022's "Atlas writes
+`mixtape.json`, and the file is removed once it holds nothing. Replaces 0022's "Mixtape writes
 no hooks for Grok".
 
-## 0027 · 2026-11-27 · Where each skill goes, and bringing things into Atlas
-Atlas reaches parity with the owner's T3 Code Skills page (skills series parts 1–3),
+## 0027 · 2026-11-27 · Where each skill goes, and bringing things into Mixtape
+Mixtape reaches parity with the owner's T3 Code Skills page (skills series parts 1–3),
 adapted to the hub and many machines. See `documents/skills.md`.
-- **Placements** live in the knowledge repo as `atlas/placements.toml`, listing only
+- **Placements** live in the knowledge repo as `mixtape/placements.toml`, listing only
   exceptions: agents a skill is off for, and `only-projects` for a global skill used in some
   projects only. In git so they reach every machine in the signed update; not inside skill
   folders, so `npx skills` updates and the public repo stay untouched.
-- **Folders per skill** come from one pure solver (`atlas_harness::placement::solve`): a
+- **Folders per skill** come from one pure solver (`mixtape_harness::placement::solve`): a
   folder no unwanted agent reads, else switch the unwanted reader off by its own setting
-  (`atlas_harness::switches`: Claude Code, Codex, OpenCode, Pi), else report that the agent
-  can't be excluded. With nothing off it gives the links atlasd made before.
+  (`mixtape_harness::switches`: Claude Code, Codex, OpenCode, Pi), else report that the agent
+  can't be excluded. With nothing off it gives the links mixtaped made before.
 - **Projects reach machines**: an update names each project and its remote, unpinned;
-  atlasd finds the project's checkouts under `project_roots` and makes repo-local links
+  mixtaped finds the project's checkouts under `project_roots` and makes repo-local links
   (kept out of git by `.git/info/exclude`) and switches there.
 - **Import moves** (owner's answer): the hub copies the item into the store and commits; on
-  each machine atlasd swaps a real folder or file for Atlas's link only when it is an exact
-  copy of what Atlas holds, and reports anything else. Tool-installed, built-in and plugin
+  each machine mixtaped swaps a real folder or file for Mixtape's link only when it is an exact
+  copy of what Mixtape holds, and reports anything else. Tool-installed, built-in and plugin
   skills are listed but never imported.
 - **Memory links** (owner's answer): Claude Code's per-repo memory folders become links into
   `<knowledge>/memory/projects/<project>/` after their notes are imported, so new notes go
   straight to git (0008).
-- **One way to change several files**: `atlas-web::change` (session, CSRF, git lock, `main`
+- **One way to change several files**: `mixtape-web::change` (session, CSRF, git lock, `main`
   for projects, clean paths, one commit per repo, restore on failure) over
-  `atlas_fs::library` (bounded, link-refusing folder writes) and `Repo::commit_paths`.
-- **Not now**: importing items seen only on other machines (they need Local Atlas or a
+  `mixtape_fs::library` (bounded, link-refusing folder writes) and `Repo::commit_paths`.
+- **Not now**: importing items seen only on other machines (they need Local Mixtape or a
   reviewed upload) and MCP tools that let agents change skills (writes need the passkey).
 - **After review** (Gemini 4 Neon, of the foundation): the solver picks the best set of
   folders (fewest agents left seeing a skill they shouldn't, then fewest switched off),
@@ -308,57 +308,57 @@ adapted to the hub and many machines. See `documents/skills.md`.
   one change; public skills are committed and never pushed (0016), not refused.
 - **Switch identity** (Gemini review of the integrated branch): a switch target is a
   skill's name plus the `SKILL.md` path its agent loads (`switches::SwitchOff`), not a name,
-  because Codex's one home file holds every project's switches; Codex tells Atlas's tables
-  apart by that exact path. `render_switches` lost its unused `atlas_before` and
+  because Codex's one home file holds every project's switches; Codex tells Mixtape's tables
+  apart by that exact path. `render_switches` lost its unused `mixtape_before` and
   `skill_dir` arguments. OpenCode's `opencode.jsonc` is edited before `opencode.json`,
   matching OpenCode's own precedence.
 - **Bringing things in, details** (import work): Claude Code's notes are copied byte for
-  byte (atlasd's memory link compares bytes); host and project are recorded beside them in
+  byte (mixtaped's memory link compares bytes); host and project are recorded beside them in
   `memory/projects/<project>/index.md` and the folder name, never added to the notes. An
   imported hook's `hook.toml` gains `replaces` (the hand-made command), and the Claude Code
   and Codex formats drop the identical hand-made handler where they write the hook. Hooks
   for Grok Build and Muse, commands that look like they hold a secret, links into tools'
   folders and built-in or plugin skills are not imported. See `documents/skills.md`.
 
-## 0028 · 2026-11-27 · atlasd links Claude Code's subagents
-atlasd links each `<knowledge>/agents/<name>.md` in an update's pinned knowledge copy into
+## 0028 · 2026-11-27 · mixtaped links Claude Code's subagents
+mixtaped links each `<knowledge>/agents/<name>.md` in an update's pinned knowledge copy into
 `~/.claude/agents/<name>.md` when Claude Code is set up for the login (`~/.claude` exists).
 Only regular top-level `*.md` files whose name is lowercase-with-hyphens count; hidden
 files are skipped, links and other names are reported. The links follow the skill-link
-rules of 0020 and 0023: only links into roots Atlas manages are created, repointed or
+rules of 0020 and 0023: only links into roots Mixtape manages are created, repointed or
 removed (so a link into an `adopt` root is taken over and one for a subagent no longer in
 the update is pruned), and an own file or a link elsewhere is reported, never replaced.
 Other harnesses get no subagents until their formats are checked (`HARNESSES.md`). Reports
-carry `agents_from_atlas` per harness (absent from older clients, read as 0). The update
+carry `agents_from_mixtape` per harness (absent from older clients, read as 0). The update
 manifest needs no change: it already pins the whole knowledge tree. This replaces the
 subagent part of `link-agents`, which must stop linking `~/.claude/agents` on machines
-running atlasd.
+running mixtaped.
 
 ## 0029 · 2026-11-27 · Instruction files: who reads what, Use Global instead
-Atlas matches the owner's T3 Code instructions work (skills series part 3). One table in
-`atlas_harness::readers` says which project and home files each agent reads and how it
+Mixtape matches the owner's T3 Code instructions work (skills series part 3). One table in
+`mixtape_harness::readers` says which project and home files each agent reads and how it
 picks among them; the Instructions page applies it to the hub's machine. "Use Global
-instead" appends an agent's own text to Global; atlasd replaces that agent's file with the
+instead" appends an agent's own text to Global; mixtaped replaces that agent's file with the
 link or import only when every non-blank line is already in Global, re-checked at apply
 time, so nothing is lost (0027's exact-copy rule for files). Text moved between files is
-appended under an HTML comment `<!-- atlas: from <where> -->` (invisible when rendered,
+appended under an HTML comment `<!-- mixtape: from <where> -->` (invisible when rendered,
 says where it came from) and skipped when the target already holds every line. Claude
 Code's AGENTS.md option (`pluginConfigs["cc-plugin-agents-md@builtin"].options.instructionFiles`)
-is the owner's choice in `atlas/placements.toml [instructions]`, written by atlasd only
-when set. A new `CLAUDE.local.md` is kept out of git through Atlas's `.git/info/exclude`
-block, the only write Atlas makes inside `.git`.
+is the owner's choice in `mixtape/placements.toml [instructions]`, written by mixtaped only
+when set. A new `CLAUDE.local.md` is kept out of git through Mixtape's `.git/info/exclude`
+block, the only write Mixtape makes inside `.git`.
 
 ## 0030 · 2026-11-27 · Checking skills from GitHub for updates
 The hub compares skills installed with the `skills` CLI (`npx skills`) against their GitHub
 source only when the owner presses **Check for updates**, never on a timer. It reads
-GitHub's public trees and blobs API without signing in, using `reqwest` with rustls (atlasd
+GitHub's public trees and blobs API without signing in, using `reqwest` with rustls (mixtaped
 already depends on it), with timeouts, size caps, redirects only to the API's own origin (scheme, host and port), and every file
 checked against its git SHA; archive paths are sanitised and links refused. Keeping the
 owner's edits is a three-way line merge with `diffy` (MIT/Apache, no default
 dependencies); clashing files are the owner's choice. The CLI's lock is updated only when
-it sits in a repo Atlas commits; a global lock outside every repo is left alone, so an
+it sits in a repo Mixtape commits; a global lock outside every repo is left alone, so an
 edited global skill shows as updatable again (the preview says so). One lock reader,
-`atlas_fs::lock`, serves updates and the skill library.
+`mixtape_fs::lock`, serves updates and the skill library.
 ## 0031 · 2026-11-27 · Managing machines from a workstation CLI and the Machines page
 An always-on hub often cannot SSH into every machine the owner can reach from their daily
 workstation, and the static `machines` list in `hub.toml` couldn't be edited without editing
@@ -369,18 +369,18 @@ config on the hub.
   generate machine-tailored pairing commands with a copy button, install over hub SSH, and
   remove any non-hub machine (which also unpairs its clients). The top machine picker now
   reflects paired status from `clients.json` instead of hardcoding `(not paired)`, and the
-  install script starts `atlasd.service --no-block` right after enabling the timer so new
+  install script starts `mixtaped.service --no-block` right after enabling the timer so new
   machines report immediately.
 - **Passkey-issued CLI tokens**: Settings → CLI tokens (behind a passkey session and CSRF)
-  and `atlas-hub token <name>` mint revocable bearer tokens stored only as SHA-256 hashes in
-  `<state>/cli-tokens.json` (mode 0600), separated from `atlasd`'s sync tokens so an ordinary
+  and `mixtape-hub token <name>` mint revocable bearer tokens stored only as SHA-256 hashes in
+  `<state>/cli-tokens.json` (mode 0600), separated from `mixtaped`'s sync tokens so an ordinary
   paired login cannot add or remove other machines. Admin routes (`/api/admin/machines`,
   `/api/admin/machines/{target}`, `/api/admin/pair-code`) require both `Tailscale-User-Login`
   and a valid CLI token.
-- **Workstation CLI in `atlasd`**: `atlasd auth <hub> <token>` stores the token in
-  `~/.config/atlas/cli.toml` (mode 0600); `atlasd machines [list]`, `atlasd machines add
-  <you@host>`, `atlasd machines track <name>`, `atlasd machines remove <name-or-id>`, and
-  `atlasd pair-code` manage machines remotely. `atlasd machines add` requests a fresh
+- **Workstation CLI in `mixtaped`**: `mixtaped auth <hub> <token>` stores the token in
+  `~/.config/mixtape/cli.toml` (mode 0600); `mixtaped machines [list]`, `mixtaped machines add
+  <you@host>`, `mixtaped machines track <name>`, `mixtaped machines remove <name-or-id>`, and
+  `mixtaped pair-code` manage machines remotely. `mixtaped machines add` requests a fresh
   one-time pairing code from the hub and runs the workstation's own interactive `ssh`
   (inheriting stdio so its SSH keys, agent, and prompts work natively).
 - **Banner alignment**: `<main>` wraps its children in `.page-inner` (`max-width: 1180px;
@@ -388,45 +388,45 @@ config on the hub.
   `margin-block` instead of `margin` shorthands so banners align cleanly with the masthead on
   wide screens.
 
-## 0044 · 2026-11-27 · atlasd on each machine: projects, memory links, update format
+## 0044 · 2026-11-27 · mixtaped on each machine: projects, memory links, update format
 - **Update format stays 1.** `Manifest::projects` (name and remote) is added last and left
   out when empty, so a manifest without projects keeps its exact signed bytes, and older
   clients, whose manifest type doesn't refuse unknown fields, ignore it and simply link no
   project. A format bump would have made every older client refuse every update.
 - **Project remotes go out without credentials** (`release::without_credentials`), and
   machines match checkouts by `release::remote_key`, read from `.git/config` and
-  `.git/index` directly, so atlasd starts no git process in the owner's repos.
+  `.git/index` directly, so mixtaped starts no git process in the owner's repos.
 - **Memory links point into the owner's own knowledge checkout** (`memory_store`, else an
-  adopted folder inside one, verified by its `origin`), never Atlas's local copy, which
+  adopted folder inside one, verified by its `origin`), never Mixtape's local copy, which
   every pass resets to the signed commit and would delete new notes from. Without such a
   checkout no memory folder is linked and the pass says why.
-- **In a checkout Atlas removes only links its exclude block lists**, and never writes a
+- **In a checkout Mixtape removes only links its exclude block lists**, and never writes a
   path git tracks; the block is add-only (shared with the hub).
-- **One reader for `atlas/placements.toml` on machines**: skills and `[instructions]` come
+- **One reader for `mixtape/placements.toml` on machines**: skills and `[instructions]` come
   from one `read_placements`; only a missing file means defaults, and any other fault is
   one problem that changes no skill link, switch or Claude Code setting.
 - **Codex's switches for home and project skills are rendered once per pass**; Codex's
-  format holds one Atlas switch per skill name, so a second same-named skill off is
-  reported. `atlas_before` isn't kept: every format marks its entries in the file.
+  format holds one Mixtape switch per skill name, so a second same-named skill off is
+  reported. `mixtape_before` isn't kept: every format marks its entries in the file.
 ## 0032 · 2026-11-27 · The hub is an installable web app
-The hub page links a web app manifest (`/static/manifest.webmanifest`: name Atlas,
+The hub page links a web app manifest (`/static/manifest.webmanifest`: name Mixtape,
 `start_url` and `scope` `/`, standalone, 192 and 512 px icons made from
-`assets/logo/atlas-icon-1024.png`), and the CSP allows `manifest-src 'self'` (under
+`assets/logo/mixtape-icon-1024.png`), and the CSP allows `manifest-src 'self'` (under
 `default-src 'none'` a browser would otherwise refuse the manifest). A browser's own
-"Install Atlas" then makes the launcher entry, with the Atlas name, icon and a window class
+"Install Mixtape" then makes the launcher entry, with the Mixtape name, icon and a window class
 that matches it, on any desktop. Hand-made launchers (Omarchy's web app installer) still
 pick up the icon through `apple-touch-icon`, but they guess the window class from the
 browser, so the guide recommends the browser's install. A test checks the manifest is linked,
 allowed and that each icon it lists is served at the stated size.
 
-## 0033 · 2026-11-27 · atlasd on macOS
-atlasd runs on macOS with the same code: the harness folders it writes are the same paths
+## 0033 · 2026-11-27 · mixtaped on macOS
+mixtaped runs on macOS with the same code: the harness folders it writes are the same paths
 there, and its hostname comes from `hostname -s` (lowercased, to match the tailnet name)
 when `/proc` and `/etc/hostname` are missing. The hub serves builds named
-`atlasd-<os>-<arch>` (`linux` or `macos`, `x86_64` or `aarch64`) from `<state>/dist/`, and
+`mixtaped-<os>-<arch>` (`linux` or `macos`, `x86_64` or `aarch64`) from `<state>/dist/`, and
 one install script covers both: on Darwin it checks the download with `shasum -a 256` and
-loads a launchd agent (`deploy/atlasd.plist`, `~/Library/LaunchAgents/atlasd.plist`) that
-runs `atlasd run` at load and every 600 s (60 s since decision 0042), in
+loads a launchd agent (`deploy/mixtaped.plist`, `~/Library/LaunchAgents/mixtaped.plist`) that
+runs `mixtaped run` at load and every 600 s (60 s since decision 0042), in
 the login's GUI domain, or its user domain
 when nobody is logged in at the Mac. macOS builds are made on a Mac, because rustls'
 platform verifier links Apple's Security framework; CI-signed builds stay the target.
@@ -441,7 +441,7 @@ expiry. The 12-hour lifetime, cookie flags and CSRF are unchanged.
 Amends 0014 for the Skills page. Showing a truncated first line of description under every
 skill row caused reader fatigue when scanning a list. Collapsed skill rows now show only
 the name, any short flag (`Also global`, `Not in …`, `Broken link`), agent marks, and the
-chevron; the full description (or source path for skills outside Atlas) sits inside the
+chevron; the full description (or source path for skills outside Mixtape) sits inside the
 inline drawer when expanded, and search still matches descriptions. Reading and attention
 are treated as currency across the UI (`documents/design.md`).
 
@@ -450,21 +450,21 @@ The machine ledgers live in one partial (`machines_list.html`) that the page ren
 `GET /machines/list` serves alone; the page polls it every 10 seconds, and at once when
 the tab comes back into view, so a newly paired machine appears without a reload. Polling,
 not server-sent events: one fragment endpoint, no open connections, and a machine reports
-at most every few seconds anyway. `atlas.js` skips polls while the tab is hidden (the htmx
+at most every few seconds anyway. `mixtape.js` skips polls while the tab is hidden (the htmx
 config forbids eval, so no `hx-trigger` filter), leaves the list alone when the response is
 unchanged (focus and selection survive) and reopens rows that were open, by `data-key`.
 The pairing command and the SSH form sit outside the list and are never replaced. The
 running head's totals ("2 machines · 1 reporting") refresh only on reload.
-The install script ends with `systemctl --user start --no-block atlasd.service` so the
+The install script ends with `systemctl --user start --no-block mixtaped.service` so the
 machine's first report reaches the hub within seconds rather than at the next timer tick.
-Through systemd rather than running `atlasd run` directly: the run gets the same sandbox
+Through systemd rather than running `mixtaped run` directly: the run gets the same sandbox
 as every later one, its output goes to the journal, systemd never runs it twice at once,
 and `--no-block` keeps the install (and an install over SSH) from waiting for it.
 
 ## 0045 · 2026-11-27 · No "missing" flags before an update reaches this machine
 Before anything was sent, every skill row said "Not in Codex and Pi" or "No agent has it"
 and Instructions said "Not read by …": a flag on every row, which is no flag. Agents get
-skills and Global through links atlasd makes, so until it has applied an update a missing
+skills and Global through links mixtaped makes, so until it has applied an update a missing
 link means "not sent yet", which Home's "Nothing has been sent to your machines yet" line
 already says. Now these flags, their Needs attention reasons and Home's "Claude can't use N
 of X's skills" appear only when the hub's machine has applied everything the owner saved
@@ -475,38 +475,38 @@ an agent switched off, or a skill used only in some projects, isn't flagged in t
 folders. The hub can't tell "not applied yet" from "applied, then changed by hand" while a
 newer update is pending; it shows nothing then, as before the first send.
 
-## 0046 · 2026-11-27 · One count for "outside Atlas"
+## 0046 · 2026-11-27 · One count for "outside Mixtape"
 Home counted importable outside skills (exact copies included), the Skills page's offer
 counted "things" (outside skills without exact copies, plus project items), the Outside
-Atlas header counted every outside row (tools' and broken links too) and the Tidy page
+Mixtape header counted every outside row (tools' and broken links too) and the Tidy page
 counted what could be brought in or compared: four numbers for one idea. Now one rule,
-`import::actionable` (can be brought in or compared), drives the Outside Atlas section on
-the Skills and Tidy pages; tools' and broken links and copies Atlas already has go under the
+`import::actionable` (can be brought in or compared), drives the Outside Mixtape section on
+the Skills and Tidy pages; tools' and broken links and copies Mixtape already has go under the
 folded **Built in and others**. Home and the Skills page show the same sentence
-(`tidy::offer`): "N skills on this machine aren't in Atlas", and, when the projects have
+(`tidy::offer`): "N skills on this machine aren't in Mixtape", and, when the projects have
 something to tidy, "; M project skills could be tidier".
 
-## 0047 · 2026-11-28 · atlasd keeps a copy of what it replaces
-atlasd may replace a file or folder whose content is all in Atlas without being the same
+## 0047 · 2026-11-28 · mixtaped keeps a copy of what it replaces
+mixtaped may replace a file or folder whose content is all in Mixtape without being the same
 bytes: a machine's own `AGENTS.md` whose every line is in Global (but in another order,
 with repeats or other line endings) becomes the link, Claude's `CLAUDE.md` becomes just
 the import, a strict JSON settings file in its own layout is laid out again, a memory
 folder whose notes differ only in an execute bit becomes the link. Before any of these,
-atlasd copies the original to `~/.local/state/atlas-client/replaced/<UTC date>/<path in
+mixtaped copies the original to `~/.local/state/mixtape-client/replaced/<UTC date>/<path in
 the home>` (`abs/<path>` for a path outside it), in a private folder (0700). The copy is
-written first, atomically, never through a link and within the `atlas_fs::library` limits;
+written first, atomically, never through a link and within the `mixtape_fs::library` limits;
 if it can't be made, the original stays and the pass reports it. An earlier copy with
 other content is never overwritten: the new one gets `.1`, `.2` … The plan decides which
-actions keep a copy (`keep` on the action, so `atlasd run --dry-run` says so) and apply
-copies (`atlas-client::keep`); the report sent to the hub lists each copy (`Report::kept`,
-absent in older clients' reports), and atlasd prints it. Nothing is kept when the result
+actions keep a copy (`keep` on the action, so `mixtaped run --dry-run` says so) and apply
+copies (`mixtape-client::keep`); the report sent to the hub lists each copy (`Report::kept`,
+absent in older clients' reports), and mixtaped prints it. Nothing is kept when the result
 holds the original byte for byte: an exact skill copy adopted as a link, the import added
-to a `CLAUDE.md` whose lines stay as written, a rewrite of a JSON file already in Atlas's
+to a `CLAUDE.md` whose lines stay as written, a rewrite of a JSON file already in Mixtape's
 layout, TOML and JSONC edits made in place, links. Restoring is copying the file back.
 Copies are not pruned; the owner deletes them.
 ## 0040 · 2026-11-28 · The owner sees hook changes before signing
 An update pins whole commits of Knowledge and public skills, so it can carry changes the
-owner never made in Atlas: an agent writing to the knowledge repo, or a sync from another
+owner never made in Mixtape: an agent writing to the knowledge repo, or a sync from another
 machine. Hooks run by themselves on every machine, so before the passkey tap the owner
 sees each hook the update adds or changes: its name, when it runs in plain words ("Before
 a tool runs · Bash"), and its script in full when new or as a diff when changed. A first
@@ -514,10 +514,10 @@ update lists every hook. A removed hook needs no look. The same page lists a cha
 the passkeys machines trust ("This update adds the passkey 'Phone'"); the first update
 lists every passkey as "trusted by your machines" without asking for more, because a
 machine already trusts the keys it got when it paired. A hook whose script isn't marked
-executable in git is flagged on the page, and atlasd reports it as a problem instead of
+executable in git is flagged on the page, and mixtaped reports it as a problem instead of
 installing it.
 
-What runs must be what the page shows, so a hook may not reach outside its folder: atlasd
+What runs must be what the page shows, so a hook may not reach outside its folder: mixtaped
 skips a hook whose folder, script or any other file in it is a link, and one whose
 `hooks` folder is a link, and reports why ("its script is a link, so machines will skip
 this hook"); the page flags every link (git mode 120000) in a hook folder the same way.
@@ -539,11 +539,11 @@ skills changed"). Without JavaScript, Send posts a form that opens the page; the
 tap itself still needs JavaScript.
 
 Other things agents act on (memory notes, skills, instruction files, subagent files) are
-counted, not confirmed: "3 notes and 1 skill changed outside Atlas", with the names behind
-an expand, on the page and in the notice after sending. "Outside Atlas" leaves out commits
-whose message ends "in Atlas", which is how Atlas's own editor names its commits; when
+counted, not confirmed: "3 notes and 1 skill changed outside Mixtape", with the names behind
+an expand, on the page and in the notice after sending. "Outside Mixtape" leaves out commits
+whose message ends "in Mixtape", which is how Mixtape's own editor names its commits; when
 that can't be told cheaply it says "changed since the last update". The classifier
-(`atlas-web::review`) sorts paths into "runs by itself" and "agents act on it", so MCP
+(`mixtape-web::review`) sorts paths into "runs by itself" and "agents act on it", so MCP
 server entries can join the first group in phase 4.
 
 ## 0037 · 2026-11-27 · A first run that doesn't assume the owner's machine
@@ -556,7 +556,7 @@ changes an existing `hub.toml` or knowledge repo. When there is no `~/Knowledge`
 makes a starter repo on `main` (`AGENTS.md`, `skills/`, `memory/`, `hooks/`, `agents/`)
 and says the one step left, adding a remote and `git push -u`, since updates pin the
 upstream commit. `public_skills` and `projects_dir` are written only when those folders
-exist. The unit is copied, not linked into the clone. It also builds atlasd for the
+exist. The unit is copied, not linked into the clone. It also builds mixtaped for the
 hub's own CPU into `<state>/dist/`, static (musl) when that target is installed, else
 native with a warning that it suits only similar systems; other CPUs stay a manual
 cross-build. `deploy/test-install.sh` runs the script in throwaway homes with stand-in
@@ -601,33 +601,33 @@ right code or not, with "Too many wrong codes. Wait a minute and try again." (HT
 until the minute has passed. Twenty wrong codes since the last code was issued void every
 outstanding code. The limit applies to any input, whatever its length. Issuing, checking
 and using a code (and a setup link) happen under one lock: a mutex inside the hub and an
-exclusive lock on `<file>.lock` in the state folder, since `atlas-hub` commands write the
+exclusive lock on `<file>.lock` in the state folder, since `mixtape-hub` commands write the
 same files. Setup links keep their 64-character form and have no rate limit: they are
 made on the hub itself and can't be guessed. The install script joins its arguments, so a
 code pasted with a space still works.
 
 ## 0041 · 2026-11-28 · The install script runs the first pass in the foreground
-The served install script now runs `atlasd run --summary` itself, after pairing and before
+The served install script now runs `mixtaped run --summary` itself, after pairing and before
 it starts the timer (or the launchd agent), so the person sees what happened in two or
 three lines: what was linked for which agents, and that nothing of theirs was deleted, or
 which older links were replaced. This replaces 0036's `systemctl --user start --no-block
-atlasd.service`: that first run was invisible and gave no summary. The cost is that the
+mixtaped.service`: that first run was invisible and gave no summary. The cost is that the
 first run is outside the unit's sandbox settings; it is the same binary and user, and every
 later run is under systemd again. The summary comes from the actions the pass carried out,
 not a second count. The script checks for systemd user services (`systemctl --user
 show-environment`; `launchctl print` on macOS) before it downloads or pairs, so WSL or a
 container stops with one sentence and no paired machine that never reports. It no longer
 passes `--adopt "$HOME/Knowledge" "$HOME/Skills"`, which came from the owner's old setup;
-`atlasd pair --adopt` stays. Downloads use `curl -w '%{http_code}'` and print the hub's
+`mixtaped pair --adopt` stays. Downloads use `curl -w '%{http_code}'` and print the hub's
 message on a refusal. With no builds in `<state>/dist/` the Machines page, the CLI's
-pair-code and `atlas-hub pair-code` issue no code and say how to add a build, and
+pair-code and `mixtape-hub pair-code` issue no code and say how to add a build, and
 `/install` answers with a script that says the same and exits 1, served with status 200
 because the documented `curl -fsSL` would otherwise show only "error: 400".
 
-## 0042 · 2026-11-28 · atlasd runs every minute because an idle run writes nothing
-A run with nothing new now writes nothing on the machine, so `deploy/atlasd.timer`
+## 0042 · 2026-11-28 · mixtaped runs every minute because an idle run writes nothing
+A run with nothing new now writes nothing on the machine, so `deploy/mixtaped.timer`
 (`OnCalendar=*:*:00`, still `OnBootSec=2min` and `Persistent=true`) and the launchd
-agent (`StartInterval` 60) run atlasd every minute instead of every 10, and the UI,
+agent (`StartInterval` 60) run mixtaped every minute instead of every 10, and the UI,
 install script and guide say "within a minute".
 
 - **Copies left alone.** `Repo::checkout_detached` first runs one
@@ -648,7 +648,7 @@ install script and guide say "within a minute".
   reads "Applies at the next check, within a minute" when it was seen in the last five
   minutes, else "Applies when this machine next checks in".
 
-Measured on a laptop (real `atlasd` and `atlas-hub` release builds, real git, a temp HOME
+Measured on a laptop (real `mixtaped` and `mixtape-hub` release builds, real git, a temp HOME
 with every XDG variable inside it, the hub on a throwaway socket behind a local HTTPS
 proxy that adds the Tailscale login header; knowledge repo of 30 skills, an `AGENTS.md`,
 a hook, a subagent and 40 memory notes, plus a public repo of 5 skills; Claude Code,
@@ -665,22 +665,22 @@ Codex, OpenCode and Pi present; 15 no-change runs each):
 Time barely moved: on a small copy one `git status` costs about what a checkout does.
 What changed is that an idle run is now read-only on the machine, and a minute's worth
 of runs costs the hub one small file write. Each run still logs a line ("Update N is
-applied.") to the journal, or to `~/Library/Logs/atlasd.log` on a Mac, which grows by
+applied.") to the journal, or to `~/Library/Logs/mixtaped.log` on a Mac, which grows by
 about 30 KB a day there.
 
 ## 0043 · 2026-11-27 · End-to-end verification skill
-Atlas is verified by running it, not by unit tests alone. The project skill
+Mixtape is verified by running it, not by unit tests alone. The project skill
 `.agents/skills/verify` (inspired by pstack's verification skills) starts throwaway worlds:
-seeded repos with local bare remotes, a real `atlas-hub` with a sandboxed `HOME`, a proxy
-standing in for `tailscale serve`, Chromium with a CDP virtual passkey, and real `atlasd`
+seeded repos with local bare remotes, a real `mixtape-hub` with a sandboxed `HOME`, a proxy
+standing in for `tailscale serve`, Chromium with a CDP virtual passkey, and real `mixtaped`
 on fake client homes. Playwright journeys in `e2e/` drive every feature at desktop and phone
 width and leave screenshots, video and traces in `target/verify/<run>/`. The feature map
-(`.agents/skills/verify/features/`) defines coverage, and `atlas-web`'s `feature_map` test
+(`.agents/skills/verify/features/`) defines coverage, and `mixtape-web`'s `feature_map` test
 fails when a route isn't in it. Update acceptance gets a bounded model check
-(`atlas-client/tests/model.rs`) instead of a separate formal tool, because the rules are
+(`mixtape-client/tests/model.rs`) instead of a separate formal tool, because the rules are
 small and the real `release::check` can be explored exhaustively. Real harness binaries are
 checked only through offline commands, never with the owner's logins copied into a sandbox.
-Node is a dev-only dependency for `e2e/` and is never part of the hub or atlasd.
+Node is a dev-only dependency for `e2e/` and is never part of the hub or mixtaped.
 
 ## 0049 · 2026-11-28 · cargo-deny in CI
 CI runs cargo-deny on every push with `deny.toml`. Advisories and yanked crates fail the
@@ -688,21 +688,21 @@ run. Two "unmaintained" notices are ignored, each with its reason in `deny.toml`
 `unsafe-libyaml` (under `serde_yaml_ng`, see the debt register) and `basic-toml` (read by
 askama's derive at build time). Licences: only those the tree needs (MIT, Apache-2.0,
 BSD-3-Clause, ISC, MPL-2.0, Unicode-3.0, Zlib); MPL-2.0 is file-level copyleft and comes
-in only through webauthn-rs and cssparser, used unmodified, so Atlas stays MIT. Sources:
+in only through webauthn-rs and cssparser, used unmodified, so Mixtape stays MIT. Sources:
 crates.io only, no git dependencies. A second version of a crate fails the run unless
 `deny.toml` lists it with its reason; the six listed today are pinned by webauthn-rs,
 cap-std or proc-macro crates. Only Linux and macOS targets are checked, the platforms
-Atlas runs on. Shared dependencies are declared once in `[workspace.dependencies]`, which
+Mixtape runs on. Shared dependencies are declared once in `[workspace.dependencies]`, which
 also unified `sha2` on 0.11.
 
-## 0051 · 2026-11-28 · Atlas's local copies are read-only, and nothing is reset or overwritten before it is kept
-Agents reach skills, subagents and global instructions through links into atlasd's own
-copies under `~/.local/share/atlas/sources`, which every pass brings back to the signed
-commit. atlasd now treats whatever is changed there as the owner's:
+## 0051 · 2026-11-28 · Mixtape's local copies are read-only, and nothing is reset or overwritten before it is kept
+Agents reach skills, subagents and global instructions through links into mixtaped's own
+copies under `~/.local/share/mixtape/sources`, which every pass brings back to the signed
+commit. mixtaped now treats whatever is changed there as the owner's:
 
 - **Read-only copies.** After each checkout every file in a copy's working tree loses its
   write bits (`.git` is left alone, links aren't followed), so an edit made through a link
-  fails when it is made. `atlas_git::Repo::checkout_detached` gives the owner's write bit
+  fails when it is made. `mixtape_git::Repo::checkout_detached` gives the owner's write bit
   back only for its own checkout and takes it away right after; on an idle run it only
   clears a bit a file regained, so an idle run still writes nothing (0042). Folders stay
   writable: `rm -rf` of a copy keeps working, and a file added through a link is kept as
@@ -710,7 +710,7 @@ commit. atlasd now treats whatever is changed there as the owner's:
   (`--ignored=traditional`).
 - **Keep before reset.** `checkout_detached` hands the caller every path that differs from
   HEAD (changed, staged, untracked or ignored) before anything is discarded, and resets
-  only if the caller says it kept them. atlasd keeps each through the Keeper (0047) under
+  only if the caller says it kept them. mixtaped keeps each through the Keeper (0047) under
   `replaced/<date>/`, names them in the run's output and summary, and lists them in the
   report (`Report::kept` this run, `Report::kept_edits` while the copies are there, newest
   first, at most 50); the Machines row says so in one line. Anything a copy can't carry (a
@@ -720,40 +720,40 @@ commit. atlasd now treats whatever is changed there as the owner's:
   applying re-checks them as `WriteInstruction` already did; a file saved since is left as
   it is, the run says so and the next run plans again.
 - **Said before it happens.** `describe()` and the summary name each line an instruction
-  file loses, a hand-made hook removed because an Atlas hook `replaces` it, and a
+  file loses, a hand-made hook removed because a Mixtape hook `replaces` it, and a
   whole-file re-format, and a copy is kept for each. Whether an adopted folder keeps a copy
   is decided by the plan; applying refuses a swap that would need a copy the plan didn't
   show. An existing Codex `config.toml` or OpenCode `opencode.jsonc` is now kept before it
   is edited in place (0047 kept none), since an edit in place still rewrites the owner's file.
 - **Imports.** In `~/.claude/CLAUDE.md` only an import of the store's `AGENTS.md` (or the
-  `AGENTS.md` at the top of a managed folder, an older Atlas path) is Atlas's; the owner's
+  `AGENTS.md` at the top of a managed folder, an older Mixtape path) is Mixtape's; the owner's
   other imports of files in an adopted folder stay.
-- **First run preview.** `atlasd run --dry-run` fetches and checks out a knowledge or public
+- **First run preview.** `mixtaped run --dry-run` fetches and checks out a knowledge or public
   skills copy that isn't on the machine yet (no agent reads it before a real run links
   it), so it shows the whole first plan. The install script prints that plan after
   pairing and, when a person is at a terminal (`[ -t 0 ]`, or a usable `/dev/tty` under
-  `curl | sh`), asks once before the first pass; "no" leaves atlasd paired with its timer
+  `curl | sh`), asks once before the first pass; "no" leaves mixtaped paired with its timer
   or agent not started and says how to start it. Without a terminal (SSH, a program) it
   applies as before.
 - **Smaller rules.** A folder moved aside for a swap is never left aside: when something
   else is at its path by then, it is kept and removed, and what a stopped run left
-  (`.<name>.atlas-<pid>-<n>`) is reported in the folders a pass looks at. `memory_store`
-  inside Atlas's copies is refused. A `.git/info/exclude` that isn't UTF-8 is left alone.
-  The owner's comment lines above a `[[skills.config]]` table Atlas removes stay, above
+  (`.<name>.mixtape-<pid>-<n>`) is reported in the folders a pass looks at. `memory_store`
+  inside Mixtape's copies is refused. A `.git/info/exclude` that isn't UTF-8 is left alone.
+  The owner's comment lines above a `[[skills.config]]` table Mixtape removes stay, above
   whatever followed it.
 
 ## 0050 · 2026-11-28 · Prebuilt release binaries and download-first hub install
-Requiring a Rust toolchain and a multi-minute compile to try Atlas adds friction for new
+Requiring a Rust toolchain and a multi-minute compile to try Mixtape adds friction for new
 hubs and leaves `dist/` with only the hub's own architecture until the owner cross-builds
 the rest by hand.
 
 - **Release workflow (`.github/workflows/release.yml`).** On `v*` tags and
   `workflow_dispatch`, GitHub Actions builds `--locked` static musl binaries for Linux
-  x86_64 and aarch64 (`atlas-hub-linux-<arch>`, `atlasd-linux-<arch>`) on native
-  `ubuntu-24.04` and `ubuntu-24.04-arm` runners, and macOS x86_64 and aarch64 `atlasd`
-  binaries (`atlasd-macos-<arch>`) on `macos-15` (so Apple's Security framework links
+  x86_64 and aarch64 (`mixtape-hub-linux-<arch>`, `mixtaped-linux-<arch>`) on native
+  `ubuntu-24.04` and `ubuntu-24.04-arm` runners, and macOS x86_64 and aarch64 `mixtaped`
+  binaries (`mixtaped-macos-<arch>`) on `macos-15` (so Apple's Security framework links
   natively). A packaging job checks that the Linux binaries are statically linked, packs
-  `atlas-deploy.tar.gz` (`deploy/install.sh`, `deploy/atlas-hub.service`,
+  `mixtape-deploy.tar.gz` (`deploy/install.sh`, `deploy/mixtape-hub.service`,
   `deploy/hub.example.toml`), writes `SHA256SUMS`, and uploads a workflow artifact. On `v*`
   tags a separate job records GitHub build-provenance attestations
   (`actions/attest-build-provenance`, tag-only) and creates a **draft** GitHub release
@@ -762,7 +762,7 @@ the rest by hand.
 - **Bootstrap (`deploy/get.sh`) and installer (`deploy/install.sh`).** People without a
   clone run `deploy/get.sh` (POSIX `sh`, body wrapped in `main` called on the last line),
   which resolves `/releases/latest` once to a pinned `/releases/download/<tag>` URL, checks
-  `atlas-deploy.tar.gz` against `SHA256SUMS`, connects stdin to `/dev/tty` when a terminal
+  `mixtape-deploy.tar.gz` against `SHA256SUMS`, connects stdin to `/dev/tty` when a terminal
   is available so the `Continue?` prompt still runs under `curl | sh`, and passes the
   resolved URL to `deploy/install.sh --download`. From a clone (`Cargo.toml` present),
   `deploy/install.sh` builds from source by default so a checkout ahead of the latest
@@ -774,63 +774,63 @@ the rest by hand.
   same release as the binaries, so it only catches a corrupted or mismatched file; the
   trust root is the repository's release (whoever can publish one) and `deploy/get.sh` on
   `main`. Tagged release files carry GitHub build-provenance attestations verifiable with
-  `gh attestation verify <file> -R n0mahd/atlas --signer-workflow n0mahd/atlas/.github/workflows/release.yml --source-ref refs/tags/<tag>`,
+  `gh attestation verify <file> -R n0mahd/mixtape --signer-workflow n0mahd/mixtape/.github/workflows/release.yml --source-ref refs/tags/<tag>`,
   which the installers do not run automatically. A separate owner signing key verified by
   the installers remains planned debt.
 
-## 0055 · 2026-11-28 · MCP slice 1: local servers via mcp.toml; Claude via an Atlas-owned skills-directory plugin; hand-made duplicates are reported, not removed; no keys
+## 0055 · 2026-11-28 · MCP slice 1: local servers via mcp.toml; Claude via a Mixtape-owned skills-directory plugin; hand-made duplicates are reported, not removed; no keys
 - **Source**: the owner lists MCP servers once in `<knowledge>/mcp.toml` (`version = 1`,
   `[servers.<slug>]`). Slice 1 accepts only `kind = "local"` (stdio); `hub` and `remote`
   are reported as arriving with the gateway. Each
   server is checked on its own (strict fields), so a bad one is reported and skipped while
-  the rest apply; what Atlas wrote for a now-broken server stays as it was, and a file that
+  the rest apply; what Mixtape wrote for a now-broken server stays as it was, and a file that
   can't be read at all leaves every MCP entry alone. Optional `requires` paths skip a
   server on machines that lack them; `harnesses = { only | except = [...] }` uses the same
   harness ids as `hook.toml`. `~/` and `$HOME/` at the start of a value are expanded to
-  the login's home when atlasd writes it, nothing else.
+  the login's home when mixtaped writes it, nothing else.
 - **Delivery** (decision 0009): the pinned knowledge tree already carries the file in the
-  signed update, so the manifest is unchanged. atlasd writes only for harnesses present
-  for the login, atomically, and reports `mcp_from_atlas` per harness (absent from older
+  signed update, so the manifest is unchanged. mixtaped writes only for harnesses present
+  for the login, atomically, and reports `mcp_from_mixtape` per harness (absent from older
   clients, read as 0).
-- **Formats** (`atlas_harness::mcp`, `HARNESSES.md`): Codex `[mcp_servers.<name>]` tables
-  marked `# atlas:<name>`; OpenCode `mcp.<name>` lines in `opencode.jsonc` marked
-  `// atlas:<name>` (never the `.json`, which OpenCode rewrites); Pi and Antigravity
-  `mcpServers` with Atlas's names listed under `atlas:mcpServers`. Amp, Muse and Grok Build
+- **Formats** (`mixtape_harness::mcp`, `HARNESSES.md`): Codex `[mcp_servers.<name>]` tables
+  marked `# mixtape:<name>`; OpenCode `mcp.<name>` lines in `opencode.jsonc` marked
+  `// mixtape:<name>` (never the `.json`, which OpenCode rewrites); Pi and Antigravity
+  `mcpServers` with Mixtape's names listed under `mixtape:mcpServers`. Amp, Muse and Grok Build
   come later.
-- **Claude Code**: Atlas never writes `~/.claude.json` (Claude rewrites it, so outside edits
-  get lost). It owns a plugin folder in Claude's skills folder, `~/.claude/skills/atlas-mcp/`
-  (`.claude-plugin/plugin.json` naming it and saying it is Atlas's, plus `.mcp.json`),
-  which Claude Code loads in place; tools become `mcp__plugin_atlas-mcp_<server>__<tool>`.
+- **Claude Code**: Mixtape never writes `~/.claude.json` (Claude rewrites it, so outside edits
+  get lost). It owns a plugin folder in Claude's skills folder, `~/.claude/skills/mixtape-mcp/`
+  (`.claude-plugin/plugin.json` naming it and saying it is Mixtape's, plus `.mcp.json`),
+  which Claude Code loads in place; tools become `mcp__plugin_mixtape-mcp_<server>__<tool>`.
   Skill links and the hub's harness scan ignore that folder, and no skill may take its
   name. It is removed when no server is meant for Claude, only if it holds nothing but
-  Atlas's files.
+  Mixtape's files.
 - **Hand-made duplicates are reported, not removed**: a server of the same name the owner
   set up by hand (in `~/.claude.json`'s `mcpServers`, an unmarked Codex table, an unmarked
   OpenCode entry or `opencode.json`, an unlisted Pi or Antigravity entry) is never edited
-  or removed. Claude Code gets Atlas's copy anyway (its tool names differ) and a problem
+  or removed. Claude Code gets Mixtape's copy anyway (its tool names differ) and a problem
   asks the owner to remove theirs; the other harnesses keep the owner's entry instead of
-  Atlas's.
+  Mixtape's.
 - The `jsonc` editor moved from `switches` to the crate root so the OpenCode MCP format
   shares it with the skill switches.
-- **No keys, anywhere**: Atlas holds no keys until the keystore arrives with the gateway, so
+- **No keys, anywhere**: Mixtape holds no keys until the keystore arrives with the gateway, so
   a server needing one stays on its machine. One detector,
-  `atlas_core::catalog::secret`, judges every value: known prefixes (`sk-`, `ghp_`,
+  `mixtape_core::catalog::secret`, judges every value: known prefixes (`sk-`, `ghp_`,
   `github_pat_`, `xox…`, `AKIA`, `AIza`, `key-`, …), `Bearer`/`Basic`, a password in a URL,
   `{secret:…}`, a long random-looking string, an env value under a credential name
   (`*KEY*`, `*TOKEN*`, `*SECRET*`, `*PASS*`, `*AUTH*`, …) unless it is a path, and the value
   after a credential flag (`--api-key VALUE`, `--token=…`). It errs towards "secret". It
-  runs (1) in `LocalServer::new`, so atlasd and the hub's catalog skip such a server and
+  runs (1) in `LocalServer::new`, so mixtaped and the hub's catalog skip such a server and
   report it by field name; (2) on the MCP page before saving and on Bring in, which refuse
-  with "This looks like a key or token. Atlas doesn't hold keys yet, so it can't go in
+  with "This looks like a key or token. Mixtape doesn't hold keys yet, so it can't go in
   mcp.toml."; (3) when the hub reads an agent's own config, where a key-held server keeps
   only its env names (its values never leave the parser) and reads "Stays on this machine:
-  it needs a key, and Atlas does not hold keys yet"; (4) on the check before sending, which
+  it needs a key, and Mixtape does not hold keys yet"; (4) on the check before sending, which
   shows such values as `••••`. Parser messages are scrubbed of every value of the server
   before they become a problem, since the toml crate can quote a value it choked on.
 - **The page**: `/mcp` lists the servers with a machine × agent grid built from each
   machine's report (`mcp_servers`, `mcp_by_hand` per harness and `mcp_skipped`, all names
   only, absent from older clients) and edits `mcp.toml` in place (`toml_edit`, comments
-  kept) as one commit through `atlas-web::change`; Save sends. "Outside Atlas" lists the
+  kept) as one commit through `mixtape-web::change`; Save sends. "Outside Mixtape" lists the
   servers the agents on the hub's own machine have (Claude Code's `~/.claude.json` user
   scope, Codex, OpenCode `.jsonc` and `.json`, Pi, Antigravity, Amp, Muse, Grok Build), and
   Bring in re-reads the server from the agent's file, never from the form, with home paths
@@ -838,39 +838,39 @@ the rest by hand.
 - **The check before sending**: a new or changed server in `mcp.toml` runs by itself, so it
   needs the owner's look before the tap, like a hook (decision 0040): what it runs, its env
   and agents, or a diff. A removed one needs none. A linked `mcp.toml`, or a command that
-  reaches the knowledge repo through a link (on the hub, or in atlasd's copy), is flagged;
-  atlasd refuses both.
-- **atlasd's writes** (decision 0051's rules): each MCP write or removal carries the bytes it
+  reaches the knowledge repo through a link (on the hub, or in mixtaped's copy), is flagged;
+  mixtaped refuses both.
+- **mixtaped's writes** (decision 0051's rules): each MCP write or removal carries the bytes it
   was planned from and is refused if the file changed since (the next run plans again); before
-  Atlas first edits an agent's existing MCP config (the file holds none of Atlas's servers
-  yet) it keeps a copy with atlasd's other copies (`crate::keep`, under
-  `~/.local/state/atlas-client/replaced/<date>/`, never overwritten, listed in the report);
+  Mixtape first edits an agent's existing MCP config (the file holds none of Mixtape's servers
+  yet) it keeps a copy with mixtaped's other copies (`crate::keep`, under
+  `~/.local/state/mixtape-client/replaced/<date>/`, never overwritten, listed in the report);
   a dry run names what each write adds and removes, an in-place edit, the copy, a removed
   file and the removed Claude plugin folder. The MCP file is one step of `edit_config`, so
   it shares one write with the skill switches in Codex's `config.toml` and OpenCode's
   `.jsonc`.
 - **Checked on the real agents** (`e2e/lib/mcp-probe.mjs`, throwaway HOME): Claude Code
   2.1.332 loads the plugin at version 1.0.0; Pi 1.7.0 and Antigravity CLI 1.5.19 list
-  servers with the extra `atlas:mcpServers` key and keep it on their own writes. Codex
-  0.172.0 drops the `# atlas:` comments (and unknown keys) when it rewrites
-  `[mcp_servers]`, so atlasd also keeps a record of what it wrote
-  (`~/.local/state/atlas-client/codex-mcp.json`): a table matching it stays Atlas's and gets
-  its mark back; one the owner changed (any setting Atlas doesn't write) is theirs.
+  servers with the extra `mixtape:mcpServers` key and keep it on their own writes. Codex
+  0.172.0 drops the `# mixtape:` comments (and unknown keys) when it rewrites
+  `[mcp_servers]`, so mixtaped also keeps a record of what it wrote
+  (`~/.local/state/mixtape-client/codex-mcp.json`): a table matching it stays Mixtape's and gets
+  its mark back; one the owner changed (any setting Mixtape doesn't write) is theirs.
 - **Machines run what the owner was shown**: one limit, 256 KiB, for `mcp.toml` on the check
   page and on machines; a file the page can't read (too large, git fails) is listed as
-  needing a look. atlasd holds `mcp.toml`, each hook's files and each subagent to the bytes
+  needing a look. mixtaped holds `mcp.toml`, each hook's files and each subagent to the bytes
   the pinned commit holds and refuses one that differs on disk, or any of them when the copy
   isn't a checkout at a commit; checkouts take no filter, line-ending, keyword or encoding
   conversion (the copy's `info/attributes` turns them off).
   `mcp.toml` and `hooks` are matched ignoring case, and a name differing only in case needs
   a look and is refused. A skill folder holding a plugin manifest, MCP servers or a hooks
   file (`.claude-plugin/`, `.mcp.json`, `hooks/hooks.json`, any case) is shown in full on
-  the check page and not installed (`atlas_harness::skills::starts_by_itself`, applied in
-  `atlas_fs::library::installable_folder`). A server may not run files that live in a
+  the check page and not installed (`mixtape_harness::skills::starts_by_itself`, applied in
+  `mixtape_fs::library::installable_folder`). A server may not run files that live in a
   checkout of the knowledge or public skills repo: a path is unpinned when any folder above
   it (links followed) is a git checkout, worktrees included, whose remote is one of those
   repos (the hub reads both remotes from its own checkouts; machines take them from the
-  update's sources; `atlas_fs::mcp::Unpinned`, with `atlas_fs::gitconfig` reading `.git`
+  update's sources; `mixtape_fs::mcp::Unpinned`, with `mixtape_fs::gitconfig` reading `.git`
   without running git), whatever the folder is called. The folders known by name (the
   hub's checkout, a machine's copy, adopted folders, the owner's checkout, `~/Knowledge`)
   are a cheap first pass, ignoring case. A server may not use `..` in a path, and names its
@@ -879,8 +879,8 @@ the rest by hand.
   punctuation; a relative piece counts as inside the home, where agents start servers; a
   `%XX`-escaped one counts decoded too). Values an agent fills in when it starts a server
   (`$NAME`, `${…}`, `{env:…}`, `{file:…}`; Pi expands a bare `$NAME`) are refused, except a
-  leading `$HOME/`, which atlasd writes in itself, so what runs is what the owner was shown.
-  Atlas doesn't parse shells or inline code: a server whose command is a shell or
+  leading `$HOME/`, which mixtaped writes in itself, so what runs is what the owner was shown.
+  Mixtape doesn't parse shells or inline code: a server whose command is a shell or
   interpreter given code inline (`sh -c`, `node -e`, `python -c`, `perl -e`, `deno eval`,
   or `env -C`) is marked on the check page with the problem mark and "Runs shell code:
   check it yourself" (or inline code, or a folder change), and is the owner's to judge.
@@ -900,16 +900,16 @@ the rest by hand.
   branch tracks nothing), and the send stops if any value looks like a key or the history
   can't be read; one in an earlier commit asks the owner to rewrite that commit. Format
   errors name a line and column, never the line's text. Refusals name the field, never the
-  value. The Outside Atlas list needs a passkey session.
+  value. The Outside Mixtape list needs a passkey session.
 
-## 0053 · 2026-11-29 · atlasd updates a copy only after keeping every difference from what it last checked out
+## 0053 · 2026-11-29 · mixtaped updates a copy only after keeping every difference from what it last checked out
 Decision 0051 kept what `git status` listed before resetting a copy in place. That missed
 what only git held (a commit made inside the copy moves HEAD, so nothing differs from it; a
 file staged and then deleted) and names that aren't UTF-8, and a write landing between the
 status and the reset was lost. Now:
 
 - **The last checked-out commit is the baseline.** Each checkout records its commit in the
-  copy's `refs/atlas/applied`; differences are taken against it, never HEAD (a copy made
+  copy's `refs/mixtape/applied`; differences are taken against it, never HEAD (a copy made
   before this records its HEAD once). Every path whose content differs is a change: the
   working tree's files (untracked and ignored too), and a version staged or committed in the
   copy that the working tree lacks. Paths travel as bytes. A path git reports as gone holds
@@ -939,7 +939,7 @@ status and the reset was lost. Now:
 ## 0052 · 2026-11-28 · Subtle UI redesign (Stone & Instrument)
 The earlier maximalist broadsheet motifs (Roman numerals, Greek key border, double rules,
 inset-gold button borders, film grain, all-caps Cinzel and italic notices) created visual
-fatigue in daily use. Atlas now reserves its ornate brand character for the engraved medallion
+fatigue in daily use. Mixtape now reserves its ornate brand character for the engraved medallion
 logo and the Home wordmark, while the working UI uses a quiet, modern sans-serif design
 system (`documents/design.md`): warm stone light mode, calm graphite dark mode with a
 System / Light / Dark switcher, 8px rounded sheets, pill switches, solid primary and
@@ -951,10 +951,10 @@ for every agent included (its confirm page is gone; the Skills page's bulk Turn 
 several skills still asks first); a memory note can be deleted, one from its page or several
 from Select on the Memory list after a page listing exactly those; a hook can be deleted from
 its drawer; Tidy up offers Keep in the project, Keep in Global or Keep both for a skill in
-both. Each delete is one commit through `atlas-web::change`, which now also puts back a removal
+both. Each delete is one commit through `mixtape-web::change`, which now also puts back a removal
 git had nothing to record; a note, a hook or a copy Tidy up drops that holds anything git
 ignores is refused, since its deletion couldn't be undone; a hook delete takes only a hook
-Atlas lists; Tidy up refuses a choice that leaves a skill with no copy. Hooks already brought in are no longer offered under Outside Atlas.
+Mixtape lists; Tidy up refuses a choice that leaves a skill with no copy. Hooks already brought in are no longer offered under Outside Mixtape.
 
 ## 0054 · 2026-11-29 · Updating a copy keeps saves and hidden edits, and recovers from more failures
 Decision 0053 checks out a fresh tree only after keeping the old one's differences. This
@@ -977,9 +977,9 @@ missing:
   been saved into it, so it is reported for the owner.
 - **Late saves.** The old tree is listed when it is moved aside and again after the fresh
   checkout; anything new or changed in it is kept before it is made writable and removed.
-- **Older copies.** A copy with no `refs/atlas/applied` (made by an older atlasd) is compared
+- **Older copies.** A copy with no `refs/mixtape/applied` (made by an older mixtaped) is compared
   with the commit its newest `git checkout` moved to, from HEAD's reflog, before HEAD itself,
-  so a commit made in it isn't missed. atlasd's `state.json` never recorded commits.
+  so a commit made in it isn't missed. mixtaped's `state.json` never recorded commits.
 - **What counts as an edit.** The same bytes with only another mode are not an edit.
 - **A copy partly removed by hand** (its folders are read-only, so `rm -rf` stops half way)
   refuses with the command that finishes removing it.
@@ -1000,11 +1000,11 @@ reaching the hub. Now:
   every file in it that differs from the commit being checked out (hashed in batches) is
   kept through the Keeper and named in the run's output, and it is listed again to keep
   anything that changed meanwhile; a tree still holding `.git` is never removed. If keeping
-  fails, the new tree is moved aside under an `.atlas-unkept-` name instead, and reported as
-  holding something atlasd couldn't keep.
+  fails, the new tree is moved aside under an `.mixtape-unkept-` name instead, and reported as
+  holding something mixtaped couldn't keep.
 - **An interrupted checkout is undone.** While a checkout is unfinished, the old index
-  (`index.atlas-old`) stays in `.git`, beside `atlas-undo`, which records where HEAD and
-  `refs/atlas/applied` were and the name of the old tree being replaced. Finding them, the
+  (`index.mixtape-old`) stays in `.git`, beside `mixtape-undo`, which records where HEAD and
+  `refs/mixtape/applied` were and the name of the old tree being replaced. Finding them, the
   next pass, reachable hub or not, keeps anything saved in the new tree, puts HEAD, the
   recorded commit and the index back, moves `.git` into that very old tree (never another
   one left beside the copy), removes the new one and puts the old one back, so neither a
@@ -1013,32 +1013,32 @@ reaching the hub. Now:
   first time (a `<tree>.reported` marker beside it records that) and carried in the
   report's problems on every pass while it lasts, so the hub shows it, with a quoted
   `chmod -R u+w '<dir>' && rm -rf '<dir>'`.
-- **Older copies.** A reflog entry counts as atlasd's checkout only when its subject ends in
+- **Older copies.** A reflog entry counts as mixtaped's checkout only when its subject ends in
   `to <its own full id>`; without one, the baseline is the merge-base of HEAD and the commit
   about to be checked out, or that commit itself when they share no history (the hub's was
   rewritten), then HEAD.
-- **A held lock reaches the hub.** Three runs in a row that find atlasd's lock held say so in
+- **A held lock reaches the hub.** Three runs in a row that find mixtaped's lock held say so in
   the report (a small counter beside `state.json`, written only by such runs and removed by
   the next run that takes the lock).
 - **Install.** A "no" on macOS also removes an earlier install's `LaunchAgents` plist; a
   script stopped part way after pairing (Ctrl-C, a hang-up, a failing step) starts an
   earlier timer or agent again and says so, says plainly when that fails, and names a
-  `LaunchAgents` plist that would start atlasd at the next login.
+  `LaunchAgents` plist that would start mixtaped at the next login.
 
 ## 0057 · 2026-11-28 · Keys for MCP servers live in an age keystore on the hub
-MCP keys are kept by `atlas-keystore`, one age file per key under `<state>/keystore/`
+MCP keys are kept by `mixtape-keystore`, one age file per key under `<state>/keystore/`
 (folder 0700, files 0600), encrypted to the hub's own X25519 identity in
 `<state>/keystore/identity.txt` (0600, made on first use with `create_new`, so the hub and
-`atlas-hub keystore` agree on one). `age` is pinned at `=0.12.1` with no optional features:
+`mixtape-hub keystore` agree on one). `age` is pinned at `=0.12.1` with no optional features:
 it is the reference Rust implementation of a small, audited format, the files can be read
 with the `age` CLI in an emergency, and the same crate gives passphrase (scrypt) backups.
 A key is read only into `Secret<T>`: no `Debug`, `Display`, `Serialize`, `Clone` or
 `PartialEq`, zeroed on drop, reached only through `expose()`. Compile-fail doc tests and
-a trait probe in `tests/secret.rs` keep it that way, and `atlas-gateway/tests/expose_sites.rs`
+a trait probe in `tests/secret.rs` keep it that way, and `mixtape-gateway/tests/expose_sites.rs`
 lists every production call of `expose()`, so a new one is a reviewed change. Keys are set,
-listed (names only) and removed with `atlas-hub keystore`; reading a key from the terminal
+listed (names only) and removed with `mixtape-hub keystore`; reading a key from the terminal
 never echoes it and never takes it as an argument, where the process list would show it.
-`atlas-hub keystore export <file>` writes every key into one age file encrypted to a
+`mixtape-hub keystore export <file>` writes every key into one age file encrypted to a
 passphrase or an age recipient the owner gives (never to the hub's own identity, which
 would make the backup useless off the hub), and `restore` puts them into another hub's
 keystore. That is the offline backup "Moving the hub" asks for.
@@ -1050,7 +1050,7 @@ on the newer crates was the alternative; a second implementation of a crypto for
 more than a duplicate dependency tree.
 
 ## 0058 · 2026-11-28 · The MCP gateway forwards; it doesn't terminate MCP
-`atlas-gateway` is a transparent Streamable HTTP forwarder, written for Atlas, not an MCP
+`mixtape-gateway` is a transparent Streamable HTTP forwarder, written for Mixtape, not an MCP
 endpoint built on the official Rust SDK. `rmcp` 3.12.0 (Apache-2.0, released 2026-11-26)
 supports both 2025-11-25 and the stateless 2026-07-28, but it is a client and a server: a
 proxy built on it would end each agent's session at the hub and open another upstream,
@@ -1089,7 +1089,7 @@ machine that uses the server would hold the key in a process, in memory and in r
 every other process of that user, and a lost laptop would mean rotating it. (a) costs a
 server that needs files on the agent's own machine; such servers stay `kind = "local"` and
 take no key (decision 0009).
-- **Only from a signed update.** `atlas_web::gateway::signed_servers` reads the newest
+- **Only from a signed update.** `mixtape_web::gateway::signed_servers` reads the newest
   stored release, checks its passkey signature again against the hub's enrolled keys and
   origin, takes the Knowledge commit it pins, checks that commit's tree against the signed
   tree hash and reads `mcp.toml` from that commit with `git cat-file`. Only that list
@@ -1115,10 +1115,10 @@ take no key (decision 0009).
   killed (`kill_on_drop`) when an update drops or changes its entry.
 
 ## 0060 · 2026-11-28 · A gateway token per paired client
-Each paired client (atlasd on one machine and account) gets its own gateway token, `atg_`
-and 64 hex characters, separate from its atlasd token rather than derived from it: an agent
+Each paired client (mixtaped on one machine and account) gets its own gateway token, `atg_`
+and 64 hex characters, separate from its mixtaped token rather than derived from it: an agent
 config holds the gateway token, and a separate token means a leaked agent config can't fetch
-updates or send reports, and a leaked atlasd token can't call tools. atlasd gets it from
+updates or send reports, and a leaked mixtaped token can't call tools. mixtaped gets it from
 `POST /api/gateway/token` with its own token; each call replaces the last. Only a SHA-256 is
 stored (`<state>/gateway-tokens.json`, 0600), with when it was issued and last used (at most
 once a minute).
@@ -1127,15 +1127,15 @@ once a minute).
   tool. Keeping scope in `mcp.toml` means changing it takes a signed update, like the rest.
 - **Revoking** is per client on the Machines page ("Revoke gateway"), behind a fresh passkey
   tap for the action `revoke_gateway:<client>` (decision 0038). It works at once, and the
-  record stays marked revoked, so atlasd can't simply ask again: the machine gets a token
+  record stays marked revoked, so mixtaped can't simply ask again: the machine gets a token
   only once it is paired again (a new client). Unpairing a client or removing a machine drops
   its token; pairing again from the same machine and account replaces the client, so the old
   token goes too.
 
 ## 0061 · 2026-11-29 · MCP part 2: keyed servers reach agents through the gateway
 Builds on MCP slice 1 (0055) and the gateway decisions above.
-- **One parser.** `kind = "hub"` and `kind = "remote"` are `atlas_core::catalog::mcp_gateway`'s
-  `GatewayServer`, read by `atlas_fs::mcp::parse_mcp` beside local servers; the gateway's
+- **One parser.** `kind = "hub"` and `kind = "remote"` are `mixtape_core::catalog::mcp_gateway`'s
+  `GatewayServer`, read by `mixtape_fs::mcp::parse_mcp` beside local servers; the gateway's
   own reader is gone. `{secret:<name>}` is valid only as a whole env value of a hub server,
   and a remote server names its key by `key = "<name>"`; local servers still refuse both.
   Every literal value still goes through the secret detector, and the push check counts a
@@ -1145,12 +1145,12 @@ Builds on MCP slice 1 (0055) and the gateway decisions above.
   names, by name only, and sets, replaces or removes one behind a fresh tap (`set_key`,
   `drop_key:<name>`, decision 0038). The value comes in a write-only field, is taken out of
   the form into a `Secret` before anything else, and the answer is a redirect.
-- **What agents get**: atlasd asks the hub for its gateway token when it is missing and a
+- **What agents get**: mixtaped asks the hub for its gateway token when it is missing and a
   gateway server is meant for its machine, and keeps it in three 0600 files. Claude Code's
   plugin gets `{"type": "http", "url", "headersHelper": "cat '<headers.json>'"}`, OpenCode
   `"Authorization": "Bearer {file:<token>}"`, Pi `"Authorization": "!cat '<auth>'"`; each was
   checked on the real agent against a local server that logged the header. These generated
-  entries are the only place Atlas writes a file reference or `!` command, and the check
+  entries are the only place Mixtape writes a file reference or `!` command, and the check
   page names them ("Gateway address and token file"). Codex and Antigravity take a token
   only inline or from their environment, so they get none rather than a token in plain text.
   Without a token, gateway entries written before stay as they are.
@@ -1165,7 +1165,7 @@ Builds on MCP slice 1 (0055) and the gateway decisions above.
   checks it again just before the rewrite. The copy, in the hub's state folder, is the old
   file with every occurrence of the key replaced by a note, so the key is never written
   anywhere new. Claude Code's `~/.claude.json` is never edited, and `OpenCode`'s files keep
-  comments Atlas would lose, so those are refused with the reason.
+  comments Mixtape would lose, so those are refused with the reason.
 - **Phone top bar**: at phone widths the System/Light/Dark switch moves from the top bar to
   Settings (a segmented control), and every top-bar target is at least 32px wide down to
   320px.
@@ -1198,7 +1198,7 @@ Builds on MCP slice 1 (0055) and the gateway decisions above.
 - **Reloads** of the signed servers run one at a time, and servers from an older update
   never replace a newer one's.
 
-## 0063 · 2026-11-29 · A hook brought into Atlas carries its script
+## 0063 · 2026-11-29 · A hook brought into Mixtape carries its script
 Bring in used to write a `run.sh` that only repeated the hand-made command, such as
 `python3 ~/.claude/hooks/no-worktrees-in-projects.py`. The script it named stayed in the
 hub's home, so on every other machine the installed hook ran a missing file; `python3`
@@ -1206,7 +1206,7 @@ exits 2 there, which Claude Code reads as a refusal for a "before a tool runs" h
 matching tool call on that machine was blocked. Now:
 
 - **Bring in carries the script.** The command is read as `sh` reads it
-  (`atlas_core::catalog::hook_command`: quotes, `~/`, `$HOME`, `NAME=value` and `env`
+  (`mixtape_core::catalog::hook_command`: quotes, `~/`, `$HOME`, `NAME=value` and `env`
   prefixes, `exec`, `command`, `nohup`, `nice`, `timeout`, interpreters with the options
   it knows (and their values), `uv run`, `deno run`, `bun run`, redirects to `/dev/null`
   and `2>&1`), cut into simple commands at `|`, `&&`, `;` and the like, so every script
@@ -1214,21 +1214,21 @@ matching tool call on that machine was blocked. Now:
   system and aren't carried; an interpreter anywhere else (a venv) counts as a local path.
   When the line runs one file in the home, that file is copied into the hook's folder with
   its execute bit, and `run.sh` calls the copy as `"$(dirname "$0")/<file>"`
-  (`atlas_fs::hook_carry`). It must be a regular file (not a link), text, at most 256 KB,
+  (`mixtape_fs::hook_carry`). It must be a regular file (not a link), text, at most 256 KB,
   not in a place for keys (`.ssh`, `.gnupg`, `.aws`, `.kube`, `.docker`, `.config/gh`,
   `.env*`, `.netrc`, `.git-credentials`, `.pgpass`, `id_rsa`-like files, `*.pem`,
   `*.key`), hold no secret (the refusal names the line, "line N looks like a secret",
   never its text), and not use a code file beside it (named as a whole word, or
   by stem on an import line; short, generic and backup names are ignored), since that
   file wouldn't come along. A redirect's target (`>> ~/hook.log`, `< in.json`) is a path
-  the line names, never a program or a script: atlasd doesn't ask a file the line writes
+  the line names, never a program or a script: mixtaped doesn't ask a file the line writes
   to exist (the shell creates it, though under `dash` its folder must be there), and does
   ask for one it reads. Bring in still keeps a hook naming such a path on the hub's
   machine, as for any other path on its line. A here-document (`<<EOF`) is unclear by
   its own reason.
 - **One secret detector for scripts (settled).** Whole scripts are checked by
-  `atlas_core::catalog::secret::secret_in_script`, built for code in any language and kept
-  to a corpus test of real shapes (`crates/atlas-core/tests/script_secrets.rs`): a key's
+  `mixtape_core::catalog::secret::secret_in_script`, built for code in any language and kept
+  to a corpus test of real shapes (`crates/mixtape-core/tests/script_secrets.rs`): a key's
   own shape anywhere, comments included (known prefixes with a random-looking rest, AWS
   key ids, JWTs, PEM and PGP private key blocks (the whole header line and a base64
   body, not a regex or marker naming it), Slack and Discord webhooks and any URL
@@ -1253,23 +1253,23 @@ matching tool call on that machine was blocked. Now:
   isn't sure of (other variables, globs, `$(...)`, joined commands, relative paths,
   unknown options) never gets a guess: Bring in adds `machines = ["<hub's machine name>"]`
   to `hook.toml`. `machines` is a new optional field, compared ignoring case with the name
-  each machine was paired under (`atlasd pair --machine`, by default its host name). The
+  each machine was paired under (`mixtaped pair --machine`, by default its host name). The
   hub's machine is the paired machine named like the hub's `hub_name`; when none is, Bring
   in and the repair refuse to add a limit (the row says to pair this machine under that
   name first) rather than write one that holds no machine. Home and the Hooks page flag a
-  limit naming no paired machine, and an empty list, which atlasd refuses to read. An
-  atlasd from before this field reads the manifest as invalid and skips the hook, which
+  limit naming no paired machine, and an empty list, which mixtaped refuses to read. A
+  mixtaped from before this field reads the manifest as invalid and skips the hook, which
   fails safe.
-- **atlasd checks what a wrapper runs.** A hook limited to other machines is left out
+- **mixtaped checks what a wrapper runs.** A hook limited to other machines is left out
   silently. Every file a one-line `run.sh` runs outside its folder must be on the machine
   (a file for an interpreter, runnable when called directly), and a copy it calls in its
   own folder must be there. A hook meant for every machine is also skipped when another
-  path its line names is missing, or when its line names paths Atlas can't read for sure
+  path its line names is missing, or when its line names paths Mixtape can't read for sure
   (refusing rather than guessing; a `machines` limit is the owner's way to keep such a hook
   on chosen machines). The line "hook <name> skipped here: …" is in the report's problems
   every pass and in the output the first time only (the lines said are kept beside
   `state.json`). MCP servers' `requires` use the same check
-  (`atlas-client::fsx::missing_here`), asking only that the path exists, as before.
+  (`mixtape-client::fsx::missing_here`), asking only that the path exists, as before.
 - **Check before sending names outside paths.** The hook rule there lists, with the red
   "!", every local path outside the hook's folder named by its wrapper's command (or by
   each command line of a shell script), and says when a hook runs only on some machines.
@@ -1281,13 +1281,13 @@ matching tool call on that machine was blocked. Now:
   instead, or says to pair this machine under the hub's name first when a limit is
   needed and no paired machine has that name. A healthy limit is the owner's choice and
   isn't listed; one naming no paired machine is ("<name> runs only on X, but no machine
-  is paired as X"), as is an empty list. `atlasd status` and `--dry-run` show every hook
+  is paired as X"), as is an empty list. `mixtaped status` and `--dry-run` show every hook
   skipped on the machine.
 
 - **Where a carried script goes before the tap.** Opening Check before sending pushes the
   knowledge repo to its git remote, carried scripts included; machines get nothing until
   the passkey tap. If the owner runs their own sync job on the hub's knowledge repo, it can
-  push Atlas's commits before they've been checked.
+  push Mixtape's commits before they've been checked.
 - **The owner confirms.** The secret check on carried scripts is a best-effort guard for
   common key shapes; Check before sending marks each carried script ("Carries <file>. Read
   it for keys before sending.") and is where the owner confirms.
@@ -1297,39 +1297,31 @@ sources beside itself, and a script that differs between machines (the hub's cop
 
 
 ## 0064 · 2026-11-30 · The product is called Mixtape, with an 80s cassette brand
-The owner renamed Atlas to Mixtape and replaced the Stone & Instrument look (decisions 0006
+The product is called Mixtape, replacing the Stone & Instrument look (decisions 0006
 and 0052) with an 80s cassette brand: a flat emblem in parallel outline strokes, an Alfa
 Slab One wordmark, and five stripes, one for each thing Mixtape carries (skills,
 instructions, memory, hooks, MCP servers), always in that order and colour. The retro look
 stays in the logo, the Home banner and the landing page; the working app is quiet (Inter,
 plain sheets, a dark rail). The spec is `documents/design.md`.
 
-The rename lands in two branches so the ~40 open branches and installed machines don't
-break at once. This one changes the brand people see: the hub's own pages and messages,
-page titles, icons, the landing page and the docs. Messages that other crates produce and
-the hub shows (machine reports from atlasd, some MCP and import notices) still say Atlas. The next renames what machines and scripts rely on:
-crates, the `atlasd` and `atlas-hub` binaries and services, config and state paths, the
-repository and the site's domain, with a migration for machines already paired. Until
-then, user-facing text says Mixtape while commands and paths still say atlas.
-
 ## 0065 · 2026-12-03 · The landing page moves to mixtapeai.dev
 The owner bought `mixtapeai.dev` for Mixtape. The site's Worker is now `mixtape-site` and serves
 both `mixtapeai.dev` and `www.mixtapeai.dev` as Workers custom domains; the page's canonical and
 sharing URLs name the bare domain. Everything else in decision 0017 stands. A deploy under the
-new name creates a new Worker rather than renaming `atlas-site`, so the old Worker keeps
-the old domain until the owner deletes it once the new domain serves the page.
+new name creates a new Worker rather than renaming the previous one, so the old Worker keeps
+serving the old domain until the owner deletes it once the new domain serves the page.
 
 ## 0066 · 2026-11-28 · Editing a skill's other files in the hub
 A signed-in owner can edit any text file of a skill, and add, rename or delete one, not only
-`SKILL.md`. The rules live in `atlas_fs::skill_files` (no HTTP or git types); the handlers
-in `atlas-web::skill_files` are thin, and every change is one commit through
-`atlas-web::change`, so the git lock, `main` for projects, dirty-path refusal, byte restore
-on failure and the `Atlas-Change` trailer are the same as for every other change.
+`SKILL.md`. The rules live in `mixtape_fs::skill_files` (no HTTP or git types); the handlers
+in `mixtape-web::skill_files` are thin, and every change is one commit through
+`mixtape-web::change`, so the git lock, `main` for projects, dirty-path refusal, byte restore
+on failure and the `Mixtape-Change` trailer are the same as for every other change.
 `SKILL.md` keeps its own editor (`edit.rs`), so the two-pipeline debt stays where it was
 and this feature doesn't add to the older one.
 - **Paths.** Only inside the skill's own folder: plain names joined by `/`, no `..`, no
   absolute path, no NUL or `\`, and no hidden name. Hidden names are refused outright
-  (which covers `.git`) because the catalog never lists them, so a file Atlas made there
+  (which covers `.git`) because the catalog never lists them, so a file Mixtape made there
   could not be opened again. Every component, the skill's folder included, is checked for
   a link before anything is read or written; nothing goes through or onto one.
 - **Text only, 256 KiB.** UTF-8 without NUL, at most `MAX_FILE_BYTES` (256 KiB, the same
@@ -1347,7 +1339,7 @@ and this feature doesn't add to the older one.
 - **Pages.** The file page's pencil opens the editor and its aside offers Rename… and
   Delete…; the skill page offers Add a file…. Every one of these sub-pages has the
   masthead's back button to the page it came from (editor → file, confirmation → file or
-  skill, file → skill). They use the Mixtape sheets and tokens already in `atlas.css`; the
+  skill, file → skill). They use the Mixtape sheets and tokens already in `mixtape.css`; the
   only new rules are the `.file-form` textarea and the rename's from-line.
 - **Confirmation.** Add and rename ask for the path, then show a confirmation; delete shows
   one. The confirmation states where it commits and, for a store skill whose `SKILL.md`
@@ -1360,13 +1352,13 @@ and this feature doesn't add to the older one.
 A `kind = "hub"` server ran as the hub's user with the hub's files in reach: the keystore
 and its identity, sessions, machine and gateway tokens, updates, the hub's config and every
 repo. One compromised MCP package would have owned the hub. Now each runs in a bubblewrap
-sandbox with the least it needs, or doesn't run (`atlas_gateway::sandbox`).
+sandbox with the least it needs, or doesn't run (`mixtape_gateway::sandbox`).
 
 | A hub-run server | |
 |---|---|
 | Sees, read-only | the system folders (`/usr`, `/etc`, `/opt`, `/bin`, `/sbin`, `/lib*`), the target of `/etc/resolv.conf` when it leads into `/run`, and what its command needs: the executable as found on the hub's PATH and where its links lead, each one's install tree, a script's `#!` interpreter and its tree, and each existing path its arguments name |
 | Has, writable | `<state>/mcp-servers/<name>/home` (its `HOME`, kept between starts unless its command or arguments change), `<state>/mcp-servers/<name>/work-<id>` (where it starts, one per start) and its own `/tmp` |
-| Environment | `HOME` (its own folder), the entries of the hub's `PATH` it can see, its `env` with its own keys, and `PWD`; nothing else of the hub's (not `ATLAS_HUB_CONFIG`, `STATE_DIRECTORY`, `XDG_*` or any token) |
+| Environment | `HOME` (its own folder), the entries of the hub's `PATH` it can see, its `env` with its own keys, and `PWD`; nothing else of the hub's (not `MIXTAPE_HUB_CONFIG`, `STATE_DIRECTORY`, `XDG_*` or any token) |
 | Network | the hub's own: the internet, and also this machine's loopback services, the LAN and the tailnet, including the hub's own pages, which it can read (see "What remains") |
 | Never sees on disk | the hub's home (an empty tmpfs, as named and as its links resolve: SSH keys, browser profiles, other agents' keys), the hub's state folder (keystore, identity, sessions, tokens, updates) but for its own folder, the hub's config folder and `hub.toml`, the knowledge and public skills checkouts, the projects folder and each project repo, other servers' folders, `/run` (the hub's socket, the user's D-Bus and systemd) and other processes |
 | Can't | gain privileges (no capabilities, `no_new_privs`), make further user namespaces, reach the terminal (own session), or outlive its server |
@@ -1383,7 +1375,7 @@ bwrap --unshare-all --share-net --unshare-user --disable-userns --die-with-paren
       --bind <own home> <same> --bind <work> <same> --chdir <work>
       -- <resolved command> <args…>
 ```
-- **One place judges every path** (`Rules` in `atlas_gateway::sandbox`). It takes the home
+- **One place judges every path** (`Rules` in `mixtape_gateway::sandbox`). It takes the home
   and every hidden, credential and runtime path once, as given and with links resolved, and
   every check compares against all of those forms, so a home, `~/.local` or a state folder
   reached through a link is walled off the same
@@ -1425,12 +1417,12 @@ bwrap --unshare-all --share-net --unshare-user --disable-userns --die-with-paren
   work folder of its own, removed when that child stops, and a replacing start waits for the
   task it replaces to end, so one start's cleanup never touches another's folder; a
   removed server's folder goes only once it has stopped and no server of its name runs. Replacing or removing a key on the MCP page starts the
-  servers that use it again at once (a key set with `atlas-hub keystore set` while the hub
+  servers that use it again at once (a key set with `mixtape-hub keystore set` while the hub
   runs is used from the next start).
 - **The hub starts the exact path it checked**: the command as found in an absolute folder of
   the hub's PATH, so the repo check and the start agree.
-- **Found once, at start, and logged.** `atlas-hub` looks for bubblewrap in `/usr/bin/bwrap`
-  and `/bin/bwrap` (or `ATLAS_HUB_BWRAP`, for one installed elsewhere), never on its PATH,
+- **Found once, at start, and logged.** `mixtape-hub` looks for bubblewrap in `/usr/bin/bwrap`
+  and `/bin/bwrap` (or `MIXTAPE_HUB_BWRAP`, for one installed elsewhere), never on its PATH,
   which may list folders the hub's user can write; and uses it only if it and every folder
   above it are root's and writable by no one else. It then runs it once with the same
   namespaces. Without one that works, it starts no hub-run server: each
@@ -1445,7 +1437,7 @@ bwrap --unshare-all --share-net --unshare-user --disable-userns --die-with-paren
   small package in every distribution (Flatpak depends on it).
 - **No opt-out.** A switch to run unwalled would bring back the state this decision ends, for
   the cost of installing one package.
-- **The hub's service unit** (`deploy/atlas-hub.service`) allows `@mount`, which bubblewrap
+- **The hub's service unit** (`deploy/mixtape-hub.service`) allows `@mount`, which bubblewrap
   needs inside its user namespace (without it the unit's filter killed bwrap with SIGSYS),
   and drops `MemoryDenyWriteExecute`, which children inherit and under which node's JIT
   aborts, so no `npx` server could have run.
@@ -1469,19 +1461,19 @@ bwrap --unshare-all --share-net --unshare-user --disable-userns --die-with-paren
   read-only.
 
 ## 0068 · 2026-12-03 · Knowledge pushes only after the passkey tap
-Previously `atlas-web::distribute::prepare` (called by `/send/start`) pushed Knowledge to
+Previously `mixtape-web::distribute::prepare` (called by `/send/start`) pushed Knowledge to
 its git remote before building the update manifest and before showing Check before sending
 (decision 0063 noted the gap for carried hook scripts). That meant an edit or carried script
 could reach the git remote before the owner reviewed it or tapped their passkey.
 
-Now `/send/start` is read-only with respect to remote git: `atlas-web::release::build` pins
+Now `/send/start` is read-only with respect to remote git: `mixtape-web::release::build` pins
 Knowledge at its local `HEAD` (commit and tree hash) when its branch has a configured
 upstream and unpushed commits, and otherwise at its upstream; public skills stay pinned at
-their upstream as before. Only in `/send/finish`, strictly after `atlas_verify::verify`
+their upstream as before. Only in `/send/finish`, strictly after `mixtape_verify::verify`
 accepts the owner's passkey signature and before the signed update is saved, does the hub
 push Knowledge:
 
-- **Exact pinned commit only.** `atlas_git::Repo::push_commit` pushes `<pinned>:<merge>`
+- **Exact pinned commit only.** `mixtape_git::Repo::push_commit` pushes `<pinned>:<merge>`
   (skipping the push when `is_pushed` sees the upstream already holds that commit, e.g.
   when a later commit was pushed in between). A commit made locally between `/send/start`
   and `/send/finish` stays unpushed and unreviewed until the next send.
@@ -1491,29 +1483,29 @@ push Knowledge:
   the owner can fix the remote and send again.
 
 ## 0069 · 2026-11-28 · A checked update is a type
-`atlas_verify::verify_release` is the only way to make a `VerifiedRelease`, and it always
+`mixtape_verify::verify_release` is the only way to make a `VerifiedRelease`, and it always
 checks the passkey signature over SHA-256 of the exact manifest bytes first; only then
 does it parse them and check the label against the manifest's number, so nothing unsigned
-is read as a manifest. An empty origin or relying party verifies nothing, and atlasd
+is read as a manifest. An empty origin or relying party verifies nothing, and mixtaped
 refuses a malformed hub address before anything else. Its fields are private. The hub's
-release store takes only a `VerifiedRelease`. atlasd may apply again the update it
+release store takes only a `VerifiedRelease`. mixtaped may apply again the update it
 already applied without checking its signature again (the key that signed it may since
 have been rotated away), so its apply path (`sources::sync`, `sources::existing` and
 `pass::apply_release`) takes an `ApplicableRelease`: a `VerifiedRelease`, or what
-`atlas_verify::already_applied` returns for those exact bytes, matched by the number and
-digest atlasd stored after verifying them. The store doesn't take that type. Code that
-skips the check doesn't compile; `compile_fail` doctests in `atlas-verify`,
-`atlas-client` and `atlas-web` keep that true. The numbering rules (`Manifest::check`)
+`mixtape_verify::already_applied` returns for those exact bytes, matched by the number and
+digest mixtaped stored after verifying them. The store doesn't take that type. Code that
+skips the check doesn't compile; `compile_fail` doctests in `mixtape-verify`,
+`mixtape-client` and `mixtape-web` keep that true. The numbering rules (`Manifest::check`)
 stay in the core and run after. A `VerifiedRelease` proves the check ran, not which keys
 it ran against: the caller still passes the trusted keys.
-Owner keys have one type, `atlas_core::release::OwnerKey`, with the algorithm kept as text
-so a key of an unknown kind is ignored instead of refusing the update; `atlas-verify`
+Owner keys have one type, `mixtape_core::release::OwnerKey`, with the algorithm kept as text
+so a key of an unknown kind is ignored instead of refusing the update; `mixtape-verify`
 uses it directly, so the two converters that copied it into a second type are gone, and
-so is `atlas_verify::Assertion` (the core's `Signature` is the same thing).
+so is `mixtape_verify::Assertion` (the core's `Signature` is the same thing).
 
 ## 0070 · 2026-11-28 · The login header counts only on tailscaled's connections
 Reading trusted `Tailscale-User-Login` (0012), and any process running as the hub's user
-could open the socket and send that header itself. Planned for this was `atlas-tailscale`
+could open the socket and send that header itself. Planned for this was `mixtape-tailscale`
 with Tailscale WhoIs. Checked against Tailscale 1.104 (source of `ipn/ipnlocal/serve.go`
 and `ipn/localapi/localapi.go`, the identity-headers docs at
 https://tailscale.com/s/serve-headers, and a real daemon, read-only):
@@ -1536,7 +1528,7 @@ https://tailscale.com/s/serve-headers, and a real daemon, read-only):
 
 What does tell tailscaled apart is the kernel. A Unix socket reports the user id of the
 process that connected (`SO_PEERCRED`), and a process can't fake it. tailscaled runs as
-root, the hub as its own user. `atlas-tailscale` therefore reads the peer's user id for
+root, the hub as its own user. `mixtape-tailscale` therefore reads the peer's user id for
 every connection (`Peer`, axum connect info) and believes the login only when that id is
 `serve_uid` (hub config, default 0). Other connections get a 403 that says to come
 through `tailscale serve`, and the hub logs the refused id. No WhoIs, no secret, nothing
@@ -1562,9 +1554,19 @@ isn't in `allowed_logins`. A request carrying more than one login header, or a
 `Tailscale-Funnel-Request` header, has no login.
 
 ## 0071 · 2026-12-03 · The hub's commits say Mixtape
-The hub's commit subjects now end "in Mixtape" (or "into Mixtape" for Bring in) rather than
-"in Atlas", so the knowledge repo's history uses the product's name. `Atlas-Change: hub`
-stays the trailer until the code rename, since machines and scripts rely on it. Review's
+The hub's commit subjects end "in Mixtape" (or "into Mixtape" for Bring in) so the knowledge
+repo's history uses the product's name, alongside the `Mixtape-Change: hub` trailer. Review's
 "changed outside Mixtape" count (decision 0040) still leaves out older trailer-less commits
-by subject, and accepts both endings (`review::hub_subject`), so history written before the
-rename keeps counting as the hub's own.
+by subject (`review::hub_subject`).
+
+## 00XX · 2026-12-03 · Complete codebase and runtime rename to Mixtape
+All crates (`crates/mixtape-*`), binaries (`mixtape-hub`, `mixtaped`), systemd and launchd
+units (`mixtape-hub.service`, `mixtaped.service`, `mixtaped.timer`, `mixtaped.plist` with
+label `dev.mixtapeai.mixtaped`), config/state/share/socket paths (`~/.config/mixtape`,
+`~/.local/state/mixtape-hub`, `~/.local/state/mixtape-client`, `~/.local/share/mixtape`,
+`mixtape/hub.sock`), repository/git markers (`mixtape.toml`, `mixtape/placements.toml`,
+`refs/mixtape/applied`, `Mixtape-Change`, `mixtape-undo`, `index.mixtape-old`), harness
+markers (`mixtape-mcp`, `# mixtape:`, `mixtape:` JSON keys), web assets and session/CSRF
+identifiers (`/static/mixtape.css`, `/static/mixtape.js`, `__Host-mixtape`, `mixtape-csrf`,
+`X-Mixtape-CSRF`), deploy/CI workflows, E2E suite (`mixtape-verify`), and documentation now
+use Mixtape consistently throughout with zero legacy brand references remaining.

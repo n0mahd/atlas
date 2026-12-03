@@ -1,0 +1,216 @@
+//! The hub's client API (`/api/pair`, `/api/release`, `/api/report`), kept thin.
+
+use std::time::Duration;
+
+use mixtape_core::distribution::{
+    AddMachineRequest, MachinesListResponse, PairCodeResponse, PairRequest, PairResponse,
+    RemoveMachineResponse, Report,
+};
+use mixtape_core::release::SignedRelease;
+use reqwest::StatusCode;
+use reqwest::blocking::{Client, Response};
+
+fn client() -> Result<Client, String> {
+    Client::builder()
+        .timeout(Duration::from_secs(30))
+        .user_agent(concat!("mixtaped/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+fn refused(resp: Response) -> String {
+    let status = resp.status();
+    let text = resp.text().unwrap_or_default();
+    let text = text.trim();
+    if text.is_empty() {
+        format!("the hub answered {status}")
+    } else {
+        format!("the hub answered {status}: {text}")
+    }
+}
+
+/// Pairs with the hub using the owner's one-time code.
+///
+/// # Errors
+/// The hub is unreachable or refused the code.
+pub fn pair(hub: &str, request: &PairRequest) -> Result<PairResponse, String> {
+    let resp = client()?
+        .post(format!("{hub}/api/pair"))
+        .json(request)
+        .send()
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(refused(resp));
+    }
+    resp.json()
+        .map_err(|e| format!("the hub's answer isn't valid: {e}"))
+}
+
+/// Why the hub's latest release couldn't be had.
+#[derive(Debug)]
+pub enum ReleaseError {
+    /// The hub doesn't know this login's token: it was unpaired there.
+    Unpaired,
+    /// The hub is unreachable or answered something else, in words.
+    Failed(String),
+}
+
+/// The hub's latest signed release; None when it has none yet.
+///
+/// # Errors
+/// The hub is unreachable, refused the token, or answered something else.
+pub fn release(hub: &str, token: &str) -> Result<Option<SignedRelease>, ReleaseError> {
+    let resp = client()
+        .map_err(ReleaseError::Failed)?
+        .get(format!("{hub}/api/release"))
+        .bearer_auth(token)
+        .send()
+        .map_err(|e| ReleaseError::Failed(e.to_string()))?;
+    match resp.status() {
+        StatusCode::NO_CONTENT => Ok(None),
+        StatusCode::UNAUTHORIZED => Err(ReleaseError::Unpaired),
+        s if s.is_success() => resp
+            .json()
+            .map(Some)
+            .map_err(|e| ReleaseError::Failed(format!("the hub's update isn't valid: {e}"))),
+        _ => Err(ReleaseError::Failed(refused(resp))),
+    }
+}
+
+/// Why the hub gave no gateway token.
+#[derive(Debug)]
+pub enum GatewayTokenError {
+    /// The owner revoked this login's gateway token; it gets one again once paired again.
+    Revoked,
+    Failed(String),
+}
+
+/// A gateway token for this login (each call replaces the last one the hub issued).
+///
+/// # Errors
+/// The hub is unreachable, refused, or revoked this login's gateway token.
+pub fn gateway_token(hub: &str, token: &str) -> Result<String, GatewayTokenError> {
+    #[derive(serde::Deserialize)]
+    struct Issued {
+        token: String,
+    }
+    let resp = client()
+        .map_err(GatewayTokenError::Failed)?
+        .post(format!("{hub}/api/gateway/token"))
+        .bearer_auth(token)
+        .send()
+        .map_err(|e| GatewayTokenError::Failed(e.to_string()))?;
+    match resp.status() {
+        StatusCode::FORBIDDEN => Err(GatewayTokenError::Revoked),
+        s if s.is_success() => resp
+            .json::<Issued>()
+            .map(|i| i.token)
+            .map_err(|e| GatewayTokenError::Failed(format!("the hub's answer isn't valid: {e}"))),
+        _ => Err(GatewayTokenError::Failed(refused(resp))),
+    }
+}
+
+/// Sends a pass's report.
+///
+/// # Errors
+/// The hub is unreachable or refused it.
+pub fn report(hub: &str, token: &str, report: &Report) -> Result<(), String> {
+    let resp = client()?
+        .post(format!("{hub}/api/report"))
+        .bearer_auth(token)
+        .json(report)
+        .send()
+        .map_err(|e| e.to_string())?;
+    if resp.status().is_success() {
+        Ok(())
+    } else {
+        Err(refused(resp))
+    }
+}
+
+/// Lists all machines and paired accounts known to the hub (admin CLI token required).
+///
+/// # Errors
+/// The hub is unreachable or refused the CLI token.
+pub fn admin_machines(hub: &str, token: &str) -> Result<MachinesListResponse, String> {
+    let resp = client()?
+        .get(format!("{hub}/api/admin/machines"))
+        .bearer_auth(token)
+        .send()
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(refused(resp));
+    }
+    resp.json()
+        .map_err(|e| format!("the hub's answer isn't valid: {e}"))
+}
+
+/// Requests a fresh one-time pairing code and install command from the hub.
+///
+/// # Errors
+/// The hub is unreachable or refused the CLI token.
+pub fn admin_pair_code(hub: &str, token: &str) -> Result<PairCodeResponse, String> {
+    let resp = client()?
+        .post(format!("{hub}/api/admin/pair-code"))
+        .bearer_auth(token)
+        .send()
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(refused(resp));
+    }
+    resp.json()
+        .map_err(|e| format!("the hub's answer isn't valid: {e}"))
+}
+
+/// Adds a tracked machine name on the hub.
+///
+/// # Errors
+/// The hub is unreachable or refused the name or token.
+pub fn admin_add_machine(hub: &str, token: &str, name: &str) -> Result<String, String> {
+    let resp = client()?
+        .post(format!("{hub}/api/admin/machines"))
+        .bearer_auth(token)
+        .json(&AddMachineRequest {
+            name: name.to_owned(),
+        })
+        .send()
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(refused(resp));
+    }
+    let added: AddMachineRequest = resp
+        .json()
+        .map_err(|e| format!("the hub's answer isn't valid: {e}"))?;
+    Ok(added.name)
+}
+
+/// Removes a tracked machine (and all its paired clients) or unpairs a single client id.
+///
+/// # Errors
+/// The target has invalid path characters, or the hub is unreachable or refused the request.
+pub fn admin_remove_machine(
+    hub: &str,
+    token: &str,
+    target: &str,
+) -> Result<RemoveMachineResponse, String> {
+    let target = target.trim();
+    if target.is_empty()
+        || !target
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        return Err(format!(
+            "\"{target}\" isn't a valid machine name or client id."
+        ));
+    }
+    let resp = client()?
+        .delete(format!("{hub}/api/admin/machines/{target}"))
+        .bearer_auth(token)
+        .send()
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(refused(resp));
+    }
+    resp.json()
+        .map_err(|e| format!("the hub's answer isn't valid: {e}"))
+}

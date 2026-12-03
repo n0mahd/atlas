@@ -1,5 +1,5 @@
 // The real harnesses, asked offline what they loaded from a machine's HOME: the outcome
-// check behind every file atlasd writes. Each probe runs the installed binary (resolved once
+// check behind every file mixtaped writes. Each probe runs the installed binary (resolved once
 // with `mise which` under the real HOME) with the machine's sandbox env, no API keys, a hard
 // timeout and, where it works, no network (`unshare -rn`). Claude Code needs its own network
 // stack to start, so it gets a dead API address instead. Everything a probe starts is killed
@@ -14,7 +14,7 @@ import path from "node:path";
 import { RUN_DIR, BIN, sandboxEnv, hubCli } from "./world.mjs";
 import { expect } from "./owner.mjs";
 
-/** Atlas's agent ids (as in `atlas/placements.toml`) and the binary each runs as. */
+/** Mixtape's agent ids (as in `mixtape/placements.toml`) and the binary each runs as. */
 export const HARNESSES = {
   "claude-code": { bin: "claude", marker: ".claude" },
   codex: { bin: "codex", marker: ".codex" },
@@ -26,7 +26,7 @@ export const HARNESSES = {
   antigravity: { bin: "agy", marker: ".gemini" },
 };
 
-// The markers are `Layout::marker` in crates/atlas-harness/src/lib.rs: atlasd treats a
+// The markers are `Layout::marker` in crates/mixtape-harness/src/lib.rs: mixtaped treats a
 // harness as set up for a login when that path exists.
 export function createMarkers(home) {
   for (const { marker } of Object.values(HARNESSES)) fs.mkdirSync(path.join(home, marker), { recursive: true });
@@ -44,7 +44,7 @@ export async function sendFromFrontPage(page) {
   await expect(page.getByText("Sent", { exact: true })).toBeVisible();
 }
 
-/** A one-time pairing code from `atlas-hub pair-code` (the end of its install command). */
+/** A one-time pairing code from `mixtape-hub pair-code` (the end of its install command). */
 export function pairCode(world) {
   const out = hubCli(world, "pair-code");
   const m = out.match(/\| sh -s -- (\S+)/);
@@ -53,14 +53,14 @@ export function pairCode(world) {
 }
 
 /**
- * atlasd as `m`'s login, without blocking: the world's proxy runs in this process, so the
- * synchronous `m.atlasd()` can't reach the hub. Resolves to { code, out }.
+ * mixtaped as `m`'s login, without blocking: the world's proxy runs in this process, so the
+ * synchronous `m.mixtaped()` can't reach the hub. Resolves to { code, out }.
  */
-export function atlasd(m, ...args) {
+export function mixtaped(m, ...args) {
   return new Promise((resolve) => {
     // USER names the login on the Machines page, as it does on a real machine.
     const env = sandboxEnv(m.home, { USER: "verify" });
-    const child = spawn(path.join(BIN, "atlasd"), args, { env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(path.join(BIN, "mixtaped"), args, { env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (out += d));
@@ -68,10 +68,10 @@ export function atlasd(m, ...args) {
   });
 }
 
-/** `atlasd pair` for `m`; throws with atlasd's output when it fails. */
+/** `mixtaped pair` for `m`; throws with mixtaped's output when it fails. */
 export async function pair(world, m, name = m.name) {
-  const r = await atlasd(m, "pair", world.url, pairCode(world), "--machine", name);
-  if (r.code !== 0) throw new Error(`atlasd pair failed:\n${r.out}`);
+  const r = await mixtaped(m, "pair", world.url, pairCode(world), "--machine", name);
+  if (r.code !== 0) throw new Error(`mixtaped pair failed:\n${r.out}`);
   return r.out;
 }
 
@@ -240,8 +240,8 @@ const real = (p) => {
 //
 // Each returns { skills, off, instructions, hooks, agents, gaps, raw }: skill names the
 // harness lists; those it lists but reports switched off; instruction file paths it says it
-// loaded (null when it can't say); hooks it sees as { event, matcher, atlas } (null when it
-// can't say, or Atlas writes it none); subagent names (null where Atlas writes none).
+// loaded (null when it can't say); hooks it sees as { event, matcher, mixtape } (null when it
+// can't say, or Mixtape writes it none); subagent names (null where Mixtape writes none).
 
 // A fake Anthropic API on loopback that asks for one Bash call, then ends the turn, so
 // Claude Code's PreToolUse hooks run offline and show in its own event stream.
@@ -267,7 +267,7 @@ function fakeModel() {
       }
       const answered = JSON.stringify(j.messages?.at(-1) ?? "").includes("tool_result");
       const tool = !answered && (j.tools ?? []).some((t) => t.name === "Bash");
-      const input = { command: "echo atlas-probe", description: "Atlas probe" };
+      const input = { command: "echo mixtape-probe", description: "Mixtape probe" };
       const block = tool ? { type: "tool_use", id: "toolu_probe", name: "Bash", input } : { type: "text", text: "done" };
       const stop = tool ? "tool_use" : "end_turn";
       if (!j.stream) {
@@ -319,7 +319,7 @@ async function claudeCode({ home, cwd }) {
     .map((e) => {
       const [event, matcher] = e.hook_name.split(":");
       const done = events.find((r) => r.subtype === "hook_response" && r.hook_id === e.hook_id);
-      return { event, matcher, atlas: null, ran: done ? { exit: done.exit_code, outcome: done.outcome, output: done.output } : null };
+      return { event, matcher, mixtape: null, ran: done ? { exit: done.exit_code, outcome: done.outcome, output: done.output } : null };
     });
   return {
     skills: init.skills ?? [],
@@ -337,7 +337,7 @@ async function codex({ home, cwd, marker }) {
   const r = await rpc(
     ["codex", "app-server"],
     [
-      ["initialize", { clientInfo: { name: "atlas-verify", version: "1" } }],
+      ["initialize", { clientInfo: { name: "mixtape-verify", version: "1" } }],
       ["initialized", {}, true],
       ["skills/list", { cwds: [cwd] }],
       ["hooks/list", { cwds: [cwd] }],
@@ -352,16 +352,16 @@ async function codex({ home, cwd, marker }) {
     skills: skills.map((s) => s.name),
     off: skills.filter((s) => s.enabled === false).map((s) => s.name),
     // Codex shows the instructions' text, not the file it read; the home file is the only
-    // one atlasd writes for it.
+    // one mixtaped writes for it.
     instructions: found ? [path.join(home, ".codex/AGENTS.md")] : [],
     hooks: hooks.map((h) => ({
       event: h.eventName,
       matcher: h.matcher,
-      atlas: h.command?.match(/# atlas:(\S+)/)?.[1] ?? null,
+      mixtape: h.command?.match(/# mixtape:(\S+)/)?.[1] ?? null,
       trust: h.trustStatus,
     })),
     agents: null,
-    gaps: ["Codex sees Atlas's hooks as untrusted: they don't run until the owner trusts them in Codex."],
+    gaps: ["Codex sees Mixtape's hooks as untrusted: they don't run until the owner trusts them in Codex."],
     raw: `$ ${r.cmd}\n${r.out}${r.err}\n\n$ ${prompt.cmd}  (searched for ${JSON.stringify(marker)}: ${found ? "found" : "not found"})\n${prompt.out.length} bytes`,
   };
 }
@@ -371,9 +371,9 @@ async function openCode({ home, cwd }) {
   // one shell in the namespace starts the server, polls until the list settles, asks for the
   // agents' permissions and stops the server it started.
   const script = [
-    "OPENCODE_PASSWORD=atlas-probe opencode serve --hostname 127.0.0.1 --port 47131 >/dev/null 2>&1 & SP=$!",
+    "OPENCODE_PASSWORD=mixtape-probe opencode serve --hostname 127.0.0.1 --port 47131 >/dev/null 2>&1 & SP=$!",
     'prev=""; for i in $(seq 1 20); do sleep 1;',
-    '  out=$(OPENCODE_PASSWORD=atlas-probe timeout 10 opencode api --server http://127.0.0.1:47131 GET /api/skill 2>&1)',
+    '  out=$(OPENCODE_PASSWORD=mixtape-probe timeout 10 opencode api --server http://127.0.0.1:47131 GET /api/skill 2>&1)',
     '  [ $i -ge 4 ] && [ "$out" = "$prev" ] && break; prev="$out"; done',
     'echo "$out"; echo "---- debug agents"',
     "timeout 20 opencode debug agents 2>&1",
@@ -397,17 +397,17 @@ async function openCode({ home, cwd }) {
   };
 }
 
-// A Pi extension that registers /atlas-probe, which writes what Pi put in its prompt.
+// A Pi extension that registers /mixtape-probe, which writes what Pi put in its prompt.
 const PI_EXTENSION = `import { writeFileSync } from "node:fs";
 export default function (pi: any) {
-  pi.registerCommand("atlas-probe", {
+  pi.registerCommand("mixtape-probe", {
     description: "dump loaded context files and skills",
     handler: async (_args: string, ctx: any) => {
       const o = ctx.getSystemPromptOptions();
-      writeFileSync(process.env.ATLAS_PROBE_OUT!, JSON.stringify({
+      writeFileSync(process.env.MIXTAPE_PROBE_OUT!, JSON.stringify({
         contextFiles: (o.contextFiles ?? []).map((f: any) => f.path),
         skills: (o.skills ?? []).map((s: any) => s.name ?? s),
-        promptHasMarker: !!process.env.ATLAS_PROBE_MARKER && ctx.getSystemPrompt().includes(process.env.ATLAS_PROBE_MARKER),
+        promptHasMarker: !!process.env.MIXTAPE_PROBE_MARKER && ctx.getSystemPrompt().includes(process.env.MIXTAPE_PROBE_MARKER),
       }));
     },
   });
@@ -420,7 +420,7 @@ async function pi({ home, cwd, marker, trust }) {
   const outFile = path.join(fs.mkdtempSync(path.join(process.env.XDG_RUNTIME_DIR ?? "/tmp", "av-pi-")), "probe.json");
   const steps = [
     { type: "get_commands", id: "1" },
-    { type: "prompt", id: "2", message: "/atlas-probe" },
+    { type: "prompt", id: "2", message: "/mixtape-probe" },
   ];
   const replies = {};
   let i = 0;
@@ -428,7 +428,7 @@ async function pi({ home, cwd, marker, trust }) {
   const r = await run(["pi", "--mode", "rpc", "--offline", "--no-session", ...(trust ? ["--approve"] : []), "-e", ext], {
     home,
     cwd,
-    env: { ATLAS_PROBE_OUT: outFile, ATLAS_PROBE_MARKER: marker ?? "" },
+    env: { MIXTAPE_PROBE_OUT: outFile, MIXTAPE_PROBE_MARKER: marker ?? "" },
     start: send,
     talk: (child, line, done) => {
       const m = parse(line);
@@ -449,7 +449,7 @@ async function pi({ home, cwd, marker, trust }) {
     hooks: null,
     agents: null,
     gaps: [],
-    raw: `$ ${r.cmd}\n${r.out}${r.err}\n\n/atlas-probe wrote:\n${JSON.stringify(dump, null, 2)}`,
+    raw: `$ ${r.cmd}\n${r.out}${r.err}\n\n/mixtape-probe wrote:\n${JSON.stringify(dump, null, 2)}`,
   };
 }
 
@@ -508,7 +508,7 @@ async function muse({ home, cwd, trust }) {
     instructions: [...new Set(rules)],
     hooks: null,
     agents: null,
-    gaps: ["Atlas writes no hooks for Muse, though its layout names ~/.config/muse/settings.json."],
+    gaps: ["Mixtape writes no hooks for Muse, though its layout names ~/.config/muse/settings.json."],
     raw: `$ ${list.cmd}\n${list.out}${list.err}\n\n$ ${turn.cmd}\n${turn.out.slice(0, 4000)}${turn.err}\n\nrules files in the recorded prompt: ${JSON.stringify(rules)}`,
   };
 }
@@ -524,7 +524,7 @@ async function grok({ home, cwd, trust }) {
     hooks: (j.hooks ?? []).map((h) => ({
       event: h.event,
       matcher: h.matcher,
-      atlas: h.target?.match(/# atlas:(\S+)/)?.[1] ?? null,
+      mixtape: h.target?.match(/# mixtape:(\S+)/)?.[1] ?? null,
       waitsForFolderTrust: h.waitsForFolderTrust,
     })),
     agents: (j.agents ?? []).map((a) => a.name),
@@ -554,7 +554,7 @@ async function antigravity({ home, cwd }) {
     agents: null,
     gaps: [
       "Antigravity has no offline way to say which instruction files it loaded.",
-      "Antigravity shows hooks only by running them, and offline only SessionStart runs; Atlas's no-rm is a pre-tool-use hook.",
+      "Antigravity shows hooks only by running them, and offline only SessionStart runs; Mixtape's no-rm is a pre-tool-use hook.",
       "No way known to switch a skill off in Antigravity, so a switched-off skill can't be checked there.",
     ],
     raw: `$ ${r.cmd}\n${r.out}${r.err}`,

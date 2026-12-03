@@ -1,6 +1,6 @@
 // Helpers for the skill library, placement, instructions and import journeys: seeding
 // what those screens act on (agents set up on the hub's machine, a second project, things
-// made outside Atlas), reading what a change wrote, and pressing a button that commits.
+// made outside Mixtape), reading what a change wrote, and pressing a button that commits.
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -48,9 +48,9 @@ export function commitSeed(world, dir, message, push = true) {
   if (push) run("push", "-q");
 }
 
-/** `atlas/placements.toml` in Knowledge's working tree ("" when there is none). */
+/** `mixtape/placements.toml` in Knowledge's working tree ("" when there is none). */
 export function placements(world) {
-  const file = path.join(world.knowledge, "atlas/placements.toml");
+  const file = path.join(world.knowledge, "mixtape/placements.toml");
   return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
 }
 

@@ -1,20 +1,20 @@
 // Performance with a big store (~300 skills, ~300 memory notes, 5 projects): time to
 // first render and load of every screen, Save → commit, Send (start → finish) and
-// `atlasd run` on a paired machine. Results go to <run>/perf.json and are compared with
+// `mixtaped run` on a paired machine. Results go to <run>/perf.json and are compared with
 // e2e/perf-baseline.json: a number fails only when it is over twice its baseline AND over
 // an absolute floor, so noise on a fast machine can't fail it. Re-record the baseline with
-// ATLAS_PERF_RECORD=1 after an intended change, and say why in the commit.
+// MIXTAPE_PERF_RECORD=1 after an intended change, and say why in the commit.
 
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect, shot } from "../../lib/owner.mjs";
 import { RUN_DIR, git, hubCli, machine } from "../../lib/world.mjs";
-import { SCREENS, atlasdAsync, bigStore, pairCodeFrom } from "../../lib/screens.mjs";
+import { SCREENS, mixtapedAsync, bigStore, pairCodeFrom } from "../../lib/screens.mjs";
 
 test.use({ worldOptions: { purpose: "perf", seedWith: bigStore({ skills: 300, notes: 300, projects: 5 }) } });
 
 const BASELINE = path.join(import.meta.dirname, "../../perf-baseline.json");
-const FLOOR = { fcp: 1000, load: 1000, save: 2000, send: 3000, atlasd_run: 3000 };
+const FLOOR = { fcp: 1000, load: 1000, save: 2000, send: 3000, mixtaped_run: 3000 };
 // Pages share one read of the store for 3 s; wait it out so each page reads the store.
 const CACHE_MS = 3100;
 
@@ -74,27 +74,27 @@ test("a big store stays quick to read, save, send and apply", async ({ owner, wo
   numbers.send = Date.now() - t0;
   await shot(owner, "sent");
 
-  // atlasd on a machine with Claude Code: pair with a fresh code, then time one run.
+  // mixtaped on a machine with Claude Code: pair with a fresh code, then time one run.
   const m = machine(world, "laptop");
   fs.mkdirSync(path.join(m.home, ".claude"), { recursive: true });
-  const paired = await atlasdAsync(m, "pair", world.url, pairCodeFrom(hubCli(world, "pair-code")), "--machine", "laptop");
+  const paired = await mixtapedAsync(m, "pair", world.url, pairCodeFrom(hubCli(world, "pair-code")), "--machine", "laptop");
   expect(paired.code, paired.out).toBe(0);
-  const ran = await atlasdAsync(m, "run");
-  numbers.atlasd_run = ran.ms;
+  const ran = await mixtapedAsync(m, "run");
+  numbers.mixtaped_run = ran.ms;
   expect(ran.code, ran.out).toBe(0);
-  fs.writeFileSync(info.outputPath("atlasd-run.txt"), ran.out);
+  fs.writeFileSync(info.outputPath("mixtaped-run.txt"), ran.out);
   const skills = fs.readdirSync(path.join(m.home, ".claude/skills")).filter((n) => n.startsWith("bulk-skill-"));
-  expect(skills.length, "atlasd placed every bulk skill").toBe(300);
+  expect(skills.length, "mixtaped placed every bulk skill").toBe(300);
 
   merge(path.join(RUN_DIR, "perf.json"), project, numbers);
   await info.attach("perf", { body: JSON.stringify(numbers, null, 2), contentType: "application/json" });
 
-  if (process.env.ATLAS_PERF_RECORD) {
+  if (process.env.MIXTAPE_PERF_RECORD) {
     merge(BASELINE, project, numbers);
     return;
   }
   const base = fs.existsSync(BASELINE) ? JSON.parse(fs.readFileSync(BASELINE, "utf8"))[project] : null;
-  expect(base, "a recorded baseline (ATLAS_PERF_RECORD=1)").toBeTruthy();
+  expect(base, "a recorded baseline (MIXTAPE_PERF_RECORD=1)").toBeTruthy();
   const check = (label, now, was, floor) =>
     expect.soft(now > 2 * was && now > floor, `${label}: ${now} ms against a baseline of ${was} ms`).toBe(false);
   for (const [p, t] of Object.entries(numbers.screens)) {
@@ -103,5 +103,5 @@ test("a big store stays quick to read, save, send and apply", async ({ owner, wo
     check(`${p} first render`, t.fcp, b.fcp, FLOOR.fcp);
     check(`${p} load`, t.load, b.load, FLOOR.load);
   }
-  for (const k of ["save", "send", "atlasd_run"]) check(k, numbers[k], base[k], FLOOR[k]);
+  for (const k of ["save", "send", "mixtaped_run"]) check(k, numbers[k], base[k], FLOOR[k]);
 });

@@ -42,7 +42,7 @@ async function fingerprint(world, owner) {
   };
 }
 
-/** Every POST route in crates/atlas-web/src/lib.rs that needs a session. */
+/** Every POST route in crates/mixtape-web/src/lib.rs that needs a session. */
 function writes() {
   const cred = { credential_id: "x", authenticator_data: "x", client_data_json: "x", signature: "x" };
   return [
@@ -67,13 +67,13 @@ function writes() {
 /** A POST as the attacker shapes it: which cookie, CSRF token and Origin it carries. */
 function post(world, route, kind, fields, { cookie, csrf, origin, site }) {
   const headers = {};
-  if (cookie) headers.cookie = `__Host-atlas=${cookie}`;
+  if (cookie) headers.cookie = `__Host-mixtape=${cookie}`;
   if (origin) headers.origin = origin;
   if (site) headers["sec-fetch-site"] = site;
   let body;
   if (kind === "json") {
     headers["content-type"] = "application/json";
-    if (csrf) headers["x-atlas-csrf"] = csrf;
+    if (csrf) headers["x-mixtape-csrf"] = csrf;
     body = JSON.stringify(fields);
   } else {
     headers["content-type"] = "application/x-www-form-urlencoded";
@@ -84,10 +84,10 @@ function post(world, route, kind, fields, { cookie, csrf, origin, site }) {
 
 test("cookies are HttpOnly, Secure, SameSite=Strict and host-only", async ({ owner }) => {
   const { cookie } = await ownerSecrets(owner);
-  expect(cookie).toMatchObject({ name: "__Host-atlas", httpOnly: true, secure: true, sameSite: "Strict", path: "/" });
+  expect(cookie).toMatchObject({ name: "__Host-mixtape", httpOnly: true, secure: true, sameSite: "Strict", path: "/" });
   expect(cookie.value).toMatch(/^[0-9a-f]{64}$/);
   // localhost counts as a secure context, so Chromium keeps a Secure cookie on plain http.
-  expect(await owner.evaluate(() => document.cookie)).not.toContain("__Host-atlas");
+  expect(await owner.evaluate(() => document.cookie)).not.toContain("__Host-mixtape");
 });
 
 test("setup: real ids for the passkey, a CLI token, a paired client and each file", async ({ owner, world, auth }) => {
@@ -199,14 +199,14 @@ test("signing out ends the session: the old cookie replayed is refused", async (
   const out = owner.waitForResponse((r) => r.url().endsWith("/auth/signout"));
   await owner.getByRole("button", { name: "Sign out", exact: true }).click();
   const cleared = await (await out).headerValue("set-cookie");
-  expect(cleared).toMatch(/__Host-atlas=;.*Max-Age=0/);
-  await expect(owner.locator('meta[name="atlas-csrf"]')).toHaveCount(0);
+  expect(cleared).toMatch(/__Host-mixtape=;.*Max-Age=0/);
+  await expect(owner.locator('meta[name="mixtape-csrf"]')).toHaveCount(0);
   await shot(owner, "signed out");
 
   // Attacker: someone who copied the cookie and token before the owner signed out.
   const replay = await post(world, "/settings/tokens", "form", { name: "replayed" }, { cookie: cookie.value, csrf, origin: world.url });
   expect(replay.status).toBe(403);
-  const page = await request(world, { path: "/settings", headers: { cookie: `__Host-atlas=${cookie.value}` } });
+  const page = await request(world, { path: "/settings", headers: { cookie: `__Host-mixtape=${cookie.value}` } });
   expect(page.status).toBe(303);
   expect(page.headers.location).toBe("/signin?next=/settings");
 

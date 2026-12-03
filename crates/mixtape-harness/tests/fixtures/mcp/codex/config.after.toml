@@ -1,0 +1,29 @@
+# Codex settings, kept by hand.
+model = "gpt-5.5-codex"
+approval_policy = "on-request" # ask before running anything risky
+
+[projects."/home/u/Projects/app"]
+trust_level = "trusted"
+
+# Set up by hand before Mixtape.
+[mcp_servers.github]
+command = "github-mcp"
+args = ["stdio"]
+
+[mcp_servers.github.env]
+GITHUB_HOST = "github.com"
+
+[mcp_servers.docs]
+command = "docs-mcp"
+args = ["--stdio"]
+
+[mcp_servers.cua-driver] # mixtape:cua-driver
+command = "/home/u/.local/bin/cua-driver"
+args = ["mcp"]
+
+[mcp_servers.cua-driver.env] # mixtape:cua-driver
+CUA_TELEMETRY_ENABLED = "0"
+
+[mcp_servers.notes] # mixtape:notes
+command = "notes-mcp"
+args = ["--root", "/home/u/notes"]

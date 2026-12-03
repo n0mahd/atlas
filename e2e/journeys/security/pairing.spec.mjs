@@ -6,7 +6,7 @@
 import crypto from "node:crypto";
 import { test, expect, shot, signIn } from "../../lib/owner.mjs";
 import { machine } from "../../lib/world.mjs";
-import { advanceClock, atlasd, pairCodeFromUi, pairedMachine, request, restartHubWithClock } from "../../lib/security.mjs";
+import { advanceClock, mixtaped, pairCodeFromUi, pairedMachine, request, restartHubWithClock } from "../../lib/security.mjs";
 
 test.use({ worldOptions: { label: "pairing" } });
 test.describe.configure({ mode: "serial" });
@@ -22,10 +22,10 @@ const pairApi = (world, code, hub = world.url) =>
 
 async function expectPairRefused(world, name, code) {
   const m = machine(world, name);
-  const r = await atlasd(m, "pair", world.url, code, "--machine", name);
+  const r = await mixtaped(m, "pair", world.url, code, "--machine", name);
   expect(r.code, r.out).not.toBe(0);
   expect(r.out).toContain(REFUSED);
-  expect((await atlasd(m, "status")).code, "the machine isn't paired").not.toBe(0);
+  expect((await mixtaped(m, "status")).code, "the machine isn't paired").not.toBe(0);
 }
 
 test("a pairing code works once", async ({ owner, world }) => {

@@ -12,12 +12,12 @@ import { BIN, REPO, machine, rawRequest, sandboxEnv, stopHub } from "./world.mjs
 import { pairCode } from "./distribute.mjs";
 
 /**
- * Runs atlasd for machine `m` without blocking the event loop. `m.atlasd()` is
- * synchronous, which deadlocks against the in-process proxy whenever atlasd talks to the hub.
+ * Runs mixtaped for machine `m` without blocking the event loop. `m.mixtaped()` is
+ * synchronous, which deadlocks against the in-process proxy whenever mixtaped talks to the hub.
  */
-export function atlasd(m, ...args) {
+export function mixtaped(m, ...args) {
   return new Promise((resolve) => {
-    execFile(path.join(BIN, "atlasd"), args, { env: sandboxEnv(m.home), encoding: "utf8", timeout: 60000 }, (err, stdout, stderr) =>
+    execFile(path.join(BIN, "mixtaped"), args, { env: sandboxEnv(m.home), encoding: "utf8", timeout: 60000 }, (err, stdout, stderr) =>
       resolve({ code: err ? (err.code ?? 1) : 0, out: `${stdout ?? ""}${stderr ?? ""}` }),
     );
   });
@@ -45,9 +45,9 @@ export const form = (fields) => new URLSearchParams(fields).toString();
 /** The owner's session cookie and CSRF token, read from the signed-in browser. */
 export async function ownerSecrets(page) {
   const cookies = await page.context().cookies();
-  const cookie = cookies.find((c) => c.name === "__Host-atlas");
+  const cookie = cookies.find((c) => c.name === "__Host-mixtape");
   if (page.url() === "about:blank") await page.goto("/settings");
-  const csrf = await page.locator('meta[name="atlas-csrf"]').getAttribute("content");
+  const csrf = await page.locator('meta[name="mixtape-csrf"]').getAttribute("content");
   return { cookie, csrf };
 }
 
@@ -72,7 +72,7 @@ export async function pairCodeFromUi(page) {
 export async function pairedMachine(world, name, code) {
   const m = machine(world, name);
   fs.mkdirSync(path.join(m.home, ".claude"), { recursive: true });
-  const r = await atlasd(m, "pair", world.url, code, "--machine", name);
+  const r = await mixtaped(m, "pair", world.url, code, "--machine", name);
   expect(r.code, r.out).toBe(0);
   return m;
 }
@@ -100,8 +100,8 @@ export function tree(dir, skip = () => false) {
   return out;
 }
 
-/** Ignores the git internals of atlasd's source copies (fetching is not applying). */
-export const gitInternals = (rel) => /^\.local\/share\/atlas\/sources\/[^/]+\/\.git(\/|$)/.test(rel);
+/** Ignores the git internals of mixtaped's source copies (fetching is not applying). */
+export const gitInternals = (rel) => /^\.local\/share\/mixtape\/sources\/[^/]+\/\.git(\/|$)/.test(rel);
 
 // ---------------------------------------------------------------- releases
 
@@ -167,7 +167,7 @@ export async function servedRelease(world, m) {
   let seen = null;
   const restore = interceptRelease(world, (real) => (seen = real));
   try {
-    await atlasd(m, "run", "--dry-run");
+    await mixtaped(m, "run", "--dry-run");
   } finally {
     restore();
   }
@@ -199,25 +199,25 @@ export async function restartHubWithClock(world) {
   world.clockFile = path.join(world.root, "clock-offset");
   fs.writeFileSync(world.clockFile, "0");
   const log = fs.openSync(world.hubLog, "a");
-  const hub = spawn(path.join(BIN, "atlas-hub"), [], {
-    env: sandboxEnv(world.home, { ATLAS_HUB_CONFIG: world.config, RUST_LOG: "info", LD_PRELOAD: shim, ATLAS_CLOCK_FILE: world.clockFile }),
+  const hub = spawn(path.join(BIN, "mixtape-hub"), [], {
+    env: sandboxEnv(world.home, { MIXTAPE_HUB_CONFIG: world.config, RUST_LOG: "info", LD_PRELOAD: shim, MIXTAPE_CLOCK_FILE: world.clockFile }),
     stdio: ["ignore", log, log],
   });
   world.hub = hub;
   world.procs.push(hub);
   const end = Date.now() + 15000;
   for (;;) {
-    if (hub.exitCode !== null) throw new Error(`atlas-hub exited:\n${fs.readFileSync(world.hubLog, "utf8")}`);
+    if (hub.exitCode !== null) throw new Error(`mixtape-hub exited:\n${fs.readFileSync(world.hubLog, "utf8")}`);
     if (fs.existsSync(world.socket) && (await rawRequest(world, { path: "/" }).catch(() => null))) return;
     if (Date.now() > end) throw new Error("timed out waiting for the hub");
     await new Promise((r) => setTimeout(r, 100));
   }
 }
 
-/** `atlas-hub <args>` on the hub machine, on the same test clock as the hub. */
+/** `mixtape-hub <args>` on the hub machine, on the same test clock as the hub. */
 export function hubCliWithClock(world, ...args) {
-  return execFileSync(path.join(BIN, "atlas-hub"), args, {
-    env: sandboxEnv(world.home, { ATLAS_HUB_CONFIG: world.config, LD_PRELOAD: buildShim(), ATLAS_CLOCK_FILE: world.clockFile }),
+  return execFileSync(path.join(BIN, "mixtape-hub"), args, {
+    env: sandboxEnv(world.home, { MIXTAPE_HUB_CONFIG: world.config, LD_PRELOAD: buildShim(), MIXTAPE_CLOCK_FILE: world.clockFile }),
     encoding: "utf8",
   });
 }
@@ -251,9 +251,9 @@ export function filesContaining(root, needles) {
 // ---------------------------------------------------------------- hostile seeds
 
 export const SENTINEL = {
-  homeEnv: "ATLAS-SENTINEL-HOME-ENV-5b1e",
-  repoEnv: "ATLAS-SENTINEL-REPO-ENV-9c2d",
-  outside: "ATLAS-SENTINEL-OUTSIDE-3a7f",
+  homeEnv: "MIXTAPE-SENTINEL-HOME-ENV-5b1e",
+  repoEnv: "MIXTAPE-SENTINEL-REPO-ENV-9c2d",
+  outside: "MIXTAPE-SENTINEL-OUTSIDE-3a7f",
 };
 
 /**

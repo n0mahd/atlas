@@ -26,8 +26,8 @@
 ## Sub-features
 - First run: with no passkey and the window open (`first_run_minutes`), the signed-in
   Tailscale login creates the first passkey; afterwards /signin is the usual sign-in.
-- First run closed: the page points to `atlas-hub setup`; enrol/start is refused (403).
-- Setup link (`atlas-hub setup`): enrols a passkey on another device, works once (404
+- First run closed: the page points to `mixtape-hub setup`; enrol/start is refused (403).
+- Setup link (`mixtape-hub setup`): enrols a passkey on another device, works once (404
   after), lands on Settings signed in.
 - Sign out (rail) and sign in (passkey); a cancelled prompt shows "The passkey prompt was
   closed. Try again." and a retry works; `next` returns the owner where they were going.
@@ -39,13 +39,13 @@
   authenticator), remove one (not the last: no button, plus a nudge to add a second); a
   removed passkey can't sign in; the two switches (send on save, push project repos) save
   and change the editor's note and send behaviour.
-- CLI tokens: create (shown once as `atlasd auth <hub> <token>`, Copy button), listed
+- CLI tokens: create (shown once as `mixtaped auth <hub> <token>`, Copy button), listed
   after reload without the secret, works on `/api/admin/machines`, revoke → 401; a blank
   name is refused with a reason.
 
 ## How to get to it (owner's view)
 Rail foot: **Sign in to edit** / **Settings** / **Sign out**; on a phone the same three
-as icons in the top bar (named by their titles). Setup link from `atlas-hub setup` on the hub.
+as icons in the top bar (named by their titles). Setup link from `mixtape-hub setup` on the hub.
 
 ## Journeys
 `e2e/journeys/access/access.spec.mjs` (serial, one hub with no passkey at start):
@@ -60,7 +60,7 @@ as icons in the top bar (named by their titles). Setup link from `atlas-hub setu
 - the settings switches save and change what Save does
 - a CLI token is shown once, works, and stops working when revoked
 
-`e2e/journeys/access/closed.spec.mjs`: a closed first run points to atlas-hub setup, and
+`e2e/journeys/access/closed.spec.mjs`: a closed first run points to mixtape-hub setup, and
 its link works. `e2e/journeys/access/readonly.spec.mjs`: a read-only hub shows everything
 and offers no way to change it.
 

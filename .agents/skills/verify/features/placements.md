@@ -1,7 +1,7 @@
 # Placements (where skills go, per-agent switches, project checkouts)
 
-`<knowledge>/atlas/placements.toml` lists exceptions: agents a skill is off for and
-`only-projects`; Send carries it and atlasd applies it, also in each project checkout
+`<knowledge>/mixtape/placements.toml` lists exceptions: agents a skill is off for and
+`only-projects`; Send carries it and mixtaped applies it, also in each project checkout
 (documents/skills.md, decision 0027).
 
 ## Routes
@@ -19,7 +19,7 @@
   commit (and, with Send on save, one passkey tap), back on the same list or page with the
   row left open; there is no "Turn X off?" page any more. An agent that reads the same folder as another and has no setting of its own shows a
   locked switch with the reason behind an ⓘ.
-- atlasd: an agent a skill is off for gets no link, or, when it reads a folder that must
+- mixtaped: an agent a skill is off for gets no link, or, when it reads a folder that must
   hold the skill for others, its own setting: Claude Code `skillOverrides`, Codex
   `[[skills.config]] enabled = false` (home and project skills, keyed by path), OpenCode
   `permission.skill.<name> = "deny"` (comments kept), Pi `-skills/<name>/SKILL.md`. The
@@ -34,7 +34,7 @@
 
 ## How to get to it (owner's view)
 Skills → open a row (or the skill's page) → the switches and "Use in…". Each change saves,
-commits `atlas/placements.toml` and, with "Send changes when I save" on, asks for the tap
+commits `mixtape/placements.toml` and, with "Send changes when I save" on, asks for the tap
 that sends it.
 
 ## Journeys
@@ -50,7 +50,7 @@ second project, notes):
 `e2e/journeys/distribute/placements.spec.mjs` and `e2e/journeys/harnesses/harnesses.spec.mjs`:
 - switches in placements.toml reach each agent's own setting; the owner's entries stay
 - a switch flipped on the skill page reaches the machine's agent settings, and back (the
-  whole path in the UI: switch off → sent → `atlasd run` → that agent no longer loads it;
+  whole path in the UI: switch off → sent → `mixtaped run` → that agent no longer loads it;
   switch on → it loads it again, its other switch stays)
 - a checkout of shop gets its project skill linked, kept out of git
 - the real harnesses: a skill switched off for Claude Code, Codex and Pi isn't loaded by
@@ -58,7 +58,7 @@ second project, notes):
 
 ## Evidence
 - Screenshots: Skills with a row open (switches), a skill page with a locked agent's ⓘ open.
-- Commits: `atlas/placements.toml` per switch ("Turn … off for … in Atlas"), touching
+- Commits: `mixtape/placements.toml` per switch ("Turn … off for … in Mixtape"), touching
   only that file, the `[global.<skill>]` table (`off = ["codex"]`,
   `only-projects = ["notes"]`) gone again after turning back on or Globally, and
   Knowledge's remote at that commit (sent). This project only: a commit in Knowledge
@@ -68,7 +68,7 @@ second project, notes):
 ## Gaps
 - Browser journeys drive the skill page's switches, the list row's all-agents switch, a
   drawer's per-agent switch and Use in… (global skill). Not driven in a browser (HTTP
-  tests in `crates/atlas-web/tests/placement.rs`): locked switches (needs OpenCode on the
+  tests in `crates/mixtape-web/tests/placement.rs`): locked switches (needs OpenCode on the
   hub), Only these projects on a project's own skill, the section and group All on / All
   off, and an unreadable placements.toml.
 
@@ -76,13 +76,13 @@ second project, notes):
 - The solver usually needs no switch in the home folders (an off agent just gets no link);
   only OpenCode, which reads Claude's and Codex's folders, needs its `permission.skill`.
   The journey checks the outcome per agent (`sees`: a readable link and no switch) rather
-  than which mechanism atlasd picked.
+  than which mechanism mixtaped picked.
 - Switch names are short: "Claude uses pdf-tools", not "Claude Code". A switch on the
   list comes back to `/skills?scope=global&open=private%2Fdeploy&turned=…`: match `open=`
   URL-encoded. A row's drawer also holds Use in…'s `<summary>`, so open the row with
   `:scope > summary`. Switches show only for agents whose
   home folder exists on the hub's machine (`agentsOnHub` in `e2e/lib/library.mjs`).
 - Adding OpenCode's `permission.skill` after the owner's last key puts a comma before
-  their comment; the atlasd journey allows exactly that change to their lines.
+  their comment; the mixtaped journey allows exactly that change to their lines.
 - The all-agents switch on a list row sits outside the row's `<details>` (`form.row-switch`),
   so it works with the row closed.

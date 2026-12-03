@@ -14,7 +14,7 @@ GitHub source and updated in place (documents/skills.md).
   GitHub nothing.
 - Per skill: unedited skills update; edited ones merge; a clash is shown and nothing is
   written. The lock entry moves to the new folder hash; an execute-bit change counts.
-- Project locks are written; locks outside Atlas are left alone.
+- Project locks are written; locks outside Mixtape are left alone.
 - Rate limits say when to try again; redirects stay on the API's origin; a folder hash
   that doesn't add up is refused. A passkey session is needed.
 
@@ -23,7 +23,7 @@ Skills → **Check for updates** → a skill with an update → **Update**.
 
 ## Journeys
 Driven by HTTP tests through the router against a stand-in GitHub API with real git
-(`crates/atlas-web/tests/updates.rs`).
+(`crates/mixtape-web/tests/updates.rs`).
 
 `e2e/journeys/catalog/updates.spec.mjs` drives the real hub binary against the stand-in in
 `e2e/lib/github.mjs` (the hub's `HTTPS_PROXY` points at it; it answers only

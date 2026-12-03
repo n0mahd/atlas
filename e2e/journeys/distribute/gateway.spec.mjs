@@ -1,5 +1,5 @@
 // The MCP gateway as the owner and an agent meet it: a key set on the hub with
-// `atlas-hub keystore set`, a remote server in a signed update, an agent calling it with
+// `mixtape-hub keystore set`, a remote server in a signed update, an agent calling it with
 // its machine's gateway token, the use log in Settings, and revoking the token from
 // Machines with a passkey tap. Screens at 1280, 390 and 320 wide, light.
 
@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 
 import { test, expect, shot, manualReview } from "../../lib/owner.mjs";
 import { BIN, machine, publishDebugBuild, sandboxEnv } from "../../lib/world.mjs";
-import { atlasd, commitFiles, hubCommand, sendNow } from "../../lib/distribute.mjs";
+import { mixtaped, commitFiles, hubCommand, sendNow } from "../../lib/distribute.mjs";
 import { pairCodeFrom } from "../../lib/screens.mjs";
 
 test.use({ worldOptions: { tag: "gateway" } });
@@ -39,11 +39,11 @@ function upstream() {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, seen, port: server.address().port })));
 }
 
-/** `atlas-hub keystore <args>` with `input` on standard input, as the owner types it. */
+/** `mixtape-hub keystore <args>` with `input` on standard input, as the owner types it. */
 function keystore(world, input, ...args) {
   return new Promise((resolve, reject) => {
-    const child = spawn(path.join(BIN, "atlas-hub"), ["keystore", ...args], {
-      env: sandboxEnv(world.home, { ...world.env, ATLAS_HUB_CONFIG: world.config }),
+    const child = spawn(path.join(BIN, "mixtape-hub"), ["keystore", ...args], {
+      env: sandboxEnv(world.home, { ...world.env, MIXTAPE_HUB_CONFIG: world.config }),
       stdio: ["pipe", "pipe", "pipe"],
     });
     let out = "";
@@ -102,15 +102,15 @@ test("An agent reaches a keyed server through the gateway; the owner sees it and
     manualReview(owner, false);
   }
 
-  // A paired machine's atlasd gets its gateway token with its own client token.
-  // Paired with a code from `atlas-hub pair-code`, as the owner can on the hub.
+  // A paired machine's mixtaped gets its gateway token with its own client token.
+  // Paired with a code from `mixtape-hub pair-code`, as the owner can on the hub.
   publishDebugBuild(world);
   const issuedCode = await hubCommand(world, "pair-code");
   expect(issuedCode.code, issuedCode.out).toBe(0);
   const laptop = machine(world, "laptop");
-  const paired = await atlasd(laptop, ["pair", world.url, pairCodeFrom(issuedCode.out), "--machine", "laptop"]);
+  const paired = await mixtaped(laptop, ["pair", world.url, pairCodeFrom(issuedCode.out), "--machine", "laptop"]);
   expect(paired.code, paired.out).toBe(0);
-  const client = fs.readFileSync(path.join(laptop.home, ".config/atlas/client.toml"), "utf8");
+  const client = fs.readFileSync(path.join(laptop.home, ".config/mixtape/client.toml"), "utf8");
   const clientToken = client.match(/token = "([0-9a-f]{64})"/)[1];
   const issued = await fetch(`${world.url}/api/gateway/token`, { method: "POST", headers: { authorization: `Bearer ${clientToken}` } });
   expect(issued.status).toBe(200);
@@ -124,7 +124,7 @@ test("An agent reaches a keyed server through the gateway; the owner sees it and
   const list = await (await agent(rpc(1, "tools/list"))).text();
   expect(list).toContain("search");
   expect(list).not.toContain("delete");
-  expect(await (await agent(rpc(2, "tools/call", { name: "search", arguments: { q: "atlas" } }))).text()).toContain("called search");
+  expect(await (await agent(rpc(2, "tools/call", { name: "search", arguments: { q: "mixtape" } }))).text()).toContain("called search");
   const refused = await (await agent(rpc(3, "tools/call", { name: "delete", arguments: {} }))).text();
   expect(refused).toContain("doesn't allow");
   expect(up.seen.length).toBe(2);
@@ -224,8 +224,8 @@ test("Keys are set on the MCP page behind a tap, and a keyed server is brought i
   const pi = path.join(world.home, ".pi/agent/mcp.json");
   fs.mkdirSync(path.dirname(pi), { recursive: true });
   fs.writeFileSync(pi, JSON.stringify({ mcpServers: { github: { command: "github-mcp", env: { GITHUB_TOKEN: FAKE } }, notes: { command: "notes" } } }, null, 2));
-  await owner.goto("/mcp#outside-atlas");
-  const outside = owner.locator("#outside-atlas li", { hasText: "github" });
+  await owner.goto("/mcp#outside-mixtape");
+  const outside = owner.locator("#outside-mixtape li", { hasText: "github" });
   await outside.locator("details.row > summary").click();
   await outside.getByRole("link", { name: "Bring in with its key" }).click();
   await owner.waitForURL(/\/mcp\/bring-in\/key/);

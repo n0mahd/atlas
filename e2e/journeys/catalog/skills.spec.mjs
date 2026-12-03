@@ -114,13 +114,13 @@ test("each kind of skill has its own page", async ({ owner }) => {
 
   const missing = await owner.request.get("/skills/private/no-such-skill");
   expect(missing.status()).toBe(404);
-  expect(await missing.text()).toContain("Not in the atlas.");
+  expect(await missing.text()).toContain("Not in the mixtape.");
 });
 
 test("saving a private skill commits it to Knowledge and sends it", async ({ owner, world }) => {
   const rel = "skills/deploy/SKILL.md";
   const before = lastCommit(world, world.knowledge).sha;
-  // The owner has an unrelated hand edit open in the same repo: Atlas must leave it alone.
+  // The owner has an unrelated hand edit open in the same repo: Mixtape must leave it alone.
   handEdit(path.join(world.knowledge, "AGENTS.md"), "# Global agent instructions\n\nWork in progress.\n");
 
   await owner.goto("/skills/private/deploy");
@@ -210,12 +210,12 @@ test("a save refuses a file with uncommitted hand edits", async ({ owner, world 
 
   await owner.goto("/skills/private/pdf-tools");
   await openEditor(owner, "pdf-tools");
-  await saveRefused(owner, skillMd("pdf-tools", "Read and merge PDF files", "Edited in Atlas."));
+  await saveRefused(owner, skillMd("pdf-tools", "Read and merge PDF files", "Edited in Mixtape."));
   await expect(owner.getByRole("alert")).toHaveText(
     "This file has uncommitted changes made outside Mixtape. Commit or discard them first.",
   );
   // The owner's text is still in the editor, so nothing typed is lost.
-  await expect(owner.getByLabel("File text")).toHaveValue(/Edited in Atlas\./);
+  await expect(owner.getByLabel("File text")).toHaveValue(/Edited in Mixtape\./);
   await shot(owner, "refused: uncommitted changes");
 
   expect(lastCommit(world, world.knowledge).sha).toBe(before);
@@ -235,11 +235,11 @@ test("a save refuses a file that changed since the editor opened", async ({ owne
   handCommit(world, world.knowledge, "Hand edit pdf-tools", "skills/pdf-tools/SKILL.md");
   const handSha = lastCommit(world, world.knowledge).sha;
 
-  await saveRefused(owner, skillMd("pdf-tools", "Read and merge PDF files", "Stale copy edited in Atlas."));
+  await saveRefused(owner, skillMd("pdf-tools", "Read and merge PDF files", "Stale copy edited in Mixtape."));
   await expect(owner.getByRole("alert")).toHaveText(
     "The file changed since you opened it. Your text is below; copy what you need and reload.",
   );
-  await expect(owner.getByLabel("File text")).toHaveValue(/Stale copy edited in Atlas\./);
+  await expect(owner.getByLabel("File text")).toHaveValue(/Stale copy edited in Mixtape\./);
   await shot(owner, "refused: changed meanwhile");
 
   expect(lastCommit(world, world.knowledge).sha).toBe(handSha);
@@ -251,7 +251,7 @@ test("a save refuses a file that changed since the editor opened", async ({ owne
 });
 
 test("markdown in a skill renders inert: no script, handler or javascript: link", async ({ owner, world }) => {
-  // A skill installed from somewhere else, committed by hand: Atlas must not run it.
+  // A skill installed from somewhere else, committed by hand: Mixtape must not run it.
   const rel = "skills/untrusted/SKILL.md";
   handEdit(
     path.join(world.knowledge, rel),

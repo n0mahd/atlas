@@ -70,13 +70,13 @@ test("Use Global instead adds an agent's own file to Global, once", async ({ own
   expect(commit.subject).toBe("Add ~/.codex/AGENTS.md's instructions to Global");
   expect(commit.files).toEqual(["AGENTS.md"]);
   const global = atHead(world, world.knowledge, "AGENTS.md");
-  expect(global).toContain("Always use the simplest solution that works.\n\n<!-- atlas: from ~/.codex/AGENTS.md -->\n\n# Codex instructions");
+  expect(global).toContain("Always use the simplest solution that works.\n\n<!-- mixtape: from ~/.codex/AGENTS.md -->\n\n# Codex instructions");
   expect(global).toContain("- Use rg instead of grep.");
   expect(remoteHead(world, "Knowledge"), "sent").toBe(commit.sha);
   // Asked again, nothing would be added: Global holds every line now.
   await owner.goto("/instructions/global/codex/use-global");
   await expect(owner.locator("form.instr-confirm")).toContainText("Every line of ~/.codex/AGENTS.md is already in Global, so Global stays as it is.");
-  // The hub's own Codex file is left for atlasd to swap for the link.
+  // The hub's own Codex file is left for mixtaped to swap for the link.
   expect(read(path.join(world.home, ".codex/AGENTS.md"))).toBe(CODEX);
 });
 
@@ -97,7 +97,7 @@ test("a project's CLAUDE.md merges into its AGENTS.md", async ({ owner, world })
   expect(filesOf(world, shop(world))).toEqual(["AGENTS.md", "CLAUDE.md"]);
   const agents = atHead(world, shop(world), "AGENTS.md");
   expect(agents).toContain("Run the tests before committing.");
-  expect(agents).toContain("<!-- atlas: from CLAUDE.md");
+  expect(agents).toContain("<!-- mixtape: from CLAUDE.md");
   expect(agents).toContain("- The checkout flow lives in web/checkout/.");
   expect(tracked(world, shop(world), "CLAUDE.md")).toBe(false);
   expect(fs.existsSync(path.join(shop(world), "CLAUDE.md"))).toBe(false);
@@ -135,7 +135,7 @@ test("Move to Global adds the project's text to Global, then deletes the project
   expect(commitsSince(world, world.knowledge, kBefore)).toEqual(["Add shop/AGENTS.md to Global"]);
   expect(commitsSince(world, shop(world), sBefore)).toEqual(["Move AGENTS.md to Global in Mixtape"]);
   const global = atHead(world, world.knowledge, "AGENTS.md");
-  expect(global).toContain("<!-- atlas: from shop/AGENTS.md");
+  expect(global).toContain("<!-- mixtape: from shop/AGENTS.md");
   expect(global).toContain("Run the tests before committing.");
   expect(tracked(world, shop(world), "AGENTS.md")).toBe(false);
   // Global first: Knowledge's commit is no later than shop's.
@@ -190,7 +190,7 @@ test("Claude Code's AGENTS.md option is one commit of placements.toml", async ({
 
   const commit = lastCommit(world, world.knowledge);
   expect(commit.subject).toBe("Claude Code reads AGENTS.md: alongside");
-  expect(commit.files).toEqual(["atlas/placements.toml"]);
+  expect(commit.files).toEqual(["mixtape/placements.toml"]);
   expect(tomlTable(placements(world), "instructions")).toMatch(/^claude-reads-agents-md = "alongside"$/m);
   expect(remoteHead(world, "Knowledge")).toBe(commit.sha);
 });

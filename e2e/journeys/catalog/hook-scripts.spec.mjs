@@ -1,8 +1,8 @@
-// Hooks carry their scripts (decision "A hook brought into Atlas carries its script"):
+// Hooks carry their scripts (decision "A hook brought into Mixtape carries its script"):
 // bringing in a hand-made hook copies the script it runs into the hook's folder, Check
 // before sending shows it, and a paired machine without the script runs the hook. A hook
 // brought in before (a run.sh that only calls a file in the hub's home) is flagged on Check
-// before sending, skipped by atlasd on a machine without the file, and repaired from Home.
+// before sending, skipped by mixtaped on a machine without the file, and repaired from Home.
 //
 // Seed, on the hub's own machine: Claude Code with a hand-made hook `bash
 // ~/.claude/hooks/guard.sh`, and the scripts guard.sh and legacy.sh in ~/.claude/hooks.
@@ -14,11 +14,11 @@ import { test, expect, shot, manualReview } from "../../lib/owner.mjs";
 import { git, machine, sandboxEnv } from "../../lib/world.mjs";
 import { SNAPSHOT_TTL_MS, atHead, lastCommit } from "../../lib/catalog.mjs";
 import { agentsOnHub, press, write } from "../../lib/library.mjs";
-import { atlasd, commitFiles, installHarnesses, pairMachine } from "../../lib/distribute.mjs";
+import { mixtaped, commitFiles, installHarnesses, pairMachine } from "../../lib/distribute.mjs";
 
 const GUARD = "bash ~/.claude/hooks/guard.sh";
 const LEGACY = "bash ~/.claude/hooks/legacy.sh";
-const wrapper = (command) => `#!/bin/sh\n# Brought into Atlas from ~/.claude/settings.json (PreToolUse).\n${command}\n`;
+const wrapper = (command) => `#!/bin/sh\n# Brought into Mixtape from ~/.claude/settings.json (PreToolUse).\n${command}\n`;
 
 test.use({
   worldOptions: {
@@ -37,11 +37,11 @@ test.use({
 });
 test.describe.configure({ mode: "serial" });
 
-/** The command atlasd wrote for hook `name` in a machine's Claude Code settings. */
+/** The command mixtaped wrote for hook `name` in a machine's Claude Code settings. */
 function installed(m, name) {
   const settings = JSON.parse(m.read(".claude/settings.json"));
   for (const group of settings.hooks?.PreToolUse ?? []) {
-    for (const h of group.hooks ?? []) if (h.command?.endsWith(`# atlas:${name}`)) return h.command;
+    for (const h of group.hooks ?? []) if (h.command?.endsWith(`# mixtape:${name}`)) return h.command;
   }
   return null;
 }
@@ -79,8 +79,8 @@ test("a hook brought in before is flagged, skipped where its script is missing, 
     manualReview(owner, false);
   }
 
-  const run = await atlasd(laptop, ["run"]);
-  test.info().attach("atlasd run before the repair", { body: run.out, contentType: "text/plain" });
+  const run = await mixtaped(laptop, ["run"]);
+  test.info().attach("mixtaped run before the repair", { body: run.out, contentType: "text/plain" });
   expect(run.out).toContain("hook legacy skipped here: ~/.claude/hooks/legacy.sh is not on this machine");
   expect(installed(laptop, "legacy"), "not installed where its script is missing").toBeNull();
 
@@ -101,8 +101,8 @@ test("a hook brought in before is flagged, skipped where its script is missing, 
   expect(atHead(world, world.knowledge, "hooks/legacy/run.sh")).toBe(wrapper('bash "$(dirname "$0")/legacy.sh"').trimEnd());
   expect(git(world, world.knowledge, "ls-files", "-s", "hooks/legacy/legacy.sh")).toMatch(/^100755 /);
 
-  const again = await atlasd(laptop, ["run"]);
-  test.info().attach("atlasd run after the repair", { body: again.out, contentType: "text/plain" });
+  const again = await mixtaped(laptop, ["run"]);
+  test.info().attach("mixtaped run after the repair", { body: again.out, contentType: "text/plain" });
   expect(again.out).not.toContain("hook legacy skipped");
   const command = installed(laptop, "legacy");
   expect(command, again.out).not.toBeNull();
@@ -117,7 +117,7 @@ test("bringing in a hook that calls a script carries it, shows it before sending
   await expect(row.locator(".drawer")).toContainText("Its script ~/.claude/hooks/guard.sh comes along.");
   await expect(row.locator(".problem-line")).toHaveCount(0);
   await row.getByLabel("Name").fill("guard");
-  await shot(owner, "hook outside atlas with its script");
+  await shot(owner, "hook outside mixtape with its script");
   manualReview(owner);
   try {
     await press(owner, row.getByRole("button", { name: "Bring into Mixtape" }), /\/send\/review\//);
@@ -139,15 +139,15 @@ test("bringing in a hook that calls a script carries it, shows it before sending
     manualReview(owner, false);
   }
 
-  const run = await atlasd(laptop, ["run"]);
-  test.info().attach("atlasd run", { body: run.out, contentType: "text/plain" });
+  const run = await mixtaped(laptop, ["run"]);
+  test.info().attach("mixtaped run", { body: run.out, contentType: "text/plain" });
   const command = installed(laptop, "guard");
   expect(command, run.out).not.toBeNull();
   expect(laptop.exists(".claude/hooks/guard.sh")).toBe(false);
   expect(runHook(laptop, command)).toBe("guard ran\n");
 
   await owner.goto("/hooks");
-  const atlas = owner.locator("details.row", { hasText: "guard" }).first();
-  await atlas.locator(":scope > summary").click();
+  const mixtape = owner.locator("details.row", { hasText: "guard" }).first();
+  await mixtape.locator(":scope > summary").click();
   await shot(owner, "hooks page after bringing it in");
 });

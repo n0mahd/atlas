@@ -14,22 +14,22 @@
 ## Sub-features
 - List with htmx filters: text (name, description), Host (All Hosts / Shared / each host
   named in `metadata.host`), Kind tabs (all, user, feedback, project, reference, untyped);
-  host-scoped notes show their host; "No note matches."; collapsible **In Atlas** and
-  **Outside Atlas** sections.
+  host-scoped notes show their host; "No note matches."; collapsible **In Mixtape** and
+  **Outside Mixtape** sections.
 - Select mode on the global Memory list (`/memory?select=1`, **Select** in the toolbar,
   **Done** to leave): checkboxes, **Select all** (then **Clear**), a live "N selected",
   and **Delete**, which posts `/memory/bulk` and lands on `/memory/confirm` listing the
   exact notes ("Delete 2 notes?", name and file each). Its **Delete 2 notes** posts with
-  `confirmed=1`: one Knowledge commit "Delete 2 memory notes in Atlas", sent; **Cancel**
+  `confirmed=1`: one Knowledge commit "Delete 2 memory notes in Mixtape", sent; **Cancel**
   deletes nothing. A note git ignores is refused (its deletion couldn't be undone).
 - A project scope lists Claude Code's per-repo notes ("No memory for this project yet."),
   without a host picker.
 - Note page: description, kind, host, file, "Links to" (with "(no page yet)" for missing
   targets) and "Linked from"; `[[name]]` in the text becomes a link only when that note
   exists; inline **Delete note** confirmation for store notes (signed in only): one
-  Knowledge commit "Delete memory <name> in Atlas", sent; the page is then 404.
+  Knowledge commit "Delete memory <name> in Mixtape", sent; the page is then 404.
 - Edit and Save store notes (including `memory/hosts/<host>/…`): one Knowledge commit
-  `Edit memory <name> in Atlas`, sent.
+  `Edit memory <name> in Mixtape`, sent.
 
 ## How to get to it (owner's view)
 Rail **Memory** → filters → a row → wiki links / aside links → pencil → **Save**.
@@ -51,7 +51,7 @@ A note's page → **Delete note** → **Delete**. Memory → **Select** → tick
 - Cancel on the confirm page deletes nothing
 
 `e2e/journeys/catalog/folds.spec.mjs`:
-- Memory: In Atlas folds, and filtering opens it again
+- Memory: In Mixtape folds, and filtering opens it again
 
 ## Evidence
 Screenshots; git commit subject and path (`memory/verify-outcomes.md`,
@@ -71,5 +71,5 @@ Visual baselines for Memory with Select on and the confirm page.
 - The Kind tabs are radio inputs inside labels: click `label.tab`.
 - Select's checkboxes sit outside the bulk form (`form="bulk"`); find them by their
   labels ("Choose scratch-b"). The confirm page's button names the count ("Delete 2 notes").
-- A folded section stays folded for the browser tab (sessionStorage `atlas.fold.<id>`),
+- A folded section stays folded for the browser tab (sessionStorage `mixtape.fold.<id>`),
   and the owner's page is shared by every journey on a worker: clear it after folding.

@@ -99,7 +99,7 @@ test("the file's page says how each agent reads the global file, and the list ma
     await owner.goto("/instructions/global/AGENTS.md");
     const readers = owner.locator(".instr-readers li");
     await expect(readers.filter({ hasText: "Claude" })).toHaveText(/^\s*Claude reads it through ~\/\.claude\/CLAUDE\.md, a link to it\s*$/);
-    await expect(readers.filter({ hasText: "Codex" })).toHaveText(/^\s*Codex no ~\/\.codex\/AGENTS\.md yet; atlasd links it\s*$/);
+    await expect(readers.filter({ hasText: "Codex" })).toHaveText(/^\s*Codex no ~\/\.codex\/AGENTS\.md yet; mixtaped links it\s*$/);
     await shot(owner, "agents reading the global file");
 
     // The hub's machine hasn't applied an update, so a missing reader is "not sent yet",

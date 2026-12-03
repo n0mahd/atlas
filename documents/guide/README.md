@@ -13,7 +13,7 @@ Mixtape is early software by one developer: expect breaking changes.
 
 - **The hub** runs on one Linux machine you pick. You open its web page from any device
   on your Tailscale network (your "tailnet"). Nothing is on the public internet.
-- **atlasd** runs on each machine, as your own account. Every minute a systemd user
+- **mixtaped** runs on each machine, as your own account. Every minute a systemd user
   timer (a launchd agent on macOS) starts it; it fetches the latest update and links
   skills, instructions and hooks into each agent's own folders.
 - **Everything is stored in git.** Every save is a commit, so nothing is lost and any
@@ -35,6 +35,6 @@ Mixtape is early software by one developer: expect breaking changes.
 ## What works today
 
 - Viewing and editing skills, instruction files and memory in the hub.
-- Hooks are shown, and atlasd installs them, but you edit them in the repo, not the hub.
-- atlasd on Linux (x86_64 and ARM) and macOS (Apple silicon and Intel).
+- Hooks are shown, and mixtaped installs them, but you edit them in the repo, not the hub.
+- mixtaped on Linux (x86_64 and ARM) and macOS (Apple silicon and Intel).
 - MCP servers aren't managed yet. The MCP page says so.

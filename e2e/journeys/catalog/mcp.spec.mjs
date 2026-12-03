@@ -1,6 +1,6 @@
 // MCP servers (decision 0055): the owner adds a server on the MCP page, looks
 // at it on "Check before sending" and sends it; a key is refused in plain words; servers
-// the hub machine's agents have outside Atlas are listed, one brought in and one with a key
+// the hub machine's agents have outside Mixtape are listed, one brought in and one with a key
 // left where it is. Screenshots at 1280 and 390 wide in light and dark, and 320 in light,
 // on top of the usual ones.
 
@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, expect, shot, manualReview, allowConsole } from "../../lib/owner.mjs";
 import { machine } from "../../lib/world.mjs";
-import { atlasd, pair } from "../../lib/harnesses.mjs";
+import { mixtaped, pair } from "../../lib/harnesses.mjs";
 
 /** Made up, shaped like a GitHub token; not a real credential. */
 const FAKE = "ghp_000000000000000000000000000000000000";
@@ -91,7 +91,7 @@ test("the owner adds an MCP server, checks it and sends it", async ({ owner }, i
   await shots(owner, "mcp list");
 });
 
-test("servers outside Atlas: one brought in, one with a key left on its machine", async ({ owner, world }, info) => {
+test("servers outside Mixtape: one brought in, one with a key left on its machine", async ({ owner, world }, info) => {
   test.skip(info.project.name !== "desktop", "one run covers every width");
   // The hub's own agents, as the owner set them up by hand.
   fs.writeFileSync(
@@ -104,14 +104,14 @@ test("servers outside Atlas: one brought in, one with a key left on its machine"
     `[mcp_servers.docs]\ncommand = "${world.home}/.local/bin/docs-mcp"\nargs = ["--stdio"]\n`,
   );
   await owner.goto("/mcp");
-  const outside = owner.locator("#outside-atlas");
+  const outside = owner.locator("#outside-mixtape");
   await outside.locator('[data-key="claude-code/github"] > summary').click();
-  await expect(outside).toContainText("Atlas never edits ~/.claude.json");
+  await expect(outside).toContainText("Mixtape never edits ~/.claude.json");
   await expect(outside).toContainText("GITHUB_TOKEN");
   expect(await owner.content()).not.toContain(FAKE);
   await outside.locator('[data-key="codex/docs"] > summary').click();
   await expect(outside.getByRole("button", { name: "Bring in" })).toHaveCount(1);
-  await shots(owner, "mcp outside atlas");
+  await shots(owner, "mcp outside mixtape");
 
   manualReview(owner);
   await outside.getByRole("button", { name: "Bring in" }).click();
@@ -120,18 +120,18 @@ test("servers outside Atlas: one brought in, one with a key left on its machine"
   await owner.locator("section[data-pending] [data-action='send']").click();
   await owner.waitForURL((u) => u.pathname === "/mcp" && u.searchParams.has("sent"));
   manualReview(owner, false);
-  await expect(owner.locator("#in-atlas")).toContainText("docs");
-  await expect(owner.locator('#outside-atlas [data-key="codex/docs"]')).toContainText("Also in Mixtape");
+  await expect(owner.locator("#in-mixtape")).toContainText("docs");
+  await expect(owner.locator('#outside-mixtape [data-key="codex/docs"]')).toContainText("Also in Mixtape");
 
   // A laptop with Claude Code and Codex applies the update; its report fills the grid.
   const laptop = machine(world, "laptop");
   for (const marker of [".claude", ".codex"]) fs.mkdirSync(path.join(laptop.home, marker), { recursive: true });
   await pair(world, laptop);
-  const run = await atlasd(laptop, "run");
+  const run = await mixtaped(laptop, "run");
   expect(run.code, run.out).toBe(0);
-  const plugin = JSON.parse(fs.readFileSync(path.join(laptop.home, ".claude/skills/atlas-mcp/.mcp.json"), "utf8"));
+  const plugin = JSON.parse(fs.readFileSync(path.join(laptop.home, ".claude/skills/mixtape-mcp/.mcp.json"), "utf8"));
   expect(Object.keys(plugin.mcpServers).sort()).toEqual(["browser", "docs"]);
-  expect(fs.readFileSync(path.join(laptop.home, ".codex/config.toml"), "utf8")).toContain("[mcp_servers.docs] # atlas:docs");
+  expect(fs.readFileSync(path.join(laptop.home, ".codex/config.toml"), "utf8")).toContain("[mcp_servers.docs] # mixtape:docs");
   await owner.goto("/mcp");
   await owner.locator('[data-key="browser"] > summary').click();
   const grid = owner.locator('[data-key="browser"] table.mcp-grid');

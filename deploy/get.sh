@@ -1,10 +1,10 @@
 #!/bin/sh
-# Bootstrap the Atlas hub without cloning the repository:
+# Bootstrap the Mixtape hub without cloning the repository:
 #
-#   curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/n0mahd/atlas/main/deploy/get.sh \
+#   curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/n0mahd/mixtape/main/deploy/get.sh \
 #     | sh -s -- https://<this-machine>.<tailnet>.ts.net:<port>
 #
-# Resolves the latest GitHub release tag once, downloads and checks atlas-deploy.tar.gz
+# Resolves the latest GitHub release tag once, downloads and checks mixtape-deploy.tar.gz
 # against SHA256SUMS from that release, and runs deploy/install.sh --download.
 set -eu
 
@@ -25,7 +25,7 @@ main() {
   trap cleanup EXIT
 
   [ "$(uname -s)" = Linux ] ||
-    die "The Atlas hub runs on Linux only, so it can't be installed on this $(uname -s) machine. (atlasd, the client, also runs on macOS.)"
+    die "The Mixtape hub runs on Linux only, so it can't be installed on this $(uname -s) machine. (mixtaped, the client, also runs on macOS.)"
   command -v bash >/dev/null 2>&1 || die "bash isn't installed."
   command -v curl >/dev/null 2>&1 || die "curl isn't installed."
   command -v tar >/dev/null 2>&1 || die "tar isn't installed."
@@ -37,18 +37,18 @@ main() {
     die "Neither sha256sum nor shasum is installed, so the download can't be verified."
   fi
 
-  if [ -n "${ATLAS_RELEASE_URL:-}" ]; then
-    case "$ATLAS_RELEASE_URL" in
-      https://?*) base="${ATLAS_RELEASE_URL%/}" ;;
-      *) die "ATLAS_RELEASE_URL must start with https://. Nothing was installed." ;;
+  if [ -n "${MIXTAPE_RELEASE_URL:-}" ]; then
+    case "$MIXTAPE_RELEASE_URL" in
+      https://?*) base="${MIXTAPE_RELEASE_URL%/}" ;;
+      *) die "MIXTAPE_RELEASE_URL must start with https://. Nothing was installed." ;;
     esac
   else
     effective="$(curl --proto '=https' --tlsv1.2 -fsSLI --connect-timeout 10 --max-time 30 \
-      -o /dev/null -w '%{url_effective}' "https://github.com/n0mahd/atlas/releases/latest" 2>/dev/null)" ||
+      -o /dev/null -w '%{url_effective}' "https://github.com/n0mahd/mixtape/releases/latest" 2>/dev/null)" ||
       die "Couldn't reach GitHub to check for a release. Nothing was installed."
     case "$effective" in
-      https://github.com/n0mahd/atlas/releases/tag/*)
-        tag="${effective#https://github.com/n0mahd/atlas/releases/tag/}"
+      https://github.com/n0mahd/mixtape/releases/tag/*)
+        tag="${effective#https://github.com/n0mahd/mixtape/releases/tag/}"
         tag="${tag%%\?*}"
         tag="${tag%%/*}"
         ;;
@@ -57,12 +57,12 @@ main() {
         ;;
     esac
     if [ -z "$tag" ] || [ "$tag" = "." ] || [ "$tag" = ".." ]; then
-      die "No Atlas release has been published yet; clone https://github.com/n0mahd/atlas and run deploy/install.sh --build <hub-url> to build from source. Nothing was installed."
+      die "No Mixtape release has been published yet; clone https://github.com/n0mahd/mixtape and run deploy/install.sh --build <hub-url> to build from source. Nothing was installed."
     fi
-    base="https://github.com/n0mahd/atlas/releases/download/$tag"
+    base="https://github.com/n0mahd/mixtape/releases/download/$tag"
   fi
 
-  archive="atlas-deploy.tar.gz"
+  archive="mixtape-deploy.tar.gz"
   tmp="$(mktemp -d)"
 
   curl --proto '=https' --tlsv1.2 -fsSL --connect-timeout 10 --max-time 30 \
@@ -87,7 +87,7 @@ main() {
     exec </dev/tty
   fi
 
-  ATLAS_RELEASE_URL="$base" bash "$tmp/deploy/install.sh" --download "$@"
+  MIXTAPE_RELEASE_URL="$base" bash "$tmp/deploy/install.sh" --download "$@"
 }
 
 main "$@"

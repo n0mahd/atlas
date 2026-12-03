@@ -5,7 +5,7 @@
 
 import { test, expect, shot, manualReview } from "../../lib/owner.mjs";
 import { git, machine } from "../../lib/world.mjs";
-import { atlasd, commitFiles, installHarnesses, pairMachine } from "../../lib/distribute.mjs";
+import { mixtaped, commitFiles, installHarnesses, pairMachine } from "../../lib/distribute.mjs";
 import { ownerSecrets, request } from "../../lib/security.mjs";
 
 test.use({ worldOptions: { tag: "review" } });
@@ -27,7 +27,7 @@ const post = (world, route, body, { cookie, csrf }) =>
   request(world, {
     method: "POST",
     path: route,
-    headers: { "content-type": "application/json", origin: world.url, cookie: `__Host-atlas=${cookie}`, "x-atlas-csrf": csrf },
+    headers: { "content-type": "application/json", origin: world.url, cookie: `__Host-mixtape=${cookie}`, "x-mixtape-csrf": csrf },
     body: JSON.stringify(body),
   });
 
@@ -37,8 +37,8 @@ test("a hook can't be sent without its check page having been shown", async ({ o
   laptop = machine(world, "laptop");
   installHarnesses(laptop, ["claude"]);
   await pairMachine(owner, world, laptop);
-  // A hook added outside Atlas (by hand, an agent, a sync).
-  commitHook(world, "outside", "A hook added outside Atlas");
+  // A hook added outside Mixtape (by hand, an agent, a sync).
+  commitHook(world, "outside", "A hook added outside Mixtape");
   const { cookie, csrf } = await ownerSecrets(owner);
   const as = { cookie: cookie.value, csrf };
 
@@ -68,9 +68,9 @@ test("a hook can't be sent without its check page having been shown", async ({ o
   } finally {
     manualReview(owner, false);
   }
-  const run = await atlasd(laptop, ["run"]);
+  const run = await mixtaped(laptop, ["run"]);
   expect(run.code, run.out).toBe(0);
-  expect(laptop.read(".claude/settings.json")).toContain("# atlas:outside");
+  expect(laptop.read(".claude/settings.json")).toContain("# mixtape:outside");
 });
 
 test("a hook pushed after the page was opened is not in what machines receive", async ({ owner, world }) => {
@@ -91,12 +91,12 @@ test("a hook pushed after the page was opened is not in what machines receive", 
   } finally {
     manualReview(owner, false);
   }
-  const run = await atlasd(laptop, ["run"]);
-  test.info().attach("atlasd run", { body: run.out, contentType: "text/plain" });
+  const run = await mixtaped(laptop, ["run"]);
+  test.info().attach("mixtaped run", { body: run.out, contentType: "text/plain" });
   expect(run.code, run.out).toBe(0);
   const settings = laptop.read(".claude/settings.json");
-  expect(settings).toContain("# atlas:shown");
-  expect(settings, "what was signed is what the page showed").not.toContain("# atlas:late");
+  expect(settings).toContain("# mixtape:shown");
+  expect(settings, "what was signed is what the page showed").not.toContain("# mixtape:late");
 
   // The late hook waits for its own look.
   manualReview(owner);

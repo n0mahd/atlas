@@ -7,18 +7,18 @@
 - `POST /hooks/{scope}/{name}/machine` (Home's **This machine only**)
 
 ## Sub-features
-- **In Atlas**: each `hooks/<name>/hook.toml` with description, event in words,
+- **In Mixtape**: each `hooks/<name>/hook.toml` with description, event in words,
   "Script missing" flag, and a drawer with scope, tools (matcher), runs (script · timeout),
   agents, file, and inline **Delete hook** confirmation (when signed in, removes the hook's
   folder in one commit and sends an update).
-- **Outside Atlas**: hooks found in agents' own configs on the hub machine (e.g. Claude
-  Code's `~/.claude/settings.json`) that Atlas doesn't hold yet (one brought in is no
+- **Outside Mixtape**: hooks found in agents' own configs on the hub machine (e.g. Claude
+  Code's `~/.claude/settings.json`) that Mixtape doesn't hold yet (one brought in is no
   longer listed), with the
   agent's mark, command, event · matcher, config path and timeout; "No agent on this
   machine has hooks of its own." when none.
 - **Hooks carry their scripts**: a drawer shows **Machines** ("<name> only") for a hook
   limited to machines, **Also names** for other local paths its command names, and a red
-  "!" with "Calls <path>, outside Atlas" for a hook whose `run.sh` still calls a script in
+  "!" with "Calls <path>, outside Mixtape" for a hook whose `run.sh` still calls a script in
   the home. Home's To Review offers **Bring its script in** for it (the script copied
   beside `run.sh`, which calls the copy; one commit), or **This machine only** when the
   script can't be brought in from the hub's machine. A healthy limit isn't listed there.
@@ -36,40 +36,40 @@ Rail **Hooks** → expand a row → **Delete hook** → **Delete** (signed in).
 
 ## Journeys
 `e2e/journeys/catalog/hooks.spec.mjs`:
-- hooks in Atlas show their manifest; none outside
-- a hand-made agent hook shows outside Atlas
-- signed out, an Atlas hook has no Delete hook
-- Delete hook in its drawer removes it from Atlas in one commit (through Check before
+- hooks in Mixtape show their manifest; none outside
+- a hand-made agent hook shows outside Mixtape
+- signed out, a Mixtape hook has no Delete hook
+- Delete hook in its drawer removes it from Mixtape in one commit (through Check before
   sending, as every hook change)
 
 `e2e/journeys/catalog/hook-scripts.spec.mjs`:
-- a hook brought in before is flagged on Check before sending, skipped by atlasd where its
+- a hook brought in before is flagged on Check before sending, skipped by mixtaped where its
   script is missing ("hook legacy skipped here: … is not on this machine"), and repaired
   from Home with **Bring its script in**; the paired machine then runs it
 - bringing in a hook that calls a script carries it, Check before sending shows the copy,
   and a paired machine without the script runs the hook
 
 `e2e/journeys/catalog/folds.spec.mjs`:
-- Hooks: In Atlas and Outside Atlas fold on their own and stay folded
+- Hooks: In Mixtape and Outside Mixtape fold on their own and stay folded
 
 ## Evidence
 Screenshots of both sections and the open drawers; the title counts
-("1 in Atlas · 1 outside"). Delete hook: one Knowledge commit "Delete hook no-rm in Atlas"
+("1 in Mixtape · 1 outside"). Delete hook: one Knowledge commit "Delete hook no-rm in Mixtape"
 removing `hooks/no-rm/hook.toml` and `check.sh`, the folder gone, Knowledge's remote at
-that commit (sent), the flash "Removed from Atlas…" and "0 in Atlas".
+that commit (sent), the flash "Removed from Mixtape…" and "0 in Mixtape".
 
 ## Gaps
 - **This machine only** from Home, the refused shapes (a missing file, a folder, a link,
   outside the home, unclear commands, other paths, a secret in the script, key files, files
   beside it) and limits holding no paired machine are driven in
-  `crates/atlas-web/tests/hook_scripts.rs`, not in a browser journey.
+  `crates/mixtape-web/tests/hook_scripts.rs`, not in a browser journey.
 - Editing hooks, project hooks (`.agents/hooks`) and the "Script missing" flag aren't
-  driven (no seeded broken hook). **Bring into Atlas** and **Bring all in** are driven in
+  driven (no seeded broken hook). **Bring into Mixtape** and **Bring all in** are driven in
   `import.md`.
-- What atlasd installs from a hook is the client area's journey.
+- What mixtaped installs from a hook is the client area's journey.
 
 ## Gotchas
-- An Atlas hook's drawer holds the Delete hook `<summary>`: open the row with
+- A Mixtape hook's drawer holds the Delete hook `<summary>`: open the row with
   `:scope > summary`, not the first summary inside.
 - The outside-hook journey writes `~/.claude/settings.json` in the hub's sandbox home and
   removes it; wait 3 s for the hub's cache either side.

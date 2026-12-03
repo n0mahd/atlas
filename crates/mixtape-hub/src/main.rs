@@ -1,0 +1,475 @@
+//! mixtape-hub: the composition root for the hub.
+//!
+//! Reads its config (default `~/.config/mixtape/hub.toml`, or the path in `MIXTAPE_HUB_CONFIG`),
+//! then serves the UI on a Unix socket readable only by this user. `tailscale serve`
+//! puts HTTPS and the tailnet identity in front of it; the identity counts only on
+//! connections from tailscaled's user (`serve_uid`).
+
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+use mixtape_fs::{Sources, discover_projects};
+use mixtape_tailscale::{Peer, Serve};
+use mixtape_web::{Access, AppState};
+use serde::Deserialize;
+use tokio::net::UnixListener;
+
+mod keystore_cmd;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    /// The socket to listen on. Default: `$XDG_RUNTIME_DIR/mixtape/hub.sock`.
+    socket: Option<String>,
+    /// Name shown in the UI. Default: this machine's hostname.
+    hub_name: Option<String>,
+    /// Tailscale logins allowed in, such as `user@github`.
+    allowed_logins: Vec<String>,
+    /// The user id tailscaled runs as. The hub believes the login `tailscale serve` sends
+    /// only on connections from it, so other processes can't claim one. Default 0 (root).
+    serve_uid: Option<u32>,
+    knowledge: String,
+    public_skills: Option<String>,
+    /// Folder whose git repos with agent files count as projects.
+    projects_dir: Option<String>,
+    /// The user's other machines, shown as not paired until they pair (phase 3).
+    #[serde(default)]
+    machines: Vec<String>,
+    /// The address people open, such as `https://hub.example.ts.net:7443`. Passkeys are
+    /// tied to it; without it Mixtape stays read-only.
+    public_url: Option<String>,
+    /// Passkeys and settings. Default: as systemd's `StateDirectory=` (`default_state_dir`).
+    state_dir: Option<String>,
+    /// Minutes after start during which the first passkey can be made from the browser by
+    /// an allowed Tailscale login, while none exists. Default 30; 0 turns it off.
+    first_run_minutes: Option<u64>,
+}
+
+fn expand(home: &Path, p: &str) -> PathBuf {
+    p.strip_prefix("~/")
+        .map_or_else(|| PathBuf::from(p), |rest| home.join(rest))
+}
+
+fn hostname() -> String {
+    std::fs::read_to_string("/etc/hostname")
+        .map(|s| s.trim().to_owned())
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "hub".to_owned())
+}
+
+fn fail(msg: impl std::fmt::Display) -> ! {
+    eprintln!("mixtape-hub: {msg}");
+    std::process::exit(1);
+}
+
+fn config_path(home: &Path) -> PathBuf {
+    std::env::var_os("MIXTAPE_HUB_CONFIG")
+        .map_or_else(|| home.join(".config/mixtape/hub.toml"), PathBuf::from)
+}
+
+fn load_config(home: &Path) -> Config {
+    let config_path = config_path(home);
+    let text = std::fs::read_to_string(&config_path)
+        .unwrap_or_else(|e| fail(format!("can't read {}: {e}", config_path.display())));
+    toml::from_str(&text)
+        .unwrap_or_else(|e| fail(format!("{} isn't valid: {e}", config_path.display())))
+}
+
+fn state_dir(home: &Path, config: &Config) -> PathBuf {
+    config.state_dir.as_deref().map_or_else(
+        || {
+            default_state_dir(
+                home,
+                std::env::var_os("STATE_DIRECTORY"),
+                std::env::var_os("XDG_STATE_HOME"),
+            )
+        },
+        |d| expand(home, d),
+    )
+}
+
+/// How the MCP servers the hub runs are walled off: bubblewrap from `/usr/bin` or `/bin`
+/// (or `MIXTAPE_HUB_BWRAP`; root's alone either way), checked once now, and what they never
+/// see besides the hub's home and state folder (its config, the knowledge and public
+/// skills checkouts, the projects folder and its runtime folder; the project repos are
+/// added once found).
+fn hub_walls(home: &Path, config: &Config) -> mixtape_gateway::sandbox::Walls {
+    let chosen = std::env::var_os("MIXTAPE_HUB_BWRAP").map(PathBuf::from);
+    let isolation = mixtape_gateway::sandbox::Isolation::detect(chosen.as_deref());
+    if isolation.refusal().is_none() {
+        tracing::info!("{}", isolation.describe());
+    } else {
+        tracing::warn!("{}", isolation.describe());
+    }
+    let file = config_path(home);
+    let mut hidden = vec![file.clone()];
+    hidden.extend(file.parent().map(Path::to_path_buf));
+    hidden.push(expand(home, &config.knowledge));
+    hidden.extend(config.public_skills.as_deref().map(|p| expand(home, p)));
+    hidden.extend(config.projects_dir.as_deref().map(|p| expand(home, p)));
+    hidden.push(state_dir(home, config));
+    hidden.extend(std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from));
+    mixtape_gateway::sandbox::Walls { isolation, hidden }
+}
+
+/// The state folder as systemd's `StateDirectory=mixtape-hub` makes it for a user service,
+/// so `mixtape-hub setup` from a shell and the service agree: `$STATE_DIRECTORY` (the first
+/// one, if systemd lists several) when set, else `$XDG_STATE_HOME/mixtape-hub`, else
+/// `~/.local/state/mixtape-hub`. Relative values are ignored, as the XDG spec says.
+fn default_state_dir(
+    home: &Path,
+    state_directory: Option<std::ffi::OsString>,
+    xdg_state_home: Option<std::ffi::OsString>,
+) -> PathBuf {
+    let absolute = |p: PathBuf| p.is_absolute().then_some(p);
+    state_directory
+        .and_then(|v| {
+            v.to_str()
+                .and_then(|s| s.split(':').next())
+                .map(PathBuf::from)
+        })
+        .and_then(absolute)
+        .or_else(|| {
+            xdg_state_home
+                .map(PathBuf::from)
+                .and_then(absolute)
+                .map(|x| x.join("mixtape-hub"))
+        })
+        .unwrap_or_else(|| home.join(".local/state/mixtape-hub"))
+}
+
+const USAGE: &str = "usage: mixtape-hub                         serve the hub
+       mixtape-hub setup                   print a one-time link (and QR code) to add a passkey
+       mixtape-hub pair-code               print a one-time command that installs and pairs mixtaped
+       mixtape-hub add-machine <you@host>  install and pair mixtaped on a machine over SSH
+       mixtape-hub token <name>            create a CLI token for managing machines remotely";
+
+/// The hub's public origin from `public_url`.
+fn public_origin(config: &Config) -> String {
+    let Some(url) = config.public_url.as_deref() else {
+        fail("public_url isn't set in the config, so machines can't pair with this hub");
+    };
+    mixtape_signer::Url::parse(url)
+        .unwrap_or_else(|e| fail(format!("public_url isn't a valid address: {e}")))
+        .origin()
+        .ascii_serialization()
+}
+
+/// The hub's origin and a fresh pairing code, for `pair-code` and `add-machine`.
+fn pairing(home: &Path, config: &Config) -> (String, String) {
+    let origin = public_origin(config);
+    let state = state_dir(home, config);
+    if !mixtape_web::install::has_builds(&state) {
+        fail(mixtape_web::install::NO_BUILDS);
+    }
+    let code = mixtape_signer::setup::issue_pairing(&state, mixtape_web::remote::PAIRING_TTL)
+        .unwrap_or_else(|e| fail(format!("can't write the pairing code: {e}")));
+    (origin, code)
+}
+
+/// `mixtape-hub token <name>`: creates a revocable CLI token for another workstation.
+fn create_token(home: &Path, config: &Config, name: &str) {
+    let origin = public_origin(config);
+    let tokens = mixtape_web::tokens::CliTokens::open(&state_dir(home, config));
+    let (record, raw) = tokens.create(name).unwrap_or_else(|e| fail(e));
+    println!(
+        "Created CLI token \"{}\" (shown once; revoke anytime in Settings → CLI tokens).\n\nRun on that machine:\n\n  mixtaped auth {origin} {raw}",
+        record.name
+    );
+}
+
+/// `mixtape-hub pair-code`: the command to run on a machine, for copying by hand.
+fn pair_code(home: &Path, config: &Config) {
+    let (origin, code) = pairing(home, config);
+    let cmd = mixtape_web::remote::install_command(&origin, &code);
+    println!(
+        "On the machine, as the account Mixtape should manage (works once, for 15 minutes):\n\n  {cmd}\n\nOr from another computer:\n\n  ssh you@machine '{cmd}'"
+    );
+}
+
+/// `mixtape-hub add-machine <target>`: installs and pairs mixtaped there over SSH.
+async fn add_machine(home: &Path, config: &Config, target: &str) {
+    let target = mixtape_web::remote::Target::parse(target).unwrap_or_else(|e| fail(e));
+    let (origin, code) = pairing(home, config);
+    eprintln!("Installing mixtaped on {target} over SSH…");
+    match mixtape_web::remote::install_over_ssh(&origin, &code, &target).await {
+        Ok(done) => {
+            print!("{}", done.output);
+            println!(
+                "\nInstalled and paired on {target}. It shows on the Machines page once mixtaped reports, within a minute."
+            );
+        }
+        Err(e) => {
+            if !e.output.is_empty() {
+                eprintln!("{}\n", e.output);
+            }
+            fail(e.message);
+        }
+    }
+}
+
+/// `mixtape-hub setup`: a one-time link to add a passkey, for first setup or lost passkeys.
+/// Whoever can run this on the hub already controls it.
+fn setup(home: &Path, config: &Config) {
+    let Some(url) = config.public_url.as_deref() else {
+        fail("public_url isn't set in the config, so Mixtape is read-only and has no passkeys");
+    };
+    let ttl = std::time::Duration::from_mins(15);
+    let token = mixtape_signer::setup::issue(&state_dir(home, config), ttl)
+        .unwrap_or_else(|e| fail(format!("can't write the setup link: {e}")));
+    let link = format!("{}/setup/{token}", url.trim_end_matches('/'));
+    println!("Open this link to add a passkey (works once, for 15 minutes):\n\n  {link}\n");
+    if let Ok(code) = qrcode::QrCode::new(link.as_bytes()) {
+        let qr = code
+            .render::<qrcode::render::unicode::Dense1x2>()
+            .dark_color(qrcode::render::unicode::Dense1x2::Light)
+            .light_color(qrcode::render::unicode::Dense1x2::Dark)
+            .quiet_zone(true)
+            .build();
+        println!("Or scan it with your phone:\n\n{qr}");
+    }
+}
+
+/// Runs a subcommand, if one was given. Returns false to serve the hub.
+async fn subcommand(home: &Path, args: &[String]) -> bool {
+    match args.first().map(String::as_str) {
+        None => return false,
+        Some("setup") => setup(home, &load_config(home)),
+        Some("pair-code") => pair_code(home, &load_config(home)),
+        Some("add-machine") => {
+            let [_, target] = args else {
+                fail(format!(
+                    "add-machine takes one SSH address, such as you@laptop\n{USAGE}"
+                ));
+            };
+            add_machine(home, &load_config(home), target).await;
+        }
+        Some("token") => {
+            let [_, name] = args else {
+                fail(format!("token takes a name, such as workstation\n{USAGE}"));
+            };
+            create_token(home, &load_config(home), name);
+        }
+        Some("keystore") => {
+            keystore_cmd::run(&state_dir(home, &load_config(home)), &args[1..])
+                .unwrap_or_else(|e| fail(e));
+        }
+        Some("-h" | "--help" | "help") => println!("{USAGE}\n{}", keystore_cmd::USAGE),
+        Some(other) => fail(format!(
+            "unknown command {other:?}\n{USAGE}\n{}",
+            keystore_cmd::USAGE
+        )),
+    }
+    true
+}
+
+#[tokio::main]
+async fn main() {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| fail("HOME is not set")));
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if subcommand(&home, &args).await {
+        return;
+    }
+
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+    let config = load_config(&home);
+    if config.allowed_logins.is_empty() {
+        fail("allowed_logins is empty, so nobody could get in");
+    }
+
+    let walls = hub_walls(&home, &config);
+    let projects = config.projects_dir.as_deref().map_or_else(Vec::new, |dir| {
+        let (projects, problems) = discover_projects(&expand(&home, dir));
+        for p in problems {
+            tracing::warn!("{}: {}", p.path, p.message);
+        }
+        projects
+    });
+    tracing::info!("{} projects registered", projects.len());
+    let sources = Sources {
+        knowledge: expand(&home, &config.knowledge),
+        public_skills: config.public_skills.as_deref().map(|p| expand(&home, p)),
+        projects,
+        home: home.clone(),
+    };
+    let hub_name = config.hub_name.clone().unwrap_or_else(hostname);
+    let first_run = std::time::Duration::from_mins(config.first_run_minutes.unwrap_or(30));
+    let writer = config.public_url.as_deref().map(|url| {
+        mixtape_web::Writer::open(url, &state_dir(&home, &config), first_run)
+            .unwrap_or_else(|e| fail(format!("can't set up passkeys: {e}")))
+    });
+    match &writer {
+        None => tracing::info!("no public_url in the config, so Mixtape is read-only"),
+        Some(w) if w.first_run_open() => tracing::warn!(
+            "no passkey yet: open {}/signin within {} minutes to create one, or run `mixtape-hub setup` for a link",
+            w.origin(),
+            first_run.as_secs() / 60
+        ),
+        Some(w) if !w.signer.has_keys() => {
+            tracing::warn!("no passkey yet: run `mixtape-hub setup` for a link to create one");
+        }
+        Some(_) => {}
+    }
+    // The `skills` CLI keeps its global lock under XDG_STATE_HOME when that is set.
+    let xdg_state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
+    let skills_lock = mixtape_fs::lock::global_lock_path(&home, xdg_state.as_deref());
+    let mut walls = walls;
+    walls
+        .hidden
+        .extend(sources.projects.iter().map(|p| p.root.clone()));
+    let state = AppState::new(sources, &hub_name, config.machines, writer)
+        .with_skills_lock(skills_lock)
+        .with_hub_walls(walls);
+    state.load_gateway().await;
+    let serve = Serve::new(config.serve_uid.unwrap_or(Serve::DEFAULT_UID));
+    let app = mixtape_web::router(state, Access::new(config.allowed_logins, serve));
+
+    let listener = bind_socket(&home, config.socket.as_deref(), serve.uid());
+
+    axum::serve(listener, app.into_make_service_with_connect_info::<Peer>())
+        .with_graceful_shutdown(async {
+            // systemd stops services with SIGTERM; Ctrl-C covers running by hand.
+            let mut term =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                    .unwrap_or_else(|e| fail(format!("can't watch for SIGTERM: {e}")));
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+        })
+        .await
+        .unwrap_or_else(|e| fail(e));
+}
+
+fn bind_socket(home: &Path, configured: Option<&str>, serve_uid: u32) -> UnixListener {
+    let socket = configured.map_or_else(
+        || {
+            let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+                .unwrap_or_else(|| fail("XDG_RUNTIME_DIR is not set; give `socket` in the config"));
+            PathBuf::from(runtime).join("mixtape/hub.sock")
+        },
+        |s| expand(home, s),
+    );
+    if let Some(dir) = socket.parent() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .unwrap_or_else(|e| fail(format!("can't create {}: {e}", dir.display())));
+    }
+    match std::fs::remove_file(&socket) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => fail(format!("can't replace {}: {e}", socket.display())),
+    }
+    let listener = UnixListener::bind(&socket)
+        .unwrap_or_else(|e| fail(format!("can't listen on {}: {e}", socket.display())));
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))
+        .unwrap_or_else(|e| fail(format!("can't restrict {}: {e}", socket.display())));
+    match serve_uid_check(serve_uid, check_private(&socket)) {
+        Ok(Some(warning)) => tracing::warn!("{warning}"),
+        Ok(None) => {}
+        Err(e) => {
+            let _ = std::fs::remove_file(&socket);
+            fail(e);
+        }
+    }
+    tracing::info!("listening on {}", socket.display());
+    listener
+}
+
+/// The socket and its folder admit only this hub's user and root, so `serve_uid` can only
+/// be one of those: root (tailscaled as the Tailscale packages run it) or the hub's own
+/// user (tailscaled in userspace mode as the same user, which the check can't tell apart
+/// from any other process of that user, hence the warning).
+fn serve_uid_check(serve_uid: u32, own_uid: u32) -> Result<Option<String>, String> {
+    if serve_uid == own_uid {
+        Ok(Some(format!(
+            "serve_uid is this hub's own user id ({own_uid}), so any process running as this user can claim a Tailscale login"
+        )))
+    } else if serve_uid == Serve::DEFAULT_UID {
+        Ok(None)
+    } else {
+        Err(format!(
+            "serve_uid = {serve_uid} can't work: only root (0) and this hub's own user ({own_uid}) can open the hub's socket, so tailscaled must run as one of them. Set serve_uid to 0, or leave it out."
+        ))
+    }
+}
+
+/// Refuses to serve if the socket's folder could let another user in: it must belong to
+/// the same user as the socket and allow nobody else. Returns the hub's user id.
+fn check_private(socket: &Path) -> u32 {
+    use std::os::unix::fs::MetadataExt;
+    let Some(dir) = socket.parent() else {
+        fail(format!("{} has no folder", socket.display()));
+    };
+    let (Ok(sock), Ok(folder)) = (std::fs::metadata(socket), std::fs::metadata(dir)) else {
+        fail(format!("can't inspect {}", dir.display()));
+    };
+    if folder.uid() != sock.uid() || folder.mode() & 0o077 != 0 {
+        fail(format!(
+            "{} must belong to this user and be closed to others (chmod 700)",
+            dir.display()
+        ));
+    }
+    sock.uid()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only root and the hub's own user can open the socket, so any other `serve_uid` is
+    /// refused at start instead of locking every request out.
+    #[test]
+    fn serve_uid_must_be_root_or_the_hubs_own_user() {
+        assert_eq!(serve_uid_check(0, 1000), Ok(None));
+        assert!(
+            serve_uid_check(1000, 1000)
+                .unwrap()
+                .unwrap()
+                .contains("own user id")
+        );
+        let refused = serve_uid_check(1001, 1000).unwrap_err();
+        assert!(
+            refused.contains("only root (0) and this hub's own user (1000)"),
+            "{refused}"
+        );
+        assert!(serve_uid_check(65534, 1000).is_err());
+    }
+
+    /// `mixtape-hub setup` from a shell and the service must use one folder, or the setup
+    /// link is written where the service never looks.
+    #[test]
+    fn the_state_folder_is_where_systemd_puts_it() {
+        let home = Path::new("/home/u");
+        let dir = |state: Option<&str>, xdg: Option<&str>| {
+            default_state_dir(home, state.map(Into::into), xdg.map(Into::into))
+        };
+        assert_eq!(dir(None, None), home.join(".local/state/mixtape-hub"));
+        assert_eq!(
+            dir(None, Some("/var/xdg")),
+            PathBuf::from("/var/xdg/mixtape-hub")
+        );
+        assert_eq!(
+            dir(Some("/run/state/mixtape-hub"), Some("/var/xdg")),
+            PathBuf::from("/run/state/mixtape-hub"),
+            "the service's own variable wins"
+        );
+        assert_eq!(
+            dir(Some("/a/mixtape-hub:/b/other"), None),
+            PathBuf::from("/a/mixtape-hub"),
+            "systemd lists several with colons"
+        );
+        assert_eq!(
+            dir(Some("relative"), Some("also-relative")),
+            home.join(".local/state/mixtape-hub"),
+            "relative values are ignored"
+        );
+    }
+}

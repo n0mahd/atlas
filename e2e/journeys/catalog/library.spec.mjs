@@ -249,7 +249,7 @@ test("Select: turning several skills off for an agent asks first, then one commi
 
   const commit = lastCommit(world, world.knowledge);
   expect(commit.subject).toBe("Turn 2 skills off for Codex in Mixtape");
-  expect(commit.files).toEqual(["atlas/placements.toml"]);
+  expect(commit.files).toEqual(["mixtape/placements.toml"]);
   const toml = placements(world);
   for (const n of ["alpha", "beta"]) expect(tomlTable(toml, `global.${n}`)).toMatch(/^off = \["codex"\]$/m);
   expect(tomlTable(toml, "global.gamma")).toBe("");

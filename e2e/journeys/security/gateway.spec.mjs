@@ -14,7 +14,7 @@ import { execFileSync, spawn } from "node:child_process";
 
 import { test, expect, shot, manualReview } from "../../lib/owner.mjs";
 import { BIN, machine, sandboxEnv } from "../../lib/world.mjs";
-import { atlasd, commitFiles, hubCommand } from "../../lib/distribute.mjs";
+import { mixtaped, commitFiles, hubCommand } from "../../lib/distribute.mjs";
 import { pairCodeFrom } from "../../lib/screens.mjs";
 
 test.use({ worldOptions: { label: "gateway-security" } });
@@ -47,11 +47,11 @@ function upstream() {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, seen, port: server.address().port })));
 }
 
-/** `atlas-hub keystore set <name>`, the key typed on standard input. */
+/** `mixtape-hub keystore set <name>`, the key typed on standard input. */
 function storeKey(world, name, key) {
   return new Promise((resolve, reject) => {
-    const child = spawn(path.join(BIN, "atlas-hub"), ["keystore", "set", name], {
-      env: sandboxEnv(world.home, { ...world.env, ATLAS_HUB_CONFIG: world.config }),
+    const child = spawn(path.join(BIN, "mixtape-hub"), ["keystore", "set", name], {
+      env: sandboxEnv(world.home, { ...world.env, MIXTAPE_HUB_CONFIG: world.config }),
       stdio: ["pipe", "pipe", "pipe"],
     });
     let out = "";
@@ -111,14 +111,14 @@ async function send(owner) {
   }
 }
 
-/** Pairs machine `name` with a code from `atlas-hub pair-code`; returns its tokens. */
+/** Pairs machine `name` with a code from `mixtape-hub pair-code`; returns its tokens. */
 async function paired(world, name) {
   const code = await hubCommand(world, "pair-code");
   expect(code.code, code.out).toBe(0);
   const m = machine(world, name);
-  const r = await atlasd(m, ["pair", world.url, pairCodeFrom(code.out), "--machine", name]);
+  const r = await mixtaped(m, ["pair", world.url, pairCodeFrom(code.out), "--machine", name]);
   expect(r.code, r.out).toBe(0);
-  const client = fs.readFileSync(path.join(m.home, ".config/atlas/client.toml"), "utf8").match(/token = "([0-9a-f]{64})"/)[1];
+  const client = fs.readFileSync(path.join(m.home, ".config/mixtape/client.toml"), "utf8").match(/token = "([0-9a-f]{64})"/)[1];
   const issued = await fetch(`${world.url}/api/gateway/token`, { method: "POST", headers: { authorization: `Bearer ${client}` } });
   expect(issued.status).toBe(200);
   const { token } = await issued.json();
@@ -203,7 +203,7 @@ test("the use log holds no arguments or results, and keys are in no file, histor
 test("tokens don't stand in for one another", async ({ world }) => {
   expect((await call(world, null, "alpha", rpc(9, "tools/list"))).status, "no token").toBe(401);
   expect((await call(world, "atg_" + "0".repeat(64), "alpha", rpc(10, "tools/list"))).status, "a made-up token").toBe(401);
-  expect((await call(world, laptop.client, "alpha", rpc(11, "tools/list"))).status, "an atlasd token on the gateway").toBe(401);
+  expect((await call(world, laptop.client, "alpha", rpc(11, "tools/list"))).status, "a mixtaped token on the gateway").toBe(401);
   const release = await fetch(`${world.url}/api/release`, { headers: { authorization: `Bearer ${laptop.token}` } });
   expect(release.status, "a gateway token can't fetch updates").toBe(401);
   for (const u of [alpha, beta, evil]) u.server.close();

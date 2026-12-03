@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/mixtape/store/hooks/old-reminder/run.sh # mixtape:old-reminder"
+          }
+        ]
+      }
+    ]
+  }
+}

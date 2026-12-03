@@ -1,0 +1,2127 @@
+//! Drives the `git` CLI so the hub can commit one edited file and push it.
+//!
+//! Every command runs without hooks, without prompts and with literal pathspecs,
+//! because the repositories may hold hostile content.
+
+use std::ffi::OsStr;
+use std::io;
+use std::os::unix::ffi::OsStrExt as _;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
+
+const LOCAL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The git trailer key that marks a commit the hub made.
+pub const MIXTAPE_TRAILER_KEY: &str = "Mixtape-Change";
+/// The trailer every commit the hub makes ends with, so later reads can tell the owner's
+/// own commits (made by hand) from Mixtape's, whatever its subject says.
+pub const MIXTAPE_TRAILER: &str = "Mixtape-Change: hub";
+
+/// `message` with [`MIXTAPE_TRAILER`] as its last paragraph (once).
+#[must_use]
+pub fn with_mixtape_trailer(message: &str) -> String {
+    if message.lines().any(|l| l.trim() == MIXTAPE_TRAILER) {
+        return message.to_owned();
+    }
+    format!("{}\n\n{MIXTAPE_TRAILER}", message.trim_end())
+}
+const PUSH_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Environment variables that could point git at another repo, index or object store.
+const CLEARED_ENV: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+];
+
+#[derive(Debug, thiserror::Error)]
+pub enum GitError {
+    #[error("{0} is not the top level of a git repository")]
+    NotARepo(PathBuf),
+    #[error("{0} has uncommitted changes")]
+    Dirty(PathBuf),
+    #[error("path {0} must be relative and stay inside the repository")]
+    InvalidPath(PathBuf),
+    #[error("expected branch {expected}, but HEAD is {}", actual.as_deref().unwrap_or("detached"))]
+    WrongBranch {
+        expected: String,
+        actual: Option<String>,
+    },
+    #[error("nothing to commit")]
+    NothingToCommit,
+    #[error("branch {} has no upstream to push to", branch.as_deref().unwrap_or("(detached HEAD)"))]
+    NoUpstream { branch: Option<String> },
+    #[error("git {} failed: {stderr}", args.join(" "))]
+    Command { args: Vec<String>, stderr: String },
+    #[error("{0:?} is too large to read ({1} bytes)")]
+    TooLarge(PathBuf, u64),
+    #[error("git {0} timed out")]
+    Timeout(String),
+    #[error("{0}, so the copy was left as it is")]
+    NotKept(String),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+/// How a file changed between two commits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Added,
+    Modified,
+    Deleted,
+}
+
+/// One file that differs between two commits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangedPath {
+    pub change: Change,
+    /// From the repo's top, with `/` separators.
+    pub path: String,
+}
+
+/// A git working tree, addressed by its top-level directory.
+#[derive(Debug, Clone)]
+pub struct Repo {
+    root: PathBuf,
+}
+
+impl Repo {
+    /// Opens the repo whose top level is exactly `root` (canonicalised).
+    ///
+    /// # Errors
+    /// `NotARepo` if `root` is not a repo, or is a subfolder of one.
+    pub fn open(root: &Path) -> Result<Repo, GitError> {
+        let root = root
+            .canonicalize()
+            .map_err(|_| GitError::NotARepo(root.to_path_buf()))?;
+        let repo = Repo { root };
+        let out = repo
+            .run(&["rev-parse", "--show-toplevel"], LOCAL_TIMEOUT)
+            .map_err(|_| GitError::NotARepo(repo.root.clone()))?;
+        if !out.status.success() {
+            return Err(GitError::NotARepo(repo.root));
+        }
+        let top = PathBuf::from(trimmed(&out.stdout));
+        match top.canonicalize() {
+            Ok(top) if top == repo.root => Ok(repo),
+            _ => Err(GitError::NotARepo(repo.root)),
+        }
+    }
+
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Current branch name, `None` when HEAD is detached.
+    ///
+    /// # Errors
+    /// `Command`, `Timeout` or `Io` if git fails.
+    pub fn current_branch(&self) -> Result<Option<String>, GitError> {
+        let args = ["symbolic-ref", "--quiet", "--short", "HEAD"];
+        let out = self.run(&args, LOCAL_TIMEOUT)?;
+        match out.status.code() {
+            Some(0) => Ok(Some(trimmed(&out.stdout))),
+            Some(1) => Ok(None),
+            _ => Err(command_error(&args, &out)),
+        }
+    }
+
+    /// True if `rel` has no staged or unstaged changes and is not untracked.
+    ///
+    /// # Errors
+    /// `InvalidPath` for an absolute or escaping path; otherwise git failures.
+    pub fn is_clean(&self, rel: &Path) -> Result<bool, GitError> {
+        check_rel(rel)?;
+        Ok(self.status_of(rel)?.is_empty())
+    }
+
+    /// True if git ignores `rel` (`.gitignore`, `.git/info/exclude`, the global excludes
+    /// file). A tracked file is never ignored.
+    ///
+    /// # Errors
+    /// `InvalidPath` for an absolute or escaping path; otherwise git failures.
+    pub fn is_ignored(&self, rel: &Path) -> Result<bool, GitError> {
+        check_rel(rel)?;
+        // check-ignore takes pathnames and refuses --literal-pathspecs; it accepts no
+        // pathspec magic but `:/`, which only means the top folder.
+        let args = [os("check-ignore"), os("-q"), os("--"), rel.as_os_str()];
+        let out = self.run_with(&args, LOCAL_TIMEOUT, false, |_| {})?;
+        match out.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(command_error(&args, &out)),
+        }
+    }
+
+    /// True if `rel`, or anything inside it, is something git ignores: it has no history,
+    /// so a change that removes it could never be undone.
+    ///
+    /// # Errors
+    /// `InvalidPath` for an absolute or escaping path; otherwise git failures.
+    pub fn has_ignored(&self, rel: &Path) -> Result<bool, GitError> {
+        check_rel(rel)?;
+        let out = self.git(
+            &[
+                os("status"),
+                os("--porcelain=v1"),
+                os("-z"),
+                os("--untracked-files=all"),
+                os("--ignored=matching"),
+                os("--"),
+                rel.as_os_str(),
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(out
+            .stdout
+            .split(|&b| b == 0)
+            .any(|entry| entry.starts_with(b"!! ")))
+    }
+
+    /// Like [`Repo::is_clean`], but returns `Dirty` when `rel` has changes.
+    ///
+    /// # Errors
+    /// `Dirty` if the file has uncommitted changes; otherwise as `is_clean`.
+    pub fn ensure_clean(&self, rel: &Path) -> Result<(), GitError> {
+        if self.is_clean(rel)? {
+            Ok(())
+        } else {
+            Err(GitError::Dirty(rel.to_path_buf()))
+        }
+    }
+
+    /// Commits exactly `rel` (its working-tree content) with `message`.
+    ///
+    /// Other staged and unstaged changes stay as they were and are not part of the
+    /// commit. Uses the repo's configured identity. Returns the new commit's sha.
+    ///
+    /// # Errors
+    /// `InvalidPath`, `WrongBranch` (checked before anything is changed),
+    /// `NothingToCommit` if `rel` is unchanged, or git failures.
+    pub fn commit_file(
+        &self,
+        rel: &Path,
+        message: &str,
+        require_branch: Option<&str>,
+    ) -> Result<String, GitError> {
+        check_rel(rel)?;
+        if let Some(expected) = require_branch {
+            let actual = self.current_branch()?;
+            if actual.as_deref() != Some(expected) {
+                return Err(GitError::WrongBranch {
+                    expected: expected.to_owned(),
+                    actual,
+                });
+            }
+        }
+        if self.root.join(rel).is_dir() {
+            return Err(GitError::InvalidPath(rel.to_path_buf()));
+        }
+        let status = self.status_of(rel)?;
+        if status.is_empty() {
+            return Err(GitError::NothingToCommit);
+        }
+        let untracked = status.starts_with(b"??");
+        // " M": nothing staged and the file differs from the index, which equals HEAD, so it
+        // certainly differs from HEAD; only other states need the slower check.
+        let plainly_modified = status.starts_with(b" M");
+        if !untracked && !plainly_modified && self.head_exists()? && self.matches_head(rel)? {
+            return Err(GitError::NothingToCommit);
+        }
+        if untracked {
+            self.git(&[os("add"), os("--"), rel.as_os_str()], LOCAL_TIMEOUT)?;
+        }
+        let message = with_mixtape_trailer(message);
+        let commit = [
+            os("commit"),
+            os("--only"),
+            os("--no-verify"),
+            os("--quiet"),
+            os("-m"),
+            os(&message),
+            os("--"),
+            rel.as_os_str(),
+        ];
+        if let Err(err) = self.git(&commit, LOCAL_TIMEOUT) {
+            if untracked {
+                // Best effort: leave the index as we found it.
+                let _ = self.run(
+                    &[
+                        os("rm"),
+                        os("--cached"),
+                        os("--quiet"),
+                        os("--"),
+                        rel.as_os_str(),
+                    ],
+                    LOCAL_TIMEOUT,
+                );
+            }
+            return Err(err);
+        }
+        let out = self.git(&["rev-parse", "HEAD"], LOCAL_TIMEOUT)?;
+        Ok(trimmed(&out.stdout))
+    }
+
+    /// Commits exactly the working-tree state of `paths` (files or folders, including
+    /// additions and deletions under them) as one commit. Other changes in the repo stay
+    /// as they were and are not part of the commit. For changes that span files, such as
+    /// creating, moving or deleting a skill folder.
+    ///
+    /// # Errors
+    /// `InvalidPath`, `WrongBranch` (checked before anything is changed),
+    /// `NothingToCommit` if none of `paths` changed, or git failures (the index is then
+    /// put back as it was for those paths).
+    pub fn commit_paths(
+        &self,
+        paths: &[&Path],
+        message: &str,
+        require_branch: Option<&str>,
+    ) -> Result<String, GitError> {
+        if paths.is_empty() {
+            return Err(GitError::NothingToCommit);
+        }
+        for rel in paths {
+            check_rel(rel)?;
+        }
+        if let Some(expected) = require_branch {
+            let actual = self.current_branch()?;
+            if actual.as_deref() != Some(expected) {
+                return Err(GitError::WrongBranch {
+                    expected: expected.to_owned(),
+                    actual,
+                });
+            }
+        }
+        // Only paths that changed: git refuses a pathspec that matches nothing, such as a
+        // file the change could have written but didn't.
+        let mut dirty: Vec<&Path> = Vec::with_capacity(paths.len());
+        for rel in paths {
+            if !self.status_of(rel)?.is_empty() {
+                dirty.push(rel);
+            }
+        }
+        if dirty.is_empty() {
+            return Err(GitError::NothingToCommit);
+        }
+        let with_paths = |head: &[&'static str]| -> Vec<&OsStr> {
+            head.iter()
+                .map(|s| os(s))
+                .chain(dirty.iter().map(|p| p.as_os_str()))
+                .collect()
+        };
+        self.git(&with_paths(&["add", "-A", "--"]), LOCAL_TIMEOUT)?;
+        let mut commit: Vec<&OsStr> = ["commit", "--no-verify", "--quiet", "-m"]
+            .iter()
+            .map(|s| os(s))
+            .collect();
+        let message = with_mixtape_trailer(message);
+        commit.push(os(&message));
+        commit.push(os("--"));
+        commit.extend(dirty.iter().map(|p| p.as_os_str()));
+        if let Err(err) = self.git(&commit, LOCAL_TIMEOUT) {
+            // Best effort: leave the index for these paths as it was.
+            let undo: &[&'static str] = if self.head_exists()? {
+                &["reset", "-q", "HEAD", "--"]
+            } else {
+                &["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--"]
+            };
+            let _ = self.run(&with_paths(undo), LOCAL_TIMEOUT);
+            return Err(err);
+        }
+        let out = self.git(&["rev-parse", "HEAD"], LOCAL_TIMEOUT)?;
+        Ok(trimmed(&out.stdout))
+    }
+
+    /// Puts `paths` back exactly as HEAD has them: tracked files restored, files git
+    /// doesn't track removed, the index for them reset. Only for paths that were clean
+    /// before a change began, so nothing of the owner's is lost.
+    ///
+    /// # Errors
+    /// `InvalidPath`, or git failures.
+    pub fn restore_paths(&self, paths: &[&Path]) -> Result<(), GitError> {
+        for rel in paths {
+            check_rel(rel)?;
+        }
+        let head = self.head_exists()?;
+        // Every path is attempted even when one fails; the first error is returned.
+        let mut first_err = None;
+        for rel in paths {
+            if let Err(e) = self.restore_one(rel, head) {
+                first_err.get_or_insert(e);
+            }
+        }
+        first_err.map_or(Ok(()), Err)
+    }
+
+    fn restore_one(&self, rel: &Path, head: bool) -> Result<(), GitError> {
+        let undo_index = if head {
+            [os("reset"), os("-q"), os("HEAD"), os("--")].to_vec()
+        } else {
+            [
+                os("rm"),
+                os("-r"),
+                os("-q"),
+                os("--cached"),
+                os("--ignore-unmatch"),
+                os("--"),
+            ]
+            .to_vec()
+        };
+        let mut undo_index = undo_index;
+        undo_index.push(rel.as_os_str());
+        let _ = self.run(&undo_index, LOCAL_TIMEOUT);
+        let in_head = head && {
+            let listed = self.git(
+                &[
+                    os("ls-tree"),
+                    os("--name-only"),
+                    os("HEAD"),
+                    os("--"),
+                    rel.as_os_str(),
+                ],
+                LOCAL_TIMEOUT,
+            )?;
+            !listed.stdout.is_empty()
+        };
+        // The path was clean before the change, so untracked files under it are the
+        // change's. Remove them first (git clean spares ignored files, which may be the
+        // owner's), so a file the change turned into a folder or back can be checked out.
+        self.git(
+            &[os("clean"), os("-fdq"), os("--"), rel.as_os_str()],
+            LOCAL_TIMEOUT,
+        )?;
+        if in_head {
+            self.git(
+                &[os("checkout"), os("HEAD"), os("--"), rel.as_os_str()],
+                LOCAL_TIMEOUT,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Clones `remote` into `dir` (no checkout) the first time; afterwards opens the clone
+    /// and points `origin` at `remote`. For a client's local copies of release sources.
+    ///
+    /// # Errors
+    /// A remote that looks like an option, a failed clone, or a `dir` that isn't a clone.
+    pub fn clone_or_open(remote: &str, dir: &Path) -> Result<Repo, GitError> {
+        if remote.starts_with('-') || remote.contains(['\n', '\0']) || remote.starts_with("ext::") {
+            return Err(GitError::InvalidPath(PathBuf::from(remote)));
+        }
+        if !dir.join(".git").exists() {
+            let parent = dir
+                .parent()
+                .ok_or_else(|| GitError::InvalidPath(dir.to_path_buf()))?;
+            std::fs::create_dir_all(parent)?;
+            let at = Repo {
+                root: parent.to_path_buf(),
+            };
+            at.git(
+                &[
+                    os("clone"),
+                    os("--quiet"),
+                    os("--no-checkout"),
+                    os("--"),
+                    os(remote),
+                    dir.as_os_str(),
+                ],
+                PUSH_TIMEOUT,
+            )?;
+        }
+        let repo = Repo::open(dir)?;
+        // Only when it changed: `set-url` rewrites the config file even when it's the same.
+        if repo.config("remote.origin.url")?.as_deref() != Some(remote) {
+            repo.git(&["remote", "set-url", "origin", remote], LOCAL_TIMEOUT)?;
+        }
+        Ok(repo)
+    }
+
+    /// Fetches `commit` from `origin` unless it's already here.
+    ///
+    /// # Errors
+    /// Not a full commit id, or the remote doesn't have it.
+    pub fn fetch_commit(&self, commit: &str) -> Result<(), GitError> {
+        check_oid(commit)?;
+        let have = self.run(
+            &["cat-file", "-e", &format!("{commit}^{{commit}}")],
+            LOCAL_TIMEOUT,
+        )?;
+        if have.status.success() {
+            return Ok(());
+        }
+        // Most hosts serve a commit by id; otherwise fetch the branches and look again.
+        if self
+            .git(
+                &["fetch", "--quiet", "--no-tags", "origin", commit],
+                PUSH_TIMEOUT,
+            )
+            .is_err()
+        {
+            self.git(&["fetch", "--quiet", "--no-tags", "origin"], PUSH_TIMEOUT)?;
+        }
+        Ok(())
+    }
+
+    /// Brings one of Mixtape's own copies (never a user's repo) to `commit`, detached, with
+    /// nothing else in its working tree, and leaves every file and folder in it read-only,
+    /// so an edit, a new file, a rename or a delete made through a link into it fails when
+    /// it is made. Write permission is given back only for this checkout.
+    ///
+    /// Nothing is ever reset in place: the old tree is moved aside in one rename, so nothing
+    /// can change it meanwhile; `keep` gets every [`LocalChange`] it holds against the commit
+    /// last checked out here ([`APPLIED`], not HEAD, which a commit made in the copy moves),
+    /// and only if it returns Ok is a fresh tree checked out and the old one removed. On any
+    /// failure the old tree goes back where it was. A copy already detached at `commit` with
+    /// nothing changed, staged, committed, untracked or ignored is left alone (a file or
+    /// folder that regained its write bit loses it again), so a run with nothing new writes
+    /// nothing. A git lock left by a crash more than [`STALE_LOCK`] ago is removed first.
+    ///
+    /// # Errors
+    /// Not a full commit id, git fails, `keep` refused ([`GitError::NotKept`]), or the tree
+    /// couldn't be moved or its permissions set.
+    pub fn checkout_detached(
+        &self,
+        commit: &str,
+        mut keep: impl FnMut(&[LocalChange]) -> Result<(), String>,
+    ) -> Result<(), GitError> {
+        check_oid(commit)?;
+        clear_stale_locks(&self.root.join(".git"))?;
+        let status = self.local_status()?;
+        let applied = self.applied()?;
+        let at_commit = status.head.as_deref() == Some(commit)
+            && status.detached
+            && status.changes == 0
+            && !self.has_hidden_entries()?;
+        if at_commit && applied.as_deref() == Some(commit) {
+            return read_only(&self.root, true);
+        }
+        let head = self.head_state()?;
+        let aside = aside_of(&self.root)?;
+        set_writable(&self.root, true)?;
+        std::fs::rename(&self.root, &aside)?;
+        let old = Repo {
+            root: aside.clone(),
+        };
+        // What the old tree holds now, so anything written into it later is seen too.
+        let listed = listing(&aside);
+        let kept = old
+            .local_changes(Some(commit))
+            .and_then(|changes| keep(&changes).map_err(GitError::NotKept));
+        if let Err(e) = kept {
+            return Err(put_back(&aside, &self.root, e));
+        }
+        let before = Before {
+            head: head.as_deref(),
+            applied: applied.as_deref(),
+        };
+        if let Err(e) = self.fresh_checkout(&aside, commit, &before, &mut keep) {
+            return Err(put_back(&aside, &self.root, e));
+        }
+        read_only(&self.root, true)?;
+        // Saved into the old tree since it was listed (a folder someone made writable):
+        // kept too before the old tree goes; if that fails, it stays where it is.
+        let late = late_changes(&aside, &listed);
+        if !late.is_empty() {
+            keep(&late).map_err(|e| {
+                GitError::NotKept(format!("{e}; the copy as it was is at {}", aside.display()))
+            })?;
+        }
+        read_only(&aside, false)?;
+        std::fs::remove_dir_all(&aside)?;
+        Ok(())
+    }
+
+    /// Whether git was told to hide any entry's changes (assume-unchanged, skip-worktree),
+    /// so `git status` can't be trusted to show them.
+    fn has_hidden_entries(&self) -> Result<bool, GitError> {
+        Ok(!self.hidden_entries()?.is_empty())
+    }
+
+    /// The entries git was told to hide changes of, as bytes paths.
+    fn hidden_entries(&self) -> Result<Vec<PathBuf>, GitError> {
+        let out = self.git(
+            &["--no-optional-locks", "ls-files", "-v", "-z"],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(out
+            .stdout
+            .split(|b| *b == 0)
+            .filter_map(|e| {
+                let (&tag, rest) = e.split_first()?;
+                let path = rest.strip_prefix(b" ")?;
+                (tag.is_ascii_lowercase() || tag == b'S')
+                    .then(|| PathBuf::from(OsStr::from_bytes(path)))
+            })
+            .collect())
+    }
+
+    /// Where HEAD points now: a branch (`refs/heads/…`) or a commit.
+    fn head_state(&self) -> Result<Option<String>, GitError> {
+        let branch = self.run(&["symbolic-ref", "-q", "HEAD"], LOCAL_TIMEOUT)?;
+        if branch.status.success() {
+            return Ok(Some(trimmed(&branch.stdout)));
+        }
+        Ok(self
+            .head_exists()?
+            .then(|| self.head())
+            .transpose()?
+            .map(|(c, _)| c))
+    }
+
+    /// A new working tree at `commit` where this copy was, from the `.git` of the old tree
+    /// at `aside`. The old index is set aside first (and where HEAD pointed is noted
+    /// beside it), so no entry's hidden flag and no sparse pattern carries over; both stay
+    /// there only while the checkout is unfinished, which is how [`Repo::recover`] knows
+    /// one was interrupted. Nothing is cleaned afterwards: the tree is brand new, so
+    /// anything in it by then was saved there and is kept on the next pass. On failure,
+    /// whatever differs from `commit` in the new tree is kept first (or, if that fails, the
+    /// new tree is moved aside rather than removed); then HEAD and the index go back,
+    /// `.git` goes back to `aside` and the new tree goes.
+    fn fresh_checkout(
+        &self,
+        aside: &Path,
+        commit: &str,
+        before: &Before<'_>,
+        keep: &mut dyn FnMut(&[LocalChange]) -> Result<(), String>,
+    ) -> Result<(), GitError> {
+        let index = aside.join(".git/index");
+        let old_index = aside.join(".git").join(OLD_INDEX);
+        let undo = aside.join(".git").join(UNDO);
+        std::fs::create_dir(&self.root)?;
+        let moved = (|| {
+            // What undoing this checkout needs, beside the old index: where HEAD and the
+            // recorded commit were, and which old tree this one replaced.
+            let tree = aside.file_name().unwrap_or_default().to_string_lossy();
+            std::fs::write(
+                &undo,
+                format!(
+                    "head={}\napplied={}\ntree={tree}\n",
+                    before.head.unwrap_or_default(),
+                    before.applied.unwrap_or_default()
+                ),
+            )?;
+            if index.exists() {
+                std::fs::rename(&index, &old_index)?;
+            } else {
+                std::fs::write(&old_index, "")?;
+            }
+            std::fs::rename(aside.join(".git"), self.root.join(".git"))
+        })();
+        if let Err(e) = moved {
+            if std::fs::metadata(&old_index).is_ok_and(|m| m.len() > 0) {
+                let _ = std::fs::rename(&old_index, &index);
+            }
+            let _ = std::fs::remove_file(&old_index);
+            let _ = std::fs::remove_file(&undo);
+            let _ = std::fs::remove_dir(&self.root);
+            return Err(e.into());
+        }
+        let done = self
+            .no_conversions()
+            .and_then(|()| {
+                self.git(
+                    // The working tree holds the committed bytes: no smudge filter (LFS or any
+                    // other), no line-ending conversion and no attributes file outside the repo
+                    // get to change them (`info/attributes` turns off the rest).
+                    &[
+                        "-c",
+                        "advice.detachedHead=false",
+                        "-c",
+                        "core.autocrlf=false",
+                        "-c",
+                        "filter.lfs.smudge=",
+                        "-c",
+                        "filter.lfs.process=",
+                        "-c",
+                        "filter.lfs.required=false",
+                        "-c",
+                        "core.attributesFile=/dev/null",
+                        "-c",
+                        "core.sparseCheckout=false",
+                        "-c",
+                        "core.sparseCheckoutCone=false",
+                        "checkout",
+                        "--quiet",
+                        "--force",
+                        "--detach",
+                        commit,
+                    ],
+                    LOCAL_TIMEOUT,
+                )
+            })
+            .and_then(|_| self.git(&["update-ref", APPLIED, commit], LOCAL_TIMEOUT));
+        let git = self.root.join(".git");
+        if let Err(e) = done {
+            // Anything saved into the new tree meanwhile is kept before it goes.
+            let kept = self.keep_fresh(commit, keep);
+            undo_checkout(&git, before);
+            let _ = set_writable(&self.root, true);
+            if let Err(moved) = std::fs::rename(&git, aside.join(".git")) {
+                // Never remove a tree that still holds `.git`.
+                return Err(GitError::Io(io::Error::other(format!(
+                    "{e}; and its .git couldn't go back ({moved}), so the copy is at {}",
+                    self.root.display()
+                ))));
+            }
+            return Err(match kept {
+                Ok(()) => {
+                    let _ = read_only(&self.root, false);
+                    let _ = std::fs::remove_dir_all(&self.root);
+                    e
+                }
+                Err(why) => {
+                    let at = unkept_of(&self.root).ok();
+                    let moved = at
+                        .as_ref()
+                        .is_some_and(|at| std::fs::rename(&self.root, at).is_ok());
+                    GitError::Io(io::Error::other(format!(
+                        "{e}; what was saved in the new tree couldn't be kept ({why}), so it is at {}",
+                        if moved {
+                            at.unwrap_or_default().display().to_string()
+                        } else {
+                            self.root.display().to_string()
+                        }
+                    )))
+                }
+            });
+        }
+        let _ = std::fs::remove_file(git.join(OLD_INDEX));
+        let _ = std::fs::remove_file(git.join(UNDO));
+        Ok(())
+    }
+
+    /// Before a new tree at `commit` (this copy's working tree) is removed: seals it so
+    /// nothing more gets in, keeps whatever in it differs from `commit`, then lists it again
+    /// and keeps anything that changed meanwhile.
+    fn keep_fresh(
+        &self,
+        commit: &str,
+        keep: &mut dyn FnMut(&[LocalChange]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        read_only(&self.root, true).map_err(|e| e.to_string())?;
+        let listed = listing(&self.root);
+        let changes = self.fresh_changes(commit).map_err(|e| e.to_string())?;
+        if !changes.is_empty() {
+            keep(&changes)?;
+        }
+        let late: Vec<LocalChange> = late_changes(&self.root, &listed)
+            .into_iter()
+            .filter(|c| !changes.iter().any(|k| k.path == c.path))
+            .collect();
+        if !late.is_empty() {
+            keep(&late)?;
+        }
+        Ok(())
+    }
+
+    /// Every file in this working tree whose bytes differ from `commit`'s, or that it
+    /// doesn't have: what was saved there. The files are hashed in batches by one `git
+    /// hash-object` each; links count when their target differs.
+    fn fresh_changes(&self, commit: &str) -> Result<Vec<LocalChange>, GitError> {
+        check_oid(commit)?;
+        let out = self.git(
+            &["ls-tree", "-r", "-z", "--full-tree", commit],
+            LOCAL_TIMEOUT,
+        )?;
+        let mut tree = std::collections::BTreeMap::new();
+        for entry in out.stdout.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+            let Some(tab) = entry.iter().position(|b| *b == b'\t') else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&entry[..tab]).into_owned();
+            let oid = head.rsplit(' ').next().unwrap_or_default().to_owned();
+            tree.insert(PathBuf::from(OsStr::from_bytes(&entry[tab + 1..])), oid);
+        }
+        let mut differ = Vec::new();
+        let mut to_hash = Vec::new();
+        for rel in listing(&self.root).into_keys() {
+            let at = self.root.join(&rel);
+            match (tree.get(&rel), std::fs::symlink_metadata(&at)) {
+                (Some(oid), Ok(m)) if m.file_type().is_symlink() => {
+                    let same = std::fs::read_link(&at)
+                        .is_ok_and(|t| self.blob(oid).is_ok_and(|b| b == t.as_os_str().as_bytes()));
+                    if !same {
+                        differ.push(rel);
+                    }
+                }
+                (Some(_), Ok(m)) if m.is_file() => to_hash.push(rel),
+                _ => differ.push(rel),
+            }
+        }
+        for chunk in to_hash.chunks(500) {
+            let mut args: Vec<&OsStr> = vec![
+                OsStr::new("hash-object"),
+                OsStr::new("--no-filters"),
+                OsStr::new("--"),
+            ];
+            args.extend(chunk.iter().map(|p| p.as_os_str()));
+            let out = self.git(&args, LOCAL_TIMEOUT)?;
+            let hashes: Vec<String> = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(str::to_owned)
+                .collect();
+            for (i, rel) in chunk.iter().enumerate() {
+                if hashes.get(i) != tree.get(rel) {
+                    differ.push(rel.clone());
+                }
+            }
+        }
+        Ok(differ
+            .into_iter()
+            .map(|rel| LocalChange {
+                content: Content::OnDisk(self.root.join(&rel)),
+                path: rel,
+            })
+            .collect())
+    }
+
+    /// Puts back a copy left aside by a run that stopped part-way (a crash, a kill), for
+    /// the copy at `dir`:
+    /// - an old tree still holding `.git` goes back where it was (its changes are kept on
+    ///   the next checkout);
+    /// - a checkout that was interrupted (the copy holds `.git` with the old index still
+    ///   set aside beside it) is undone: whatever differs from HEAD in the new tree is kept
+    ///   through `keep`, HEAD and the index go back as they were, `.git` goes back into the
+    ///   old tree, the new tree goes and the old one is put back;
+    /// - an old tree whose `.git` already moved into a finished new tree had its changes
+    ///   kept before that, and is left for the owner, since something may have been saved
+    ///   into it since.
+    #[must_use]
+    pub fn recover(
+        dir: &Path,
+        mut keep: impl FnMut(&[LocalChange]) -> Result<(), String>,
+    ) -> Vec<Recovered> {
+        let mut done = Vec::new();
+        let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) else {
+            return done;
+        };
+        let prefix = format!(".{}.mixtape-", name.to_string_lossy());
+        let Ok(entries) = std::fs::read_dir(parent) else {
+            return done;
+        };
+        let mut asides: Vec<PathBuf> = entries
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+            .map(|e| e.path())
+            .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
+            .collect();
+        asides.sort();
+        // An interrupted checkout first, into the very tree it replaced.
+        let git = dir.join(".git");
+        if git.join(OLD_INDEX).exists() {
+            let record = Undo::read(&git);
+            let replaced = record
+                .tree
+                .as_deref()
+                .map(|t| parent.join(t))
+                .filter(|t| asides.contains(t) && !t.join(".git").exists());
+            match replaced {
+                Some(tree) => {
+                    asides.retain(|a| *a != tree);
+                    done.push(match undo_unfinished(dir, &tree, &record, &mut keep) {
+                        Ok(()) => Recovered::Undone(tree),
+                        Err(e) => Recovered::Failed(tree, e),
+                    });
+                }
+                None => done.push(Recovered::Failed(
+                    dir.to_path_buf(),
+                    "an update was interrupted, but the old copy it replaced isn't there"
+                        .to_owned(),
+                )),
+            }
+        }
+        for aside in asides {
+            let has_git = aside.join(".git").is_dir();
+            let unkept = aside.to_string_lossy().contains(UNKEPT);
+            done.push(if has_git && !dir.join(".git").exists() {
+                let _ = read_only(dir, false);
+                let _ = std::fs::remove_dir_all(dir);
+                match std::fs::rename(&aside, dir) {
+                    Ok(()) => {
+                        let _ = read_only(dir, true);
+                        Recovered::PutBack(aside)
+                    }
+                    Err(e) => Recovered::Failed(aside, e.to_string()),
+                }
+            } else if has_git {
+                Recovered::Failed(aside, "the copy is there too".to_owned())
+            } else if unkept {
+                Recovered::Unkept(aside)
+            } else {
+                Recovered::Left(aside)
+            });
+        }
+        done
+    }
+
+    /// The commit last checked out in this copy ([`APPLIED`]), if Mixtape recorded one.
+    fn applied(&self) -> Result<Option<String>, GitError> {
+        let out = self.run(
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{APPLIED}^{{commit}}"),
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(out.status.success().then(|| trimmed(&out.stdout)))
+    }
+
+    /// Every path whose content in this copy differs from the commit last checked out
+    /// here ([`APPLIED`], or HEAD when none is recorded): files changed or added in the
+    /// working tree (untracked and ignored ones too), and what only git holds, a version
+    /// staged or committed in the copy that the working tree doesn't have. Paths that are
+    /// simply gone hold nothing and aren't listed. Read only: no lock, no index refresh.
+    ///
+    /// # Errors
+    /// Git fails.
+    pub fn local_changes(&self, target: Option<&str>) -> Result<Vec<LocalChange>, GitError> {
+        let Some(base) = self.base(target)? else {
+            return Ok(Vec::new());
+        };
+        let q = "--no-optional-locks";
+        let raw = ["diff", "--raw", "-z", "--no-renames", "--no-abbrev"];
+        let mut changes = Vec::new();
+        let mut on_disk = std::collections::BTreeSet::new();
+        let worktree = self.git(
+            &[&[q][..], &raw, &["--ignore-submodules=none", &base]].concat(),
+            LOCAL_TIMEOUT,
+        )?;
+        for r in parse_raw(&worktree.stdout) {
+            if r.status == b'D' || self.same_bytes(&r.old_oid, &self.root.join(&r.path))? {
+                // Gone, or the same bytes with only another mode: nothing to keep.
+                continue;
+            }
+            on_disk.insert(r.path.clone());
+            changes.push(LocalChange {
+                content: Content::OnDisk(self.root.join(&r.path)),
+                path: r.path,
+            });
+        }
+        // Entries git was told to hide changes of: compared with the base by their bytes.
+        for path in self.hidden_entries()? {
+            let at = self.root.join(&path);
+            if on_disk.contains(&path) || !std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_file())
+            {
+                continue;
+            }
+            let oid = self.blob_at(&base, &path)?;
+            if oid
+                .as_deref()
+                .is_some_and(|o| self.same_bytes(o, &at).unwrap_or(false))
+            {
+                continue;
+            }
+            on_disk.insert(path.clone());
+            changes.push(LocalChange {
+                content: Content::OnDisk(at),
+                path,
+            });
+        }
+        let others = self.git(&[q, "ls-files", "-z", "--others"], LOCAL_TIMEOUT)?;
+        for path in others.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+            let path = PathBuf::from(OsStr::from_bytes(path));
+            if on_disk.insert(path.clone()) {
+                changes.push(LocalChange {
+                    content: Content::OnDisk(self.root.join(&path)),
+                    path,
+                });
+            }
+        }
+        let mut in_git = Vec::new();
+        let staged = self.git(
+            &[&[q][..], &raw, &["--cached", &base]].concat(),
+            LOCAL_TIMEOUT,
+        )?;
+        in_git.extend(
+            parse_raw(&staged.stdout)
+                .into_iter()
+                .map(|r| (r, Origin::Index)),
+        );
+        let head = self.head()?.0;
+        if head != base {
+            let committed = self.git(&[&[q][..], &raw, &[&base, &head]].concat(), LOCAL_TIMEOUT)?;
+            in_git.extend(
+                parse_raw(&committed.stdout)
+                    .into_iter()
+                    .map(|r| (r, Origin::Commit)),
+            );
+        }
+        for (r, from) in in_git {
+            if r.status == b'D' || r.new_mode == "160000" {
+                continue;
+            }
+            let bytes = self.blob(&r.new_oid)?;
+            // Already kept from the working tree, or from the index, with these bytes.
+            let same = |c: &LocalChange| {
+                c.path == r.path
+                    && match &c.content {
+                        Content::OnDisk(p) => std::fs::read(p).is_ok_and(|b| b == bytes),
+                        Content::InGit { bytes: b, .. } => *b == bytes,
+                    }
+            };
+            if changes.iter().any(same) {
+                continue;
+            }
+            changes.push(LocalChange {
+                path: r.path,
+                content: Content::InGit {
+                    bytes,
+                    executable: r.new_mode == "100755",
+                    from,
+                },
+            });
+        }
+        Ok(changes)
+    }
+
+    /// Whether the file at `at` holds exactly blob `oid`'s bytes.
+    fn same_bytes(&self, oid: &str, at: &Path) -> Result<bool, GitError> {
+        if check_oid(oid).is_err() || oid.bytes().all(|b| b == b'0') {
+            return Ok(false);
+        }
+        let Ok(bytes) = std::fs::read(at) else {
+            return Ok(false);
+        };
+        Ok(self.blob(oid)? == bytes)
+    }
+
+    /// The blob at `path` in `commit`, if there is one.
+    fn blob_at(&self, commit: &str, path: &Path) -> Result<Option<String>, GitError> {
+        let mut spec = std::ffi::OsString::from(format!("{commit}:"));
+        spec.push(path.as_os_str());
+        let out = self.run(
+            &[
+                OsStr::new("rev-parse"),
+                OsStr::new("--verify"),
+                OsStr::new("--quiet"),
+                &spec,
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(out.status.success().then(|| trimmed(&out.stdout)))
+    }
+
+    /// The newest commit HEAD's reflog shows mixtaped checking out: an entry whose subject
+    /// is `checkout: moving from … to <its own full id>` (mixtaped checks out by full id, so
+    /// a person's `git checkout <branch>` doesn't count). What an older mixtaped last checked
+    /// out, before Mixtape recorded it in [`APPLIED`].
+    fn last_checkout(&self) -> Result<Option<String>, GitError> {
+        let out = self.run(
+            &[
+                "--no-optional-locks",
+                "log",
+                "-g",
+                "-z",
+                "--format=%H %gs",
+                "HEAD",
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        Ok(out
+            .stdout
+            .split(|b| *b == 0)
+            .map(|e| String::from_utf8_lossy(e).trim().to_owned())
+            .find_map(|e| {
+                let (oid, subject) = e.split_once(' ')?;
+                (subject.starts_with("checkout: moving from ")
+                    && subject.ends_with(&format!(" to {oid}"))
+                    && check_oid(oid).is_ok())
+                .then(|| oid.to_owned())
+            }))
+    }
+
+    /// What this copy's changes are taken against: the commit Mixtape recorded, else the one
+    /// mixtaped's newest checkout moved to, else the newest common ancestor of HEAD and
+    /// `target` (the commit about to be checked out; `target` itself when they share none),
+    /// else HEAD. None: no commit at all.
+    fn base(&self, target: Option<&str>) -> Result<Option<String>, GitError> {
+        if let Some(c) = self.applied()? {
+            return Ok(Some(c));
+        }
+        if let Some(c) = self.last_checkout()? {
+            return Ok(Some(c));
+        }
+        if !self.head_exists()? {
+            return Ok(None);
+        }
+        if let Some(t) = target.filter(|t| self.has_commit(t)) {
+            // No common ancestor (the hub's history was rewritten): everything that differs
+            // from the new commit itself.
+            return Ok(Some(self.merge_base(t)?.unwrap_or_else(|| t.to_owned())));
+        }
+        Ok(Some(self.head()?.0))
+    }
+
+    /// The newest common ancestor of HEAD and `target`, when `target` is here.
+    fn merge_base(&self, target: &str) -> Result<Option<String>, GitError> {
+        check_oid(target)?;
+        let out = self.run(&["merge-base", "HEAD", target], LOCAL_TIMEOUT)?;
+        Ok(out.status.success().then(|| trimmed(&out.stdout)))
+    }
+
+    fn blob(&self, oid: &str) -> Result<Vec<u8>, GitError> {
+        check_oid(oid)?;
+        Ok(self.git(&["cat-file", "blob", oid], LOCAL_TIMEOUT)?.stdout)
+    }
+
+    /// Writes the copy's own attributes (`info/attributes`, which outranks the repo's
+    /// `.gitattributes`) so no file is converted or filtered on checkout.
+    fn no_conversions(&self) -> Result<(), GitError> {
+        let out = self.git(
+            &["rev-parse", "--git-path", "info/attributes"],
+            LOCAL_TIMEOUT,
+        )?;
+        let path = self.root.join(trimmed(&out.stdout));
+        std::fs::create_dir_all(path.parent().unwrap_or(&self.root))?;
+        std::fs::write(
+            &path,
+            "* -text -eol -ident -filter -working-tree-encoding\n",
+        )?;
+        Ok(())
+    }
+
+    /// HEAD, whether it is detached, and every path that differs from it, from one
+    /// `git status` that takes no lock and doesn't refresh the index, so it writes nothing.
+    /// Ignored files are listed one by one, as untracked ones are.
+    fn local_status(&self) -> Result<LocalStatus, GitError> {
+        let out = self.git(
+            &[
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "--branch",
+                "--untracked-files=all",
+                "--ignored=traditional",
+                "--ignore-submodules=none",
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        let mut status = LocalStatus::default();
+        for field in out.stdout.split(|b| *b == 0).filter(|f| !f.is_empty()) {
+            match field.strip_prefix(b"# ") {
+                Some(h) => {
+                    if let Some(oid) = h.strip_prefix(b"branch.oid ") {
+                        status.head = Some(String::from_utf8_lossy(oid).into_owned());
+                    } else if h == b"branch.head (detached)" {
+                        status.detached = true;
+                    }
+                }
+                None => status.changes += 1,
+            }
+        }
+        Ok(status)
+    }
+
+    /// The tree of `commit`.
+    ///
+    /// # Errors
+    /// Not a full commit id, or it isn't here.
+    pub fn tree_of(&self, commit: &str) -> Result<String, GitError> {
+        check_oid(commit)?;
+        let out = self.git(
+            &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(trimmed(&out.stdout))
+    }
+
+    /// How many commits HEAD is ahead of its upstream: `Some(0)` when pushed, None when
+    /// the branch tracks nothing.
+    ///
+    /// # Errors
+    /// If git fails for another reason.
+    pub fn unpushed(&self) -> Result<Option<u32>, GitError> {
+        let out = self.run(&["rev-list", "--count", "@{upstream}..HEAD"], LOCAL_TIMEOUT)?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        Ok(trimmed(&out.stdout).parse().ok())
+    }
+
+    /// The commit the branch's upstream points at and its tree: what a machine fetching
+    /// the remote would get. None when the branch tracks nothing.
+    ///
+    /// # Errors
+    /// If git fails for another reason.
+    pub fn upstream_head(&self) -> Result<Option<(String, String)>, GitError> {
+        let out = self.run(
+            &["rev-parse", "@{upstream}", "@{upstream}^{tree}"],
+            LOCAL_TIMEOUT,
+        )?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut lines = text.lines().map(str::trim);
+        Ok(match (lines.next(), lines.next()) {
+            (Some(c), Some(t)) if !c.is_empty() && !t.is_empty() => {
+                Some((c.to_owned(), t.to_owned()))
+            }
+            _ => None,
+        })
+    }
+
+    /// Whether `commit` is already reachable from the current branch's upstream.
+    /// `Some(true)` when the upstream holds it (equals it or is a descendant), `Some(false)`
+    /// when a push would carry it, `None` when the branch tracks nothing.
+    ///
+    /// # Errors
+    /// Not a full commit id, or git fails for another reason.
+    pub fn is_pushed(&self, commit: &str) -> Result<Option<bool>, GitError> {
+        check_oid(commit)?;
+        let Some((upstream, _)) = self.upstream_head()? else {
+            return Ok(None);
+        };
+        let args = ["merge-base", "--is-ancestor", commit, &upstream];
+        let out = self.run(&args, LOCAL_TIMEOUT)?;
+        match out.status.code() {
+            Some(0) => Ok(Some(true)),
+            Some(1) => Ok(Some(false)),
+            _ => Err(command_error(&args, &out)),
+        }
+    }
+
+    /// The commits a push would carry that change `rel`: those HEAD has that its upstream
+    /// doesn't, or every commit when the branch tracks nothing. Newest first.
+    ///
+    /// # Errors
+    /// No commits yet, or git fails.
+    pub fn unpushed_touching(&self, rel: &str) -> Result<Vec<String>, GitError> {
+        self.unpushed_touching_rev("HEAD", rel)
+    }
+
+    /// The commits pushing `commit` would carry that change `rel`: those `commit` has that
+    /// the current branch's upstream doesn't, or every commit in `commit`'s history when the
+    /// branch tracks nothing. Newest first.
+    ///
+    /// # Errors
+    /// Not a full commit id, or git fails.
+    pub fn unpushed_touching_to(&self, commit: &str, rel: &str) -> Result<Vec<String>, GitError> {
+        check_oid(commit)?;
+        self.unpushed_touching_rev(commit, rel)
+    }
+
+    fn unpushed_touching_rev(&self, rev: &str, rel: &str) -> Result<Vec<String>, GitError> {
+        let range = match self.upstream_head()? {
+            Some((upstream, _)) => format!("{upstream}..{rev}"),
+            None => rev.to_owned(),
+        };
+        let out = self.git(
+            &["rev-list", "--full-history", &range, "--", rel],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// How many commits HEAD has that `base` doesn't. None if `base` isn't known here.
+    ///
+    /// # Errors
+    /// Not a full commit id.
+    pub fn commits_since(&self, base: &str) -> Result<Option<u32>, GitError> {
+        check_oid(base)?;
+        let out = self.run(
+            &["rev-list", "--count", &format!("{base}..HEAD")],
+            LOCAL_TIMEOUT,
+        )?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        Ok(trimmed(&out.stdout).parse().ok())
+    }
+
+    /// The commit HEAD points at and its tree, as full object ids.
+    ///
+    /// # Errors
+    /// No commits yet, or git fails.
+    pub fn head(&self) -> Result<(String, String), GitError> {
+        let out = self.git(&["rev-parse", "HEAD", "HEAD^{tree}"], LOCAL_TIMEOUT)?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut lines = text.lines().map(str::trim);
+        match (lines.next(), lines.next()) {
+            (Some(commit), Some(tree)) if !commit.is_empty() && !tree.is_empty() => {
+                Ok((commit.to_owned(), tree.to_owned()))
+            }
+            _ => Err(GitError::Command {
+                args: vec!["rev-parse".into(), "HEAD".into()],
+                stderr: "no HEAD".into(),
+            }),
+        }
+    }
+
+    /// The URL of the remote the current branch tracks, else `origin`'s. None when the
+    /// repo has neither.
+    ///
+    /// # Errors
+    /// If git fails.
+    pub fn remote_url(&self) -> Result<Option<String>, GitError> {
+        let branch = self.current_branch()?;
+        let tracked = match &branch {
+            Some(b) => self.config_value(&format!("branch.{b}.remote"))?,
+            None => None,
+        };
+        let remote = tracked.unwrap_or_else(|| "origin".to_owned());
+        self.config_value(&format!("remote.{remote}.url"))
+    }
+
+    fn config_value(&self, key: &str) -> Result<Option<String>, GitError> {
+        let out = self.run(&["config", "--get", key], LOCAL_TIMEOUT)?;
+        Ok(out
+            .status
+            .success()
+            .then(|| trimmed(&out.stdout))
+            .filter(|v| !v.is_empty()))
+    }
+
+    /// Pushes the current branch to its configured upstream, never prompting.
+    ///
+    /// # Errors
+    /// `NoUpstream` if HEAD is detached or the branch has no upstream;
+    /// `Command` (e.g. rejected, no credentials) or `Timeout` after 90 s.
+    pub fn push(&self) -> Result<(), GitError> {
+        self.push_ref(None)
+    }
+
+    /// Pushes `commit` (not necessarily HEAD) to the current branch's configured upstream,
+    /// never prompting. Used so a commit pinned before a passkey tap is pushed without
+    /// carrying later unreviewed commits.
+    ///
+    /// # Errors
+    /// `InvalidPath` if `commit` is not a full object id; `NoUpstream` if HEAD is detached
+    /// or the branch has no upstream; `Command` (e.g. rejected, no credentials) or `Timeout`
+    /// after 90 s.
+    pub fn push_commit(&self, commit: &str) -> Result<(), GitError> {
+        check_oid(commit)?;
+        self.push_ref(Some(commit))
+    }
+
+    fn push_ref(&self, commit: Option<&str>) -> Result<(), GitError> {
+        let branch = self.current_branch()?;
+        let Some(name) = branch.clone() else {
+            return Err(GitError::NoUpstream { branch });
+        };
+        let remote = self.config(&format!("branch.{name}.remote"))?;
+        let merge = self.config(&format!("branch.{name}.merge"))?;
+        let (Some(remote), Some(merge)) = (remote, merge) else {
+            return Err(GitError::NoUpstream { branch });
+        };
+        if remote.starts_with('-') || remote == "." || merge.starts_with('-') {
+            return Err(GitError::NoUpstream { branch });
+        }
+        let refspec = match commit {
+            Some(oid) => format!("{oid}:{merge}"),
+            None => format!("refs/heads/{name}:{merge}"),
+        };
+        let args = [
+            "push",
+            "--porcelain",
+            "--no-verify",
+            remote.as_str(),
+            refspec.as_str(),
+        ];
+        let batch_ssh = self.config("core.sshCommand")?.is_none()
+            && std::env::var_os("GIT_SSH_COMMAND").is_none()
+            && std::env::var_os("GIT_SSH").is_none();
+        let out = self.run_with(&args, PUSH_TIMEOUT, true, |cmd| {
+            if batch_ssh {
+                cmd.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+            }
+        })?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(command_error(&args, &out))
+        }
+    }
+
+    /// Whether `commit` is a commit this repo has.
+    #[must_use]
+    pub fn has_commit(&self, commit: &str) -> bool {
+        check_oid(commit).is_ok()
+            && self
+                .run(
+                    &["cat-file", "-e", &format!("{commit}^{{commit}}")],
+                    LOCAL_TIMEOUT,
+                )
+                .is_ok_and(|o| o.status.success())
+    }
+
+    /// What differs between `base` and `head`, file by file (renames show as a delete and
+    /// an add). With no `base`, every file in `head` counts as added.
+    ///
+    /// # Errors
+    /// Not full commit ids, or git fails.
+    pub fn changed_paths(
+        &self,
+        base: Option<&str>,
+        head: &str,
+    ) -> Result<Vec<ChangedPath>, GitError> {
+        check_oid(head)?;
+        let Some(base) = base else {
+            let out = self.git(
+                &["ls-tree", "-r", "-z", "--name-only", "--full-tree", head],
+                LOCAL_TIMEOUT,
+            )?;
+            return Ok(nul_split(&out.stdout)
+                .map(|path| ChangedPath {
+                    change: Change::Added,
+                    path,
+                })
+                .collect());
+        };
+        check_oid(base)?;
+        let out = self.git(
+            &[
+                "diff",
+                "--name-status",
+                "-z",
+                "--no-renames",
+                "--no-ext-diff",
+                base,
+                head,
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        let mut parts = nul_split(&out.stdout);
+        let mut changed = Vec::new();
+        while let (Some(status), Some(path)) = (parts.next(), parts.next()) {
+            let change = match status.as_bytes().first() {
+                Some(b'A') => Change::Added,
+                Some(b'D') => Change::Deleted,
+                _ => Change::Modified,
+            };
+            changed.push(ChangedPath { change, path });
+        }
+        Ok(changed)
+    }
+
+    /// The bytes of the file at `rel` in `commit`. None when there is no file there.
+    ///
+    /// # Errors
+    /// `InvalidPath`, `TooLarge` past `max` bytes, or git fails (including when the
+    /// commit's tree lists the file but its blob object can't be read).
+    pub fn file_at(&self, commit: &str, rel: &str, max: u64) -> Result<Option<Vec<u8>>, GitError> {
+        check_oid(commit)?;
+        check_rel(Path::new(rel))?;
+        let listed = self.git(
+            &[
+                os("ls-tree"),
+                os("-z"),
+                os("--full-tree"),
+                os(commit),
+                os("--"),
+                os(rel),
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        let oid = nul_split(&listed.stdout).find_map(|entry| {
+            let (meta, path) = entry.split_once('\t')?;
+            if path != rel {
+                return None;
+            }
+            let mut parts = meta.split(' ');
+            let _mode = parts.next()?;
+            let kind = parts.next()?;
+            let oid = parts.next()?;
+            (kind == "blob").then(|| oid.to_owned())
+        });
+        let Some(oid) = oid else {
+            return Ok(None);
+        };
+        let size = self.git(&["cat-file", "-s", &oid], LOCAL_TIMEOUT)?;
+        let size: u64 = trimmed(&size.stdout).parse().unwrap_or(u64::MAX);
+        if size > max {
+            return Err(GitError::TooLarge(PathBuf::from(rel), size));
+        }
+        let out = self.git(&["cat-file", "blob", &oid], LOCAL_TIMEOUT)?;
+        Ok(Some(out.stdout))
+    }
+
+    /// Every file under folder `rel` in `commit` with its tree mode (`100644`, `100755`,
+    /// `120000` for a link), as paths from the repo's top.
+    ///
+    /// # Errors
+    /// `InvalidPath`, or git fails.
+    pub fn tree_entries(&self, commit: &str, rel: &str) -> Result<Vec<(String, String)>, GitError> {
+        check_oid(commit)?;
+        check_rel(Path::new(rel))?;
+        let out = self.git(
+            &[
+                os("ls-tree"),
+                os("-r"),
+                os("-z"),
+                os("--full-tree"),
+                os(commit),
+                os("--"),
+                os(rel),
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(nul_split(&out.stdout)
+            .filter_map(|entry| {
+                let (meta, path) = entry.split_once('\t')?;
+                Some((meta.split(' ').next()?.to_owned(), path.to_owned()))
+            })
+            .collect())
+    }
+
+    /// The tree mode of the file at `rel` in `commit`, such as `100755` for an executable
+    /// file. None when there is nothing there.
+    ///
+    /// # Errors
+    /// `InvalidPath`, or git fails.
+    pub fn mode_at(&self, commit: &str, rel: &str) -> Result<Option<String>, GitError> {
+        check_oid(commit)?;
+        check_rel(Path::new(rel))?;
+        let out = self.git(
+            &[
+                os("ls-tree"),
+                os("-z"),
+                os("--full-tree"),
+                os(commit),
+                os("--"),
+                os(rel),
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(nul_split(&out.stdout).find_map(|entry| {
+            let (meta, path) = entry.split_once('\t')?;
+            (path == rel).then(|| meta.split(' ').next().unwrap_or_default().to_owned())
+        }))
+    }
+
+    /// A unified diff of `rel` (a file or folder) from `base` to `head`, without colour,
+    /// external diff tools or text conversion.
+    ///
+    /// # Errors
+    /// `InvalidPath`, or git fails.
+    pub fn diff(&self, base: &str, head: &str, rel: &str) -> Result<String, GitError> {
+        check_oid(base)?;
+        check_oid(head)?;
+        check_rel(Path::new(rel))?;
+        let out = self.git(
+            &[
+                os("diff"),
+                os("--no-color"),
+                os("--no-ext-diff"),
+                os("--no-textconv"),
+                os("--no-renames"),
+                os(base),
+                os(head),
+                os("--"),
+                os(rel),
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// The commits `head` has that `base` doesn't, newest first, as (id, subject, whether
+    /// the hub made it: its message carries the [`MIXTAPE_TRAILER`]).
+    ///
+    /// # Errors
+    /// Not full commit ids, or git fails.
+    pub fn commits_between(
+        &self,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<(String, String, bool)>, GitError> {
+        check_oid(base)?;
+        check_oid(head)?;
+        let format = format!(
+            "--format=%H%x09%(trailers:key={MIXTAPE_TRAILER_KEY},valueonly,separator=%x2C)%x09%s"
+        );
+        let out = self.git(
+            &[
+                "log",
+                "--no-color",
+                "--no-show-signature",
+                &format,
+                &format!("{base}..{head}"),
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| {
+                let (id, rest) = l.split_once('\t')?;
+                let (trailer, subject) = rest.split_once('\t')?;
+                Some((
+                    id.to_owned(),
+                    subject.to_owned(),
+                    !trailer.trim().is_empty(),
+                ))
+            })
+            .collect())
+    }
+
+    /// The files `commit` changed compared with its first parent.
+    ///
+    /// # Errors
+    /// Not a full commit id, a commit without a parent, or git fails.
+    pub fn paths_in_commit(&self, commit: &str) -> Result<Vec<String>, GitError> {
+        check_oid(commit)?;
+        let out = self.git(
+            &[
+                "diff",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                "--no-ext-diff",
+                &format!("{commit}^1"),
+                commit,
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(nul_split(&out.stdout).collect())
+    }
+
+    fn status_of(&self, rel: &Path) -> Result<Vec<u8>, GitError> {
+        let out = self.git(
+            &[
+                os("status"),
+                os("--porcelain=v1"),
+                os("-z"),
+                os("--untracked-files=all"),
+                os("--ignored=no"),
+                os("--"),
+                rel.as_os_str(),
+            ],
+            LOCAL_TIMEOUT,
+        )?;
+        Ok(out.stdout)
+    }
+
+    fn head_exists(&self) -> Result<bool, GitError> {
+        let out = self.run(&["rev-parse", "--verify", "--quiet", "HEAD"], LOCAL_TIMEOUT)?;
+        Ok(out.status.success())
+    }
+
+    /// True when the working-tree content of `rel` equals HEAD's.
+    fn matches_head(&self, rel: &Path) -> Result<bool, GitError> {
+        let args = [
+            os("diff"),
+            os("--quiet"),
+            os("--no-ext-diff"),
+            os("--no-textconv"),
+            os("HEAD"),
+            os("--"),
+            rel.as_os_str(),
+        ];
+        let out = self.run(&args, LOCAL_TIMEOUT)?;
+        match out.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(command_error(&args, &out)),
+        }
+    }
+
+    fn config(&self, key: &str) -> Result<Option<String>, GitError> {
+        let args = ["config", "--get", key];
+        let out = self.run(&args, LOCAL_TIMEOUT)?;
+        match out.status.code() {
+            Some(0) => Ok(Some(trimmed(&out.stdout))),
+            Some(1) => Ok(None),
+            _ => Err(command_error(&args, &out)),
+        }
+    }
+
+    fn git<S: AsRef<OsStr>>(&self, args: &[S], timeout: Duration) -> Result<Output, GitError> {
+        let out = self.run(args, timeout)?;
+        if out.status.success() {
+            Ok(out)
+        } else {
+            Err(command_error(args, &out))
+        }
+    }
+
+    fn run<S: AsRef<OsStr>>(&self, args: &[S], timeout: Duration) -> Result<Output, GitError> {
+        self.run_with(args, timeout, true, |_| {})
+    }
+
+    /// `literal_pathspecs` is off only for commands that refuse it and take plain
+    /// pathnames, not pathspecs (`check-ignore`).
+    fn run_with<S: AsRef<OsStr>>(
+        &self,
+        args: &[S],
+        timeout: Duration,
+        literal_pathspecs: bool,
+        extra: impl FnOnce(&mut Command),
+    ) -> Result<Output, GitError> {
+        let mut cmd = Command::new("git");
+        cmd.current_dir(&self.root);
+        if literal_pathspecs {
+            cmd.arg("--literal-pathspecs");
+        }
+        cmd.args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.editor=true",
+            "-c",
+            "core.fsmonitor=false",
+        ])
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "")
+        .env("SSH_ASKPASS", "")
+        .env("SSH_ASKPASS_REQUIRE", "never")
+        .env("GCM_INTERACTIVE", "never")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+        for var in CLEARED_ENV {
+            cmd.env_remove(var);
+        }
+        extra(&mut cmd);
+        // Wait for git on a small per-thread runtime: the kernel tells us when it exits and
+        // both pipes are read without extra threads; on timeout git is killed with it.
+        let mut cmd = tokio::process::Command::from(cmd);
+        cmd.kill_on_drop(true);
+        let waited = RUNTIME.with(|rt| match rt {
+            // Built inside the runtime: tokio starts the child as soon as `output` is called.
+            Ok(rt) => Ok(rt.block_on(async { tokio::time::timeout(timeout, cmd.output()).await })),
+            Err(e) => Err(GitError::Io(io::Error::other(e.to_string()))),
+        })?;
+        match waited {
+            Ok(output) => Ok(output?),
+            Err(_) => Err(GitError::Timeout(describe(args))),
+        }
+    }
+}
+
+/// What `git status` says of a working tree.
+#[derive(Debug, Default)]
+struct LocalStatus {
+    head: Option<String>,
+    detached: bool,
+    /// How many entries differ from HEAD.
+    changes: usize,
+}
+
+/// The ref that records the commit Mixtape last checked out in one of its copies.
+pub const APPLIED: &str = "refs/mixtape/applied";
+/// In a copy's `.git` while a checkout is unfinished: the index from before it.
+const OLD_INDEX: &str = "index.mixtape-old";
+/// Beside it: what undoing the checkout needs ([`Undo`]).
+const UNDO: &str = "mixtape-undo";
+/// In the name of a new tree moved aside because what was saved in it couldn't be kept.
+const UNKEPT: &str = ".mixtape-unkept-";
+
+/// Where a copy's HEAD and recorded commit were before a checkout.
+struct Before<'a> {
+    head: Option<&'a str>,
+    applied: Option<&'a str>,
+}
+
+/// What an unfinished checkout wrote beside the old index.
+#[derive(Default)]
+struct Undo {
+    head: Option<String>,
+    applied: Option<String>,
+    /// The name of the old tree it replaced, beside the copy.
+    tree: Option<String>,
+}
+
+impl Undo {
+    fn read(git: &Path) -> Self {
+        let text = std::fs::read_to_string(git.join(UNDO)).unwrap_or_default();
+        let get = |key: &str| {
+            text.lines()
+                .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+        };
+        Self {
+            head: get("head"),
+            applied: get("applied"),
+            tree: get("tree"),
+        }
+    }
+}
+
+/// A fresh hidden name beside `dir` for a new tree whose saves couldn't be kept.
+fn unkept_of(dir: &Path) -> Result<PathBuf, GitError> {
+    let aside = aside_of(dir)?;
+    let name = aside.file_name().unwrap_or_default().to_string_lossy();
+    Ok(aside.with_file_name(name.replacen(".mixtape-", UNKEPT, 1)))
+}
+
+/// What [`Repo::recover`] found beside a copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Recovered {
+    /// An old tree, put back where it was.
+    PutBack(PathBuf),
+    /// An interrupted checkout, undone: the old tree is back, `.git` and all.
+    Undone(PathBuf),
+    /// An old tree whose changes were kept, which may hold something saved since: the
+    /// owner's to look at and remove.
+    Left(PathBuf),
+    /// A new tree moved aside because what was saved in it couldn't be kept: the owner's to
+    /// look at and remove.
+    Unkept(PathBuf),
+    /// Left as it is, and why.
+    Failed(PathBuf, String),
+}
+
+/// Puts HEAD, the recorded commit ([`APPLIED`]) and the index of the `.git` at `git` back
+/// as they were before a checkout (`before`, and the index set aside beside it).
+fn undo_checkout(git: &Path, before: &Before<'_>) {
+    let repo = Repo {
+        root: git.parent().unwrap_or(git).to_path_buf(),
+    };
+    match before.head {
+        Some(r) if r.starts_with("refs/") => {
+            let _ = repo.run(&["symbolic-ref", "HEAD", r], LOCAL_TIMEOUT);
+        }
+        Some(c) if !c.is_empty() => {
+            let _ = repo.run(&["update-ref", "--no-deref", "HEAD", c], LOCAL_TIMEOUT);
+        }
+        _ => {}
+    }
+    match before.applied {
+        Some(c) if !c.is_empty() => {
+            let _ = repo.run(&["update-ref", APPLIED, c], LOCAL_TIMEOUT);
+        }
+        _ => {
+            let _ = repo.run(&["update-ref", "-d", APPLIED], LOCAL_TIMEOUT);
+        }
+    }
+    let _ = std::fs::remove_file(git.join("index"));
+    let old = git.join(OLD_INDEX);
+    if std::fs::metadata(&old).is_ok_and(|m| m.len() > 0) {
+        let _ = std::fs::rename(&old, git.join("index"));
+    }
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(git.join(UNDO));
+}
+
+/// Undoes a checkout a crash interrupted: `dir` holds `.git` (with the old index still set
+/// aside) and perhaps part of a new tree; `aside` is the old tree it replaced, without its
+/// `.git`, as `record` names it.
+fn undo_unfinished(
+    dir: &Path,
+    aside: &Path,
+    record: &Undo,
+    keep: &mut dyn FnMut(&[LocalChange]) -> Result<(), String>,
+) -> Result<(), String> {
+    let git = dir.join(".git");
+    let repo = Repo {
+        root: dir.to_path_buf(),
+    };
+    // Whatever was saved in the new tree, against what HEAD holds now.
+    if repo.head_exists().unwrap_or(false) {
+        let now = repo.head().map_err(|e| e.to_string())?.0;
+        repo.keep_fresh(&now, keep)?;
+    }
+    undo_checkout(
+        &git,
+        &Before {
+            head: record.head.as_deref(),
+            applied: record.applied.as_deref(),
+        },
+    );
+    let _ = set_writable(aside, true);
+    let _ = set_writable(dir, true);
+    std::fs::rename(&git, aside.join(".git")).map_err(|e| e.to_string())?;
+    let _ = read_only(dir, false);
+    std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+    std::fs::rename(aside, dir).map_err(|e| e.to_string())?;
+    read_only(dir, true).map_err(|e| e.to_string())
+}
+
+/// A git lock (`*.lock`) older than this in one of Mixtape's copies is left by a crash.
+pub const STALE_LOCK: Duration = Duration::from_mins(5);
+
+/// One path in one of Mixtape's copies that differs from the commit last checked out there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalChange {
+    /// Relative to the copy, as its bytes on disk.
+    pub path: PathBuf,
+    pub content: Content,
+}
+
+/// Where a [`LocalChange`]'s content is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Content {
+    /// What is at this path holds it: a file, or anything else (a link, a folder) that the
+    /// caller must decide about.
+    OnDisk(PathBuf),
+    /// Only git holds it.
+    InGit {
+        bytes: Vec<u8>,
+        executable: bool,
+        from: Origin,
+    },
+}
+
+/// Where a version only git holds came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// Staged in the copy's index.
+    Index,
+    /// In a commit made in the copy.
+    Commit,
+}
+
+/// One record of `git diff --raw -z`.
+struct Raw {
+    new_mode: String,
+    old_oid: String,
+    new_oid: String,
+    status: u8,
+    path: PathBuf,
+}
+
+fn parse_raw(out: &[u8]) -> Vec<Raw> {
+    let mut records = Vec::new();
+    let mut fields = out.split(|b| *b == 0);
+    while let (Some(head), Some(path)) = (fields.next(), fields.next()) {
+        let head = String::from_utf8_lossy(head);
+        let parts: Vec<&str> = head.trim_start_matches(':').split(' ').collect();
+        if let [_, new_mode, old_oid, new_oid, status] = parts[..] {
+            records.push(Raw {
+                new_mode: new_mode.to_owned(),
+                old_oid: old_oid.to_owned(),
+                new_oid: new_oid.to_owned(),
+                status: status.bytes().next().unwrap_or(b'M'),
+                path: PathBuf::from(OsStr::from_bytes(path)),
+            });
+        }
+    }
+    records
+}
+
+/// A fresh hidden name beside `dir` to move its tree to: `.<name>.mixtape-<pid>-<n>`.
+fn aside_of(dir: &Path) -> Result<PathBuf, GitError> {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) else {
+        return Err(GitError::InvalidPath(dir.to_path_buf()));
+    };
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(parent.join(format!(
+        ".{}.mixtape-{}-{n}",
+        name.to_string_lossy(),
+        std::process::id()
+    )))
+}
+
+/// Moves the old tree at `aside` back to `dir` (sealed again), returning `e`, or saying
+/// where it is when it can't go back.
+fn put_back(aside: &Path, dir: &Path, e: GitError) -> GitError {
+    if std::fs::symlink_metadata(dir).is_err() && std::fs::rename(aside, dir).is_ok() {
+        let _ = read_only(dir, true);
+        return e;
+    }
+    GitError::Io(io::Error::other(format!(
+        "{e}; the copy as it was is at {}",
+        aside.display()
+    )))
+}
+
+/// Removes every `*.lock` in `git_dir` (refs included, objects not) older than
+/// [`STALE_LOCK`]: under mixtaped's own lock, nothing of Mixtape's holds one that long.
+fn clear_stale_locks(git_dir: &Path) -> Result<(), GitError> {
+    let mut dirs = vec![git_dir.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() {
+                if entry.file_name() != "objects" {
+                    dirs.push(path);
+                }
+                continue;
+            }
+            let old = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > STALE_LOCK);
+            if meta.is_file() && old && path.extension().is_some_and(|e| e == "lock") {
+                std::fs::remove_file(&path)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What a tree holds, path by path: size, change time and mode, without following links.
+fn listing(root: &Path) -> std::collections::BTreeMap<PathBuf, (u64, i64, i64, u32)> {
+    use std::os::unix::fs::MetadataExt as _;
+    let mut out = std::collections::BTreeMap::new();
+    let mut dirs = vec![PathBuf::new()];
+    while let Some(rel) = dirs.pop() {
+        for entry in std::fs::read_dir(root.join(&rel))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if rel.as_os_str().is_empty() && entry.file_name() == ".git" {
+                continue;
+            }
+            let rel = rel.join(entry.file_name());
+            let Ok(m) = std::fs::symlink_metadata(root.join(&rel)) else {
+                continue;
+            };
+            if m.is_dir() {
+                dirs.push(rel);
+            } else {
+                out.insert(rel, (m.len(), m.mtime(), m.mtime_nsec(), m.mode()));
+            }
+        }
+    }
+    out
+}
+
+/// Entries of the tree at `root` that are new or changed since `before` was listed.
+fn late_changes(
+    root: &Path,
+    before: &std::collections::BTreeMap<PathBuf, (u64, i64, i64, u32)>,
+) -> Vec<LocalChange> {
+    listing(root)
+        .into_iter()
+        .filter(|(rel, now)| before.get(rel) != Some(now))
+        .map(|(rel, _)| LocalChange {
+            content: Content::OnDisk(root.join(&rel)),
+            path: rel,
+        })
+        .collect()
+}
+
+/// Gives the owner's write bit to the folder `dir` itself, or takes it away.
+fn set_writable(dir: &Path, writable: bool) -> Result<(), GitError> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = std::fs::symlink_metadata(dir)?.permissions().mode();
+    let want = if writable {
+        mode | 0o200
+    } else {
+        mode & !0o222
+    };
+    if want != mode {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(want))?;
+    }
+    Ok(())
+}
+
+/// Takes the write bits off every file and folder in the working tree at `root`, the
+/// folder itself included (`lock`), or gives the owner's back. Links aren't followed and
+/// `.git` isn't touched; an entry already as wanted isn't written to.
+fn read_only(root: &Path, lock: bool) -> Result<(), GitError> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        // Writable first when unlocking, so its entries can be seen to; locked last.
+        if !lock {
+            set_writable(&dir, true)?;
+        }
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
+            if entry.file_name() == ".git" {
+                continue;
+            }
+            let path = entry.path();
+            let meta = std::fs::symlink_metadata(&path)?;
+            if meta.is_dir() {
+                dirs.push(path);
+            } else if meta.is_file() {
+                let mode = meta.permissions().mode();
+                let want = if lock { mode & !0o222 } else { mode | 0o200 };
+                if want != mode {
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(want))?;
+                }
+            }
+        }
+        if lock {
+            set_writable(&dir, false)?;
+        }
+    }
+    Ok(())
+}
+
+thread_local! {
+    /// One tiny runtime per blocking thread, reused across git commands. Callers run on
+    /// `spawn_blocking` threads (or plain threads in tests), never inside async code.
+    static RUNTIME: Result<tokio::runtime::Runtime, io::Error> =
+        tokio::runtime::Builder::new_current_thread().enable_io().enable_time().build();
+}
+
+/// Accepts only full lowercase hex object ids, so nothing reaches git as an option.
+fn check_oid(oid: &str) -> Result<(), GitError> {
+    let hex = oid
+        .bytes()
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if hex && matches!(oid.len(), 40 | 64) {
+        Ok(())
+    } else {
+        Err(GitError::InvalidPath(PathBuf::from(oid)))
+    }
+}
+
+/// Accepts only non-empty relative paths made of plain components.
+fn check_rel(rel: &Path) -> Result<(), GitError> {
+    let plain = rel.components().all(|c| matches!(c, Component::Normal(_)));
+    if rel.as_os_str().is_empty() || !plain {
+        return Err(GitError::InvalidPath(rel.to_path_buf()));
+    }
+    Ok(())
+}
+
+/// The non-empty NUL-separated fields of `-z` output.
+fn nul_split(bytes: &[u8]) -> impl Iterator<Item = String> + '_ {
+    bytes
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| String::from_utf8_lossy(p).into_owned())
+}
+
+fn os(s: &str) -> &OsStr {
+    OsStr::new(s)
+}
+
+fn trimmed(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .trim_end_matches(['\n', '\r'])
+        .to_owned()
+}
+
+fn describe<S: AsRef<OsStr>>(args: &[S]) -> String {
+    args.iter()
+        .map(|a| a.as_ref().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn command_error<S: AsRef<OsStr>>(args: &[S], out: &Output) -> GitError {
+    GitError::Command {
+        args: args
+            .iter()
+            .map(|a| a.as_ref().to_string_lossy().into_owned())
+            .collect(),
+        stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+    }
+}

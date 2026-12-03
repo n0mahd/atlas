@@ -6,7 +6,7 @@
 // Seed: acme/skills has `tone`, `layout` and `charts` at v1 (first commit) and v2 (HEAD).
 // Knowledge holds tone (unedited) and layout (the owner edited line one, the source the
 // last line); shop holds charts, recorded in its committed skills-lock.json. The global
-// lock sits in the CLI's state folder, outside any repo, so Atlas leaves it alone.
+// lock sits in the CLI's state folder, outside any repo, so Mixtape leaves it alone.
 
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";

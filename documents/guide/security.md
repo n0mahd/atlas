@@ -23,7 +23,7 @@ short answer is only you, with your passkey, as long as the hub's own machine is
    **Settings → Passkeys → Sign out everywhere** signs out every browser at once.
 
 While a new hub has no passkey, it lets your Tailscale login create the first one for 30
-minutes after it starts. After that, a new passkey needs `atlas-hub setup`, run on the
+minutes after it starts. After that, a new passkey needs `mixtape-hub setup`, run on the
 hub machine itself.
 
 ## What the passkey protects, and what it doesn't
@@ -36,14 +36,14 @@ whoever can write to your GitHub repo.
 That stops at the hub's own machine. The hub serves the page that asks for your tap, so a
 hub machine or account that has itself been taken over can misuse your next tap. A
 machine you pair while the hub is compromised also trusts what the hub gives it: the
-installer, the atlasd build and the list of passkeys. Treat the hub's machine and account
+installer, the mixtaped build and the list of passkeys. Treat the hub's machine and account
 as you would a password manager's: keep it updated, and keep other people and untrusted
 software off that account. Signing on a device that shows what is being signed is
 planned.
 
 ## Machines check every update
 
-Each machine learns your passkeys when it pairs. On every run, atlasd:
+Each machine learns your passkeys when it pairs. On every run, mixtaped:
 
 - refuses an update that isn't signed by one of those passkeys,
 - refuses an update older than the one it last applied, or a different one reusing its
@@ -54,10 +54,10 @@ Each machine learns your passkeys when it pairs. On every run, atlasd:
 ## GitHub is treated as untrusted
 
 Machines fetch your repos from their git remotes, such as GitHub. Mixtape doesn't trust
-that copy: if anything there differs from what your signed update names, atlasd refuses
+that copy: if anything there differs from what your signed update names, mixtaped refuses
 it. Keep the knowledge repo private anyway; it holds your memory and instructions.
 
-## atlasd stays in its lane
+## mixtaped stays in its lane
 
 - It runs as your own account, never as root.
 - It never runs the content it receives. It only writes links and config entries.
@@ -155,16 +155,16 @@ new token only when you pair it again.
   tailscaled runs as you, and then the check does nothing; the hub warns about that when
   it starts.
 - **Prebuilt releases and verification.** `deploy/get.sh` and `deploy/install.sh` check
-  every downloaded file (the deploy archive, `atlas-hub` and each `atlasd` build) against
+  every downloaded file (the deploy archive, `mixtape-hub` and each `mixtaped` build) against
   `SHA256SUMS` fetched over the same HTTPS connection from the same GitHub release. That
   only catches a corrupted or mismatched file; the trust root is the repository's release
   (whoever can publish one) and `deploy/get.sh` on `main`. Each tagged release file also
   carries a GitHub build-provenance attestation tying it to the tag and workflow that
   built it
-  (`gh attestation verify <file> -R n0mahd/atlas --signer-workflow n0mahd/atlas/.github/workflows/release.yml --source-ref refs/tags/<tag>`);
+  (`gh attestation verify <file> -R n0mahd/mixtape --signer-workflow n0mahd/mixtape/.github/workflows/release.yml --source-ref refs/tags/<tag>`);
   the installers do not verify attestations automatically, and there is no separate owner
   signing key yet.
-- The `atlasd` builds the hub hands out are checked by SHA-256 against the hub's own
+- The `mixtaped` builds the hub hands out are checked by SHA-256 against the hub's own
   checksum, not signed with a separate key yet.
 - Nothing yet scans skills, memory or hooks for risky instructions. Mixtape shows them
   safely in its pages, but what they tell an agent to do is up to you to check.

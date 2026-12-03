@@ -1,0 +1,760 @@
+//! One-line install of mixtaped on another machine:
+//! `curl -fsSL <hub>/install | sh -s -- <pairing code>`.
+//!
+//! The hub serves the script and the client builds it keeps in `<state>/dist/`
+//! (`mixtaped-linux-x86_64`, `mixtaped-linux-aarch64`, `mixtaped-macos-x86_64`,
+//! `mixtaped-macos-aarch64`), behind the same Tailscale login check as every page. The
+//! script checks each download against the SHA-256 the hub computed.
+//!
+//! The script checks that the machine can run mixtaped on a timer before it pairs, prints
+//! the first pass's plan (`mixtaped run --dry-run`), asks once before applying it when a
+//! person is at a terminal, runs the first pass in the foreground and prints its summary,
+//! then starts the timer (decisions: "The install script runs the first pass in the
+//! foreground"). Run without a terminal (over SSH, from a program) it doesn't ask.
+
+use axum::extract::{Path, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use sha2::{Digest, Sha256};
+
+use crate::{AppError, AppState};
+
+const ARCHES: [&str; 2] = ["x86_64", "aarch64"];
+const SERVICE: &str = include_str!("../../../deploy/mixtaped.service");
+const TIMER: &str = include_str!("../../../deploy/mixtaped.timer");
+const PLIST: &str = include_str!("../../../deploy/mixtaped.plist");
+/// Operating systems mixtaped is built for, as they appear in build names (`mixtaped-<os>-<arch>`).
+const OSES: [&str; 2] = ["linux", "macos"];
+
+/// Said wherever an install can't go ahead because the hub has no builds to hand out.
+pub const NO_BUILDS: &str = "This hub has no mixtaped builds to hand out yet. Add one with the build step in the hub guide (documents/guide/install-hub.md, \"Give the hub mixtaped builds to hand out\").";
+
+fn dist(s: &AppState) -> Result<std::path::PathBuf, AppError> {
+    Ok(s.writer
+        .as_ref()
+        .ok_or(AppError::NotFound)?
+        .state_dir
+        .join("dist"))
+}
+
+/// Whether `<state_dir>/dist` holds at least one mixtaped build the script hands out.
+#[must_use]
+pub fn has_builds(state_dir: &std::path::Path) -> bool {
+    let dir = state_dir.join("dist");
+    OSES.iter().any(|os| {
+        ARCHES
+            .iter()
+            .any(|arch| dir.join(format!("mixtaped-{os}-{arch}")).is_file())
+    })
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut out, b| {
+            use std::fmt::Write as _;
+            let _ = write!(out, "{b:02x}");
+            out
+        })
+}
+
+fn shell(body: String) -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/x-shellscript; charset=utf-8")],
+        body,
+    )
+        .into_response()
+}
+
+/// The install script, with this hub's address and each build's checksum filled in.
+///
+/// With no builds it is a script that says so and exits 1: the documented command runs
+/// `curl -f`, which would hide an error status's body behind "error: 400".
+pub(crate) async fn script(State(s): State<AppState>) -> Result<Response, AppError> {
+    let dir = dist(&s)?;
+    let origin = s
+        .writer
+        .as_ref()
+        .map_or_else(String::new, |w| w.origin().to_owned());
+    let mut sums = String::new();
+    for os in OSES {
+        for arch in ARCHES {
+            if let Ok(bytes) = tokio::fs::read(dir.join(format!("mixtaped-{os}-{arch}"))).await {
+                use std::fmt::Write as _;
+                let _ = writeln!(sums, "  {os}-{arch}) sum={} ;;", sha256_hex(&bytes));
+            }
+        }
+    }
+    if sums.is_empty() {
+        return Ok(shell(no_builds_script()));
+    }
+    Ok(shell(script_text(&origin, &sums)))
+}
+
+fn no_builds_script() -> String {
+    format!(
+        "#!/bin/sh\necho '{}' >&2\necho 'Nothing was installed or paired.' >&2\nexit 1\n",
+        NO_BUILDS.replace('\'', r"'\''")
+    )
+}
+
+/// The install script for a hub at `origin`; `sums` holds one `  <os>-<arch>) sum=<hex> ;;`
+/// line per mixtaped build. It must run under any POSIX `sh`, macOS's bash 3.2 included.
+fn script_text(origin: &str, sums: &str) -> String {
+    let stop_earlier = stop_earlier();
+    let first_pass = first_pass();
+    format!(
+        r#"#!/bin/sh
+# Installs mixtaped for this account and pairs it with the Mixtape hub at {origin}.
+# Usage: curl -fsSL {origin}/install | sh -s -- <pairing code>
+set -eu
+# No apostrophes inside ${{...}}: macOS's /bin/sh (bash 3.2) reads one as an open quote.
+if [ -z "${{1:-}}" ]; then
+  echo "Give the pairing code from the hub's Machines page." >&2
+  exit 1
+fi
+# A code may come in groups (K7QF 9XMR2D); the hub ignores spaces and hyphens.
+code="$*"
+hub="{origin}"
+case "$(uname -s)" in
+  Linux) os=linux ;;
+  Darwin) os=macos ;;
+  *) echo "mixtaped isn't available for $(uname -s) yet." >&2; exit 1 ;;
+esac
+case "$(uname -m)" in
+  x86_64|amd64) arch=x86_64 ;;
+  aarch64|arm64) arch=aarch64 ;;
+  *) echo "mixtaped isn't available for $(uname -m) yet." >&2; exit 1 ;;
+esac
+case "$os-$arch" in
+{sums}  *) echo "This hub has no mixtaped build for $os on $arch." >&2; exit 1 ;;
+esac
+
+# mixtaped runs from a user service. Check for one before pairing, so a machine that
+# can't run it is never left paired and silent.
+uid="$(id -u)"
+if [ "$os" = macos ]; then
+  if ! launchctl print "user/$uid" >/dev/null 2>&1 && ! launchctl print "gui/$uid" >/dev/null 2>&1; then
+    echo "launchd has no session for this account, so mixtaped couldn't run on its own." >&2
+    echo "Nothing was installed or paired." >&2
+    exit 1
+  fi
+elif ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then
+  echo "This machine has no systemd user services (WSL and containers often don't), so mixtaped couldn't run on its own." >&2
+  echo "Nothing was installed or paired." >&2
+  exit 1
+fi
+
+echo "Downloading mixtaped for $os on $arch…"
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+# Not curl -f, which hides why: show the hub's own message when it refuses.
+status="$(curl -sSL -w '%{{http_code}}' -o "$tmp" "$hub/install/mixtaped-$os-$arch")" || {{
+  echo "Couldn't download mixtaped from $hub. Nothing was installed or paired." >&2
+  exit 1
+}}
+if [ "$status" != 200 ]; then
+  echo "The hub refused the download (HTTP $status):" >&2
+  head -c 2000 "$tmp" >&2
+  echo >&2
+  echo "Nothing was installed or paired." >&2
+  exit 1
+fi
+if command -v sha256sum >/dev/null 2>&1; then
+  echo "$sum  $tmp" | sha256sum -c --quiet -
+else
+  echo "$sum  $tmp" | shasum -a 256 -c --quiet -
+fi
+mkdir -p "$HOME/.local/bin"
+install -m 755 "$tmp" "$HOME/.local/bin/mixtaped"
+
+"$HOME/.local/bin/mixtaped" pair "$hub" "$code"
+{stop_earlier}{first_pass}"#
+    )
+}
+
+/// Once paired: an earlier install's timer or agent stops, and comes back if the script
+/// stops part way.
+fn stop_earlier() -> String {
+    r#"
+# Paired: an earlier install's timer or agent stops now, so nothing is applied while this
+# one shows the plan and asks; it starts again below once the person says yes. (A failed
+# download or pairing above leaves it running.)
+was_running=no
+if [ "$os" = macos ]; then
+  if launchctl print "gui/$uid/dev.mixtapeai.mixtaped" >/dev/null 2>&1 || launchctl print "user/$uid/dev.mixtapeai.mixtaped" >/dev/null 2>&1; then
+    was_running=yes
+  fi
+  launchctl bootout "gui/$uid/dev.mixtapeai.mixtaped" 2>/dev/null || launchctl bootout "user/$uid/dev.mixtapeai.mixtaped" 2>/dev/null || true
+else
+  if systemctl --user is-enabled --quiet mixtaped.timer 2>/dev/null; then
+    was_running=yes
+  fi
+  systemctl --user disable --now mixtaped.timer >/dev/null 2>&1 || true
+fi
+# Stopped part way from here on (Ctrl-C at the question, or a step failing), an earlier
+# timer or agent runs again, and the script says so.
+finished=no
+stopped_part_way() {
+  rm -f "$tmp"
+  if [ "$finished" = yes ]; then
+    return
+  fi
+  plist="$HOME/Library/LaunchAgents/mixtaped.plist"
+  if [ "$was_running" = yes ]; then
+    if [ "$os" = macos ]; then
+      if launchctl bootstrap "gui/$uid" "$plist" 2>/dev/null || launchctl bootstrap "user/$uid" "$plist" 2>/dev/null; then
+        again=yes
+      else
+        again=no
+      fi
+    elif systemctl --user enable --now mixtaped.timer >/dev/null 2>&1; then
+      again=yes
+    else
+      again=no
+    fi
+    if [ "$again" = yes ]; then
+      echo "Stopped part way: the earlier mixtaped runs on its own again, now with this pairing." >&2
+    elif [ "$os" = macos ]; then
+      echo "Stopped part way, and the earlier mixtaped agent couldn't be started again: run launchctl bootstrap gui/$uid ~/Library/LaunchAgents/mixtaped.plist" >&2
+    else
+      echo "Stopped part way, and the earlier mixtaped timer couldn't be started again: run systemctl --user enable --now mixtaped.timer" >&2
+    fi
+  elif [ "$os" = macos ] && [ -e "$plist" ]; then
+    echo "Stopped part way: mixtaped isn't running now, but ~/Library/LaunchAgents/mixtaped.plist starts it at your next login (remove that file to stop it)." >&2
+  else
+    echo "Stopped part way: mixtaped is paired but doesn't run on its own." >&2
+  fi
+}
+trap stopped_part_way EXIT
+trap 'exit 130' INT TERM HUP
+"#
+        .to_owned()
+}
+
+/// The script from the first pass on: the plan, the one question, the pass itself, then
+/// the timer or launchd agent.
+fn first_pass() -> String {
+    format!(
+        r#"
+
+# What the first pass will change, before it changes anything.
+echo
+echo "What mixtaped will change on this machine:"
+if ! "$HOME/.local/bin/mixtaped" run --dry-run; then
+  echo "The plan had problems (above)." >&2
+fi
+echo
+# Asked once when a person is at a terminal: whenever /dev/tty can be opened (under
+# curl | sh, and | tee too, stdin and stdout aren't it). Over SSH or from another program
+# there is none, and it goes ahead, as before.
+start=yes
+if (: </dev/tty) 2>/dev/null; then
+  printf "Apply this now, and keep this machine up to date from here on? [Y/n] "
+  answer=n
+  read -r answer </dev/tty || answer=n
+  case "$answer" in
+    [nN]*) start=no ;;
+  esac
+fi
+
+if [ "$start" = yes ]; then
+  # The first pass, here, so its summary shows; then the timer or agent takes over.
+  echo
+  if ! "$HOME/.local/bin/mixtaped" run --summary; then
+    echo "The first run had problems (above). mixtaped tries again within a minute." >&2
+  fi
+  echo
+fi
+
+if [ "$os" = macos ]; then
+  # A launchd agent for this login runs mixtaped every minute (mixtaped.timer on Linux).
+  agents="$HOME/Library/LaunchAgents"
+  mkdir -p "$HOME/Library/Logs"
+  if [ "$start" = no ]; then
+    # Not in LaunchAgents, where launchd would load it at the next login.
+    plist="$HOME/.local/share/mixtape/mixtaped.plist"
+  else
+    plist="$agents/mixtaped.plist"
+  fi
+  mkdir -p "$(dirname "$plist")"
+  cat <<'PLIST' | sed "s|__HOME__|$HOME|g" > "$plist"
+{PLIST}PLIST
+  if [ "$start" = no ]; then
+    # An earlier install's agent would start at the next login, with this pairing.
+    rm -f "$agents/mixtaped.plist"
+    finished=yes
+    echo "Nothing was changed. mixtaped is paired but doesn't run on its own yet. When you're ready:"
+    echo "  ~/.local/bin/mixtaped run --summary && mkdir -p ~/Library/LaunchAgents && mv ~/.local/share/mixtape/mixtaped.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$uid ~/Library/LaunchAgents/mixtaped.plist"
+    exit 0
+  fi
+  launchctl bootout "gui/$uid/dev.mixtapeai.mixtaped" 2>/dev/null || launchctl bootout "user/$uid/dev.mixtapeai.mixtaped" 2>/dev/null || true
+  # gui/ is the logged-in desktop session; over SSH with nobody logged in, only user/ exists.
+  launchctl bootstrap "gui/$uid" "$agents/mixtaped.plist" 2>/dev/null ||
+    launchctl bootstrap "user/$uid" "$agents/mixtaped.plist"
+  finished=yes
+  echo "Done. mixtaped checks for updates every minute (log: ~/Library/Logs/mixtaped.log)."
+  exit 0
+fi
+
+units="${{XDG_CONFIG_HOME:-$HOME/.config}}/systemd/user"
+mkdir -p "$units"
+cat > "$units/mixtaped.service" <<'UNIT'
+{SERVICE}UNIT
+cat > "$units/mixtaped.timer" <<'UNIT'
+{TIMER}UNIT
+systemctl --user daemon-reload
+if [ "$start" = no ]; then
+  finished=yes
+  echo "Nothing was changed. mixtaped is paired but doesn't run on its own yet. When you're ready:"
+  echo "  ~/.local/bin/mixtaped run --summary && systemctl --user enable --now mixtaped.timer"
+  exit 0
+fi
+systemctl --user enable --now mixtaped.timer
+if ! loginctl enable-linger "${{USER:-$(id -un)}}" >/dev/null 2>&1; then
+  echo "Couldn't turn on lingering (loginctl enable-linger), so mixtaped only runs while you're logged in."
+fi
+finished=yes
+echo "Done. mixtaped checks for updates every minute (log: journalctl --user -u mixtaped)."
+"#
+    )
+}
+
+/// A client build, by operating system and architecture.
+pub(crate) async fn binary(
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<Response, AppError> {
+    let known = OSES.iter().any(|os| {
+        ARCHES
+            .iter()
+            .any(|arch| name == format!("mixtaped-{os}-{arch}"))
+    });
+    if !known {
+        return Err(AppError::NotFound);
+    }
+    let bytes = tokio::fs::read(dist(&s)?.join(&name))
+        .await
+        .map_err(|_| AppError::NotFound)?;
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn script() -> String {
+        script_text(
+            "https://hub.example.ts.net:7443",
+            "  linux-x86_64) sum=00 ;;\n  macos-aarch64) sum=00 ;;\n",
+        )
+    }
+
+    /// macOS's /bin/sh (bash 3.2) treats an apostrophe inside `${...}` as an open quote and
+    /// fails to parse the whole script, so pairing a Mac said "unexpected EOF" instead of
+    /// that macOS isn't supported.
+    #[test]
+    fn no_apostrophe_inside_a_parameter_expansion() {
+        let text = script();
+        for (n, line) in text.lines().enumerate() {
+            let mut rest = line;
+            while let Some(start) = rest.find("${") {
+                let inner = &rest[start + 2..];
+                let end = inner.find('}').unwrap_or(inner.len());
+                assert!(!inner[..end].contains('\''), "line {}: {line}", n + 1);
+                rest = &inner[end..];
+            }
+        }
+    }
+
+    #[test]
+    fn parses_and_asks_for_a_code() {
+        let text = script();
+        let parse = Command::new("sh")
+            .args(["-n", "-c", &text])
+            .output()
+            .unwrap();
+        assert!(parse.status.success(), "{parse:?}");
+        let run = Command::new("sh")
+            .args(["-c", &text, "sh"])
+            .output()
+            .unwrap();
+        assert_eq!(run.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&run.stderr).contains("Give the pairing code"),
+            "{run:?}"
+        );
+    }
+
+    fn at(text: &str, needle: &str) -> usize {
+        text.find(needle)
+            .unwrap_or_else(|| panic!("{needle:?} not in the script"))
+    }
+
+    /// The script's commands, without its comments or the unit files it writes.
+    fn commands(text: &str) -> String {
+        text.lines()
+            .map(str::trim_start)
+            .filter(|l| !l.starts_with('#') && !l.starts_with("<!--"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The owner's old folders aren't everyone's: the served script adopts nothing.
+    #[test]
+    fn adopts_no_folders() {
+        let run = commands(&script());
+        assert!(!run.contains("--adopt"), "{run}");
+        assert!(!run.contains("Knowledge"), "{run}");
+    }
+
+    /// A machine without user services stops before pairing, so it never sits paired
+    /// and silent; the first pass runs in the foreground before the timer starts.
+    #[test]
+    fn checks_services_then_pairs_then_runs_then_starts_the_timer() {
+        let text = script();
+        let check = at(&text, "systemctl --user show-environment");
+        let launchd = at(&text, "launchctl print \"user/$uid\"");
+        let download = at(&text, "curl -sSL");
+        let pair = at(&text, "mixtaped\" pair \"$hub\" \"$code\"");
+        let run = at(&text, "mixtaped\" run --summary");
+        let timer = at(
+            &text,
+            "systemctl --user enable --now mixtaped.timer\nif ! loginctl",
+        );
+        let agent = at(
+            &text,
+            "  launchctl bootstrap \"gui/$uid\" \"$agents/mixtaped.plist\"",
+        );
+        assert!(check < download && launchd < download && download < pair);
+        assert!(pair < run && run < timer && run < agent);
+        assert!(!text.contains("start --no-block"), "no second first run");
+    }
+
+    /// The plan comes before anything is applied; the question is asked only with a
+    /// terminal, read from /dev/tty (stdin is the script under curl | sh), and a no leaves
+    /// the first pass and the timer for later.
+    #[test]
+    fn shows_the_plan_and_asks_once_before_the_first_pass() {
+        let text = script();
+        let pair = at(&text, "mixtaped\" pair \"$hub\" \"$code\"");
+        let plan = at(&text, "mixtaped\" run --dry-run");
+        let ask = at(&text, "if (: </dev/tty) 2>/dev/null; then");
+        let read = at(&text, "read -r answer </dev/tty");
+        let run = at(&text, "mixtaped\" run --summary");
+        assert!(
+            pair < plan && plan < ask && ask < read && read < run,
+            "{text}"
+        );
+        let timer = at(&text, "systemctl --user enable --now mixtaped.timer\nif !");
+        let no = at(
+            &text,
+            "if [ \"$start\" = no ]; then\n  finished=yes\n  echo \"Nothing was changed.",
+        );
+        assert!(run < no && no < timer, "{text}");
+    }
+
+    /// Without a terminal (as over SSH) nothing is asked and the script goes on to apply.
+    // `setsid` (util-linux) leaves no controlling terminal; macOS has no such command.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn without_a_terminal_it_does_not_ask() {
+        let text = script();
+        let start = at(&text, "start=yes\nif (: </dev/tty)");
+        let end = at(&text, "if [ \"$start\" = yes ]; then");
+        // Just the question, run with no terminal: stdin and stdout are pipes, and setsid
+        // leaves no controlling terminal for /dev/tty.
+        let question = format!("{}echo \"start=$start\"\n", &text[start..end]);
+        let out = Command::new("setsid")
+            .args(["sh", "-c", &question])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(said, "start=yes\n", "{out:?}");
+    }
+
+    /// At a terminal the question is asked once, and the answer is read from it.
+    // Driven through util-linux's `script`; BSD's, run without a terminal of its own (as
+    // over SSH), doesn't give the snippet one the same way.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn at_a_terminal_it_asks_and_no_means_no() {
+        use std::io::Write as _;
+        let text = script();
+        let start = at(&text, "start=yes\nif (: </dev/tty)");
+        let end = at(&text, "if [ \"$start\" = yes ]; then");
+        let dir = tempfile::tempdir().unwrap();
+        let question = dir.path().join("question.sh");
+        std::fs::write(
+            &question,
+            format!("{}echo \"start=$start\"\n", &text[start..end]),
+        )
+        .unwrap();
+        for (typed, want) in [
+            ("n\n", "start=no"),
+            ("\n", "start=yes"),
+            ("y\n", "start=yes"),
+        ] {
+            // `script` gives the snippet a terminal of its own and types `typed` into it.
+            let shell = format!("sh {}", question.display());
+            let mut child = Command::new("script")
+                .args(["-qec", &shell, "/dev/null"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(typed.as_bytes())
+                .unwrap();
+            let out = child.wait_with_output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(said.contains("Apply this now"), "{said}");
+            assert!(said.contains(want), "{typed:?}: {said}");
+        }
+    }
+
+    /// An earlier install's timer or launchd agent stops once pairing succeeded and before
+    /// the plan, so it can't apply while the person reads it, and a failed download or
+    /// pairing leaves it running; whether to ask depends only on /dev/tty.
+    #[test]
+    fn stops_an_earlier_timer_after_pairing_and_asks_only_with_a_terminal() {
+        let text = script();
+        let pair = at(&text, "mixtaped\" pair \"$hub\" \"$code\"");
+        let plan = at(&text, "mixtaped\" run --dry-run");
+        let timer = at(&text, "systemctl --user disable --now mixtaped.timer");
+        let agent = at(
+            &text,
+            "launchctl bootout \"gui/$uid/dev.mixtapeai.mixtaped\"",
+        );
+        assert!(
+            pair < timer && timer < plan && pair < agent && agent < plan,
+            "{text}"
+        );
+        assert!(
+            text.contains("if (: </dev/tty) 2>/dev/null; then"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("[ -t 0 ]") && !text.contains("[ -t 1 ]"),
+            "{text}"
+        );
+    }
+
+    /// On macOS a "no" writes nothing into `LaunchAgents`, where launchd would load it at the
+    /// next login; the printed command puts it there.
+    #[test]
+    fn a_no_on_macos_leaves_launch_agents_alone() {
+        let text = script();
+        let mac = at(
+            &text,
+            "  # A launchd agent for this login runs mixtaped every minute",
+        );
+        let mac = &text[mac..at(&text, "units=")];
+        let no = at(
+            mac,
+            "if [ \"$start\" = no ]; then\n    # Not in LaunchAgents",
+        );
+        let written = at(mac, "> \"$plist\"");
+        assert!(no < written, "{mac}");
+        assert!(!mac.contains("> \"$agents/mixtaped.plist\""), "{mac}");
+        assert!(
+            mac.contains("plist=\"$HOME/.local/share/mixtape/mixtaped.plist\""),
+            "{mac}"
+        );
+    }
+
+    /// A "no" on macOS also removes an earlier install's agent from `LaunchAgents`, which
+    /// would otherwise start at the next login with this pairing.
+    #[test]
+    fn a_no_on_macos_removes_an_earlier_agent() {
+        let text = script();
+        let no = at(&text, "    # Not in LaunchAgents");
+        let branch = &text[at(&text, "  if [ \"$start\" = no ]; then\n    # An earlier")..];
+        assert!(no < text.len() - branch.len(), "{text}");
+        let exit = at(branch, "exit 0");
+        assert!(
+            branch[..exit].contains("rm -f \"$agents/mixtaped.plist\""),
+            "{branch}"
+        );
+    }
+
+    /// Runs the part of the script from pairing to the question as `os`, with fakes on
+    /// PATH, then sends it `signal`. Returns what the fakes were asked and its stderr.
+    fn stopped_by(
+        os: &str,
+        signal: &str,
+        fakes: &[(&str, &str)],
+        home: &std::path::Path,
+    ) -> (String, String) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let text = script();
+        let from = at(&text, "# Paired:");
+        let end = "trap 'exit 130' INT TERM HUP\n";
+        let to = at(&text, end) + end.len();
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("calls.log");
+        for (name, body) in fakes {
+            let fake = dir.path().join(name);
+            std::fs::write(
+                &fake,
+                format!(
+                    "#!/bin/sh\necho \"{name} $*\" >> '{}'\n{body}\n",
+                    log.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let snippet = format!(
+            "os={os}\nuid=0\ntmp=$(mktemp)\n{}kill -{signal} $$\nsleep 2\necho not-stopped\n",
+            &text[from..to]
+        );
+        let path = format!(
+            "{}:{}",
+            dir.path().display(),
+            std::env::var("PATH").unwrap()
+        );
+        let out = Command::new("sh")
+            .args(["-c", &snippet])
+            .env("PATH", path)
+            .env("HOME", home)
+            .output()
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("not-stopped"));
+        (
+            std::fs::read_to_string(&log).unwrap_or_default(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    /// A hang-up stops it like Ctrl-C; when the earlier timer can't start again, it says so
+    /// rather than claiming it runs.
+    #[test]
+    fn a_hang_up_or_a_timer_that_wont_start_is_said_plainly() {
+        let home = tempfile::tempdir().unwrap();
+        let (calls, err) = stopped_by("linux", "HUP", &[("systemctl", "exit 0")], home.path());
+        assert!(
+            calls.ends_with("systemctl --user enable --now mixtaped.timer\n"),
+            "{calls}"
+        );
+        assert!(
+            err.contains("the earlier mixtaped runs on its own again"),
+            "{err}"
+        );
+        let refuses = "case \"$*\" in *\"enable --now\"*) exit 1;; esac; exit 0";
+        let (_, err) = stopped_by("linux", "INT", &[("systemctl", refuses)], home.path());
+        assert!(err.contains("couldn't be started again"), "{err}");
+        assert!(!err.contains("runs on its own again"), "{err}");
+    }
+
+    /// On macOS an agent's plist that isn't loaded still starts mixtaped at the next login:
+    /// stopped part way, the script says so.
+    #[test]
+    fn a_plist_that_would_start_at_login_is_named() {
+        let home = tempfile::tempdir().unwrap();
+        let agents = home.path().join("Library/LaunchAgents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("mixtaped.plist"), "<plist/>").unwrap();
+        let (_, err) = stopped_by("macos", "INT", &[("launchctl", "exit 1")], home.path());
+        assert!(err.contains("starts it at your next login"), "{err}");
+    }
+
+    /// Stopped part way after pairing (Ctrl-C at the question), an earlier timer runs again
+    /// and the script says so.
+    #[test]
+    fn stopping_part_way_runs_the_earlier_timer_again() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let text = script();
+        let from = at(&text, "# Paired:");
+        let to =
+            at(&text, "trap 'exit 130' INT TERM HUP\n") + "trap 'exit 130' INT TERM HUP\n".len();
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("systemctl.log");
+        let fake = dir.path().join("systemctl");
+        std::fs::write(
+            &fake,
+            format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 0\n", log.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let snippet = format!(
+            "os=linux\nuid=0\ntmp=$(mktemp)\n{}kill -INT $$\nsleep 2\necho not-stopped\n",
+            &text[from..to]
+        );
+        let path = format!(
+            "{}:{}",
+            dir.path().display(),
+            std::env::var("PATH").unwrap()
+        );
+        let out = Command::new("sh")
+            .args(["-c", &snippet])
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            calls,
+            "--user is-enabled --quiet mixtaped.timer\n--user disable --now mixtaped.timer\n--user enable --now mixtaped.timer\n",
+            "{err}"
+        );
+        assert!(
+            err.contains("the earlier mixtaped runs on its own again"),
+            "{err}"
+        );
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("not-stopped"));
+    }
+
+    #[test]
+    fn says_what_failed_lingering_means() {
+        let text = script();
+        let linger = at(&text, "if ! loginctl enable-linger");
+        assert!(text[linger..].contains("mixtaped only runs while you're logged in"));
+    }
+
+    /// The binary download shows the hub's message instead of curl -f's bare status,
+    /// and the checksum is still checked.
+    #[test]
+    fn a_refused_download_shows_the_hubs_message() {
+        let text = script();
+        assert!(
+            !commands(&text).contains("curl -f"),
+            "only the documented command uses -f"
+        );
+        let status = at(&text, "-w '%{http_code}'");
+        let shown = at(&text, "head -c 2000 \"$tmp\" >&2");
+        let sum = at(&text, "sha256sum -c");
+        assert!(status < shown && shown < sum);
+    }
+
+    #[test]
+    fn with_no_builds_the_script_says_so() {
+        let text = no_builds_script();
+        let run = Command::new("sh")
+            .args(["-c", &text, "sh", "code"])
+            .output()
+            .unwrap();
+        assert_eq!(run.status.code(), Some(1));
+        let err = String::from_utf8_lossy(&run.stderr);
+        assert!(err.contains("no mixtaped builds"), "{err}");
+        assert!(
+            err.contains("Give the hub mixtaped builds to hand out"),
+            "{err}"
+        );
+        assert!(err.contains("Nothing was installed or paired."), "{err}");
+    }
+}

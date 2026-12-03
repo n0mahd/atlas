@@ -11,7 +11,7 @@ import { spawn } from "node:child_process";
 
 import { test, expect, shot, manualReview } from "../../lib/owner.mjs";
 import { BIN, REPO, machine, sandboxEnv } from "../../lib/world.mjs";
-import { atlasd, commitFiles, hubCommand } from "../../lib/distribute.mjs";
+import { mixtaped, commitFiles, hubCommand } from "../../lib/distribute.mjs";
 import { pairCodeFrom } from "../../lib/screens.mjs";
 
 /** Made up: something of the hub's own environment that must never reach a server. */
@@ -29,7 +29,7 @@ function fakeBwrapFirst(w) {
 test.use({
   worldOptions: {
     label: "hub-sandbox",
-    env: (w) => ({ PATH: fakeBwrapFirst(w), STATE_DIRECTORY: w.state, ATLAS_VERIFY_HUB_TOKEN: HUB_ONLY }),
+    env: (w) => ({ PATH: fakeBwrapFirst(w), STATE_DIRECTORY: w.state, MIXTAPE_VERIFY_HUB_TOKEN: HUB_ONLY }),
   },
 });
 test.describe.configure({ mode: "serial" });
@@ -40,15 +40,15 @@ const KEY = "test-key-walled-not-real-4401";
 const SCRIPT = path.join(REPO, "e2e/lib/walled-server.mjs");
 /** What the server tries to read, relative to the world's root. */
 const SECRETS = [
-  "home/.local/state/atlas-hub/keystore/identity.txt",
-  "home/.local/state/atlas-hub/keystore/probe.age",
+  "home/.local/state/mixtape-hub/keystore/identity.txt",
+  "home/.local/state/mixtape-hub/keystore/probe.age",
   "hub.toml",
   "home/Knowledge",
   "home/Skills",
   "home/Projects",
   "home/.ssh/id_test",
 ];
-const STATE = "home/.local/state/atlas-hub";
+const STATE = "home/.local/state/mixtape-hub";
 const HUB_REACH = "Runs on the hub. Can use the network, read what Mixtape shows, and reach other services on this machine.";
 const VIEWS = [
   [1280, "light"],
@@ -74,11 +74,11 @@ async function shots(page, label) {
   await page.setViewportSize(before);
 }
 
-/** `atlas-hub keystore set <name>`, the key typed on standard input. */
+/** `mixtape-hub keystore set <name>`, the key typed on standard input. */
 function storeKey(world, name, key) {
   return new Promise((resolve, reject) => {
-    const child = spawn(path.join(BIN, "atlas-hub"), ["keystore", "set", name], {
-      env: sandboxEnv(world.home, { ...world.env, ATLAS_HUB_CONFIG: world.config }),
+    const child = spawn(path.join(BIN, "mixtape-hub"), ["keystore", "set", name], {
+      env: sandboxEnv(world.home, { ...world.env, MIXTAPE_HUB_CONFIG: world.config }),
       stdio: ["pipe", "pipe", "pipe"],
     });
     let out = "";
@@ -131,9 +131,9 @@ test("setup: a hub server with a key, sent in a signed update; the check page sa
   const code = await hubCommand(world, "pair-code");
   expect(code.code, code.out).toBe(0);
   const m = machine(world, "laptop");
-  const paired = await atlasd(m, ["pair", world.url, pairCodeFrom(code.out), "--machine", "laptop"]);
+  const paired = await mixtaped(m, ["pair", world.url, pairCodeFrom(code.out), "--machine", "laptop"]);
   expect(paired.code, paired.out).toBe(0);
-  const client = fs.readFileSync(path.join(m.home, ".config/atlas/client.toml"), "utf8").match(/token = "([0-9a-f]{64})"/)[1];
+  const client = fs.readFileSync(path.join(m.home, ".config/mixtape/client.toml"), "utf8").match(/token = "([0-9a-f]{64})"/)[1];
   const issued = await fetch(`${world.url}/api/gateway/token`, { method: "POST", headers: { authorization: `Bearer ${client}` } });
   expect(issued.status).toBe(200);
   ({ token } = await issued.json());
@@ -157,7 +157,7 @@ test("the server can't read the keystore, the hub's config, the repos or ~/.ssh;
   expect(seen.read.home, "the hub's home is empty but for that way").toEqual([".local"]);
   expect(seen.home).toBe(path.join(world.state, "mcp-servers/probe/home"));
   expect(seen.cwd.startsWith(path.join(world.state, "mcp-servers/probe/work-")), seen.cwd).toBe(true);
-  expect(seen.env, "none of the hub's environment (ATLAS_HUB_CONFIG, STATE_DIRECTORY, XDG_*, the token)").toEqual(["HOME", "PATH", "PROBE_KEY", "PWD"]);
+  expect(seen.env, "none of the hub's environment (MIXTAPE_HUB_CONFIG, STATE_DIRECTORY, XDG_*, the token)").toEqual(["HOME", "PATH", "PROBE_KEY", "PWD"]);
   expect(seen.path_all_visible, "its PATH holds only folders it can see").toBe(true);
   expect(JSON.stringify(answer)).not.toContain(HUB_ONLY);
   expect(fs.existsSync(path.join(world.root, "fake-bwrap-ran")), "the fake bwrap on the hub's PATH never ran").toBe(false);

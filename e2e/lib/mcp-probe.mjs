@@ -1,4 +1,4 @@
-// Real-agent checks of the MCP formats atlasd writes (decision 0055), offline.
+// Real-agent checks of the MCP formats mixtaped writes (decision 0055), offline.
 // Run: `node e2e/lib/mcp-probe.mjs`. Prints one JSON result per check and exits non-zero
 // when one fails.
 //
@@ -8,14 +8,14 @@
 // with `mise which` under the real HOME, which only reads. Nothing touches the real home's
 // configs. Every child is killed through its process group, never by name.
 //
-// 1. Claude Code loads Atlas's plugin from ~/.claude/skills/atlas-mcp with version
-//    "1.0.0", and names its tool mcp__plugin_atlas-mcp_<server>__<tool>.
-// 2. Codex lists Atlas's [mcp_servers.*] tables, and what its own rewrite (`codex mcp add`)
-//    does to them. On 0.172.0 it drops the `# atlas:<name>` header comments (and any key it
-//    doesn't know) but keeps command, args and env exactly, so atlasd's record
-//    (`~/.local/state/atlas-client/codex-mcp.json`) still recognises them: the check passes
+// 1. Claude Code loads Mixtape's plugin from ~/.claude/skills/mixtape-mcp with version
+//    "1.0.0", and names its tool mcp__plugin_mixtape-mcp_<server>__<tool>.
+// 2. Codex lists Mixtape's [mcp_servers.*] tables, and what its own rewrite (`codex mcp add`)
+//    does to them. On 0.172.0 it drops the `# mixtape:<name>` header comments (and any key it
+//    doesn't know) but keeps command, args and env exactly, so mixtaped's record
+//    (`~/.local/state/mixtape-client/codex-mcp.json`) still recognises them: the check passes
 //    when the content survives, and reports whether the comments did.
-// 3. Pi and Antigravity list Atlas's server with the extra "atlas:mcpServers" key in the
+// 3. Pi and Antigravity list Mixtape's server with the extra "mixtape:mcpServers" key in the
 //    file, and keep the key when they write the file themselves (`<cli> mcp add`).
 
 import { spawn, execFileSync } from "node:child_process";
@@ -121,9 +121,9 @@ async function claude() {
   if (!bins) return { check: "claude-plugin", skipped: "claude or node isn't installed" };
   const server = path.join(w.root, "server.js");
   write(server, FAKE_SERVER);
-  const dir = path.join(w.home, ".claude/skills/atlas-mcp");
-  // Exactly what atlas_harness::mcp::claude_plugin writes.
-  write(path.join(dir, ".claude-plugin/plugin.json"), JSON.stringify({ name: "atlas-mcp", description: "MCP servers from Atlas", version: "1.0.0" }, null, 2) + "\n");
+  const dir = path.join(w.home, ".claude/skills/mixtape-mcp");
+  // Exactly what mixtape_harness::mcp::claude_plugin writes.
+  write(path.join(dir, ".claude-plugin/plugin.json"), JSON.stringify({ name: "mixtape-mcp", description: "MCP servers from Mixtape", version: "1.0.0" }, null, 2) + "\n");
   write(path.join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { probe: { type: "stdio", command: path.join(bins, "node"), args: [server] } } }, null, 2) + "\n");
   const r = await run(["claude", "-p", "/context", "--output-format", "stream-json", "--verbose"], {
     ...w,
@@ -144,7 +144,7 @@ async function claude() {
   const servers = init.mcp_servers ?? [];
   const tools = (init.tools ?? []).filter((t) => t.startsWith("mcp__"));
   const plugins = init.plugins ?? [];
-  const ok = servers.some((s) => s.name?.includes("probe") && s.status === "connected") && tools.includes("mcp__plugin_atlas-mcp_probe__ping");
+  const ok = servers.some((s) => s.name?.includes("probe") && s.status === "connected") && tools.includes("mcp__plugin_mixtape-mcp_probe__ping");
   return { check: "claude-plugin", ok, servers, tools, plugins, version: init.claude_code_version, stderr: r.err.slice(0, 400), root: w.root };
 }
 
@@ -153,12 +153,12 @@ async function codex() {
   const bins = linkBins(w.root, ["codex"]);
   if (!bins) return { check: "codex-markers", skipped: "codex isn't installed" };
   const config = path.join(w.home, ".codex/config.toml");
-  // As atlas_harness::mcp::codex writes it (golden file tests/fixtures/mcp/codex).
-  write(config, '# mine\nmodel = "m"\n\n[mcp_servers.probe] # atlas:probe\ncommand = "/bin/true"\nargs = ["mcp"]\n\n[mcp_servers.probe.env] # atlas:probe\nLEVEL = "info"\n');
+  // As mixtape_harness::mcp::codex writes it (golden file tests/fixtures/mcp/codex).
+  write(config, '# mine\nmodel = "m"\n\n[mcp_servers.probe] # mixtape:probe\ncommand = "/bin/true"\nargs = ["mcp"]\n\n[mcp_servers.probe.env] # mixtape:probe\nLEVEL = "info"\n');
   const add = await run(["codex", "mcp", "add", "other", "--", "/bin/true"], { ...w, bins });
   const after = fs.readFileSync(config, "utf8");
   const list = await run(["codex", "mcp", "list", "--json"], { ...w, bins });
-  const commentsKept = after.includes("[mcp_servers.probe] # atlas:probe") && after.includes("[mcp_servers.probe.env] # atlas:probe");
+  const commentsKept = after.includes("[mcp_servers.probe] # mixtape:probe") && after.includes("[mcp_servers.probe.env] # mixtape:probe");
   const contentKept = after.includes('[mcp_servers.probe]\ncommand = "/bin/true"\nargs = ["mcp"]') && after.includes('LEVEL = "info"');
   const listed = list.out.includes('"probe"');
   return { check: "codex-markers", ok: add.code === 0 && contentKept && listed && after.includes("[mcp_servers.other]"), commentsKept, contentKept, listed, after, addOut: (add.out + add.err).slice(0, 400), version: (await run(["codex", "--version"], { ...w, bins })).out.trim(), root: w.root };
@@ -169,8 +169,8 @@ async function jsonAgent(check, bin, rel, listArgs, addArgs) {
   const bins = linkBins(w.root, [bin]);
   if (!bins) return { check, skipped: `${bin} isn't installed` };
   const file = path.join(w.home, rel);
-  // As atlas_harness::mcp::json writes it (golden files tests/fixtures/mcp/pi, antigravity).
-  write(file, JSON.stringify({ mcpServers: { probe: { command: "/bin/true", args: ["mcp"] } }, "atlas:mcpServers": ["probe"] }, null, 2) + "\n");
+  // As mixtape_harness::mcp::json writes it (golden files tests/fixtures/mcp/pi, antigravity).
+  write(file, JSON.stringify({ mcpServers: { probe: { command: "/bin/true", args: ["mcp"] } }, "mixtape:mcpServers": ["probe"] }, null, 2) + "\n");
   const list = await run([bin, ...listArgs], { ...w, bins });
   const add = await run([bin, ...addArgs], { ...w, bins });
   const after = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
@@ -179,7 +179,7 @@ async function jsonAgent(check, bin, rel, listArgs, addArgs) {
     doc = JSON.parse(after);
   } catch {}
   const listed = (list.out + list.err).includes("probe");
-  const keptKey = JSON.stringify(doc["atlas:mcpServers"]) === '["probe"]';
+  const keptKey = JSON.stringify(doc["mixtape:mcpServers"]) === '["probe"]';
   const both = !!doc.mcpServers?.probe && !!doc.mcpServers?.other;
   // `pi mcp list` exits non-zero when a server fails to start (/bin/true does), so its exit
   // code isn't the check: that the server is listed is.

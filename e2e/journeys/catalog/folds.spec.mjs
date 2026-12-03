@@ -1,5 +1,5 @@
 // Sections fold (documents/design.md, "tucking extra text behind an intentional expand"):
-// In Atlas and Outside Atlas on Hooks, and In Atlas on Memory, close from their header and
+// In Mixtape and Outside Mixtape on Hooks, and In Mixtape on Memory, close from their header and
 // stay closed for the rest of the visit (sessionStorage), each on its own; a filter opens
 // them again so a match is never hidden.
 
@@ -21,21 +21,21 @@ test.afterEach(async ({ owner }) => {
   await owner.evaluate(() => sessionStorage.clear());
 });
 
-test("Hooks: In Atlas and Outside Atlas fold on their own and stay folded", async ({ owner }) => {
+test("Hooks: In Mixtape and Outside Mixtape fold on their own and stay folded", async ({ owner }) => {
   await owner.goto("/hooks");
-  const atlas = section(owner, "In Mixtape");
+  const mixtape = section(owner, "In Mixtape");
   const outside = section(owner, "Outside Mixtape");
-  await expectOpen(atlas, true);
+  await expectOpen(mixtape, true);
   await expectOpen(outside, true);
-  await expect(atlas.locator("details.row", { hasText: "no-rm" })).toBeVisible();
+  await expect(mixtape.locator("details.row", { hasText: "no-rm" })).toBeVisible();
 
   // The title folds it; the chevron is a second, named way to the same toggle.
-  await atlas.locator(".section-toggle").click();
-  await expectOpen(atlas, false);
+  await mixtape.locator(".section-toggle").click();
+  await expectOpen(mixtape, false);
   await expectOpen(outside, true);
-  await expect(atlas.locator("details.row", { hasText: "no-rm" })).toBeHidden();
-  await expect(atlas.locator(".count")).toHaveText("1");
-  await shot(owner, "In Atlas folded");
+  await expect(mixtape.locator("details.row", { hasText: "no-rm" })).toBeHidden();
+  await expect(mixtape.locator(".count")).toHaveText("1");
+  await shot(owner, "In Mixtape folded");
 
   await outside.getByRole("button", { name: "Collapse or expand Outside Mixtape" }).click();
   await expectOpen(outside, false);
@@ -53,7 +53,7 @@ test("Hooks: In Atlas and Outside Atlas fold on their own and stay folded", asyn
   await expectOpen(section(owner, "Outside Mixtape"), false);
 });
 
-test("Memory: In Atlas folds, and filtering opens it again", async ({ owner }) => {
+test("Memory: In Mixtape folds, and filtering opens it again", async ({ owner }) => {
   await owner.goto("/memory");
   const notes = section(owner, "In Mixtape");
   await expectOpen(notes, true);

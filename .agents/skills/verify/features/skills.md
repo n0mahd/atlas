@@ -23,16 +23,16 @@
 
 ## Sub-features
 - List: Global section (private `~/Knowledge/skills` and public `~/Skills` together), an
-  "Outside Atlas" section for skills agents have that Atlas doesn't, row drawer with the
+  "Outside Mixtape" section for skills agents have that Mixtape doesn't, row drawer with the
   file path, file count, per-agent states and "Read the skill".
 - Filter box (htmx, matches name and description; "No skill here matches.").
 - **Showing** scope picker: Global or a project; a project adds "This project" first and
   nav links carry `?scope=`. Unknown project names fall back to Global.
 - Machine picker: the hub is selected; other machines are listed disabled "(not paired)".
 - Skill page: description, rendered body, "Lives in" (Global private / Global public /
-  The <project> repo), file path, extra files, agents. 404 "Not in the atlas." otherwise.
+  The <project> repo), file path, extra files, agents. 404 "Not in the mixtape." otherwise.
 - Edit and Save (passkey session): one commit of exactly that file, `Edit skill <name> in
-  Atlas`, in the repo that owns it. Knowledge saves also send (Settings default), which
+  Mixtape`, in the repo that owns it. Knowledge saves also send (Settings default), which
   pushes Knowledge and signs an update with one passkey tap. Public saves are never pushed.
   Project saves commit to `main` and push only if the setting is on.
 - Save refusals: the file has uncommitted hand edits; the file changed since the editor
@@ -45,12 +45,12 @@
   for skills installed with `npx skills`; a **Conflict** mark for same-named skills with
   different text; **Needs attention** with a reason per skill; a skill no machine will
   install (a link out of its own folder) is flagged "Machines skip it" (a project's skill
-  "Not linked for every agent") with atlasd's reason.
+  "Not linked for every agent") with mixtaped's reason.
 - File viewer: the skill page lists its files; a text file opens read only (bounded,
   escaped); only files the catalog listed open, so `..`, links and made-up paths are 404.
 - Skill files (signed in): **Edit** any other text file (the pencil beside its
   title); saving follows the SKILL.md rules (one commit `Edit <skill>/<path> in
-  Atlas`, dirty and changed-since-opened refusals, the same text commits nothing) and keeps
+  Mixtape`, dirty and changed-since-opened refusals, the same text commits nothing) and keeps
   the execute bit. **Add a file…** (skill page) and **Rename…** ask for a path, then
   confirm; **Delete…** confirms. Each is one commit. Refused: `..`, absolute paths, hidden
   names (`.git`), a path through or onto a link, NUL or invalid UTF-8, over 256 KiB,
@@ -97,7 +97,7 @@ commit subject and that it touches exactly one file, the new text at `HEAD`, Kno
 bare remote at the new commit after send, the Skills and shop remotes untouched, an
 unrelated hand edit in Knowledge left uncommitted, and no commit after a refusal.
 Library: the created `SKILL.md` at HEAD, shop clean after a project create, folders gone
-after a delete, `atlas/placements.toml` tables after bulk off and on, one commit in shop
+after a delete, `mixtape/placements.toml` tables after bulk off and on, one commit in shop
 and one in Knowledge after a move (shop's no later), Knowledge's remote after each sent
 change, and raw-path GETs of `../`, `..%2f`, `%2e%2e/` and `scripts/../../` all 404
 without the file's text.
@@ -105,14 +105,14 @@ without the file's text.
 ## Gaps
 - Library browser journeys cover new, delete, confirm, bulk (off/on, move, delete) and
   the file viewer. Not driven in a browser (HTTP tests in
-  `crates/atlas-web/tests/library.rs` only): moves Project → Global or to the public repo,
+  `crates/mixtape-web/tests/library.rs` only): moves Project → Global or to the public repo,
   carrying a `skills` CLI record between locks, the Conflict mark, groups other than
   From owner/repo (`updates.md`), and Copy path. Needs attention is driven only for a
   skill machines skip (`security/paths.spec.mjs`). Switches and "Use in…" are in
-  `placements.md`; Bring into Atlas and Tidy up in `import.md`; Check for updates in
+  `placements.md`; Bring into Mixtape and Tidy up in `import.md`; Check for updates in
   `updates.md`.
 - The machine picker can't pick another machine: others are disabled until the hub reads
-  them (needs Local Atlas).
+  them (needs Local Mixtape).
 - Per-agent marks are only driven with no agents installed on the hub ("No agent has it");
   the instructions journey covers agents present.
 - Saving on a project repo that isn't on `main` (refused) is covered by unit tests only.

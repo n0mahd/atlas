@@ -1,7 +1,7 @@
 // A hub that can't wall off its servers runs none (decision "Hub-run servers run walled
 // off"). This hub finds no bubblewrap, so a hub server in a signed
 // update is never started, and the MCP page marks it "Not started" (an agent's call gets
-// the same words: crates/atlas-gateway/tests/sandbox.rs). Also the MCP page's Outside
+// the same words: crates/mixtape-gateway/tests/sandbox.rs). Also the MCP page's Outside
 // Mixtape notes, in their short form.
 // Screenshots at 1280 and 390 wide, light and dark.
 
@@ -14,7 +14,7 @@ import { commitFiles } from "../../lib/distribute.mjs";
 
 // The hub looks for bubblewrap only where root alone can change it; pointed at a place with
 // none, it finds none, as on a hub without the package.
-test.use({ worldOptions: { label: "hub-sandbox-refused", env: (w) => ({ ATLAS_HUB_BWRAP: path.join(w.root, "no-bubblewrap/bwrap") }) } });
+test.use({ worldOptions: { label: "hub-sandbox-refused", env: (w) => ({ MIXTAPE_HUB_BWRAP: path.join(w.root, "no-bubblewrap/bwrap") }) } });
 test.describe.configure({ mode: "serial" });
 test.beforeEach(({}, info) => test.skip(info.project.name !== "desktop", "one run covers every width"));
 
@@ -74,9 +74,9 @@ test("without bubblewrap a hub server is never started, and the MCP page says so
   const flag = owner.locator("#server-probe .row-flag-icon");
   await expect(flag).toHaveAttribute("title", REFUSAL);
   await expect(flag).toHaveAttribute("aria-label", REFUSAL);
-  const outside = owner.locator("#outside-atlas");
+  const outside = owner.locator("#outside-mixtape");
   await outside.locator('[data-key="claude-code/github"] > summary').click();
-  await expect(outside).toContainText("Atlas never edits ~/.claude.json. Run `claude mcp remove`, then add it here with its key.");
+  await expect(outside).toContainText("Mixtape never edits ~/.claude.json. Run `claude mcp remove`, then add it here with its key.");
   await outside.locator('[data-key="codex/docs"] > summary').click();
   await expect(outside).toContainText("Goes to every agent in your next signed update; this copy stays.");
   expect(await owner.content()).not.toContain(FAKE);

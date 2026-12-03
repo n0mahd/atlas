@@ -1,5 +1,5 @@
-// Real harnesses see what atlasd wrote. The owner sends the seeded store from the front
-// page, a laptop pairs and runs atlasd, and then each installed harness (Claude Code, Codex,
+// Real harnesses see what mixtaped wrote. The owner sends the seeded store from the front
+// page, a laptop pairs and runs mixtaped, and then each installed harness (Claude Code, Codex,
 // OpenCode, Pi, Amp, Muse, Grok Build, Antigravity) is asked offline what it loaded: skills,
 // instructions, hooks and subagents. Then a skill is switched off for some agents, and a
 // project checkout's own skill is looked for inside the checkout. Each probe's raw output
@@ -11,7 +11,7 @@ import { test, expect, shot } from "../../lib/owner.mjs";
 import { machine, git } from "../../lib/world.mjs";
 import {
   HARNESSES,
-  atlasd,
+  mixtaped,
   createMarkers,
   neutralDir,
   pair,
@@ -50,8 +50,8 @@ async function evidence(results, label) {
 }
 
 async function run(m) {
-  const r = await atlasd(m, "run");
-  await test.info().attach(`atlasd run · ${new Date().toISOString()}.txt`, { body: r.out, contentType: "text/plain" });
+  const r = await mixtaped(m, "run");
+  await test.info().attach(`mixtaped run · ${new Date().toISOString()}.txt`, { body: r.out, contentType: "text/plain" });
   expect(r.code, r.out).toBe(0);
   return r.out;
 }
@@ -93,18 +93,18 @@ test("every harness lists the global skills", async () => {
 
 test("instructions, hooks and subagents are seen where each harness reports them", async () => {
   test.skip(!probes, "no probes ran");
-  const store = path.join(laptop.home, ".local/share/atlas/sources/knowledge/AGENTS.md");
+  const store = path.join(laptop.home, ".local/share/mixtape/sources/knowledge/AGENTS.md");
   for (const [name, p] of Object.entries(probes).filter(([, p]) => p.installed)) {
     if (p.instructions !== null)
       expect.soft(readsFile(p.instructions, store), `${name} loads the global AGENTS.md (it reported ${JSON.stringify(p.instructions)})`).toBe(true);
     if (p.promptHasMarker !== undefined) expect.soft(p.promptHasMarker, `${name}'s prompt holds the instructions`).toBe(true);
   }
-  // Atlas writes hooks for Claude Code, Codex, Grok Build (through Claude's settings, which
+  // Mixtape writes hooks for Claude Code, Codex, Grok Build (through Claude's settings, which
   // Grok also runs) and Antigravity; the last only shows hooks by running them.
   const seesNoRm = {
     "claude-code": (h) => h.event === "PreToolUse" && h.matcher === "Bash",
-    codex: (h) => h.atlas === "no-rm" && h.event === "preToolUse" && h.matcher === "Bash",
-    grok: (h) => h.atlas === "no-rm" && h.event === "pre_tool_use" && h.matcher === "Bash",
+    codex: (h) => h.mixtape === "no-rm" && h.event === "preToolUse" && h.matcher === "Bash",
+    grok: (h) => h.mixtape === "no-rm" && h.event === "pre_tool_use" && h.matcher === "Bash",
   };
   for (const [name, match] of Object.entries(seesNoRm)) {
     const p = probes[name];
@@ -129,16 +129,16 @@ test("a skill switched off for some agents is gone for them only", async ({ owne
   test.info().annotations.push({
     type: "bug",
     description:
-      "atlasd (crates/atlas-client) never reads atlas/placements.toml or writes any per-agent switch: it links every " +
+      "mixtaped (crates/mixtape-client) never reads mixtape/placements.toml or writes any per-agent switch: it links every " +
       "skill into the first folder of each present harness, so a skill switched off for claude-code, codex and pi is " +
       "still listed and enabled by all of them (documents/skills.md, decision 0027).",
   });
   // The hub has no switch for this yet (skills_place::set_agents isn't built), so the owner
   // edits the placements file in Knowledge by hand and commits.
-  const file = path.join(world.knowledge, "atlas/placements.toml");
+  const file = path.join(world.knowledge, "mixtape/placements.toml");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `[global.pdf-tools]\noff = [${OFF_FOR.map((a) => `"${a}"`).join(", ")}]\n`);
-  git(world, world.knowledge, "add", "atlas/placements.toml");
+  git(world, world.knowledge, "add", "mixtape/placements.toml");
   git(world, world.knowledge, "commit", "-q", "-m", "Switch pdf-tools off for Claude Code, Codex and Pi");
 
   await owner.goto("/");
@@ -165,7 +165,7 @@ test("a project checkout's own skill shows inside it", async ({ world }) => {
   test.info().annotations.push({
     type: "bug",
     description:
-      "Updates name no projects (atlas-web release::build leaves them out) and atlasd never looks for checkouts, so " +
+      "Updates name no projects (mixtape-web release::build leaves them out) and mixtaped never looks for checkouts, so " +
       "it doesn't link a project's .agents/skills into .claude/skills: Claude Code doesn't list shop's stock skill " +
       "(documents/skills.md 'Projects on each machine', decision 0027). Harnesses that read .agents/skills themselves see it.",
   });
@@ -181,16 +181,16 @@ test("a project checkout's own skill shows inside it", async ({ world }) => {
     for (const skill of GLOBAL_SKILLS.filter((s) => s !== "pdf-tools"))
       expect.soft(p.skills, `${name} still lists ${skill} there`).toContain(skill);
   }
-  // The links atlasd makes in a checkout stay out of the project's git.
+  // The links mixtaped makes in a checkout stay out of the project's git.
   const exclude = fs.readFileSync(path.join(shop, ".git/info/exclude"), "utf8");
-  // Each link atlasd makes is excluded, between its own markers.
-  expect.soft(exclude, "atlasd's .claude/skills links are git-excluded").toMatch(/# atlas:begin\n(?:.*\n)*?\/\.claude\/skills\/stock\n(?:.*\n)*?# atlas:end/);
+  // Each link mixtaped makes is excluded, between its own markers.
+  expect.soft(exclude, "mixtaped's .claude/skills links are git-excluded").toMatch(/# mixtape:begin\n(?:.*\n)*?\/\.claude\/skills\/stock\n(?:.*\n)*?# mixtape:end/);
   expect.soft(git(world, shop, "status", "--porcelain"), "the checkout stays clean").toBe("");
 });
 
-test("every harness atlasd knows is probed", () => {
-  // Keeps this journey in step with crates/atlas-harness: a new layout needs a probe here.
-  const src = fs.readFileSync(path.resolve(import.meta.dirname, "../../../crates/atlas-harness/src/lib.rs"), "utf8");
+test("every harness mixtaped knows is probed", () => {
+  // Keeps this journey in step with crates/mixtape-harness: a new layout needs a probe here.
+  const src = fs.readFileSync(path.resolve(import.meta.dirname, "../../../crates/mixtape-harness/src/lib.rs"), "utf8");
   const markers = [...src.matchAll(/marker: "([^"]+)"/g)].map((m) => m[1]).filter((m) => m !== ".t3" && m !== ".config/herdr");
   expect(markers.sort()).toEqual(Object.values(HARNESSES).map((h) => h.marker).sort());
 });

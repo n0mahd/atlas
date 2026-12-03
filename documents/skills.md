@@ -9,57 +9,57 @@ hub, signed updates and many machines.
 
 Every skill has exactly one real folder: `<knowledge>/skills/<name>` (private),
 `<public-skills>/<name>` (public) or `<repo>/.agents/skills/<name>` (a project's). Agents
-reach it through links that atlasd makes in the folders each agent reads, on every machine.
+reach it through links that mixtaped makes in the folders each agent reads, on every machine.
 Which agents get it, and whether a global skill is used everywhere or only in some
-projects, is recorded in `<knowledge>/atlas/placements.toml`, which lists only exceptions. The
+projects, is recorded in `<knowledge>/mixtape/placements.toml`, which lists only exceptions. The
 hub writes that file and commits it; Send carries it to the machines in a signed update;
-atlasd applies it. Nothing is ever replaced that Mixtape didn't make, except an exact copy of
+mixtaped applies it. Nothing is ever replaced that Mixtape didn't make, except an exact copy of
 something Mixtape now holds (see "Bringing things in").
 
-## Where each skill goes (`atlas/placements.toml`)
+## Where each skill goes (`mixtape/placements.toml`)
 
 ```toml
 [global.pdf-tools]
 off = ["codex", "pi"]          # agent ids: claude-code, codex, open-code, pi, antigravity, amp, muse, grok
-only-projects = ["atlas"]      # used in these projects only, not in the home folders
+only-projects = ["mixtape"]      # used in these projects only, not in the home folders
 
-[project.atlas.release-notes] # a skill in atlas's own .agents/skills
+[project.mixtape.release-notes] # a skill in mixtape's own .agents/skills
 off = ["claude-code"]
 
 [keep]                         # outside items the owner chose to leave (Tidy up)
 items = ["skill:~/.claude/skills/omarchy"]
 ```
 
-Types: `atlas_core::catalog::{Placements, Placement, Keep}`. Reading and writing:
-`atlas_fs::library::{read_placements, write_placements}` (refuses to overwrite a change
+Types: `mixtape_core::catalog::{Placements, Placement, Keep}`. Reading and writing:
+`mixtape_fs::library::{read_placements, write_placements}` (refuses to overwrite a change
 made since it was read). Pages read placements from the store snapshot
 (`Catalog::placements`, and `Catalog::placements_error` when the file is invalid, which
 turns the switches off); only a change reads the file again, inside its apply step. The one
-way a change writes it is `atlas-web::change::rewrite_placements` (inside a larger change)
+way a change writes it is `mixtape-web::change::rewrite_placements` (inside a larger change)
 or `change::edit_placements` (the file alone, one commit).
 
 ### Use in…
 
 - **Globally** (default): links in the home folders, so every project sees it too.
 - **This project only**: the skill's folder moves to the project's `.agents/skills`.
-- **Only these projects**: one global copy, `only-projects = [...]`; atlasd links it into
+- **Only these projects**: one global copy, `only-projects = [...]`; mixtaped links it into
   each listed project's checkout on each machine instead of the home folders.
 
 ### Per-agent switches
 
-`atlas_harness::placement::solve` picks the best set of folders for one skill: fewest
+`mixtape_harness::placement::solve` picks the best set of folders for one skill: fewest
 agents left seeing a skill they shouldn't (`stuck_on`), then fewest switched off by their
 own setting, then fewest wanted agents seeing it twice, then fewest links. When the simple
 choice (each wanted agent's first folder that no unwanted agent reads) is already best, it
-is kept, so with nothing off the links are exactly what atlasd made before.
+is kept, so with nothing off the links are exactly what mixtaped made before.
 
 A global skill limited to some projects is solved as linked into each project, not the
 home folders, so the page's reasons match where the links really go. A switch toggles in
 place, the all-agents switch included; only the Skills page's bulk Turn off of several
 skills asks first.
 
-Agents with a setting (`atlas_harness::switches`; formats and sources in
-`crates/atlas-harness/HARNESSES.md`): Claude Code `skillOverrides` (`~/.claude/settings.json`;
+Agents with a setting (`mixtape_harness::switches`; formats and sources in
+`crates/mixtape-harness/HARNESSES.md`): Claude Code `skillOverrides` (`~/.claude/settings.json`;
 in a repo `.claude/settings.local.json`), Codex `[[skills.config]]` in `~/.codex/config.toml`
 for home and project skills alike (keyed by the skill's path), OpenCode `permission.skill`
 in the home `opencode.jsonc`, else `opencode.json` (`.jsonc` is edited when both exist and
@@ -74,7 +74,7 @@ switched separately; the other formats are keyed by name. Others have no switch;
 
 An update names each registered project and its git remote (`Manifest::projects`, not
 pinned: project content is the project's, decision 0003; credentials are taken out of the
-URL). atlasd looks at the direct children of `project_roots` in `client.toml` (default
+URL). mixtaped looks at the direct children of `project_roots` in `client.toml` (default
 `["~/Projects"]`, at most 500 entries, links not followed) and reads each one's
 `.git/config` directly: a checkout whose `origin` is the project's remote, written in any
 form (`git@host:o/r.git`, `ssh://`, `https://`, trailing `.git` or `/`), is that project.
@@ -103,14 +103,14 @@ For each checkout, Claude Code's `~/.claude/projects/<repo>/memory` becomes a li
 `<knowledge>/memory/projects/<project>/`: created when missing (if that folder exists),
 kept or repointed when it is a link into a folder Mixtape manages, and a real folder becomes
 the link only when every file in it is a note (`*.md`, no subfolders or links) already
-there byte for byte, checked again just before the swap. Otherwise atlasd reports "N notes
+there byte for byte, checked again just before the swap. Otherwise mixtaped reports "N notes
 in <path> aren't in Mixtape yet" and leaves it.
 
 `<knowledge>` here is **the owner's own checkout** of the knowledge repo, never Mixtape's
 local copy: that copy's files are read-only and it is reset to the signed commit whenever
 it drifts (`checkout --force` and `git clean`, after anything changed in it is kept under
-`replaced/`), so notes written there would never reach git. atlasd uses `memory_store` from
-`client.toml` (`atlasd pair --memory-store ~/Knowledge`), else the first `adopt` folder
+`replaced/`), so notes written there would never reach git. mixtaped uses `memory_store` from
+`client.toml` (`mixtaped pair --memory-store ~/Knowledge`), else the first `adopt` folder
 inside a checkout, and only when that checkout's `origin` is the knowledge repo's remote; a
 `memory_store` inside Mixtape's copies is refused. With none, nothing is linked
 and the pass says why. The trade-off: new notes reach git through the owner's own sync
@@ -130,22 +130,22 @@ rule: after an import the original is gone and agents read Mixtape's copy.
   folded under **Agent & tool skills** with the agents' own and plugins' skills. Home's
   notice and the Skills page's Tidy up offer are one sentence (`tidy::offer`) whose first
   count is that section's, so Home, Skills and the Tidy page agree.
-- **What is outside** comes from `atlas_fs::outside::scan`, run with every snapshot: the
+- **What is outside** comes from `mixtape_fs::outside::scan`, run with every snapshot: the
   login's harness skill folders, the built-in and plugin skills, the hooks the harness scan
   found and Claude Code's per-repo memory. Its rules are pure functions of paths
   (`place_of`, `hook_owner`), so they are tested without a disk.
 - **Requests never carry paths.** A row is named by its key (`skill:~/.claude/skills/x`,
   `memory:<folder>/<file>`, `hook:<config>#<fingerprint>`; the same form `[keep]` stores,
   built with `Keep::key`, never an absolute home path). Each action re-scans and acts only on
-  an item it finds again, through one `atlas-web::change` (session, CSRF, git lock, clean
-  paths, one commit per repo). Code: `atlas-web/src/import.rs` and `tidy.rs`.
-- On every machine, atlasd replaces a real folder or file at a managed name with Mixtape's
+  an item it finds again, through one `mixtape-web::change` (session, CSRF, git lock, clean
+  paths, one commit per repo). Code: `mixtape-web/src/import.rs` and `tidy.rs`.
+- On every machine, mixtaped replaces a real folder or file at a managed name with Mixtape's
   link **only if it is an exact copy** of what Mixtape now holds (`library::Tree::exact_digest`
   for folders, which excludes any folder holding a link, a `.git` or a special file).
-  Anything that differs stays and is reported, so nothing is lost. Whatever atlasd
+  Anything that differs stays and is reported, so nothing is lost. Whatever mixtaped
   replaces without the new content holding it byte for byte is first copied to
-  `~/.local/state/atlas-client/replaced/<UTC date>/`, named in the pass's report, and
-  restored by copying it back (decision "atlasd keeps a copy of what it replaces").
+  `~/.local/state/mixtape-client/replaced/<UTC date>/`, named in the pass's report, and
+  restored by copying it back (decision "mixtaped keeps a copy of what it replaces").
 
 ### Skills
 
@@ -154,7 +154,7 @@ rule: after an import the original is gone and agents read Mixtape's copy.
 | A real folder | Its own folder in `~/.claude/skills` | Yes |
 | A link to a folder in the home, outside Mixtape | Linked from `~/...` | Yes: the resolved folder is copied |
 | A link into `/usr`, `/opt`, `/nix`, `/snap`, flatpak, a tool's own dot-folder (`~/.cua-driver`, `~/.local/share/<tool>`, `~/.cache`, `~/.t3`, `~/.config/<not an agent>`) or a package store (`node_modules`) | Installed by `<tool>` | Never |
-| A link whose target is gone | Broken link | No; atlasd offers removal |
+| A link whose target is gone | Broken link | No; mixtaped offers removal |
 | A link into Mixtape's store | (not outside) | — |
 | Codex's `~/.codex/skills/.system/<name>`; each Claude Code plugin's `<installPath>/skills/<name>` from `~/.claude/plugins/installed_plugins.json` (user and managed installs, and project installs of registered projects), named `<plugin>:<name>` | **Agent & tool skills**, folded | Never |
 
@@ -164,8 +164,8 @@ and Herdr's folders count as tools'. Built-in paths follow T3 Code's `ProvidedSk
 
 A skill goes to Global (private) by default, or to the `.agents/skills` of the registered
 project it was found in. A copy never follows links inside the folder; the row says what it
-leaves out, and since atlasd won't replace such an original, the owner deletes it by hand.
-If Mixtape has a skill of that name: an exact copy means nothing to copy (atlasd adopts it
+leaves out, and since mixtaped won't replace such an original, the owner deletes it by hand.
+If Mixtape has a skill of that name: an exact copy means nothing to copy (mixtaped adopts it
 with the next update); otherwise **Compare** shows both, and the owner keeps Mixtape's
 (nothing changes) or takes this machine's (Mixtape's folder is replaced, one commit).
 
@@ -173,9 +173,9 @@ with the next update); otherwise **Compare** shows both, and the owner keeps Mix
 
 The Instructions page shows, for each file, which agents read it directly,
 through a link, through Claude's `@` import or through Claude's AGENTS.md option, and
-why the others don't (`atlas_harness::readers`, sourced in `HARNESSES.md`; computed for
+why the others don't (`mixtape_harness::readers`, sourced in `HARNESSES.md`; computed for
 the hub's own machine). An agent's own home file offers **Use Global instead**: its text
-is appended to Global and committed; atlasd then swaps the file for the link (Claude's
+is appended to Global and committed; mixtaped then swaps the file for the link (Claude's
 `CLAUDE.md` for just the import) on each machine only where every non-blank line of it
 is in Global (`instructions::contained`, re-checked when applied), keeping a copy of the
 file first (above). In `CLAUDE.md` only the import of the store's `AGENTS.md` (or an
@@ -184,17 +184,17 @@ imports stay, and the plan names any line a write would drop. A project's
 `CLAUDE.md` can become `AGENTS.md` or merge into it, and the same confirmation offers
 Claude's option when Claude would still skip `AGENTS.md`; **Move to Global** and **Copy
 to this project** move text the other ways. Moved text is appended after a blank line
-and `<!-- atlas: from <where> -->`, and nothing is added that the target already holds.
+and `<!-- mixtape: from <where> -->`, and nothing is added that the target already holds.
 A new `CLAUDE.local.md` goes in Mixtape's block of `.git/info/exclude`, so it is never
 committed (and git can't undo it; the confirmation says so). Claude's choice lives in
-`atlas/placements.toml` as `[instructions] claude-reads-agents-md = "when-no-claude-md" |
-"alongside" | "never"`; without it atlasd leaves Claude's setting alone.
+`mixtape/placements.toml` as `[instructions] claude-reads-agents-md = "when-no-claude-md" |
+"alongside" | "never"`; without it mixtaped leaves Claude's setting alone.
 
 ### Memory
 
 Claude Code's `~/.claude/projects/<repo>/memory/*.md` for each registered project are
 copied **byte for byte** (`MEMORY.md` included) to `<knowledge>/memory/projects/<project>/`,
-because atlasd links the per-repo folder to that store folder only when every note there
+because mixtaped links the per-repo folder to that store folder only when every note there
 is in the store unchanged; then new notes go straight to git (decision 0008). The host and
 project are therefore not written into the notes: the project is the folder name, and
 `memory/projects/<project>/index.md` (a map, which the catalog skips) records which machine
@@ -214,19 +214,19 @@ When the command runs a script in the home (`python3 ~/.claude/hooks/x.py`), the
 copied into the folder with its execute bit and `run.sh` calls it as
 `"$(dirname "$0")/x.py"`, unless it holds what looks like a secret, sits in a place for
 keys, or uses a file beside it (decision "A hook brought into Mixtape carries its script";
-`atlas_core::catalog::hook_command` reads the line, `atlas_fs::hook_carry` copies). When
+`mixtape_core::catalog::hook_command` reads the line, `mixtape_fs::hook_carry` copies). When
 the command names anything that can't be carried (a missing file, a folder, a link, a path
 outside the home, other local paths, or a line Mixtape can't read for sure), the hook gets
 `machines = ["<hub>"]` (the paired machine named like the hub; Mixtape refuses when none
-is) and runs on the hub's machine only; the row says so before it comes in. atlasd leaves out a hook limited to other machines, and skips one whose wrapped script
+is) and runs on the hub's machine only; the row says so before it comes in. mixtaped leaves out a hook limited to other machines, and skips one whose wrapped script
 isn't on the machine ("hook <name> skipped here: …"). Hooks brought in before this get
 **Bring its script in** (or **This machine only**) on Home's To Review
-(`atlas-web::hook_repair`). The
+(`mixtape-web::hook_repair`). The
 page shows the command with secrets masked first, and refuses a command that looks like it
-holds a secret (it would go in git). Where atlasd writes the hook (Claude Code, Codex), the
+holds a secret (it would go in git). Where mixtaped writes the hook (Claude Code, Codex), the
 format drops a hand-made handler with exactly that command, event, matcher and timeout
-(`atlas_harness::hooks`, `ManagedHook::replaces`), so it doesn't run twice. Not offered:
-Mixtape's own `# atlas:` entries, tools' entries (Herdr's `herdr-agent-*` scripts, scripts in a
+(`mixtape_harness::hooks`, `ManagedHook::replaces`), so it doesn't run twice. Not offered:
+Mixtape's own `# mixtape:` entries, tools' entries (Herdr's `herdr-agent-*` scripts, scripts in a
 tool's folder: "Added by <tool>"), events Mixtape has no name for (Notification, ...), and
 Grok Build's and Muse's hooks (Mixtape keeps Grok's in a file of its own, so the hand-made
 one would still run; it doesn't write Muse's yet).
@@ -244,7 +244,7 @@ item has gone since the page was opened refuses the whole run.
 
 ### Leave it outside
 
-Records the item's key in `[keep]` of `atlas/placements.toml`, so it isn't offered again.
+Records the item's key in `[keep]` of `mixtape/placements.toml`, so it isn't offered again.
 
 ## The skill library
 
@@ -255,8 +255,8 @@ for same-named skills with different text, a **Needs attention** filter with a p
 the folder's file tree with a read-only viewer, and **Check for updates** for skills
 installed from GitHub (preview, keep-your-edits merge, the `skills` CLI's lock updated).
 
-How it works (`atlas-web::skill_ops`, `library`, `library_pages`):
-- Every create, delete, move or bulk switch is one change through `atlas-web::change`: one
+How it works (`mixtape-web::skill_ops`, `library`, `library_pages`):
+- Every create, delete, move or bulk switch is one change through `mixtape-web::change`: one
   commit per repo, the destination repo first; the placements file is read and written
   inside the change. Turning several skills off, moving and deleting go through a
   confirmation page that lists each folder, record and entry that changes. "Use in… →
@@ -267,7 +267,7 @@ How it works (`atlas-web::skill_ops`, `library`, `library_pages`):
   (`passkey.js`, `Accept: application/json`) gets every refusal as JSON `{error}`
   (`ChangeError::into_response`, `change::form_error`) and shows it in place; any other
   answer makes it post the form again as a plain one.
-- A skill's `skills` CLI record moves with it (`atlas_fs::lock::convert_record`, as T3
+- A skill's `skills` CLI record moves with it (`mixtape_fs::lock::convert_record`, as T3
   Code's `convertRecord`) only when both locks sit in repos Mixtape commits. The global lock
   usually lives in `~/.agents`, outside git: then Mixtape changes neither lock and the
   confirmation says so. A delete drops the record only from a lock Mixtape commits.
@@ -278,7 +278,7 @@ How it works (`atlas-web::skill_ops`, `library`, `library_pages`):
   at most 256 KB, and renders `.md` through the sanitiser; scripts are flagged (by name or
   execute bit), never run.
 - Signed in, any other text file can be edited, and files added, renamed or deleted
-  (`atlas_fs::skill_files`, `atlas-web::skill_files`): one commit each, only inside the
+  (`mixtape_fs::skill_files`, `mixtape-web::skill_files`): one commit each, only inside the
   skill's folder, never through a link or into a hidden name, text up to 256 KiB, execute
   bits kept (new files are not executable), `SKILL.md` never renamed or deleted, and a skill
   machines would install stays installable.
@@ -286,8 +286,8 @@ How it works (`atlas-web::skill_ops`, `library`, `library_pages`):
 ## Updates
 
 **Check for updates** (Skills page, signed in; never automatic) compares each store skill
-that has a `skills` CLI lock record from GitHub with its source (`atlas-web::updates`,
-records from `atlas_fs::lock`). Global skills (knowledge, public) use the global lock
+that has a `skills` CLI lock record from GitHub with its source (`mixtape-web::updates`,
+records from `mixtape_fs::lock`). Global skills (knowledge, public) use the global lock
 (`$XDG_STATE_HOME/skills/.skill-lock.json`, else `~/.agents/.skill-lock.json`), project
 skills their repo's `skills-lock.json`. A check lists each source repo's tree once through
 GitHub's API without signing in (at most 20 repos, four at a time, 10 s and size limits;
@@ -316,7 +316,7 @@ are never run; everything is checked against its git SHA and shown escaped.
 
 ## What is not here yet
 
-- Bringing in items found only on other machines: atlasd reports them (`Report::outside`:
+- Bringing in items found only on other machines: mixtaped reports them (`Report::outside`:
   name, path, own folder / link / broken, link target and exact digest, up to 300 per
   pass); the content has to reach the hub through Local Mixtape or a reviewed upload (debt).
 - MCP tools for agents to manage skills: writes need the owner's passkey, so agent-driven

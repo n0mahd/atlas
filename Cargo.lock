@@ -294,200 +294,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "atlas-client"
-version = "0.1.0"
-dependencies = [
- "atlas-core",
- "atlas-fs",
- "atlas-git",
- "atlas-harness",
- "atlas-verify",
- "base64 0.23.1",
- "p256 0.14.0",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.11.2",
- "tempfile",
- "toml 1.2.3+spec-1.1.0",
-]
-
-[[package]]
-name = "atlas-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "atlas-fs"
-version = "0.1.0"
-dependencies = [
- "atlas-core",
- "atlas-harness",
- "atlas-keystore",
- "cap-std",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha1",
- "sha2 0.11.2",
- "tempfile",
- "thiserror 2.0.21",
- "toml 1.2.3+spec-1.1.0",
- "toml_edit",
-]
-
-[[package]]
-name = "atlas-gateway"
-version = "0.1.0"
-dependencies = [
- "atlas-core",
- "atlas-fs",
- "atlas-keystore",
- "axum",
- "base64 0.23.1",
- "bytes",
- "futures-util",
- "reqwest",
- "rmcp",
- "serde",
- "serde_json",
- "sha2 0.11.2",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml 1.2.3+spec-1.1.0",
- "tower",
- "tracing",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "atlas-git"
-version = "0.1.0"
-dependencies = [
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "atlas-harness"
-version = "0.1.0"
-dependencies = [
- "atlas-core",
- "serde_json",
- "thiserror 2.0.21",
- "toml_edit",
-]
-
-[[package]]
-name = "atlas-hub"
-version = "0.1.0"
-dependencies = [
- "atlas-fs",
- "atlas-gateway",
- "atlas-keystore",
- "atlas-signer",
- "atlas-tailscale",
- "atlas-web",
- "axum",
- "qrcode",
- "rpassword",
- "serde",
- "tempfile",
- "tokio",
- "toml 1.2.3+spec-1.1.0",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "atlas-keystore"
-version = "0.1.0"
-dependencies = [
- "age",
- "atlas-core",
- "tempfile",
- "thiserror 2.0.21",
- "zeroize",
-]
-
-[[package]]
-name = "atlas-signer"
-version = "0.1.0"
-dependencies = [
- "atlas-core",
- "serde",
- "serde_json",
- "sha2 0.11.2",
- "tempfile",
- "thiserror 2.0.21",
- "webauthn-rs",
-]
-
-[[package]]
-name = "atlas-tailscale"
-version = "0.1.0"
-dependencies = [
- "axum",
- "tokio",
-]
-
-[[package]]
-name = "atlas-verify"
-version = "0.1.0"
-dependencies = [
- "atlas-core",
- "base64 0.23.1",
- "ciborium",
- "ed25519-dalek",
- "p256 0.14.0",
- "serde",
- "serde_json",
- "sha2 0.11.2",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "atlas-web"
-version = "0.1.0"
-dependencies = [
- "ammonia",
- "askama",
- "atlas-core",
- "atlas-fs",
- "atlas-gateway",
- "atlas-git",
- "atlas-harness",
- "atlas-keystore",
- "atlas-signer",
- "atlas-tailscale",
- "atlas-verify",
- "atlas-web",
- "axum",
- "base64 0.23.1",
- "diffy",
- "form_urlencoded",
- "p256 0.14.0",
- "pulldown-cmark",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.11.2",
- "tempfile",
- "tokio",
- "toml 1.2.3+spec-1.1.0",
- "tower",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2562,6 +2368,200 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "mixtape-client"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "mixtape-core",
+ "mixtape-fs",
+ "mixtape-git",
+ "mixtape-harness",
+ "mixtape-verify",
+ "p256 0.14.0",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
+name = "mixtape-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "mixtape-fs"
+version = "0.1.0"
+dependencies = [
+ "cap-std",
+ "mixtape-core",
+ "mixtape-harness",
+ "mixtape-keystore",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha1",
+ "sha2 0.11.2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 1.2.3+spec-1.1.0",
+ "toml_edit",
+]
+
+[[package]]
+name = "mixtape-gateway"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "bytes",
+ "futures-util",
+ "mixtape-core",
+ "mixtape-fs",
+ "mixtape-keystore",
+ "reqwest",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tower",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "mixtape-git"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "mixtape-harness"
+version = "0.1.0"
+dependencies = [
+ "mixtape-core",
+ "serde_json",
+ "thiserror 2.0.21",
+ "toml_edit",
+]
+
+[[package]]
+name = "mixtape-hub"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "mixtape-fs",
+ "mixtape-gateway",
+ "mixtape-keystore",
+ "mixtape-signer",
+ "mixtape-tailscale",
+ "mixtape-web",
+ "qrcode",
+ "rpassword",
+ "serde",
+ "tempfile",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "mixtape-keystore"
+version = "0.1.0"
+dependencies = [
+ "age",
+ "mixtape-core",
+ "tempfile",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "mixtape-signer"
+version = "0.1.0"
+dependencies = [
+ "mixtape-core",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "webauthn-rs",
+]
+
+[[package]]
+name = "mixtape-tailscale"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "tokio",
+]
+
+[[package]]
+name = "mixtape-verify"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "ciborium",
+ "ed25519-dalek",
+ "mixtape-core",
+ "p256 0.14.0",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "mixtape-web"
+version = "0.1.0"
+dependencies = [
+ "ammonia",
+ "askama",
+ "axum",
+ "base64 0.23.1",
+ "diffy",
+ "form_urlencoded",
+ "mixtape-core",
+ "mixtape-fs",
+ "mixtape-gateway",
+ "mixtape-git",
+ "mixtape-harness",
+ "mixtape-keystore",
+ "mixtape-signer",
+ "mixtape-tailscale",
+ "mixtape-verify",
+ "mixtape-web",
+ "p256 0.14.0",
+ "pulldown-cmark",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "tempfile",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tower",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

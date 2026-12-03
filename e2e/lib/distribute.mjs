@@ -1,4 +1,4 @@
-// Helpers for the distribution journeys: Send, pairing, installing atlasd and reading
+// Helpers for the distribution journeys: Send, pairing, installing mixtaped and reading
 // what it wrote on a fake machine. Everything a machine runs gets that machine's HOME.
 
 import { execFileSync, spawn } from "node:child_process";
@@ -8,7 +8,7 @@ import path from "node:path";
 import { expect } from "@playwright/test";
 import { BIN, git, sandboxEnv } from "./world.mjs";
 
-/** The folder whose presence makes atlasd treat a harness as set up (Layout::marker). */
+/** The folder whose presence makes mixtaped treat a harness as set up (Layout::marker). */
 export const MARKERS = {
   claude: ".claude",
   codex: ".codex",
@@ -109,13 +109,13 @@ export const NOTHING_NEW = "Your machines already have everything.";
 
 // ---------------------------------------------------------------- the machine's side
 
-/** Puts the debug atlasd where the hub hands builds out, as the owner would after a build. */
+/** Puts the debug mixtaped where the hub hands builds out, as the owner would after a build. */
 export function publishBuild(world) {
   const arch = { x64: "x86_64", arm64: "aarch64" }[os.arch()] ?? os.arch();
   const dist = path.join(world.state, "dist");
   fs.mkdirSync(dist, { recursive: true });
-  const file = path.join(dist, `atlasd-linux-${arch}`);
-  fs.copyFileSync(path.join(BIN, "atlasd"), file);
+  const file = path.join(dist, `mixtaped-linux-${arch}`);
+  fs.copyFileSync(path.join(BIN, "mixtaped"), file);
   return { arch, file };
 }
 
@@ -172,7 +172,7 @@ exec env -i PATH="${shims}:/usr/local/bin:/usr/bin:/bin" HOME="$home" USER=verif
 
 /**
  * Runs a program without blocking: the proxy in front of the hub lives in this process,
- * so a synchronous child that talks to the hub (as `machine().atlasd` does) would wait
+ * so a synchronous child that talks to the hub (as `machine().mixtaped` does) would wait
  * on a proxy that can't answer. Resolves to `{ code, out }` with stdout and stderr.
  */
 export function run(program, args, { env, timeout = 90000 } = {}) {
@@ -190,32 +190,32 @@ export function run(program, args, { env, timeout = 90000 } = {}) {
   });
 }
 
-/** `atlasd ...args` as machine `m`; `path` puts extra folders first on its PATH. */
-export function atlasd(m, args, { path: extra } = {}) {
+/** `mixtaped ...args` as machine `m`; `path` puts extra folders first on its PATH. */
+export function mixtaped(m, args, { path: extra } = {}) {
   const env = sandboxEnv(m.home, extra ? { PATH: `${extra}:${process.env.PATH}` } : {});
-  return run(path.join(BIN, "atlasd"), args, { env });
+  return run(path.join(BIN, "mixtaped"), args, { env });
 }
 
 /** Runs a shell command as machine `m` (its HOME, its hostname, systemctl shimmed). */
 export const runAsMachine = (fake, m, command) => run(fake.runAs, [m.name, m.home, command]);
 
-/** `atlas-hub ...args` as the hub's user, with the world's extra environment. */
+/** `mixtape-hub ...args` as the hub's user, with the world's extra environment. */
 export const hubCommand = (world, ...args) =>
-  run(path.join(BIN, "atlas-hub"), args, {
-    env: sandboxEnv(world.home, { ...world.env, ATLAS_HUB_CONFIG: world.config }),
+  run(path.join(BIN, "mixtape-hub"), args, {
+    env: sandboxEnv(world.home, { ...world.env, MIXTAPE_HUB_CONFIG: world.config }),
     timeout: 240000,
   });
 
 /** Pairs machine `m` with a fresh code from the Machines page. */
 export async function pairMachine(owner, world, m) {
   const { code } = await pairCode(owner);
-  const r = await atlasd(m, ["pair", world.url, code, "--machine", m.name]);
+  const r = await mixtaped(m, ["pair", world.url, code, "--machine", m.name]);
   expect(r.code, r.out).toBe(0);
   return r;
 }
 
-/** A machine's harness files: everything but atlasd's own copies and state. */
-export const harnessFiles = (m) => tree(m.home, [".local/share/atlas", ".local/state/atlas-client"]);
+/** A machine's harness files: everything but mixtaped's own copies and state. */
+export const harnessFiles = (m) => tree(m.home, [".local/share/mixtape", ".local/state/mixtape-client"]);
 
 /** The local copy of a source on a machine. */
-export const copy = (m, rel) => path.join(m.home, ".local/share/atlas/sources", rel);
+export const copy = (m, rel) => path.join(m.home, ".local/share/mixtape/sources", rel);

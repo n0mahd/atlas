@@ -1,12 +1,12 @@
-// Bringing things into Atlas (documents/skills.md, "Bringing things in"): the Outside Atlas
+// Bringing things into Mixtape (documents/skills.md, "Bringing things in"): the Outside Mixtape
 // parts of Skills, Memory and Hooks, Compare, Leave it outside, and Tidy up. Requests
 // carry an item's key, never a path; each action is one change with one commit per repo.
-// On the hub only the store changes: the originals stay until atlasd on each machine
-// replaces exact copies with Atlas's links (not driven here; see the Gaps).
+// On the hub only the store changes: the originals stay until mixtaped on each machine
+// replaces exact copies with Mixtape's links (not driven here; see the Gaps).
 //
 // Seed, all on the hub's own machine: Claude Code with a real skill folder (pr-review), a
 // link to a folder elsewhere in the home (shell-style), a hand-made hook and per-repo
-// memory for shop; Codex with a different copy of Atlas's pdf-tools; Pi with lint-notes;
+// memory for shop; Codex with a different copy of Mixtape's pdf-tools; Pi with lint-notes;
 // ~/.agents with scratchpad.
 
 import fs from "node:fs";
@@ -81,11 +81,11 @@ const shop = (world) => path.join(world.projectsDir, "shop");
 /** Signed updates the hub has stored for machines. */
 const signed = (world) => fs.readdirSync(path.join(world.state, "releases")).length;
 
-test("Outside Atlas lists what agents have that Atlas doesn't; Bring into Atlas copies one into Global", async ({ owner, world }) => {
+test("Outside Mixtape lists what agents have that Mixtape doesn't; Bring into Mixtape copies one into Global", async ({ owner, world }) => {
   await owner.goto("/skills");
   const names = await owner.locator("section#outside .row-name").allInnerTexts();
   for (const n of ["pr-review", "shell-style", "pdf-tools", "lint-notes", "scratchpad"]) expect(names, n).toContain(n);
-  await shot(owner, "outside Atlas");
+  await shot(owner, "outside Mixtape");
 
   const row = outsideRow(owner, "pr-review");
   await row.locator("summary").click();
@@ -99,14 +99,14 @@ test("Outside Atlas lists what agents have that Atlas doesn't; Bring into Atlas 
   expect(commit.files).toEqual(["skills/pr-review/SKILL.md"]);
   expect(atHead(world, world.knowledge, "skills/pr-review/SKILL.md")).toBe(PR_REVIEW.trimEnd());
   expect(remoteHead(world, "Knowledge"), "sent").toBe(commit.sha);
-  // The original stays on this machine until atlasd swaps it for Atlas's link.
+  // The original stays on this machine until mixtaped swaps it for Mixtape's link.
   expect(read(path.join(world.home, ".claude/skills/pr-review/SKILL.md"))).toBe(PR_REVIEW);
   await expect(outsideRow(owner, "pr-review")).toHaveCount(0);
   await expect(owner.locator("section#global .row-name", { hasText: /^pr-review$/ })).toHaveCount(1);
 });
 
-test("Compare shows both copies; Keep Atlas's changes nothing, Take this machine's replaces it", async ({ owner, world }) => {
-  const atlasCopy = read(path.join(world.knowledge, "skills/pdf-tools/SKILL.md"));
+test("Compare shows both copies; Keep Mixtape's changes nothing, Take this machine's replaces it", async ({ owner, world }) => {
+  const mixtapeCopy = read(path.join(world.knowledge, "skills/pdf-tools/SKILL.md"));
   const before = lastCommit(world, world.knowledge).sha;
   await owner.goto("/skills");
   const row = outsideRow(owner, "pdf-tools");
@@ -118,7 +118,7 @@ test("Compare shows both copies; Keep Atlas's changes nothing, Take this machine
   await shot(owner, "compare pdf-tools");
 
   await owner.getByRole("link", { name: "Keep Mixtape's" }).click();
-  expect(lastCommit(world, world.knowledge).sha, "keeping Atlas's commits nothing").toBe(before);
+  expect(lastCommit(world, world.knowledge).sha, "keeping Mixtape's commits nothing").toBe(before);
 
   await owner.goto("/skills");
   await outsideRow(owner, "pdf-tools").locator("summary").click();
@@ -129,7 +129,7 @@ test("Compare shows both copies; Keep Atlas's changes nothing, Take this machine
   expect(commit.sha).not.toBe(before);
   expect(commit.files).toEqual(["skills/pdf-tools/SKILL.md"]);
   expect(atHead(world, world.knowledge, "skills/pdf-tools/SKILL.md")).toBe(PDF_THEIRS.trimEnd());
-  expect(atHead(world, world.knowledge, "skills/pdf-tools/SKILL.md")).not.toBe(atlasCopy.trimEnd());
+  expect(atHead(world, world.knowledge, "skills/pdf-tools/SKILL.md")).not.toBe(mixtapeCopy.trimEnd());
   expect(remoteHead(world, "Knowledge")).toBe(commit.sha);
 });
 
@@ -140,8 +140,8 @@ test("Leave it outside records the item in [keep] and stops offering it", async 
   await press(owner, row.getByRole("button", { name: "Leave it outside" }), /\/skills/);
   await shot(owner, "scratchpad left outside");
   const commit = lastCommit(world, world.knowledge);
-  expect(commit.subject).toMatch(/^Leave .*scratchpad.* outside Atlas$/);
-  expect(commit.files).toEqual(["atlas/placements.toml"]);
+  expect(commit.subject).toMatch(/^Leave .*scratchpad.* outside Mixtape$/);
+  expect(commit.files).toEqual(["mixtape/placements.toml"]);
   expect(tomlTable(placements(world), "keep")).toContain('"skill:~/.agents/skills/scratchpad"');
   await expect(outsideRow(owner, "scratchpad")).toHaveCount(0);
   // Its folder is still where it was.
@@ -166,7 +166,7 @@ test("a note, then all notes, come into memory/projects byte for byte", async ({
   await owner.goto("/memory");
   const outside = owner.locator("section#outside");
   await expect(outside).toContainText("coupon-bug.md");
-  await shot(owner, "memory outside Atlas");
+  await shot(owner, "memory outside Mixtape");
   await press(owner, outside.getByRole("button", { name: "Bring coupon-bug.md into Mixtape" }), /\/memory/);
   await shot(owner, "coupon-bug brought in");
   let commit = lastCommit(world, world.knowledge);
@@ -190,7 +190,7 @@ test("Bring all in on Hooks brings every hand-made hook, through Check before se
   const outside = owner.locator("section#outside");
   await expect(outside).toContainText(STOP_CMD);
   await expect(outside).toContainText(STOP_CMD_2);
-  await shot(owner, "hooks outside Atlas");
+  await shot(owner, "hooks outside Mixtape");
   manualReview(owner);
   try {
     await press(owner, outside.getByRole("button", { name: "Bring all in" }), /\/send\/review\//);
@@ -225,7 +225,7 @@ test("bringing one hook in commits it as hook.toml and run.sh and stops at Check
   await row.locator("summary").click();
   await expect(row.locator("pre.ink-block")).toHaveText(HOOK_CMD);
   await row.getByLabel("Name").fill("fmt");
-  await shot(owner, "hook outside Atlas");
+  await shot(owner, "hook outside Mixtape");
   manualReview(owner);
   try {
     await press(owner, row.getByRole("button", { name: "Bring into Mixtape" }), /\/send\/review\//);
@@ -242,7 +242,7 @@ test("bringing one hook in commits it as hook.toml and run.sh and stops at Check
     expect(toml).toMatch(/^matcher = "Edit\|Write"$/m);
     expect(toml).toMatch(/^timeout = 30$/m);
     expect(toml).toMatch(/^harnesses = \["claude-code"\]$/m);
-    expect(atHead(world, world.knowledge, "hooks/fmt/run.sh")).toBe(`#!/bin/sh\n# Brought into Atlas from ~/.claude/settings.json (PostToolUse).\n${HOOK_CMD}`);
+    expect(atHead(world, world.knowledge, "hooks/fmt/run.sh")).toBe(`#!/bin/sh\n# Brought into Mixtape from ~/.claude/settings.json (PostToolUse).\n${HOOK_CMD}`);
     expect(git(world, world.knowledge, "ls-files", "-s", "hooks/fmt/run.sh")).toMatch(/^100755 /);
     // Decision 0040: Knowledge is pushed so the update can pin it, but nothing is signed
     // for the machines until the owner has looked and pressed Send.
@@ -257,18 +257,18 @@ test("bringing one hook in commits it as hook.toml and run.sh and stops at Check
   }
 });
 
-test("a hook already brought into Atlas isn't offered again", async ({ owner, world }) => {
+test("a hook already brought into Mixtape isn't offered again", async ({ owner, world }) => {
   await owner.goto("/hooks");
   const outside = owner.locator("section#outside");
   await shot(owner, "hooks after bringing every one in");
-  // Every hand-made hook is now in Atlas, so none is offered to bring in.
+  // Every hand-made hook is now in Mixtape, so none is offered to bring in.
   await expect(outside.getByRole("button", { name: "Bring into Mixtape" })).toHaveCount(0, { timeout: 2000 });
   await expect(outside.getByRole("button", { name: "Bring all in" })).toHaveCount(0, { timeout: 2000 });
 });
 
 test("Tidy up plans each change, compares copies, and runs as one commit per repo", async ({ owner, world }) => {
   // Since the page last loaded: a project copy of a Global skill with one line more, a
-  // real folder in the project's .claude/skills, and a new skill outside Atlas.
+  // real folder in the project's .claude/skills, and a new skill outside Mixtape.
   write(path.join(shop(world), ".agents/skills/review/SKILL.md"), skillMd("review", "Review code for correctness", "Use review when asked.\n\nShop: check prices are in cents."));
   write(path.join(shop(world), ".claude/skills/test-data/SKILL.md"), skillMd("test-data", "Make realistic test orders"));
   commitSeed(world, shop(world), "Add review and test-data", false);

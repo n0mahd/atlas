@@ -1,7 +1,7 @@
-// Updates: atlasd applies only what the owner's passkey signed. The owner sends through
+// Updates: mixtaped applies only what the owner's passkey signed. The owner sends through
 // the UI. A compromised hub is played at the public interface: it answers a machine's
 // GET /api/release with whatever it likes (interceptRelease). A compromised git host
-// rewrites the bare remote. atlasd must exit non-zero, say why, and write nothing.
+// rewrites the bare remote. mixtaped must exit non-zero, say why, and write nothing.
 
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -10,7 +10,7 @@ import zlib from "node:zlib";
 import { test, expect, shot } from "../../lib/owner.mjs";
 import { git } from "../../lib/world.mjs";
 import {
-  atlasd,
+  mixtaped,
   decodeRelease,
   forgeSignature,
   gitInternals,
@@ -28,28 +28,28 @@ test.describe.configure({ mode: "serial" });
 let good; // a machine that follows the owner's updates throughout
 const sent = {}; // each signed update as the hub served it, by number
 
-/** Atlas's own bookkeeping: git's files in its copies, and the lock one pass holds. */
-const atlasOwn = (rel) => gitInternals(rel) || rel === ".local/share/atlas/sources/.lock";
+/** Mixtape's own bookkeeping: git's files in its copies, and the lock one pass holds. */
+const mixtapeOwn = (rel) => gitInternals(rel) || rel === ".local/share/mixtape/sources/.lock";
 
-/** Runs atlasd while the hub serves `forge(real)`; checks it refused and wrote nothing. */
+/** Runs mixtaped while the hub serves `forge(real)`; checks it refused and wrote nothing. */
 async function expectRefused(world, m, forge, reason) {
-  const before = tree(m.home, atlasOwn);
+  const before = tree(m.home, mixtapeOwn);
   const restore = forge ? interceptRelease(world, forge) : () => {};
   let r;
   try {
-    r = await atlasd(m, "run");
+    r = await mixtaped(m, "run");
   } finally {
     restore();
   }
   expect(r.code, r.out).not.toBe(0);
   expect(r.out).toMatch(reason);
-  expect(tree(m.home, atlasOwn), "atlasd wrote nothing").toEqual(before);
+  expect(tree(m.home, mixtapeOwn), "mixtaped wrote nothing").toEqual(before);
   return r.out;
 }
 
-/** The harness files a run wrote: everything but atlasd's own config, state and copies. */
+/** The harness files a run wrote: everything but mixtaped's own config, state and copies. */
 const harnessFiles = (m) =>
-  Object.keys(tree(m.home, (rel) => /^\.(config\/atlas|local\/state\/atlas-client|local\/share\/atlas)(\/|$)/.test(rel) || rel === ".gitconfig"));
+  Object.keys(tree(m.home, (rel) => /^\.(config\/mixtape|local\/state\/mixtape-client|local\/share\/mixtape)(\/|$)/.test(rel) || rel === ".gitconfig"));
 
 /** A release with `manifest` as its bytes, signed by `privateKey` under `credentialId`. */
 function forged(world, manifest, privateKey, credentialId) {
@@ -68,7 +68,7 @@ test("the owner sends update 1 and a paired machine applies it", async ({ owner,
   await shot(owner, "pairing command shown once");
   sent[1] = await servedRelease(world, good);
   expect(sent[1].number).toBe(1);
-  const r = await atlasd(good, "run");
+  const r = await mixtaped(good, "run");
   expect(r.code, r.out).toBe(0);
   expect(r.out).toContain("Update 1 is applied.");
   expect(harnessFiles(good).length, "a real run writes harness files").toBeGreaterThan(0);
@@ -107,7 +107,7 @@ test("compromised hub: an update signed by a key the machine never enrolled is r
   const ownerKey = crypto.createPrivateKey({ key: Buffer.from(cred.privateKey, "base64"), format: "der", type: "pkcs8" });
   const control = await pairedMachine(world, "control", await pairCodeFromUi(owner));
   const restore = interceptRelease(world, () => forged(world, next, ownerKey, ownerId));
-  const r = await atlasd(control, "run").finally(restore);
+  const r = await mixtaped(control, "run").finally(restore);
   expect(r.code, r.out).toBe(0);
   expect(r.out).toContain("Update 2 is applied.");
 });
@@ -124,7 +124,7 @@ test("the owner sends update 2 from an edit; the machine applies it", async ({ o
   await shot(owner, "saved and sent as update 2");
   sent[2] = await servedRelease(world, good);
   expect(sent[2].number).toBe(2);
-  const r = await atlasd(good, "run");
+  const r = await mixtaped(good, "run");
   expect(r.code, r.out).toBe(0);
   expect(r.out).toContain("Update 2 is applied.");
   expect(git(world, world.knowledge, "log", "-1", "--format=%s")).not.toBe("Seed");
@@ -133,7 +133,7 @@ test("the owner sends update 2 from an edit; the machine applies it", async ({ o
 test("compromised hub: replaying update 1 after update 2 is refused", async ({ world }) => {
   await expectRefused(world, good, () => sent[1], /refused update 1: it is older than update 2, which is already applied \(no rollbacks\)/);
   await expectRefused(world, good, () => ({ ...sent[1], number: 3 }), /refused update 3: it is labelled 3 but its manifest says 1/);
-  const status = await atlasd(good, "status");
+  const status = await mixtaped(good, "status");
   expect(status.out).toContain("Last applied update: 2");
 });
 
@@ -153,12 +153,12 @@ function forcePushEvil(world) {
 test("compromised git host: a force-pushed main changes nothing a machine gets", async ({ owner, world }) => {
   const pinned = decodeRelease(sent[2]).manifest.sources[0];
   expect(forcePushEvil(world)).not.toBe(pinned.commit);
-  // While the pinned commit still exists on the remote, atlasd uses it, not main.
+  // While the pinned commit still exists on the remote, mixtaped uses it, not main.
   const m = await pairedMachine(world, "mirror", await pairCodeFromUi(owner));
-  const r = await atlasd(m, "run");
+  const r = await mixtaped(m, "run");
   expect(r.code, r.out).toBe(0);
-  expect(m.read(".local/share/atlas/sources/knowledge/AGENTS.md")).not.toContain("EVIL");
-  expect(git(world, path.join(m.home, ".local/share/atlas/sources/knowledge"), "rev-parse", "HEAD")).toBe(pinned.commit);
+  expect(m.read(".local/share/mixtape/sources/knowledge/AGENTS.md")).not.toContain("EVIL");
+  expect(git(world, path.join(m.home, ".local/share/mixtape/sources/knowledge"), "rev-parse", "HEAD")).toBe(pinned.commit);
 });
 
 test("compromised git host: the pinned commit gone from the remote is refused", async ({ owner, world }) => {
@@ -183,8 +183,8 @@ test("compromised git host: a different commit stored under the pinned id is ref
   fs.writeFileSync(file, zlib.deflateSync(raw));
   const fresh = await pairedMachine(world, "substituted", await pairCodeFromUi(owner));
   const out = await expectRefused(world, fresh, null, /refused update 2: /);
-  // git's own object check fails before atlasd compares trees; either way it's refused.
-  test.info().annotations.push({ type: "atlasd said", description: out.split("\n").find((l) => l.includes("refused update")) });
+  // git's own object check fails before mixtaped compares trees; either way it's refused.
+  test.info().annotations.push({ type: "mixtaped said", description: out.split("\n").find((l) => l.includes("refused update")) });
   expect(harnessFiles(fresh)).toEqual([]);
 });
 

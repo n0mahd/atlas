@@ -1,0 +1,519 @@
+//! MCP servers: each present harness's own MCP file, and for Claude Code the plugin folder
+//! Mixtape owns (decision 0055). Deciding is `mixtape_harness::mcp`'s; this reads the files.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use mixtape_core::catalog::mcp::{LocalServer, expand_home, paths_named};
+use mixtape_core::kernel::HarnessKind;
+use mixtape_harness::mcp::{
+    CLAUDE_PLUGIN_DIR, ClaudePlugin, Known, McpEntry, PLUGIN_FILES, claude_plugin,
+    claude_user_servers, fingerprint, is_mixtape_plugin, managed_servers, mcp_config,
+    opencode_servers, reads_token_file, render_mcp_known,
+};
+use mixtape_harness::{Change, Layout};
+
+use super::{Action, MAX_FILE, Plan, Said, Step};
+
+/// Why a config file wasn't read.
+enum ConfigError {
+    Link,
+    NotSmallFile,
+    Io(io::Error),
+}
+
+/// A file's bytes, None when it is missing. Links, folders and files over 1 MiB aren't read.
+fn read_config(path: &Path) -> Result<Option<Vec<u8>>, ConfigError> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(ConfigError::Io(e)),
+        Ok(m) if m.file_type().is_symlink() => Err(ConfigError::Link),
+        Ok(m) if !m.is_file() || m.len() > MAX_FILE => Err(ConfigError::NotSmallFile),
+        Ok(_) => fs::read(path).map(Some).map_err(ConfigError::Io),
+    }
+}
+
+/// mixtaped's record of the Codex servers it wrote, under the home: Codex drops Mixtape's
+/// comment marks when it rewrites its config, so the record says which tables are Mixtape's.
+pub const CODEX_RECORD: &str = ".local/state/mixtape-client/codex-mcp.json";
+
+/// The record as read; a missing or unreadable one is empty.
+fn read_known(home: &Path) -> (Option<Vec<u8>>, Known) {
+    let bytes = read_config(&home.join(CODEX_RECORD)).ok().flatten();
+    let known = bytes
+        .as_deref()
+        .and_then(|b| serde_json::from_slice(b).ok())
+        .unwrap_or_default();
+    (bytes, known)
+}
+
+/// The record after this run: each server Mixtape now has in the file, with what it wrote
+/// before (a few, in case a write failed) and what it writes now.
+fn next_known(
+    old: &Known,
+    entries: &[McpEntry],
+    hand_made: &[String],
+    leave: &BTreeSet<String>,
+) -> Known {
+    let mut next = Known::new();
+    for e in entries
+        .iter()
+        .filter(|e| !hand_made.iter().any(|h| h == e.name.as_str()))
+    {
+        let now = fingerprint(e);
+        let mut fps = old.get(e.name.as_str()).cloned().unwrap_or_default();
+        fps.remove(&now);
+        let mut fps: BTreeSet<String> = fps.into_iter().take(3).collect();
+        fps.insert(now);
+        next.insert(e.name.to_string(), fps);
+    }
+    for name in leave {
+        if let Some(fps) = old.get(name) {
+            next.insert(name.clone(), fps.clone());
+        }
+    }
+    next
+}
+
+/// "adds notes; removes cua", from the names Mixtape had in a file and will have after.
+fn detail(before: &[String], after: &[String], edits_in_place: bool) -> String {
+    let list = |names: Vec<&String>| {
+        names
+            .iter()
+            .map(|n| n.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let added: Vec<&String> = after.iter().filter(|n| !before.contains(n)).collect();
+    let removed: Vec<&String> = before.iter().filter(|n| !after.contains(n)).collect();
+    let mut parts = Vec::new();
+    if edits_in_place {
+        parts.push("edits the file in place".to_owned());
+    }
+    if !added.is_empty() {
+        parts.push(format!("adds {}", list(added)));
+    }
+    if !removed.is_empty() {
+        parts.push(format!("removes {}", list(removed)));
+    }
+    parts.join("; ")
+}
+use crate::desired::McpDesired;
+use crate::display;
+
+/// Claude Code's own config, read only for servers set up there by hand.
+const CLAUDE_JSON: &str = ".claude.json";
+/// `OpenCode`'s other global config, read only for the same reason.
+const OPENCODE_JSON: &str = ".config/opencode/opencode.json";
+
+/// The server with `~/` and `$HOME/` expanded to this login's home.
+fn resolve(s: &LocalServer, home: &str) -> McpEntry {
+    McpEntry {
+        name: s.name.clone(),
+        command: expand_home(&s.command, home),
+        args: s.args.iter().map(|a| expand_home(a, home)).collect(),
+        env: s
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), expand_home(v, home)))
+            .collect(),
+        gateway: None,
+    }
+}
+
+/// What a step found when `edit_config` ran it, read back by [`finish`].
+#[derive(Default)]
+struct Found {
+    ran: bool,
+    hand_made: Vec<String>,
+}
+
+/// One agent's MCP file, planned as a step; [`finish`] reports what it found.
+pub(super) struct Pending {
+    kind: HarnessKind,
+    shown: String,
+    entries: Vec<McpEntry>,
+    leave: BTreeSet<String>,
+    known: Known,
+    record_bytes: Option<Vec<u8>>,
+    found: Rc<RefCell<Found>>,
+}
+
+/// Plans Claude Code's plugin now, and returns a step for every other present agent's MCP
+/// file, to run with whatever else Mixtape writes in that file (its skill switches).
+pub(super) fn plan(
+    plan: &mut Plan,
+    home: &Path,
+    harnesses: &[&Layout],
+    desired: &McpDesired,
+    unpinned: &mixtape_fs::mcp::Unpinned,
+) -> (BTreeMap<PathBuf, Step>, Vec<Pending>) {
+    let home_str = home.to_string_lossy();
+    let usable: Vec<&LocalServer> = desired
+        .servers
+        .iter()
+        .filter(|s| {
+            // A server whose `requires` path is missing here isn't set up on this machine.
+            let missing = s
+                .requires
+                .iter()
+                .any(|r| {
+                    crate::fsx::missing_here(
+                        Path::new(&expand_home(r, &home_str)),
+                        crate::fsx::Need::Exists,
+                    )
+                    .is_some()
+                });
+            if missing {
+                // The path isn't repeated: a report is no place for what an entry holds.
+                plan.conflicts.push(format!(
+                    "MCP server {} isn't set up on this machine: a path it requires is missing",
+                    s.name
+                ));
+                plan.mcp.skipped.insert(s.name.to_string());
+                return false;
+            }
+            // What runs must be what the owner checked, and files in a repo can change
+            // without that showing: slice 1 runs nothing from Mixtape's copies or any
+            // checkout of the knowledge or public skills repo.
+            let from_repo = unpinned.holds(&paths_named(s, &home_str));
+            if from_repo {
+                plan.conflicts.push(format!(
+                    "MCP server {} refused: it runs files from a repo, which machines don't run MCP servers from yet; install them on the machine and point to them there",
+                    s.name
+                ));
+                plan.mcp.skipped.insert(s.name.to_string());
+                return false;
+            }
+            true
+        })
+        .collect();
+    let mut steps = BTreeMap::new();
+    let mut pending = Vec::new();
+    for layout in harnesses {
+        let kind = layout.kind;
+        let Some(file) = mcp_config(kind) else {
+            continue;
+        };
+        let mut entries: Vec<McpEntry> = usable
+            .iter()
+            .filter(|s| s.wants(kind))
+            .map(|s| resolve(s, &home_str))
+            .collect();
+        // Hub and remote servers: only the gateway's address and a reference to this
+        // login's token files, for the agents that read a token from a file.
+        if reads_token_file(kind)
+            && let Some(access) = &desired.access
+        {
+            entries.extend(
+                desired
+                    .gateway
+                    .iter()
+                    .filter(|s| s.wants(kind) && s.allows_machine(&desired.machine))
+                    .map(|s| McpEntry {
+                        name: s.name.clone(),
+                        command: String::new(),
+                        args: Vec::new(),
+                        env: BTreeMap::new(),
+                        gateway: Some(access.reference(s.name.as_str())),
+                    }),
+            );
+        }
+        if kind == HarnessKind::ClaudeCode {
+            claude(plan, home, &entries);
+        } else {
+            let path = home.join(file);
+            // Without a token, gateway entries written before stay as they are.
+            let mut leave = desired.skipped.clone();
+            if desired.access.is_none() {
+                leave.extend(desired.gateway.iter().map(|s| s.name.to_string()));
+            }
+            let (step, p) = harness_step(plan, home, kind, &path, entries, &leave);
+            steps.insert(path, step);
+            pending.push(p);
+        }
+    }
+    (steps, pending)
+}
+
+/// The step that renders one agent's MCP file.
+fn harness_step(
+    plan: &mut Plan,
+    home: &Path,
+    kind: HarnessKind,
+    config: &Path,
+    mut entries: Vec<McpEntry>,
+    leave: &BTreeSet<String>,
+) -> (Step, Pending) {
+    let shown = display(home, config);
+    if kind == HarnessKind::OpenCode {
+        // OpenCode merges its `.json` with the `.jsonc` Mixtape writes; a server the owner
+        // set up there stays theirs.
+        let other = home.join(OPENCODE_JSON);
+        if let Ok(Some(bytes)) = read_config(&other) {
+            let theirs = opencode_servers(&bytes);
+            entries.retain(|e| {
+                let by_hand = theirs.iter().any(|n| n == e.name.as_str());
+                if by_hand {
+                    plan.conflicts
+                        .push(by_hand_message(e.name.as_str(), &display(home, &other)));
+                    plan.mcp
+                        .by_hand
+                        .entry(kind)
+                        .or_default()
+                        .insert(e.name.to_string());
+                }
+                !by_hand
+            });
+        }
+    }
+    let (record_bytes, known) = if kind == HarnessKind::Codex {
+        read_known(home)
+    } else {
+        (None, Known::new())
+    };
+    let found = Rc::new(RefCell::new(Found::default()));
+    let said = Rc::new(RefCell::new(Said::default()));
+    let render = {
+        let (entries, leave, known) = (entries.clone(), leave.clone(), known.clone());
+        let (found, said) = (Rc::clone(&found), Rc::clone(&said));
+        Box::new(move |current: Option<&[u8]>| {
+            let out = render_mcp_known(kind, current, &entries, &leave, &known)?;
+            let had = current.map_or_else(Vec::new, |b| managed_servers(kind, b));
+            let now = match &out.change {
+                Change::Write(b) => managed_servers(kind, b),
+                Change::Remove => Vec::new(),
+                Change::Unchanged => had.clone(),
+            };
+            *said.borrow_mut() = Said {
+                detail: detail(&had, &now, current.is_some()),
+                // Mixtape's first edit of a file of the agent's own: keep a copy first.
+                keep: current.is_some() && had.is_empty(),
+            };
+            *found.borrow_mut() = Found {
+                ran: true,
+                hand_made: out.hand_made,
+            };
+            Ok(out.change)
+        })
+    };
+    let step = Step {
+        what: "MCP servers",
+        wanted: !entries.is_empty(),
+        rerenders: matches!(kind, HarnessKind::Pi | HarnessKind::Antigravity),
+        render,
+        replaces: None,
+        said: Some(said),
+    };
+    let pending = Pending {
+        kind,
+        shown,
+        entries,
+        leave: leave.clone(),
+        known,
+        record_bytes,
+        found,
+    };
+    (step, pending)
+}
+
+/// After the steps ran: servers set up by hand, and mixtaped's record of Codex's.
+pub(super) fn finish(plan: &mut Plan, home: &Path, pending: Vec<Pending>) {
+    for p in pending {
+        let found = p.found.borrow();
+        if !found.ran {
+            continue;
+        }
+        for name in &found.hand_made {
+            plan.conflicts.push(by_hand_message(name, &p.shown));
+            plan.mcp
+                .by_hand
+                .entry(p.kind)
+                .or_default()
+                .insert(name.clone());
+        }
+        if p.kind != HarnessKind::Codex {
+            continue;
+        }
+        let next = next_known(&p.known, &p.entries, &found.hand_made, &p.leave);
+        if next != p.known {
+            let path = home.join(CODEX_RECORD);
+            plan.ensure_dir(path.parent().unwrap_or(home));
+            let mut bytes = serde_json::to_vec_pretty(&next).unwrap_or_default();
+            bytes.push(b'\n');
+            plan.actions.push(Action::WriteFile {
+                path,
+                was: p.record_bytes.clone(),
+                bytes,
+                why: "remember which Codex MCP servers are Mixtape's",
+                keep: false,
+                reformats: false,
+                replaces: Vec::new(),
+                detail: String::new(),
+            });
+        }
+    }
+}
+
+fn by_hand_message(name: &str, shown: &str) -> String {
+    format!(
+        "MCP server {name} is set up by hand in {shown}, so Mixtape left it alone; remove it there to let Mixtape manage it"
+    )
+}
+
+/// What the plugin folder holds now, if it is Mixtape's: (manifest, `.mcp.json`, only
+/// Mixtape's files in it). Err: it isn't Mixtape's, in words.
+type PluginNow = (Option<Vec<u8>>, Option<Vec<u8>>, bool);
+
+fn names_in(dir: &Path) -> io::Result<BTreeSet<String>> {
+    fs::read_dir(dir)?
+        .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
+        .collect()
+}
+
+fn read_plugin(dir: &Path) -> Result<PluginNow, String> {
+    match fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((None, None, true)),
+        Err(e) => return Err(format!("can't be read: {e}")),
+        Ok(m) if !m.is_dir() => return Err("isn't a folder Mixtape made".to_owned()),
+        Ok(_) => {}
+    }
+    let not_ours = || "isn't Mixtape's (no Mixtape plugin.json in it)".to_owned();
+    let manifest_dir = dir.join(".claude-plugin");
+    if !fs::symlink_metadata(&manifest_dir).is_ok_and(|m| m.is_dir()) {
+        return Err(not_ours());
+    }
+    let manifest = match read_config(&dir.join(PLUGIN_FILES[0])) {
+        Ok(Some(b)) if is_mixtape_plugin(&b) => b,
+        Ok(_) | Err(_) => return Err(not_ours()),
+    };
+    let servers = read_config(&dir.join(PLUGIN_FILES[1])).map_err(|e| match e {
+        ConfigError::Io(e) => format!("can't be read: {e}"),
+        _ => ".mcp.json in it isn't a small regular file".to_owned(),
+    })?;
+    let top = names_in(dir).map_err(|e| format!("can't be read: {e}"))?;
+    let inner = names_in(&manifest_dir).map_err(|e| format!("can't be read: {e}"))?;
+    let only_ours = top
+        .iter()
+        .all(|n| n == ".claude-plugin" || n == ".mcp.json")
+        && inner.iter().all(|n| n == "plugin.json");
+    Ok((Some(manifest), servers, only_ours))
+}
+
+/// Claude Code: the plugin folder, plus a check of `~/.claude.json` (never written).
+fn claude(plan: &mut Plan, home: &Path, entries: &[McpEntry]) {
+    let dir = home.join(CLAUDE_PLUGIN_DIR);
+    let shown = display(home, &dir);
+    if let Some(skills) = dir.parent()
+        && fs::symlink_metadata(skills).is_ok_and(|m| m.file_type().is_symlink())
+    {
+        if !entries.is_empty() {
+            plan.conflicts.push(format!(
+                "{} is a link to another folder, so Mixtape didn't add its MCP plugin there",
+                display(home, skills)
+            ));
+        }
+        return;
+    }
+    let (manifest, servers, only_ours) = match read_plugin(&dir) {
+        Ok(now) => now,
+        Err(why) => {
+            if !entries.is_empty() {
+                plan.conflicts.push(format!(
+                    "{shown} {why}, so Mixtape didn't write Claude Code's MCP servers there"
+                ));
+            }
+            return;
+        }
+    };
+    if let Ok(Some(bytes)) = read_config(&home.join(CLAUDE_JSON)) {
+        let theirs = claude_user_servers(&bytes);
+        for e in entries.iter().filter(|e| theirs.contains(e.name.as_str())) {
+            plan.conflicts.push(format!(
+                "{} is also set up by hand in Claude Code; remove it there to avoid duplicates",
+                e.name
+            ));
+            plan.mcp
+                .by_hand
+                .entry(HarnessKind::ClaudeCode)
+                .or_default()
+                .insert(e.name.to_string());
+        }
+    }
+    let why = "Mixtape's MCP plugin for Claude Code";
+    match claude_plugin(manifest.as_deref(), servers.as_deref(), entries) {
+        Ok(ClaudePlugin::Unchanged) => {}
+        Ok(ClaudePlugin::Write {
+            manifest: new_manifest,
+            servers: new_servers,
+        }) => {
+            plan.ensure_dir(&dir.join(".claude-plugin"));
+            let had = servers
+                .as_deref()
+                .map_or_else(Vec::new, |b| managed_servers(HarnessKind::ClaudeCode, b));
+            let now = new_servers.as_deref().map_or_else(
+                || had.clone(),
+                |b| managed_servers(HarnessKind::ClaudeCode, b),
+            );
+            let olds = [manifest.clone(), servers.clone()];
+            for ((rel, bytes), old) in PLUGIN_FILES
+                .iter()
+                .zip([new_manifest, new_servers])
+                .zip(olds)
+            {
+                if let Some(bytes) = bytes {
+                    let detail = if *rel == PLUGIN_FILES[1] {
+                        detail(&had, &now, false)
+                    } else {
+                        String::new()
+                    };
+                    plan.actions.push(Action::WriteFile {
+                        path: dir.join(rel),
+                        was: old,
+                        bytes,
+                        why,
+                        keep: false,
+                        reformats: false,
+                        replaces: Vec::new(),
+                        detail,
+                    });
+                }
+            }
+        }
+        Ok(ClaudePlugin::Remove) if !only_ours => plan.conflicts.push(format!(
+            "{shown} holds files Mixtape didn't write, so it was left in place"
+        )),
+        Ok(ClaudePlugin::Remove) => {
+            remove_plugin(plan, dir, manifest.as_deref(), servers.as_deref());
+        }
+        Err(e) => plan.conflicts.push(format!("{shown} was left alone: {e}")),
+    }
+}
+
+/// Removes Mixtape's plugin folder: its two files, then the folders, each step re-checked.
+fn remove_plugin(plan: &mut Plan, dir: PathBuf, manifest: Option<&[u8]>, servers: Option<&[u8]>) {
+    let why = "no MCP server is meant for Claude Code";
+    if let Some(servers) = servers {
+        plan.actions.push(Action::RemoveFile {
+            path: dir.join(PLUGIN_FILES[1]),
+            was: servers.to_vec(),
+            keep: false,
+        });
+    }
+    if let Some(manifest) = manifest {
+        plan.actions.push(Action::RemoveFile {
+            path: dir.join(PLUGIN_FILES[0]),
+            was: manifest.to_vec(),
+            keep: false,
+        });
+    }
+    plan.actions.push(Action::RemoveDir {
+        path: dir.join(".claude-plugin"),
+        why,
+    });
+    plan.actions.push(Action::RemoveDir { path: dir, why });
+}

@@ -1,11 +1,11 @@
 ---
 name: verify
-description: Verify Atlas end to end, every feature, and look at it. Starts a throwaway hub and client machines, drives the real UI in Chromium with a real (virtual) passkey, runs real atlasd and real harness binaries, checks security, visuals, accessibility and speed, and leaves screenshots, video and a report. Use after any change to Atlas before saying it works, when asked to verify, test end to end, QA, check visually, or "make sure everything still works", and to keep the feature map current (see Maintain).
+description: Verify Mixtape end to end, every feature, and look at it. Starts a throwaway hub and client machines, drives the real UI in Chromium with a real (virtual) passkey, runs real mixtaped and real harness binaries, checks security, visuals, accessibility and speed, and leaves screenshots, video and a report. Use after any change to Mixtape before saying it works, when asked to verify, test end to end, QA, check visually, or "make sure everything still works", and to keep the feature map current (see Maintain).
 ---
 
-# Verify Atlas
+# Verify Mixtape
 
-Proof that Atlas works is what the owner would see and what lands on their machines, not
+Proof that Mixtape works is what the owner would see and what lands on their machines, not
 green unit tests. This skill runs the product for real, in a sandbox, and makes you look
 at it.
 
@@ -19,7 +19,7 @@ Each spec file gets its own **world** (`e2e/lib/world.mjs`), built from scratch 
 
 - Knowledge, public Skills and a `shop` project as git repos with local bare remotes
   (`e2e/lib/seed.mjs`), so saves commit and Send pushes exactly as with GitHub.
-- A real `atlas-hub` on its own Unix socket, with `HOME`, `XDG_*` and `GIT_CONFIG_GLOBAL`
+- A real `mixtape-hub` on its own Unix socket, with `HOME`, `XDG_*` and `GIT_CONFIG_GLOBAL`
   inside the world. It never sees the real home folder, Knowledge or harness configs.
 - A proxy on `http://localhost:<port>` that adds `Tailscale-User-Login`, as
   `tailscale serve` does (and strips one a client sends). It runs as this user, so each
@@ -27,7 +27,7 @@ Each spec file gets its own **world** (`e2e/lib/world.mjs`), built from scratch 
   real hub); `tailscaledUid: null` keeps the hub's default.
 - The owner: Chromium with a CDP virtual authenticator, so first-run enrolment, sign-in
   and signing an update are the real WebAuthn ceremonies (`e2e/lib/owner.mjs`).
-- Client machines (`machine(world, name)`): fake homes where the real `atlasd` pairs,
+- Client machines (`machine(world, name)`): fake homes where the real `mixtaped` pairs,
   pulls the signed update and writes every harness's files.
 - Where a journey needs GitHub (Check for updates), a stand-in (`e2e/lib/github.mjs`):
   the hub's `HTTPS_PROXY` points at it and it answers only `api.github.com`, from a git
@@ -43,14 +43,14 @@ error or CSP violation, and records a screenshot per meaningful step, a video an
 | Doctor | Before anything else; after changing `e2e/lib` | `npx playwright test journeys/doctor.spec.mjs` |
 | Touched | After a change: the features it touches (find them in `features/`) | `npx playwright test journeys/<area>` |
 | Full | Before merging to `main` or rolling out | `npm run verify`, then `npm run perf` (alone: timings next to other workers are noise), plus the Rust checks below |
-| Live | After a deploy: a read-only look at the real hub | `ATLAS_VERIFY_LIVE=<hub address> npx playwright test journeys/live` |
+| Live | After a deploy: a read-only look at the real hub | `MIXTAPE_VERIFY_LIVE=<hub address> npx playwright test journeys/live` |
 | Nightly | Unattended, on a worker machine | See "Nightly" |
 
 Rust checks that belong to a full run:
 
-- `cargo test -p atlas-web --test feature_map`: every hub route is in the feature map, and
+- `cargo test -p mixtape-web --test feature_map`: every hub route is in the feature map, and
   the map lists no dead routes.
-- `cargo test -p atlas-client --test model`: a bounded model check of how atlasd accepts
+- `cargo test -p mixtape-client --test model`: a bounded model check of how mixtaped accepts
   updates. It covers every sequence of up to 4 answers from a possibly compromised hub, and
   checks that no unsigned, older or re-numbered update is ever accepted and no attacker key
   ever becomes trusted.
@@ -59,9 +59,9 @@ Rust checks that belong to a full run:
 
 1. `cd e2e && npm ci` (first time), then `npx playwright install chromium` if Playwright
    asks for it.
-2. The first run builds `atlas-hub` and `atlasd` (`cargo build`, global setup). A build
+2. The first run builds `mixtape-hub` and `mixtaped` (`cargo build`, global setup). A build
    error stops the run. Fix it first.
-3. Use at most 4 workers (`ATLAS_VERIFY_WORKERS`, default 4). Use 2 when other agents
+3. Use at most 4 workers (`MIXTAPE_VERIFY_WORKERS`, default 4). Use 2 when other agents
    share the machine. See the worker limit in the global instructions.
 
 ## Doctor
@@ -72,13 +72,13 @@ renders for the owner, and a request with no identity is refused. If it fails, r
 
 ## Drive
 
-- Go through the owner's real path: click and type in the UI, and run `atlasd` and
-  `atlas-hub` subcommands as the owner would. Never use internal setters, test-only
+- Go through the owner's real path: click and type in the UI, and run `mixtaped` and
+  `mixtape-hub` subcommands as the owner would. Never use internal setters, test-only
   endpoints, or hand-edits to hub state to fake progress. The only exception is the
   security specs, which play an attacker and say which one.
 - Use stable handles: roles, labels, visible text, `data-*` attributes. Read the template in
-  `crates/atlas-web/templates/` before writing a selector.
-- Never weaken a journey to make it pass. If Atlas is wrong, keep the right assertion and
+  `crates/mixtape-web/templates/` before writing a selector.
+- Never weaken a journey to make it pass. If Mixtape is wrong, keep the right assertion and
   mark the test `test.fail()` with a `bug` annotation, so it flips to an error the day it
   is fixed. Report it, and write it in the feature's Gaps if it can't be driven.
 
@@ -92,7 +92,7 @@ A run isn't verified until you have **looked** at it:
    direction in `documents/design.md` (a quiet working interface; the cassette emblem, slab
    wordmark and scanline banner only on Home).
 2. Check side effects, not just screens. The journeys assert commits in the world's repos,
-   pushes to its bare remotes, and the files atlasd wrote under `worlds/*/machines/<name>/`.
+   pushes to its bare remotes, and the files mixtaped wrote under `worlds/*/machines/<name>/`.
    Open them when a result surprises you.
 3. Visual baselines (`e2e/baselines/`) fail on any unintended change: the screenshots are
    compared pixel for pixel (no tolerance; rendering is stable run to run), and each screen's
@@ -112,7 +112,7 @@ A run isn't verified until you have **looked** at it:
 
 `journeys/live` checks a deployed hub without touching it: it never signs in, and the
 browser aborts (and the journey fails on) anything but GET. Pass the hub's address in
-`ATLAS_VERIFY_LIVE` (never in the repo); without it the journey skips. Its screenshots hold
+`MIXTAPE_VERIFY_LIVE` (never in the repo); without it the journey skips. Its screenshots hold
 the owner's real data, so they stay in `target/verify/` and are never committed or shared.
 
 ## Real harnesses
@@ -154,8 +154,8 @@ change:
   it in that feature's Gotchas.
 - **A gap was closed**: remove it from Gaps. A gap that stays open is debt. Add it to the
   debt register in `documents/strategy.md` if it matters.
-- **Update logic changed** (`atlas-client/src/release.rs`, `pass.rs`, signing): extend the
-  model in `crates/atlas-client/tests/model.rs` to cover the new rule.
+- **Update logic changed** (`mixtape-client/src/release.rs`, `pass.rs`, signing): extend the
+  model in `crates/mixtape-client/tests/model.rs` to cover the new rule.
 
 ## Nightly
 

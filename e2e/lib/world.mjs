@@ -1,4 +1,4 @@
-// A throwaway Atlas: seeded git repos with local bare remotes, a hub on its own socket,
+// A throwaway Mixtape: seeded git repos with local bare remotes, a hub on its own socket,
 // and a proxy in front that adds the Tailscale identity the way `tailscale serve` does.
 // Nothing here reads or writes the real home folder: every process gets HOME, XDG_* and
 // GIT_CONFIG_GLOBAL inside the world.
@@ -11,13 +11,13 @@ import path from "node:path";
 import { seed } from "./seed.mjs";
 
 export const REPO = path.resolve(import.meta.dirname, "../..");
-export const RUN_DIR = process.env.ATLAS_VERIFY_RUN ?? path.join(REPO, "target/verify/dev");
+export const RUN_DIR = process.env.MIXTAPE_VERIFY_RUN ?? path.join(REPO, "target/verify/dev");
 export const BIN = path.join(REPO, "target/debug");
 export const OWNER = "owner@github";
 
 /** Builds the two binaries once per run (globalSetup). */
 export function buildBinaries() {
-  execFileSync("cargo", ["build", "-q", "-p", "atlas-hub", "-p", "atlas-client"], {
+  execFileSync("cargo", ["build", "-q", "-p", "mixtape-hub", "-p", "mixtape-client"], {
     cwd: REPO,
     stdio: "inherit",
   });
@@ -82,7 +82,7 @@ export async function createWorld(name, opts = {}) {
   fs.mkdirSync(home, { recursive: true });
   fs.writeFileSync(
     path.join(home, ".gitconfig"),
-    "[user]\n\tname = Atlas Verify\n\temail = verify@example.invalid\n[init]\n\tdefaultBranch = main\n",
+    "[user]\n\tname = Mixtape Verify\n\temail = verify@example.invalid\n[init]\n\tdefaultBranch = main\n",
   );
   const world = {
     name,
@@ -92,7 +92,7 @@ export async function createWorld(name, opts = {}) {
     publicSkills: path.join(home, "Skills"),
     projectsDir: path.join(home, "Projects"),
     remotes: path.join(root, "remotes"),
-    state: path.join(home, ".local/state/atlas-hub"),
+    state: path.join(home, ".local/state/mixtape-hub"),
     procs: [],
     servers: [],
     login: opts.login === undefined ? OWNER : opts.login,
@@ -136,14 +136,14 @@ export async function createWorld(name, opts = {}) {
   return world;
 }
 
-/** Puts the debug atlasd where the hub hands builds out (`<state>/dist/`). */
+/** Puts the debug mixtaped where the hub hands builds out (`<state>/dist/`). */
 export function publishDebugBuild(world) {
   const arch = { x64: "x86_64", arm64: "aarch64" }[process.arch] ?? process.arch;
   const dist = path.join(world.state, "dist");
   // The hub keeps its state closed to others (0700); create it that way before it does.
   fs.mkdirSync(dist, { recursive: true, mode: 0o700 });
-  const file = path.join(dist, `atlasd-linux-${arch}`);
-  fs.copyFileSync(path.join(BIN, "atlasd"), file);
+  const file = path.join(dist, `mixtaped-linux-${arch}`);
+  fs.copyFileSync(path.join(BIN, "mixtaped"), file);
   return { arch, file };
 }
 
@@ -152,10 +152,10 @@ export async function startHub(world) {
   // A stopped hub leaves its socket file behind; waiting for it would pass at once.
   fs.rmSync(world.socket, { force: true });
   const log = fs.openSync(world.hubLog, "a");
-  const hub = spawn(path.join(BIN, "atlas-hub"), [], {
+  const hub = spawn(path.join(BIN, "mixtape-hub"), [], {
     env: sandboxEnv(world.home, {
       ...world.env,
-      ATLAS_HUB_CONFIG: world.config,
+      MIXTAPE_HUB_CONFIG: world.config,
       RUST_LOG: "info",
     }),
     stdio: ["ignore", log, log],
@@ -169,7 +169,7 @@ export async function startHub(world) {
   await waitFor(
     () => {
       if (exited !== null)
-        throw new Error(`atlas-hub exited (${exited}):\n${fs.readFileSync(world.hubLog, "utf8")}`);
+        throw new Error(`mixtape-hub exited (${exited}):\n${fs.readFileSync(world.hubLog, "utf8")}`);
       return fs.existsSync(world.socket);
     },
     "the hub socket",
@@ -222,30 +222,30 @@ export function rawRequest(world, { method = "GET", path: p = "/", headers = {},
   });
 }
 
-/** Runs an `atlas-hub` subcommand (setup, pair-code, token) as the hub's user. */
+/** Runs a `mixtape-hub` subcommand (setup, pair-code, token) as the hub's user. */
 export function hubCli(world, ...args) {
-  return execFileSync(path.join(BIN, "atlas-hub"), args, {
-    env: sandboxEnv(world.home, { ...world.env, ATLAS_HUB_CONFIG: world.config }),
+  return execFileSync(path.join(BIN, "mixtape-hub"), args, {
+    env: sandboxEnv(world.home, { ...world.env, MIXTAPE_HUB_CONFIG: world.config }),
     encoding: "utf8",
   });
 }
 
-/** A client machine: its own fake HOME, where atlasd runs and harness folders live. */
+/** A client machine: its own fake HOME, where mixtaped runs and harness folders live. */
 export function machine(world, name) {
   const home = path.join(world.root, "machines", name);
   fs.mkdirSync(home, { recursive: true });
   fs.writeFileSync(
     path.join(home, ".gitconfig"),
-    "[user]\n\tname = Atlas Verify\n\temail = verify@example.invalid\n",
+    "[user]\n\tname = Mixtape Verify\n\temail = verify@example.invalid\n",
   );
   const m = {
     name,
     home,
-    // Async on purpose: atlasd talks to the hub through the proxy in this process, so a
+    // Async on purpose: mixtaped talks to the hub through the proxy in this process, so a
     // synchronous child would deadlock it.
-    atlasd(...args) {
+    mixtaped(...args) {
       return new Promise((resolve, reject) => {
-        const child = spawn(path.join(BIN, "atlasd"), args, {
+        const child = spawn(path.join(BIN, "mixtaped"), args, {
           env: sandboxEnv(home),
           stdio: ["ignore", "pipe", "pipe"],
         });

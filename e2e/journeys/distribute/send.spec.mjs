@@ -119,7 +119,7 @@ test("Public skills reach machines only after the owner pushes them", async ({ o
   await owner.locator("#updates").getByRole("button", { name: "Send now" }).click();
   await expect(owner.locator("#updates").getByText("Public skills reach your machines after you push them.")).toBeVisible();
   await shot(owner, "public skills note");
-  expect(remoteHead(world, "Skills"), "Atlas never pushes public skills").toBe(pushedBefore);
+  expect(remoteHead(world, "Skills"), "Mixtape never pushes public skills").toBe(pushedBefore);
   expect(await updateCount(owner)).toBe(before);
 
   git(world, world.publicSkills, "push", "-q", "origin", "main");

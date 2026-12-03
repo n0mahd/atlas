@@ -11,7 +11,7 @@ test.use({ worldOptions: { purpose: "a11y", seedWith: screensSeed } });
 // Known product bugs, by axe rule and the elements it flags. When every serious or critical
 // violation on a screen is one of these, the test is marked as an expected failure with
 // the bug annotated; any other violation fails it outright. The assertion never changes.
-// Empty while Atlas has none. Entry shape: { rule, target: /selector/, bug: "what and where" }.
+// Empty while Mixtape has none. Entry shape: { rule, target: /selector/, bug: "what and where" }.
 const KNOWN = [];
 
 /** Serious and critical violations on the page as it is now; all of them go in the report. */

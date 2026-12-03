@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the Atlas hub for this user and open the page that creates its first passkey.
+# Install the Mixtape hub for this user and open the page that creates its first passkey.
 #
 #   deploy/install.sh [--download | --build] https://<this-machine>.<tailnet>.ts.net:<port>
 #
@@ -23,13 +23,13 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
 target="${CARGO_TARGET_DIR:-$repo/target}"
 user="${USER:-$(id -un)}"
-releases_latest="https://github.com/n0mahd/atlas/releases/latest"
+releases_latest="https://github.com/n0mahd/mixtape/releases/latest"
 release_url=""
 release_tag=""
-if [[ -n "${ATLAS_RELEASE_URL:-}" ]]; then
-  [[ "$ATLAS_RELEASE_URL" == https://?* ]] ||
-    die "ATLAS_RELEASE_URL must start with https://. Nothing was installed."
-  release_url="${ATLAS_RELEASE_URL%/}"
+if [[ -n "${MIXTAPE_RELEASE_URL:-}" ]]; then
+  [[ "$MIXTAPE_RELEASE_URL" == https://?* ]] ||
+    die "MIXTAPE_RELEASE_URL must start with https://. Nothing was installed."
+  release_url="${MIXTAPE_RELEASE_URL%/}"
   case "$release_url" in
     */releases/download/*)
       release_tag="${release_url##*/releases/download/}"
@@ -49,7 +49,7 @@ trap cleanup EXIT
 # --- Checks, before anything is downloaded, built or written -------------------------
 
 [[ "$(uname -s)" == Linux ]] ||
-  die "The Atlas hub runs on Linux only, so it can't be installed on this $(uname -s) machine. (atlasd, the client, also runs on macOS.)"
+  die "The Mixtape hub runs on Linux only, so it can't be installed on this $(uname -s) machine. (mixtaped, the client, also runs on macOS.)"
 command -v git >/dev/null ||
   die "git isn't installed. Install it with your package manager and run this again."
 command -v tailscale >/dev/null ||
@@ -113,10 +113,10 @@ if [[ -n "$machine" && "$host" != "$machine" ]]; then
   say "Note: this machine's Tailscale name is $machine, not $host. Passkeys are tied to the address, so check it before you go on."
 fi
 
-config="$HOME/.config/atlas/hub.toml"
-unit="$HOME/.config/systemd/user/atlas-hub.service"
-bin="$HOME/.local/bin/atlas-hub"
-state="${XDG_STATE_HOME:-$HOME/.local/state}/atlas-hub"
+config="$HOME/.config/mixtape/hub.toml"
+unit="$HOME/.config/systemd/user/mixtape-hub.service"
+bin="$HOME/.local/bin/mixtape-hub"
+state="${XDG_STATE_HOME:-$HOME/.local/state}/mixtape-hub"
 
 # A plain `key = "value"` from the existing hub.toml, with ~/ expanded.
 toml_value() {
@@ -147,7 +147,7 @@ if ((starter)); then
 fi
 
 arch="$(uname -m)"
-dist="$state/dist/atlasd-linux-$arch"
+dist="$state/dist/mixtaped-linux-$arch"
 [[ "$arch" == x86_64 || "$arch" == aarch64 ]] || dist=""
 
 have_sha256() {
@@ -164,8 +164,8 @@ resolve_release() {
   effective="$(curl --proto '=https' --tlsv1.2 -fsSLI --connect-timeout 10 --max-time 30 \
     -o /dev/null -w '%{url_effective}' "$releases_latest" 2>/dev/null)" || return 1
   case "$effective" in
-    https://github.com/n0mahd/atlas/releases/tag/*)
-      tag="${effective#https://github.com/n0mahd/atlas/releases/tag/}"
+    https://github.com/n0mahd/mixtape/releases/tag/*)
+      tag="${effective#https://github.com/n0mahd/mixtape/releases/tag/}"
       tag="${tag%%\?*}"
       tag="${tag%%/*}"
       ;;
@@ -174,7 +174,7 @@ resolve_release() {
     return 2
   fi
   release_tag="$tag"
-  release_url="https://github.com/n0mahd/atlas/releases/download/$tag"
+  release_url="https://github.com/n0mahd/mixtape/releases/download/$tag"
   return 0
 }
 
@@ -198,7 +198,7 @@ verify_sha256() {
 }
 
 use_download=0
-hub_asset="atlas-hub-linux-$arch"
+hub_asset="mixtape-hub-linux-$arch"
 client_assets=()
 
 if [[ "$mode" == build ]]; then
@@ -216,7 +216,7 @@ elif [[ "$mode" == download || ! -f "$repo/Cargo.toml" ]]; then
   rc=0
   resolve_release || rc=$?
   if ((rc == 2)); then
-    die "No Atlas release has been published yet; clone https://github.com/n0mahd/atlas and run deploy/install.sh --build <hub-url> to build from source. Nothing was installed."
+    die "No Mixtape release has been published yet; clone https://github.com/n0mahd/mixtape and run deploy/install.sh --build <hub-url> to build from source. Nothing was installed."
   elif ((rc != 0)); then
     die "Couldn't reach GitHub to check for a release. Nothing was installed."
   fi
@@ -265,7 +265,7 @@ else
 fi
 
 if ((use_download)); then
-  for name in atlasd-linux-x86_64 atlasd-linux-aarch64 atlasd-macos-x86_64 atlasd-macos-aarch64; do
+  for name in mixtaped-linux-x86_64 mixtaped-linux-aarch64 mixtaped-macos-x86_64 mixtaped-macos-aarch64; do
     [[ -n "$(expected_sum "$name")" ]] && client_assets+=("$name")
   done
 fi
@@ -287,14 +287,14 @@ fi
 say "  - install the user service $unit, start it, and keep it running after you log out"
 if ((use_download)); then
   if ((${#client_assets[@]})); then
-    say "  - download atlasd builds (${client_assets[*]}) into $state/dist, verified by SHA-256, for the hub to hand out"
+    say "  - download mixtaped builds (${client_assets[*]}) into $state/dist, verified by SHA-256, for the hub to hand out"
   else
-    say "  - skip atlasd: the release lists no atlasd builds in SHA256SUMS"
+    say "  - skip mixtaped: the release lists no mixtaped builds in SHA256SUMS"
   fi
 elif [[ -n "$dist" ]]; then
-  say "  - build atlasd for $arch machines and put it in $dist, for the hub to hand out"
+  say "  - build mixtaped for $arch machines and put it in $dist, for the hub to hand out"
 else
-  say "  - skip building atlasd: the hub hands out builds for x86_64 and aarch64 only, not $arch"
+  say "  - skip building mixtaped: the hub hands out builds for x86_64 and aarch64 only, not $arch"
 fi
 say "  - serve the hub on your Tailscale network at $url (tailscale serve, port $port)"
 if [[ -t 0 ]]; then
@@ -305,7 +305,7 @@ fi
 # --- Download or build ---------------------------------------------------------------
 
 hub_bin=""
-built_atlasd=""
+built_mixtaped=""
 if ((use_download)); then
   download_and_verify() {
     local name="$1" sum
@@ -328,26 +328,26 @@ if ((use_download)); then
   fi
 else
   say "Building the hub (this takes a few minutes the first time)…"
-  cargo build --release -p atlas-hub
-  hub_bin="$target/release/atlas-hub"
+  cargo build --release -p mixtape-hub
+  hub_bin="$target/release/mixtape-hub"
 
   # Prefers a static musl build, which runs on any Linux machine of that CPU.
   if [[ -n "$dist" ]]; then
     musl="$arch-unknown-linux-musl"
     targets="$(rustup target list --installed 2>/dev/null)" || true
     if grep -qx "$musl" <<<"$targets"; then
-      say "Building atlasd (static, $musl)…"
+      say "Building mixtaped (static, $musl)…"
       if command -v cargo-zigbuild >/dev/null && command -v zig >/dev/null; then
-        cargo zigbuild --release -p atlas-client --target "$musl" && built_atlasd="$target/$musl/release/atlasd"
-      elif cargo build --release -p atlas-client --target "$musl"; then
-        built_atlasd="$target/$musl/release/atlasd"
+        cargo zigbuild --release -p mixtape-client --target "$musl" && built_mixtaped="$target/$musl/release/mixtaped"
+      elif cargo build --release -p mixtape-client --target "$musl"; then
+        built_mixtaped="$target/$musl/release/mixtaped"
       fi
-      [[ -n "$built_atlasd" ]] || say "The static build didn't link, so atlasd is built for this system instead."
+      [[ -n "$built_mixtaped" ]] || say "The static build didn't link, so mixtaped is built for this system instead."
     fi
-    if [[ -z "$built_atlasd" ]]; then
-      say "Building atlasd for this system. It will suit only $arch machines with a similar or newer Linux; see the guide for builds that run anywhere."
-      cargo build --release -p atlas-client
-      built_atlasd="$target/release/atlasd"
+    if [[ -z "$built_mixtaped" ]]; then
+      say "Building mixtaped for this system. It will suit only $arch machines with a similar or newer Linux; see the guide for builds that run anywhere."
+      cargo build --release -p mixtape-client
+      built_mixtaped="$target/release/mixtaped"
     fi
   fi
 fi
@@ -363,10 +363,10 @@ if ((use_download)); then
       install -m755 "$tmp/$name" "$state/dist/$name"
     done
   fi
-elif [[ -n "$built_atlasd" ]]; then
+elif [[ -n "$built_mixtaped" ]]; then
   # The service wants its state folder closed to others (StateDirectoryMode=0700).
   install -d -m700 "$state" "$state/dist"
-  install -m755 "$built_atlasd" "$dist"
+  install -m755 "$built_mixtaped" "$dist"
 fi
 
 if ((starter)); then
@@ -375,7 +375,7 @@ if ((starter)); then
   cat >"$knowledge/AGENTS.md" <<'MD'
 # Agent instructions
 
-Atlas gives these instructions to every agent on every machine it manages. Edit them in the hub.
+Mixtape gives these instructions to every agent on every machine it manages. Edit them in the hub.
 MD
   git -C "$knowledge" init -q -b main
   git -C "$knowledge" add -A
@@ -400,15 +400,15 @@ fi
 
 # A copy, not a link into this clone, so moving or deleting the clone leaves the hub alone.
 rm -f "$unit"
-install -Dm644 "$repo/deploy/atlas-hub.service" "$unit"
+install -Dm644 "$repo/deploy/mixtape-hub.service" "$unit"
 systemctl --user daemon-reload
-systemctl --user enable atlas-hub
-systemctl --user restart atlas-hub
+systemctl --user enable mixtape-hub
+systemctl --user restart mixtape-hub
 if ! loginctl enable-linger "$user" 2>/dev/null; then
   say "Warning: couldn't keep your services running after you log out, so the hub stops when you do. To fix it, run: sudo loginctl enable-linger $user"
 fi
 
-socket="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/atlas/hub.sock"
+socket="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/mixtape/hub.sock"
 serve=(tailscale serve --bg --https="$port" "unix:$socket")
 say "Putting the hub on your Tailscale network. If Tailscale shows a link to turn on HTTPS or Serve, open it; this goes on once you have."
 if ! "${serve[@]}"; then
@@ -419,9 +419,9 @@ fi
 
 # Restart=on-failure keeps a crashing hub "activating", so a short wait tells them apart.
 sleep 2
-if ! systemctl --user is-active --quiet atlas-hub; then
+if ! systemctl --user is-active --quiet mixtape-hub; then
   say "The hub service isn't running. Its last log lines:" >&2
-  journalctl --user -u atlas-hub -n 20 --no-pager >&2 || true
+  journalctl --user -u mixtape-hub -n 20 --no-pager >&2 || true
   exit 1
 fi
 

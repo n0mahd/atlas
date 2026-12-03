@@ -7,7 +7,7 @@ import { test, expect, shot } from "../../lib/owner.mjs";
 import { request } from "../../lib/security.mjs";
 
 const REFUSAL = "Mixtape is open only to its owner's Tailscale login.";
-const paths = ["/", "/skills", "/settings", "/signin", "/static/atlas.css", "/install", "/api/release", "/no-such-page"];
+const paths = ["/", "/skills", "/settings", "/signin", "/static/mixtape.css", "/install", "/api/release", "/no-such-page"];
 
 test.use({ worldOptions: { login: "stranger@github" }, enrol: false });
 

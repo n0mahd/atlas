@@ -1,7 +1,7 @@
-# Bring into Atlas and Tidy up
+# Bring into Mixtape and Tidy up
 
-Skills, Claude's memory notes and hooks that agents have outside Atlas come into Atlas in
-one click each, or all at once. Afterwards the agents point at Atlas and the outside copy
+Skills, Claude's memory notes and hooks that agents have outside Mixtape come into Mixtape in
+one click each, or all at once. Afterwards the agents point at Mixtape and the outside copy
 is gone (decision 0030, documents/skills.md).
 
 ## Routes
@@ -19,12 +19,12 @@ is gone (decision 0030, documents/skills.md).
 - `POST /skills/tidy`
 
 ## Sub-features
-- **Bring into Atlas** per skill, note or hook, and **Bring all in** per kind: the item is
+- **Bring into Mixtape** per skill, note or hook, and **Bring all in** per kind: the item is
   copied into the Knowledge repo (a skill without the links inside it; a note byte for
-  byte; a hook as a valid `hook.toml` and executable script) and committed once. atlasd
+  byte; a hook as a valid `hook.toml` and executable script) and committed once. mixtaped
   then replaces the outside copy, keeping a copy of anything not byte-identical under
-  `~/.local/state/atlas-client/replaced/<date>/`.
-- A clash with an identical item in Atlas copies nothing; a different one shows
+  `~/.local/state/mixtape-client/replaced/<date>/`.
+- A clash with an identical item in Mixtape copies nothing; a different one shows
   **Compare** (`/import/compare`) and can take theirs (`/import/skill/theirs`).
 - **Leave outside** (`/import/keep`): recorded in placements.toml `[keep]` and not offered
   again.
@@ -35,20 +35,20 @@ is gone (decision 0030, documents/skills.md).
   <project>** (deletes Global's or the public repo's copy), **Keep in Global** (deletes
   the project's copy), **Keep both** (the default, changes nothing). A choice that would
   drop both copies of one skill is refused.
-- Hooks brought into Atlas are no longer listed under Outside Atlas, nor counted for
+- Hooks brought into Mixtape are no longer listed under Outside Mixtape, nor counted for
   Bring all in.
 - Refusals: a dirty store, an unknown item, no session. Nothing is changed.
 
 ## How to get to it (owner's view)
-Skills → "Outside Atlas" → **Bring into Atlas** / **Bring all in** / **Compare** /
+Skills → "Outside Mixtape" → **Bring into Mixtape** / **Bring all in** / **Compare** /
 **Leave outside**; Memory and Hooks have the same section. Skills → **Tidy up**.
 
 ## Journeys
-Driven by HTTP tests through the router with real git (`crates/atlas-web/tests/import.rs`):
+Driven by HTTP tests through the router with real git (`crates/mixtape-web/tests/import.rs`):
 - a skill is copied and committed without the links inside
-- home skills and Tidy count outside Atlas the same way
+- home skills and Tidy count outside Mixtape the same way
 - an identical clash copies nothing; a different clash is compared and theirs can replace
-  Atlas's
+  Mixtape's
 - Claude's notes come in byte for byte and identical ones are skipped
 - a hook becomes a valid hook.toml and script
 - left outside is recorded and not offered again
@@ -58,16 +58,16 @@ Driven by HTTP tests through the router with real git (`crates/atlas-web/tests/i
 `e2e/journeys/catalog/import.spec.mjs` (on the hub's machine: Claude Code with a real
 skill folder, a linked one, two hand-made Stop hooks and per-repo memory for shop; Codex
 with a different copy of pdf-tools; Pi with lint-notes; `~/.agents` with scratchpad):
-- Outside Atlas lists what agents have that Atlas doesn't; Bring into Atlas copies one
+- Outside Mixtape lists what agents have that Mixtape doesn't; Bring into Mixtape copies one
   into Global
-- Compare shows both copies; Keep Atlas's changes nothing, Take this machine's replaces it
+- Compare shows both copies; Keep Mixtape's changes nothing, Take this machine's replaces it
 - Leave it outside records the item in [keep] and stops offering it
 - Bring all in copies every skill left, a linked folder as real files
 - a note, then all notes, come into memory/projects byte for byte
 - Bring all in on Hooks brings every hand-made hook, through Check before sending
 - bringing one hook in commits it as hook.toml and run.sh and stops at Check before
   sending
-- a hook already brought into Atlas isn't offered again
+- a hook already brought into Mixtape isn't offered again
 - Tidy up plans each change, compares copies, and runs as one commit per repo
 
 `e2e/journeys/catalog/tidy.spec.mjs` (shop holds copies of Global's pdf-tools, identical,
@@ -76,7 +76,7 @@ and deploy, different, and of the public review):
 - Keep in shop deletes Global's copy and keeps the project's
 - Keep in Global deletes the project's copy and keeps Global's
 
-atlasd's side (adoption, memory links, the replaced copies) is in `atlasd.md`.
+mixtaped's side (adoption, memory links, the replaced copies) is in `mixtaped.md`.
 
 ## Evidence
 Commits in the Knowledge repo (one per change), the files at `HEAD`, placements.toml
@@ -100,7 +100,7 @@ Knowledge, so nothing is sent ("Tidied and committed.").
   folder holding links ("A copy leaves out …"); a hook that looks like it holds a secret;
   Tidy up's Turn back on, Leave outside and Later, and its refusal when an item has gone
   or when two projects' choices would drop both copies of one skill (HTTP-tested in
-  `crates/atlas-web/tests/import.rs`).
+  `crates/mixtape-web/tests/import.rs`).
 
 ## Gotchas
 - Bringing a hook in lands on `/send/review/<id>`: drive it with `manualReview(owner)`
@@ -108,7 +108,7 @@ Knowledge, so nothing is sent ("Tidied and committed.").
   not git: Knowledge is already pushed when the page shows.
 - Hand-made outside items written during a journey need `SNAPSHOT_TTL_MS` before the
   next page load.
-- The hub never deletes the outside copy itself; atlasd replaces it on the machine after
+- The hub never deletes the outside copy itself; mixtaped replaces it on the machine after
   the update arrives.
 - A project-only Tidy up (Keep in Global) commits only the project's repo, and the hub
   sends only Knowledge changes: wait for `/skills/tidy?saved=<sha>`, not `sent=1`.

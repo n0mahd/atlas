@@ -19,8 +19,8 @@
   the other file").
 - File page: rendered text, file path, per-agent state (linked from, imported by, uses its
   own, not set up here). 404 for unknown scopes or files.
-- Edit and Save: one commit (`Edit global AGENTS.md in Atlas` / `Edit shop AGENTS.md in
-  Atlas`); global saves send.
+- Edit and Save: one commit (`Edit global AGENTS.md in Mixtape` / `Edit shop AGENTS.md in
+  Mixtape`); global saves send.
 - Changes, each confirmed on its own page (`GET …/{action}`) and made as one change
   (`POST …/{action}`): `use-global` (an agent's own home file's text goes into Global and
   the agent reads Global), `to-agents` (a project's CLAUDE.md becomes or merges into its
@@ -57,19 +57,19 @@ CLAUDE.md):
 ## Evidence
 Screenshots; git commit subject, single file, text at HEAD, Knowledge remote after send.
 Changes: each confirmation page, commit subjects and files per repo (Global before the
-project for Move to Global), the `<!-- atlas: from … -->` marker and text at HEAD, git
+project for Move to Global), the `<!-- mixtape: from … -->` marker and text at HEAD, git
 seeing CLAUDE.md → AGENTS.md as a rename, `/CLAUDE.local.md` in `.git/info/exclude` with
 nothing committed and the repo clean, the `[instructions]` table in placements.toml, and
-the hub's own Codex file left for atlasd.
+the hub's own Codex file left for mixtaped.
 
 ## Gaps
-- Not driven in a browser (HTTP tests in `crates/atlas-web/tests/instructions.rs`): the
+- Not driven in a browser (HTTP tests in `crates/mixtape-web/tests/instructions.rs`): the
   confirmation's "Also let Claude read AGENTS.md" box, Use Global instead for Claude Code
   (its CLAUDE.md becomes the import), and Move to Global of a CLAUDE.local.md.
 - With a project's CLAUDE.md seeded (instructions-manage), the list's "reads the other
   file" note still isn't asserted.
 - The "Not read by <agents>" flag shows only once the hub's own machine has applied every
-  update (`snap.delivered`); no world runs atlasd on the hub's machine, so it isn't driven.
+  update (`snap.delivered`); no world runs mixtaped on the hub's machine, so it isn't driven.
 
 ## Gotchas
 - Containment is checked on the whole text: a file with one new line is appended in full.

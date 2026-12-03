@@ -1,5 +1,5 @@
 // The socket is the trust boundary. The hub refuses to serve when the folder holding it
-// is open to other users (check_private in crates/atlas-hub/src/main.rs), and believes
+// is open to other users (check_private in crates/mixtape-hub/src/main.rs), and believes
 // the Tailscale login only on connections whose user id, as the kernel reports it, is
 // tailscaled's (`serve_uid`, root by default): a process running as the hub's own user
 // can reach the socket but can't claim the owner's login.
@@ -22,8 +22,8 @@ test("an open socket folder stops the hub from starting", async ({ world }) => {
       fs.chmodSync(dir, mode);
       const alt = path.join(world.root, `hub-${mode.toString(8)}.toml`);
       fs.writeFileSync(alt, config.replace(/^socket = .*$/m, `socket = "${dir}/hub.sock"`));
-      const r = spawnSync(path.join(BIN, "atlas-hub"), [], {
-        env: sandboxEnv(world.home, { ATLAS_HUB_CONFIG: alt }),
+      const r = spawnSync(path.join(BIN, "mixtape-hub"), [], {
+        env: sandboxEnv(world.home, { MIXTAPE_HUB_CONFIG: alt }),
         encoding: "utf8",
         timeout: 15000,
       });

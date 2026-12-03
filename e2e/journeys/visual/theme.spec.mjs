@@ -1,7 +1,7 @@
 // The System / Light / Dark switch, in the rail on wider screens and in Settings on phones
 // (documents/design.md): pressing one marks it
 // pressed and sets data-theme on <html> (System removes it and follows the device), the
-// choice survives a reload and other pages (localStorage atlas.theme), and the page really
+// choice survives a reload and other pages (localStorage mixtape.theme), and the page really
 // changes colour: the ground is warm in light, near-black in dark.
 
 import { test, expect, shot } from "../../lib/owner.mjs";
@@ -26,7 +26,7 @@ const ink = (page) => page.evaluate(() => getComputedStyle(document.body).color)
 // The owner's page is shared by every journey on this worker (the visual baselines among
 // them): leave the device's own scheme in charge.
 test.afterEach(async ({ owner }) => {
-  await owner.evaluate(() => localStorage.removeItem("atlas.theme"));
+  await owner.evaluate(() => localStorage.removeItem("mixtape.theme"));
 });
 
 const pressed = async (page) => {
@@ -64,7 +64,7 @@ for (const device of ["light", "dark"]) {
     await owner.goto("/memory");
     await expect(owner.locator("html")).toHaveAttribute("data-theme", other.toLowerCase());
     expect(await pressed(owner)).toEqual({ System: "false", Light: String(other === "Light"), Dark: String(other === "Dark") });
-    expect(await owner.evaluate(() => localStorage.getItem("atlas.theme"))).toBe(other.toLowerCase());
+    expect(await owner.evaluate(() => localStorage.getItem("mixtape.theme"))).toBe(other.toLowerCase());
 
     // Picking the device's own scheme explicitly sets it too.
     const same = device === "dark" ? "Dark" : "Light";
@@ -80,7 +80,7 @@ for (const device of ["light", "dark"]) {
     await owner.reload();
     await expect(owner.locator("html")).not.toHaveAttribute("data-theme", /./);
     expect(await ground(owner)).toBe(device === "dark" ? GRAPHITE : STONE);
-    expect(await owner.evaluate(() => localStorage.getItem("atlas.theme"))).toBe("system");
+    expect(await owner.evaluate(() => localStorage.getItem("mixtape.theme"))).toBe("system");
     await shot(owner, `back to system on a ${device} device`);
   });
 }
@@ -106,7 +106,7 @@ test("the theme switch is reachable and named on every width", async ({ owner },
   }
 });
 
-// atlas.css spells dark out twice: for a dark device (unless Light is picked) and for Dark
+// mixtape.css spells dark out twice: for a dark device (unless Light is picked) and for Dark
 // picked. Both must give the same colours, or a page looks different by how dark was chosen.
 test("Dark picked and a dark device give the same colours", async ({ owner }, info) => {
   test.skip(info.project.name === "phone", "the stylesheet is the same at every width");

@@ -25,7 +25,7 @@ test.use({
 });
 test.describe.configure({ mode: "serial" });
 
-const names = (page) => page.locator("#in-atlas .row-name");
+const names = (page) => page.locator("#in-mixtape .row-name");
 const onDisk = (world, n) => fs.existsSync(path.join(world.knowledge, "memory", `${n}.md`));
 
 test("Delete note on a note's page removes it in one commit", async ({ owner, world }) => {

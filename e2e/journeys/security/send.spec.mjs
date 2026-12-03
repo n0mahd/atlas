@@ -2,12 +2,12 @@
 // a fresh passkey assertion over this update. Attackers: someone holding a stolen session
 // cookie and CSRF token but not the passkey; and the owner closing the passkey prompt.
 // Whether anything went out is checked the way machines see it (GET /api/release via
-// atlasd) and in Settings → Updates.
+// mixtaped) and in Settings → Updates.
 
 import crypto from "node:crypto";
 import { test, expect, shot, manualReview } from "../../lib/owner.mjs";
 import {
-  atlasd,
+  mixtaped,
   ownerSecrets,
   pairCodeFromUi,
   pairedMachine,
@@ -29,8 +29,8 @@ const json = (world, route, body, { cookie, csrf, origin = world.url } = {}) =>
     headers: {
       "content-type": "application/json",
       ...(origin ? { origin } : {}),
-      ...(cookie ? { cookie: `__Host-atlas=${cookie}` } : {}),
-      ...(csrf ? { "x-atlas-csrf": csrf } : {}),
+      ...(cookie ? { cookie: `__Host-mixtape=${cookie}` } : {}),
+      ...(csrf ? { "x-mixtape-csrf": csrf } : {}),
     },
     body: JSON.stringify(body),
   });
@@ -102,7 +102,7 @@ test("a stolen session without the passkey can't sign an update", async ({ owner
     let pending = "";
     if (review) {
       pending = review.split("/").pop();
-      const page = await request(world, { path: review, headers: { cookie: `__Host-atlas=${as.cookie}` } });
+      const page = await request(world, { path: review, headers: { cookie: `__Host-mixtape=${as.cookie}` } });
       expect(page.status).toBe(200);
       start = await json(world, "/send/start", { next: "/settings", pending }, as);
       expect(start.status, start.body).toBe(200);
@@ -146,6 +146,6 @@ test("the owner's passkey sends; its assertion can't be reused for another updat
   // The owner's own tap sends it.
   expect(await sendNow(owner)).toBe(2);
   expect((await servedRelease(world, laptop)).number).toBe(2);
-  const run = await atlasd(laptop, "run");
+  const run = await mixtaped(laptop, "run");
   expect(run.out).toContain("Update 2 is applied.");
 });

@@ -1,0 +1,2128 @@
+//! View models: what each page shows, built from one snapshot of the store.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+use mixtape_core::catalog::{Catalog, ClaudeAgentsMd, MemoryKind, MemoryPage, Skill, SkillHome};
+use mixtape_core::distribution::{HarnessView, InstalledSkill, InstructionLink, ProjectView};
+use mixtape_core::kernel::{HarnessKind, Scope, Slug};
+use mixtape_core::untrusted::{Markdown, Untrusted};
+use mixtape_harness::instructions::claude_choice;
+use mixtape_harness::readers::{Access, HomeFile, home_access, project_access};
+
+use crate::instructions_manage::{InstructionFacts, PROJECT_FILES, ProjectFacts};
+
+use crate::icons;
+use crate::markdown;
+
+/// Everything read for one request.
+#[derive(Debug)]
+pub struct Snapshot {
+    pub catalog: Catalog,
+    pub harnesses: Vec<HarnessView>,
+    pub projects: Vec<ProjectView>,
+    /// Sources, copies and conflicts of skills, worked out once per read.
+    pub library: crate::library::Index,
+    /// What sits outside Mixtape on this machine (`mixtape_fs::outside`).
+    pub outside: mixtape_fs::outside::Outside,
+    /// This machine has applied everything the owner saved (`distribute::delivered`).
+    /// Until it has, an agent lacking a skill or file is "not sent yet", not a problem,
+    /// so rows carry no such flags.
+    pub delivered: bool,
+}
+
+/// A path as HTML that wraps only after a `/` (a `<wbr>` there), so a long path never breaks
+/// inside a file name on a phone. Escaped here; templates mark the result `|safe`.
+#[must_use]
+pub fn breakable(path: &str) -> String {
+    let mut out = String::with_capacity(path.len() + 16);
+    for c in path.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            '/' => out.push_str("/<wbr>"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Short names, as people say them.
+pub(crate) const fn short(kind: HarnessKind) -> &'static str {
+    match kind {
+        HarnessKind::ClaudeCode => "Claude",
+        HarnessKind::Codex => "Codex",
+        HarnessKind::OpenCode => "OpenCode",
+        HarnessKind::Pi => "Pi",
+        HarnessKind::Antigravity => "Antigravity",
+        HarnessKind::Amp => "Amp",
+        HarnessKind::Muse => "Muse",
+        HarnessKind::Grok => "Grok",
+        HarnessKind::T3 => "T3 Code",
+        HarnessKind::Herdr => "Herdr",
+    }
+}
+
+/// The marks for agents that have something: one sparkles mark when every agent set up
+/// here has it.
+#[must_use]
+pub(crate) fn agent_marks(snap: &Snapshot, have: &[HarnessKind]) -> (Vec<AgentMark>, bool) {
+    marks(have, &present_agents(snap))
+}
+
+pub(crate) fn join_names(kinds: &[HarnessKind]) -> String {
+    let names: Vec<&str> = kinds.iter().map(|&k| short(k)).collect();
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+// ---------------------------------------------------------------- page chrome
+
+/// The brand stripe a section wears, one per thing Mixtape carries, in the logo's order
+/// (`documents/design.md`). Sections that carry nothing, like Machines, have none.
+#[must_use]
+pub fn stripe(section: &str) -> &'static str {
+    match section {
+        "/skills" => "skills",
+        "/instructions" => "instructions",
+        "/memory" => "memory",
+        "/hooks" => "hooks",
+        "/mcp" => "mcp",
+        _ => "",
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct NavItem {
+    /// The brand stripe this section wears (`documents/design.md`), or "" for none.
+    pub stripe: &'static str,
+    pub icon: &'static str,
+    pub label: &'static str,
+    pub href: String,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+    pub checked: bool,
+    pub disabled: bool,
+}
+
+/// What every page's frame shows.
+#[derive(Debug, Clone, Default)]
+pub struct Page {
+    pub title: String,
+    pub section: &'static str,
+    pub totals: String,
+    pub hub: String,
+    pub nav: Vec<NavItem>,
+    pub problems: usize,
+    /// The scope this page shows: `global` or a project name.
+    pub scope: String,
+    pub scopes: Vec<Choice>,
+    pub show_scope: bool,
+    pub machines: Vec<Choice>,
+    /// Passkey sign-in is set up on this hub.
+    pub can_sign_in: bool,
+    pub signed_in: bool,
+    /// The session's CSRF token, for forms that change something.
+    pub csrf: String,
+    /// The edit page for what this page shows, if it can be edited.
+    pub edit_href: Option<String>,
+    /// The parent list/page for sub-pages (e.g. a memory note goes back to Memory).
+    pub back_href: Option<String>,
+    /// A one-line notice, such as "Saved and committed as …".
+    pub flash: String,
+    /// Shown once per session, such as "A passkey was added: …".
+    pub notice: String,
+    /// A button the notice offers, such as Send for a save that didn't reach the machines.
+    pub flash_action: Option<&'static str>,
+    /// After sending: what else the update changed, as one line with an expand.
+    pub flash_more: Option<OthersView>,
+}
+
+/// "3 notes and 1 skill changed outside Mixtape", and what they are.
+#[derive(Clone, Debug)]
+pub struct OthersView {
+    pub line: String,
+    pub names: Vec<String>,
+}
+
+impl OthersView {
+    pub(crate) fn of(others: &crate::review::Others) -> Option<Self> {
+        Some(Self {
+            line: others.line()?,
+            names: others.names(),
+        })
+    }
+}
+
+/// The scope a request asked for, if it names a known project; otherwise global.
+#[must_use]
+pub fn resolve_scope(snap: &Snapshot, asked: &str) -> Scope {
+    snap.projects
+        .iter()
+        .find(|p| p.project.as_str() == asked)
+        .map_or(Scope::Global, |p| Scope::Project(p.project.clone()))
+}
+
+fn scope_key(scope: &Scope) -> String {
+    scope
+        .project()
+        .map_or_else(|| "global".to_owned(), ToString::to_string)
+}
+
+impl Page {
+    /// `section` is the nav path; `scoped` pages carry the scope in links and show the picker.
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_lines)] // one struct literal, field by field
+    pub fn new(
+        section: &'static str,
+        title: impl Into<String>,
+        hub: &str,
+        others: &[String],
+        clients: &[crate::clients::Client],
+        snap: &Snapshot,
+        scope: &Scope,
+        scoped: bool,
+    ) -> Self {
+        let key = scope_key(scope);
+        let carry = |href: &str, scoped_page: bool| {
+            if scoped_page && key != "global" {
+                format!("{href}?scope={key}")
+            } else {
+                href.to_owned()
+            }
+        };
+        let items = [
+            ("Skills", "/skills", true),
+            ("Instructions", "/instructions", true),
+            ("Memory", "/memory", true),
+            ("Hooks", "/hooks", false),
+            ("MCP", "/mcp", false),
+            ("Machines", "/machines", false),
+        ];
+        let nav: Vec<NavItem> = items
+            .into_iter()
+            .map(|(label, href, scoped_page)| NavItem {
+                stripe: stripe(href),
+                icon: icons::section(label),
+                label,
+                href: carry(href, scoped_page),
+                active: href == section,
+            })
+            .collect();
+        let title = title.into();
+        let back_href = nav
+            .iter()
+            .find(|n| n.active && n.label != title)
+            .map(|n| n.href.clone());
+        let mut scope_choices = vec![Choice {
+            value: "global".into(),
+            label: "Global".into(),
+            checked: key == "global",
+            disabled: false,
+        }];
+        scope_choices.extend(snap.projects.iter().map(|p| Choice {
+            value: p.project.to_string(),
+            label: p.project.to_string(),
+            checked: p.project.as_str() == key,
+            disabled: false,
+        }));
+        let mut machines = vec![Choice {
+            value: hub.to_owned(),
+            label: hub.to_owned(),
+            checked: true,
+            disabled: false,
+        }];
+        let mut names: Vec<String> = others
+            .iter()
+            .filter(|m| !m.eq_ignore_ascii_case(hub))
+            .cloned()
+            .collect();
+        for c in clients {
+            if !c.machine.eq_ignore_ascii_case(hub)
+                && !names.iter().any(|n| n.eq_ignore_ascii_case(&c.machine))
+            {
+                names.push(c.machine.clone());
+            }
+        }
+        machines.extend(names.into_iter().map(|m| {
+            let is_paired = clients.iter().any(|c| c.machine.eq_ignore_ascii_case(&m));
+            Choice {
+                label: if is_paired {
+                    format!("{m} (paired)")
+                } else {
+                    format!("{m} (not paired)")
+                },
+                value: m,
+                checked: false,
+                disabled: true,
+            }
+        }));
+        Self {
+            title,
+            section,
+            totals: String::new(),
+            hub: hub.to_owned(),
+            nav,
+            problems: snap.catalog.problems.len(),
+            scope: key,
+            scopes: scope_choices,
+            show_scope: scoped,
+            machines,
+            back_href,
+            ..Self::default()
+        }
+    }
+}
+
+fn matches(q: &str, fields: &[&str]) -> bool {
+    let q = q.trim().to_lowercase();
+    q.is_empty() || fields.iter().any(|f| f.to_lowercase().contains(&q))
+}
+
+fn memory_names(catalog: &Catalog) -> HashSet<&str> {
+    catalog.memory.iter().map(|m| m.name.as_str()).collect()
+}
+
+fn harness(snap: &Snapshot, kind: HarnessKind) -> Option<&HarnessView> {
+    snap.harnesses.iter().find(|h| h.kind == kind)
+}
+
+/// Agents set up for this login on the hub.
+fn present_agents(snap: &Snapshot) -> Vec<HarnessKind> {
+    HarnessKind::agents()
+        .filter(|&k| harness(snap, k).is_some_and(|h| h.present))
+        .collect()
+}
+
+// ---------------------------------------------------------------- agent marks
+
+#[derive(Debug, Clone)]
+pub struct AgentMark {
+    pub icon: &'static str,
+    pub label: String,
+}
+
+/// The marks for a set of agents: one sparkles mark when every agent present has it.
+fn marks(have: &[HarnessKind], present: &[HarnessKind]) -> (Vec<AgentMark>, bool) {
+    let all = !present.is_empty() && present.iter().all(|k| have.contains(k));
+    if all {
+        return (
+            vec![AgentMark {
+                icon: icons::ALL_AGENTS,
+                label: "Every agent has it".to_owned(),
+            }],
+            true,
+        );
+    }
+    let marks = have
+        .iter()
+        .map(|&k| AgentMark {
+            icon: icons::icon(k),
+            label: format!("{} has it", short(k)),
+        })
+        .collect();
+    (marks, false)
+}
+
+#[derive(Debug, Clone)]
+pub struct AgentState {
+    pub icon: &'static str,
+    pub name: &'static str,
+    pub state: String,
+    /// `ok`, `warn` or `muted`.
+    pub class: &'static str,
+}
+
+impl AgentState {
+    /// The status badge drawn on the agent's mark.
+    #[must_use]
+    pub fn badge(&self) -> &'static str {
+        match self.class {
+            "ok" => icons::BADGE_OK,
+            "warn" => icons::BADGE_MISSING,
+            _ => icons::BADGE_ABSENT,
+        }
+    }
+}
+
+impl Page {
+    /// The stripe before the title: only on a section's own page, not its sub-pages.
+    #[must_use]
+    pub fn title_stripe(&self) -> &'static str {
+        if self.back_href.is_some() {
+            return "";
+        }
+        self.nav
+            .iter()
+            .find(|n| n.active && n.label == self.title)
+            .map_or("", |n| n.stripe)
+    }
+}
+
+// ---------------------------------------------------------------- overview
+
+#[derive(Debug)]
+pub struct Tile {
+    pub stripe: &'static str,
+    pub label: &'static str,
+    pub count: usize,
+    pub detail: String,
+    pub href: &'static str,
+}
+
+#[derive(Debug)]
+pub struct ProblemRow {
+    pub path: String,
+    pub message: String,
+}
+
+#[derive(Debug)]
+pub struct Overview {
+    pub tiles: Vec<Tile>,
+    pub problems: Vec<ProblemRow>,
+    pub notices: Vec<Notice>,
+    /// Hooks that still call a script outside Mixtape (`hook_repair`).
+    pub repairs: Vec<crate::hook_repair::RepairRow>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Notice {
+    pub text: String,
+    pub href: String,
+    pub action: &'static str,
+}
+
+#[must_use]
+pub fn overview(
+    snap: &Snapshot,
+    paired: &[String],
+    this_machine: &Result<String, String>,
+) -> Overview {
+    let c = &snap.catalog;
+    let global = c
+        .skills
+        .iter()
+        .filter(|s| s.home.scope() == Scope::Global)
+        .count();
+    let store_memory = c.memory.iter().filter(|m| m.scope == Scope::Global).count();
+    let found_hooks: usize = snap.harnesses.iter().map(|h| h.hooks.len()).sum();
+    let mut notices = Vec::new();
+    // A new hub's first step: bring in what this machine already has.
+    let fresh = c.skills.is_empty() && c.instructions.is_empty() && c.memory.is_empty();
+    if fresh && crate::import::outside_count(snap) > 0 {
+        notices.push(Notice {
+            text: "Bring in the skills already on this machine".to_owned(),
+            href: "/skills/tidy".to_owned(),
+            action: "Bring in",
+        });
+    } else if let Some(text) = crate::tidy::offer(snap) {
+        notices.push(Notice {
+            text,
+            href: "/skills/tidy".to_owned(),
+            action: "Tidy up",
+        });
+    }
+    for p in &snap.projects {
+        let n = claude_missing(snap, p);
+        if n > 0 {
+            notices.push(Notice {
+                text: format!("Claude can't use {n} of {}'s skills.", p.project),
+                href: format!("/skills?scope={}", p.project),
+                action: "Show",
+            });
+        }
+    }
+    // A machine limit that holds a paired machine is the owner's choice working (the Hooks
+    // page shows it); only one that holds none is something to review.
+    let hook_problems: Vec<ProblemRow> = c
+        .hooks
+        .iter()
+        .filter_map(|h| {
+            let why = machines_problem(h.manifest.machines.as_deref()?, paired)?;
+            Some(ProblemRow {
+                path: h.path.clone(),
+                message: format!("{} {why}", h.name),
+            })
+        })
+        .collect();
+    let empty = fresh && c.hooks.is_empty() && found_hooks == 0;
+    Overview {
+        repairs: crate::hook_repair::rows(&snap.outside, this_machine),
+        tiles: if empty {
+            Vec::new()
+        } else {
+            vec![
+                Tile {
+                    label: "Skills",
+                    count: c.skills.len(),
+                    detail: format!("{global} global, {} in projects", c.skills.len() - global),
+                    href: "/skills",
+                    stripe: stripe("/skills"),
+                },
+                Tile {
+                    label: "Instructions",
+                    count: c.instructions.len(),
+                    detail: "files".to_owned(),
+                    href: "/instructions",
+                    stripe: stripe("/instructions"),
+                },
+                Tile {
+                    label: "Memory",
+                    count: store_memory,
+                    detail: "notes in Mixtape".to_owned(),
+                    href: "/memory",
+                    stripe: stripe("/memory"),
+                },
+                Tile {
+                    label: "Hooks",
+                    count: c.hooks.len() + found_hooks,
+                    detail: format!("{found_hooks} outside Mixtape"),
+                    href: "/hooks",
+                    stripe: stripe("/hooks"),
+                },
+            ]
+        },
+        problems: c
+            .problems
+            .iter()
+            .map(|p| ProblemRow {
+                path: p.path.clone(),
+                message: p.message.clone(),
+            })
+            .chain(hook_problems)
+            .collect(),
+        notices,
+    }
+}
+
+// ---------------------------------------------------------------- skills
+
+#[derive(Debug, Clone)]
+pub struct SkillRow {
+    pub name: String,
+    pub description: String,
+    pub href: Option<String>,
+    pub marks: Vec<AgentMark>,
+    pub all: bool,
+    /// A short warning shown on the row, such as "Not in Pi".
+    pub flag: String,
+    /// Agents that should have it and don't (see `lacking`).
+    pub missing: Vec<HarnessKind>,
+    pub agents: Vec<AgentState>,
+    pub path: String,
+    pub files: usize,
+    /// A project skill with the same name as a global one.
+    pub also_global: bool,
+    /// The skill's home key (`private`, `public` or a project); empty outside Mixtape.
+    pub home: String,
+    /// Where the `skills` CLI installed it from, as `owner/repo`.
+    pub source: Option<String>,
+    /// A same-named copy elsewhere has different text.
+    pub conflict: bool,
+    /// Why it needs attention, in plain words; empty when it doesn't.
+    pub reasons: Vec<String>,
+}
+
+impl SkillRow {
+    /// The value a checkbox or hidden field carries: `home/name`.
+    #[must_use]
+    pub fn key(&self) -> String {
+        format!("{}/{}", self.home, self.name)
+    }
+}
+
+/// Skills in one section installed from the same source.
+#[derive(Debug)]
+pub struct SkillGroup {
+    pub id: String,
+    /// `owner/repo`.
+    pub source: String,
+    pub rows: Vec<SkillRow>,
+}
+
+#[derive(Debug)]
+pub struct SkillSection {
+    pub id: &'static str,
+    pub num: &'static str,
+    pub title: String,
+    pub rows: Vec<SkillRow>,
+    pub notice: Option<String>,
+    /// Rows installed from one source, after `rows`.
+    pub groups: Vec<SkillGroup>,
+}
+
+impl SkillSection {
+    /// Every row, grouped or not.
+    pub fn all_rows(&self) -> impl Iterator<Item = &SkillRow> {
+        self.rows
+            .iter()
+            .chain(self.groups.iter().flat_map(|g| &g.rows))
+    }
+
+    /// How many rows it shows.
+    #[must_use]
+    pub fn shown(&self) -> usize {
+        self.all_rows().count()
+    }
+
+    /// Whether its skills are Mixtape's own, so they can be selected and switched.
+    #[must_use]
+    pub fn in_mixtape(&self) -> bool {
+        self.id != "outside"
+    }
+}
+
+#[derive(Debug)]
+pub struct SkillsList {
+    pub sections: Vec<SkillSection>,
+    pub total: usize,
+    pub q: String,
+    /// Only rows that need attention are shown.
+    pub attention: bool,
+    /// How many rows need attention (after the search).
+    pub attention_count: usize,
+    /// Checkboxes and the bulk bar are shown.
+    pub select: bool,
+    /// Agents a bulk switch can name.
+    pub agents: Vec<Choice>,
+    /// Homes a bulk move can go to.
+    pub destinations: Vec<Choice>,
+    /// This list's own address, to come back to after a change, and the same encoded
+    /// for a query string.
+    pub back: String,
+    pub back_enc: String,
+    /// The Needs attention and Select switches, and New skill.
+    pub attention_href: String,
+    pub select_href: String,
+    pub new_href: String,
+}
+
+fn agent_states(have: &[HarnessKind], present: &[HarnessKind]) -> Vec<AgentState> {
+    HarnessKind::agents()
+        .map(|k| {
+            let (state, class) = if !present.contains(&k) {
+                ("not set up here".to_owned(), "muted")
+            } else if have.contains(&k) {
+                ("has it".to_owned(), "ok")
+            } else {
+                ("doesn't have it".to_owned(), "warn")
+            };
+            AgentState {
+                icon: icons::icon(k),
+                name: short(k),
+                state,
+                class,
+            }
+        })
+        .collect()
+}
+
+/// The agents set up here that the owner wants to have `skill` and that don't. Empty until
+/// this machine has applied everything the owner saved ([`Snapshot::delivered`]): before
+/// that a missing link is "not sent yet", which Home's Send line already says. `home` is
+/// for the home folders, where a skill used only in some projects is meant to be absent.
+fn lacking(
+    snap: &Snapshot,
+    skill: &Skill,
+    have: &[HarnessKind],
+    present: &[HarnessKind],
+    home: bool,
+) -> Vec<HarnessKind> {
+    let placement = snap.catalog.placements.of(&skill.home, &skill.name);
+    if !snap.delivered || (home && !placement.global()) {
+        return Vec::new();
+    }
+    present
+        .iter()
+        .copied()
+        .filter(|&k| placement.wants(k) && !have.contains(&k))
+        .collect()
+}
+
+/// The row's flag for agents that lack a skill they should have.
+/// The row's flag for a skill no machine will install (its reason is in the drawer).
+fn skipped_flag(skill: &Skill) -> Option<String> {
+    skill.skipped.as_ref().map(|_| match skill.home {
+        SkillHome::Project(_) => "Not linked for every agent".to_owned(),
+        SkillHome::Private | SkillHome::Public => "Machines skip it".to_owned(),
+    })
+}
+
+fn lack_flag(have: &[HarnessKind], missing: &[HarnessKind]) -> String {
+    if missing.is_empty() {
+        String::new()
+    } else if have.is_empty() {
+        "No agent has it".to_owned()
+    } else {
+        format!("Not in {}", join_names(missing))
+    }
+}
+
+fn global_row(snap: &Snapshot, skill: &Skill, present: &[HarnessKind]) -> SkillRow {
+    let have: Vec<HarnessKind> = present
+        .iter()
+        .copied()
+        .filter(|&k| harness(snap, k).is_some_and(|h| h.sees(skill.name.as_str())))
+        .collect();
+    let missing = lacking(snap, skill, &have, present, true);
+    let (marks, all) = marks(&have, present);
+    SkillRow {
+        home: skill.home.key().to_owned(),
+        source: None,
+        conflict: false,
+        reasons: Vec::new(),
+        name: skill.name.to_string(),
+        description: skill.description.clone(),
+        href: Some(format!("/skills/{}/{}", skill.home.key(), skill.name)),
+        marks,
+        all,
+        flag: skipped_flag(skill).unwrap_or_else(|| lack_flag(&have, &missing)),
+        missing,
+        agents: agent_states(&have, present),
+        path: skill.path.clone(),
+        files: skill.files.len(),
+        also_global: false,
+    }
+}
+
+fn project_view<'a>(snap: &'a Snapshot, scope: &Scope) -> Option<&'a ProjectView> {
+    let p = scope.project()?;
+    snap.projects.iter().find(|v| &v.project == p)
+}
+
+fn project_have(view: &ProjectView, name: &str, present: &[HarnessKind]) -> Vec<HarnessKind> {
+    view.harnesses
+        .iter()
+        .filter(|h| present.contains(&h.kind) && h.skills.iter().any(|s| s == name))
+        .map(|h| h.kind)
+        .collect()
+}
+
+/// How many of a project's skills Claude Code can't load (they sit only in `.agents/skills`).
+fn claude_missing(snap: &Snapshot, view: &ProjectView) -> usize {
+    let present = present_agents(snap);
+    if !present.contains(&HarnessKind::ClaudeCode) {
+        return 0;
+    }
+    snap.catalog
+        .skills
+        .iter()
+        .filter(|s| s.home == SkillHome::Project(view.project.clone()))
+        .filter(|s| {
+            let have = project_have(view, s.name.as_str(), &present);
+            lacking(snap, s, &have, &present, false).contains(&HarnessKind::ClaudeCode)
+        })
+        .count()
+}
+
+/// The "This project" section: the repo's skills and which agents load them.
+fn project_section(snap: &Snapshot, view: &ProjectView, present: &[HarnessKind]) -> SkillSection {
+    let present = present.to_vec();
+    let home = SkillHome::Project(view.project.clone());
+    let rows: Vec<SkillRow> = snap
+        .catalog
+        .skills
+        .iter()
+        .filter(|s| s.home == home)
+        .map(|s| {
+            let have = project_have(view, s.name.as_str(), &present);
+            let missing = lacking(snap, s, &have, &present, false);
+            let (marks, all) = marks(&have, &present);
+            SkillRow {
+                home: s.home.key().to_owned(),
+                source: None,
+                conflict: false,
+                reasons: Vec::new(),
+                name: s.name.to_string(),
+                description: s.description.clone(),
+                href: Some(format!("/skills/{}/{}", s.home.key(), s.name)),
+                marks,
+                all,
+                flag: skipped_flag(s).unwrap_or_else(|| lack_flag(&have, &missing)),
+                missing,
+                agents: agent_states(&have, &present),
+                path: s.path.clone(),
+                files: s.files.len(),
+                also_global: snap
+                    .catalog
+                    .skills
+                    .iter()
+                    .any(|g| g.home.scope() == Scope::Global && g.name == s.name),
+            }
+        })
+        .collect();
+    let n = claude_missing(snap, view);
+    SkillSection {
+        id: "project",
+        num: "I",
+        title: "This project".to_owned(),
+        rows,
+        groups: Vec::new(),
+        notice: (n > 0).then(|| {
+            if n == 1 {
+                "Claude can't use 1 of this project's skills: it sits only in .agents/skills."
+                    .to_owned()
+            } else {
+                format!("Claude can't use {n} of this project's skills: they sit only in .agents/skills.")
+            }
+        }),
+    }
+}
+
+#[must_use]
+pub fn skills(snap: &Snapshot, scope: &Scope, q: &str) -> SkillsList {
+    let present = present_agents(snap);
+    let mut sections = Vec::new();
+    let mut total = 0;
+
+    if let Some(view) = project_view(snap, scope) {
+        let section = project_section(snap, view, &present);
+        total += section.rows.len();
+        sections.push(section);
+    }
+
+    let global: Vec<SkillRow> = snap
+        .catalog
+        .skills
+        .iter()
+        .filter(|s| s.home.scope() == Scope::Global)
+        .map(|s| global_row(snap, s, &present))
+        .collect();
+    total += global.len();
+    sections.push(SkillSection {
+        id: "global",
+        num: if sections.is_empty() { "I" } else { "II" },
+        title: "Global".to_owned(),
+        rows: global,
+        notice: None,
+        groups: Vec::new(),
+    });
+
+    // Outside Mixtape and Built in come from `crate::import::skills_outside`.
+    for s in &mut sections {
+        s.rows.retain(|r| matches(q, &[&r.name, &r.description]));
+    }
+    SkillsList {
+        sections,
+        total,
+        q: q.to_owned(),
+        attention: false,
+        attention_count: 0,
+        select: false,
+        agents: Vec::new(),
+        destinations: Vec::new(),
+        back: "/skills".to_owned(),
+        back_enc: "%2Fskills".to_owned(),
+        attention_href: String::new(),
+        select_href: String::new(),
+        new_href: String::new(),
+    }
+}
+
+/// The Skills page as the library shows it: [`skills`] plus sources, conflicts, the
+/// Needs attention filter and what the Select bar offers.
+#[must_use]
+pub fn skills_library(
+    snap: &Snapshot,
+    scope: &Scope,
+    q: &str,
+    attention: bool,
+    select: bool,
+) -> SkillsList {
+    let mut list = skills(snap, scope, q);
+    list.attention_count = crate::library::decorate(snap, &mut list.sections, attention);
+    list.attention = attention;
+    list.select = select;
+    let mut agents = vec![Choice {
+        value: String::new(),
+        label: "every agent".to_owned(),
+        checked: true,
+        disabled: false,
+    }];
+    agents.extend(present_agents(snap).into_iter().map(|k| Choice {
+        value: k.id().to_owned(),
+        label: k.display_name().to_owned(),
+        checked: false,
+        disabled: false,
+    }));
+    list.agents = agents;
+    list.destinations = crate::library::destinations(snap);
+    let href = |attention: bool, select: bool, q: &str| {
+        let mut query = Vec::new();
+        if let Some(p) = scope.project() {
+            query.push(format!("scope={p}"));
+        }
+        if !q.trim().is_empty() {
+            query.push(format!("q={}", crate::library::pct(q.trim())));
+        }
+        if attention {
+            query.push("attention=1".to_owned());
+        }
+        if select {
+            query.push("select=1".to_owned());
+        }
+        if query.is_empty() {
+            "/skills".to_owned()
+        } else {
+            format!("/skills?{}", query.join("&"))
+        }
+    };
+    list.back = href(attention, false, "");
+    list.back_enc = crate::library::pct(&list.back);
+    list.attention_href = href(!attention, select, q);
+    list.select_href = href(attention, !select, q);
+    list.new_href = scope.project().map_or_else(
+        || "/skills/new".to_owned(),
+        |p| format!("/skills/new?scope={p}"),
+    );
+    list
+}
+
+#[derive(Debug)]
+pub struct SkillDetail {
+    pub name: String,
+    pub description: String,
+    pub declared_name: Option<String>,
+    pub lives_in: String,
+    pub path: String,
+    pub files: Vec<String>,
+    pub agents: Vec<AgentState>,
+    pub body_html: String,
+}
+
+#[must_use]
+pub fn skill_detail(snap: &Snapshot, home: &str, name: &str) -> Option<SkillDetail> {
+    let skill = snap
+        .catalog
+        .skills
+        .iter()
+        .find(|s| s.home.key() == home && s.name.as_str() == name)?;
+    let present = present_agents(snap);
+    let agents = match &skill.home {
+        SkillHome::Project(p) => {
+            let view = snap.projects.iter().find(|v| &v.project == p);
+            let have = view.map_or_else(Vec::new, |v| project_have(v, name, &present));
+            agent_states(&have, &present)
+        }
+        _ => global_row(snap, skill, &present).agents,
+    };
+    Some(SkillDetail {
+        name: skill.name.to_string(),
+        description: skill.description.clone(),
+        declared_name: skill.declared_name.clone(),
+        lives_in: match &skill.home {
+            SkillHome::Private => "Global, private".to_owned(),
+            SkillHome::Public => "Global, public".to_owned(),
+            SkillHome::Project(p) => format!("The {p} repo"),
+        },
+        path: skill.path.clone(),
+        files: skill.files.clone(),
+        agents,
+        body_html: markdown::render(&skill.body, &memory_names(&snap.catalog)),
+    })
+}
+
+// ---------------------------------------------------------------- instructions
+
+#[derive(Debug)]
+pub struct InstructionRow {
+    pub name: String,
+    pub href: String,
+    pub marks: Vec<AgentMark>,
+    pub flag: String,
+    pub lines: usize,
+}
+
+/// A link to a change, such as "Make it AGENTS.md".
+#[derive(Debug, Clone)]
+pub struct ActionLink {
+    pub label: String,
+    pub href: String,
+}
+
+#[derive(Debug)]
+pub struct InstructionSection {
+    pub num: &'static str,
+    pub title: &'static str,
+    pub rows: Vec<InstructionRow>,
+    pub empty: &'static str,
+    pub actions: Vec<ActionLink>,
+}
+
+/// An agent whose home file is its own, not Global.
+#[derive(Debug)]
+pub struct OwnRow {
+    pub icon: &'static str,
+    pub agent: &'static str,
+    pub shown: String,
+    pub note: String,
+    pub lines: usize,
+    pub href: String,
+}
+
+/// Claude Code's AGENTS.md option.
+#[derive(Debug)]
+pub struct ClaudeOption {
+    pub num: &'static str,
+    pub choices: Vec<Choice>,
+    /// What this machine's settings say, when it differs from the owner's choice.
+    pub note: String,
+}
+
+#[derive(Debug)]
+pub struct InstructionsList {
+    pub sections: Vec<InstructionSection>,
+    pub own_num: &'static str,
+    pub own: Vec<OwnRow>,
+    pub claude: Option<ClaudeOption>,
+    pub files: usize,
+}
+
+const NUMS: [&str; 5] = ["I", "II", "III", "IV", "V"];
+
+fn lines_of(text: &str) -> usize {
+    text.lines().count()
+}
+
+/// How each present agent reaches a project file, given this machine's facts.
+fn project_reach(
+    present: &[HarnessKind],
+    facts: &ProjectFacts,
+    name: &str,
+    setting: ClaudeAgentsMd,
+) -> Vec<(HarnessKind, Access)> {
+    present
+        .iter()
+        .map(|&k| (k, project_access(k, name, &facts.present, setting)))
+        .collect()
+}
+
+/// How each present agent reaches Global on this machine.
+fn global_reach(present: &[HarnessKind], facts: &InstructionFacts) -> Vec<(HarnessKind, Access)> {
+    present
+        .iter()
+        .map(|&k| {
+            let files = facts
+                .homes
+                .get(&k)
+                .map_or_else(BTreeMap::new, |h| h.files.clone());
+            (k, home_access(k, &files))
+        })
+        .collect()
+}
+
+/// One file's row. `delivered` as [`Snapshot::delivered`]: before this machine has applied
+/// an update, an agent not reading the file yet is no problem worth a flag.
+fn reach_row(
+    name: &str,
+    href: String,
+    reach: &[(HarnessKind, Access)],
+    present: &[HarnessKind],
+    lines: usize,
+    delivered: bool,
+) -> InstructionRow {
+    let readers: Vec<HarnessKind> = reach
+        .iter()
+        .filter(|(_, a)| a.reads())
+        .map(|(k, _)| *k)
+        .collect();
+    let skipped: Vec<HarnessKind> = reach
+        .iter()
+        .filter(|(_, a)| !a.reads())
+        .map(|(k, _)| *k)
+        .collect();
+    let (marks, _) = marks(&readers, present);
+    InstructionRow {
+        name: name.to_owned(),
+        href,
+        marks,
+        flag: if !delivered {
+            String::new()
+        } else if readers.is_empty() {
+            "No agent reads it".to_owned()
+        } else if skipped.is_empty() {
+            String::new()
+        } else {
+            format!("Not read by {}", join_names(&skipped))
+        },
+        lines,
+    }
+}
+
+fn project_text<'a>(
+    snap: &'a Snapshot,
+    project: &Slug,
+    name: &str,
+    facts: &'a ProjectFacts,
+) -> Option<&'a str> {
+    if name == "CLAUDE.local.md" {
+        return facts.local_text.as_deref();
+    }
+    snap.catalog
+        .instructions
+        .iter()
+        .find(|f| f.scope == Scope::Project(project.clone()) && f.file_name == name)
+        .map(|f| f.body.raw().as_str())
+}
+
+fn project_instructions(
+    snap: &Snapshot,
+    project: &Slug,
+    present: &[HarnessKind],
+    facts: &InstructionFacts,
+) -> InstructionSection {
+    let pf = facts.projects.get(project).cloned().unwrap_or_default();
+    let setting = facts.claude.effective();
+    let rows = crate::instructions_manage::listed(&pf)
+        .iter()
+        .map(|name| {
+            let reach = project_reach(present, &pf, name, setting);
+            let lines = project_text(snap, project, name, &pf).map_or(0, lines_of);
+            let href = format!("/instructions/{project}/{name}");
+            reach_row(name, href, &reach, present, lines, snap.delivered)
+        })
+        .collect();
+    let actions = PROJECT_FILES
+        .iter()
+        .filter(|f| !pf.present.contains_key(**f))
+        .map(|f| ActionLink {
+            label: format!("New {f}"),
+            href: format!("/instructions/{project}/{f}/create"),
+        })
+        .collect();
+    InstructionSection {
+        num: "I",
+        title: "This project",
+        rows,
+        empty: "This repo has no AGENTS.md or CLAUDE.md.",
+        actions,
+    }
+}
+
+fn global_instructions(
+    snap: &Snapshot,
+    scope: &Scope,
+    present: &[HarnessKind],
+    facts: &InstructionFacts,
+    num: &'static str,
+) -> InstructionSection {
+    let reach = global_reach(present, facts);
+    let rows: Vec<InstructionRow> = snap
+        .catalog
+        .instructions
+        .iter()
+        .filter(|f| f.scope == Scope::Global)
+        .map(|f| {
+            let href = format!("/instructions/global/{}", f.file_name);
+            let lines = lines_of(f.body.raw().as_str());
+            reach_row(&f.file_name, href, &reach, present, lines, snap.delivered)
+        })
+        .collect();
+    let actions = scope
+        .project()
+        .filter(|_| !rows.is_empty())
+        .map(|p| ActionLink {
+            label: "Copy to this project".to_owned(),
+            href: format!("/instructions/{p}/AGENTS.md/from-global"),
+        })
+        .into_iter()
+        .collect();
+    InstructionSection {
+        num,
+        title: "Global",
+        rows,
+        empty: "Your knowledge repo has no AGENTS.md yet.",
+        actions,
+    }
+}
+
+/// Agents on this machine whose home file has text of its own.
+fn own_rows(present: &[HarnessKind], facts: &InstructionFacts) -> Vec<OwnRow> {
+    present
+        .iter()
+        .filter_map(|&k| {
+            let home = facts.homes.get(&k)?;
+            let text = home.own_text.as_deref()?;
+            let imports = home
+                .files
+                .values()
+                .any(|f| matches!(f, HomeFile::ImportsGlobal { .. }));
+            Some(OwnRow {
+                icon: icons::icon(k),
+                agent: short(k),
+                shown: home.shown.clone(),
+                note: if imports {
+                    "Imports Global and has text of its own".to_owned()
+                } else {
+                    "Its own text, not Global".to_owned()
+                },
+                lines: lines_of(text),
+                href: format!("/instructions/global/{}/use-global", k.id()),
+            })
+        })
+        .collect()
+}
+
+fn claude_option(facts: &InstructionFacts, num: &'static str) -> ClaudeOption {
+    let words = [
+        (
+            ClaudeAgentsMd::WhenNoClaudeMd,
+            "Only when there's no CLAUDE.md (Claude Code's default)",
+        ),
+        (ClaudeAgentsMd::Alongside, "Always, as well as CLAUDE.md"),
+        (ClaudeAgentsMd::Never, "Never"),
+    ];
+    let setting = facts.claude.effective();
+    let note = match (facts.claude.placed, facts.claude.machine.as_deref()) {
+        (Some(placed), Some(m)) if claude_choice(m) != Some(placed) => {
+            "This machine still has another setting; it changes with the next update.".to_owned()
+        }
+        (None, Some(m)) if claude_choice(m).is_none() => {
+            format!("This machine's Claude Code says {m}.")
+        }
+        _ => String::new(),
+    };
+    ClaudeOption {
+        num,
+        choices: words
+            .iter()
+            .map(|(c, label)| Choice {
+                value: c.id().to_owned(),
+                label: (*label).to_owned(),
+                checked: setting == *c,
+                disabled: false,
+            })
+            .collect(),
+        note,
+    }
+}
+
+#[must_use]
+pub fn instructions(snap: &Snapshot, scope: &Scope, facts: &InstructionFacts) -> InstructionsList {
+    let present = present_agents(snap);
+    let mut sections = Vec::new();
+    if let Some(project) = scope.project() {
+        sections.push(project_instructions(snap, project, &present, facts));
+    }
+    sections.push(global_instructions(
+        snap,
+        scope,
+        &present,
+        facts,
+        NUMS[sections.len()],
+    ));
+    let files = sections.iter().map(|s| s.rows.len()).sum();
+    let global_scope = scope.project().is_none();
+    let own = if global_scope {
+        own_rows(&present, facts)
+    } else {
+        Vec::new()
+    };
+    let own_num = NUMS[sections.len()];
+    let claude = (global_scope && present.contains(&HarnessKind::ClaudeCode))
+        .then(|| claude_option(facts, NUMS[sections.len() + usize::from(!own.is_empty())]));
+    InstructionsList {
+        sections,
+        own_num,
+        own,
+        claude,
+        files,
+    }
+}
+
+#[derive(Debug)]
+pub struct InstructionDetail {
+    pub title: String,
+    pub path: String,
+    pub agents: Vec<AgentState>,
+    pub body_html: String,
+    pub actions: Vec<ActionLink>,
+    /// The hub's editor can open it (it is in git).
+    pub editable: bool,
+}
+
+fn states(
+    present: &[HarnessKind],
+    reach: &[(HarnessKind, Access)],
+    words: impl Fn(HarnessKind, &Access) -> String,
+) -> Vec<AgentState> {
+    HarnessKind::agents()
+        .map(|k| {
+            let (state, class) = match reach.iter().find(|(r, _)| *r == k) {
+                _ if !present.contains(&k) => ("not set up here".to_owned(), "muted"),
+                Some((_, a)) => (words(k, a), if a.reads() { "ok" } else { "warn" }),
+                None => ("not set up here".to_owned(), "muted"),
+            };
+            AgentState {
+                icon: icons::icon(k),
+                name: short(k),
+                state,
+                class,
+            }
+        })
+        .collect()
+}
+
+#[must_use]
+pub fn instruction_detail(
+    snap: &Snapshot,
+    scope: &str,
+    file: &str,
+    facts: &InstructionFacts,
+) -> Option<InstructionDetail> {
+    let present = present_agents(snap);
+    let memory = memory_names(&snap.catalog);
+    if scope == "global" {
+        let f = snap
+            .catalog
+            .instructions
+            .iter()
+            .find(|f| f.scope == Scope::Global && f.file_name == file)?;
+        let reach = global_reach(&present, facts);
+        let agents = states(&present, &reach, |k, a| {
+            crate::instructions_manage::home_words(
+                a,
+                &facts.homes.get(&k).cloned().unwrap_or_default(),
+            )
+        });
+        let actions = snap
+            .projects
+            .iter()
+            .map(|p| ActionLink {
+                label: format!("Copy to {}", p.project),
+                href: format!("/instructions/{}/AGENTS.md/from-global", p.project),
+            })
+            .collect();
+        return Some(InstructionDetail {
+            title: format!("Global {}", f.file_name),
+            path: f.path.clone(),
+            agents,
+            body_html: markdown::render(&f.body, &memory),
+            actions,
+            editable: true,
+        });
+    }
+    let project = snap
+        .projects
+        .iter()
+        .find(|p| p.project.as_str() == scope)?
+        .project
+        .clone();
+    let pf = facts.projects.get(&project).cloned().unwrap_or_default();
+    let name = crate::instructions_manage::listed(&pf)
+        .into_iter()
+        .find(|n| *n == file)?;
+    let text = project_text(snap, &project, name, &pf)?;
+    let reach = project_reach(&present, &pf, name, facts.claude.effective());
+    let agents = states(&present, &reach, |_, a| {
+        crate::instructions_manage::project_words(a, name)
+    });
+    let mut actions = Vec::new();
+    if name == "CLAUDE.md" {
+        actions.push(ActionLink {
+            label: if pf.present.contains_key("AGENTS.md") {
+                "Merge into AGENTS.md".to_owned()
+            } else {
+                "Make it AGENTS.md".to_owned()
+            },
+            href: format!("/instructions/{project}/CLAUDE.md/to-agents"),
+        });
+    }
+    actions.push(ActionLink {
+        label: "Move to Global".to_owned(),
+        href: format!("/instructions/{project}/{name}/to-global"),
+    });
+    let shown = snap
+        .catalog
+        .instructions
+        .iter()
+        .find(|f| f.scope == Scope::Project(project.clone()) && f.file_name == name)
+        .map(|f| f.path.clone());
+    let editable = shown.is_some();
+    Some(InstructionDetail {
+        title: format!("{project} · {name}"),
+        path: shown.unwrap_or_else(|| format!("{project}/{name}")),
+        agents,
+        body_html: markdown::render(&Untrusted::new(Markdown(text.to_owned())), &memory),
+        actions,
+        editable,
+    })
+}
+
+// ---------------------------------------------------------------- memory
+
+#[derive(Debug)]
+pub struct MemoryRow {
+    pub name: String,
+    pub file: String,
+    pub description: String,
+    pub kind: String,
+    pub kind_class: &'static str,
+    pub host: String,
+    pub href: String,
+}
+
+#[derive(Debug)]
+pub struct MemoryList {
+    pub rows: Vec<MemoryRow>,
+    pub total: usize,
+    pub q: String,
+    pub kinds: Vec<Choice>,
+    pub hosts: Vec<Choice>,
+    /// For a project: the agent whose notes these are.
+    pub kept_by: Option<AgentMark>,
+    pub project: Option<String>,
+    pub select: bool,
+    pub select_href: String,
+    pub back: String,
+}
+
+const fn kind_class(kind: &MemoryKind) -> &'static str {
+    match kind {
+        MemoryKind::Unknown(_) => "warn",
+        _ => "plain",
+    }
+}
+
+fn memory_href(m: &MemoryPage) -> String {
+    match &m.scope {
+        Scope::Global => format!("/memory/{}", m.name),
+        Scope::Project(p) => format!("/memory/{}?scope={p}", m.name),
+    }
+}
+
+fn memory_list_href(scope: &Scope, q: &str, kind: &str, host: &str, select: bool) -> String {
+    let mut query = Vec::new();
+    if let Some(p) = scope.project() {
+        query.push(format!("scope={p}"));
+    }
+    if !q.trim().is_empty() {
+        query.push(format!("q={}", crate::library::pct(q.trim())));
+    }
+    if kind != "all" {
+        query.push(format!("kind={}", crate::library::pct(kind)));
+    }
+    if host != "all" {
+        query.push(format!("host={}", crate::library::pct(host)));
+    }
+    if select {
+        query.push("select=1".to_owned());
+    }
+    if query.is_empty() {
+        "/memory".to_owned()
+    } else {
+        format!("/memory?{}", query.join("&"))
+    }
+}
+
+#[must_use]
+pub fn memory(
+    snap: &Snapshot,
+    scope: &Scope,
+    q: &str,
+    kind: &str,
+    host: &str,
+    select: bool,
+) -> MemoryList {
+    let pages: Vec<&MemoryPage> = snap
+        .catalog
+        .memory
+        .iter()
+        .filter(|m| &m.scope == scope)
+        .collect();
+    let kind_now = if kind.is_empty() { "all" } else { kind };
+    let host_now = if host.is_empty() { "all" } else { host };
+    let host_names: BTreeSet<&str> = pages
+        .iter()
+        .map(|m| m.host.as_str())
+        .filter(|h| *h != "all")
+        .collect();
+    let mut hosts = vec![
+        Choice {
+            value: "all".into(),
+            label: "All Hosts".into(),
+            checked: host_now == "all",
+            disabled: false,
+        },
+        Choice {
+            value: "shared".into(),
+            label: "Shared".into(),
+            checked: host_now == "shared",
+            disabled: false,
+        },
+    ];
+    hosts.extend(host_names.into_iter().map(|h| Choice {
+        value: h.to_owned(),
+        label: h.to_owned(),
+        checked: host_now == h,
+        disabled: false,
+    }));
+    let kinds = ["all", "user", "feedback", "project", "reference", "untyped"]
+        .iter()
+        .map(|k| Choice {
+            value: (*k).to_owned(),
+            label: if *k == "all" {
+                "All".to_owned()
+            } else {
+                (*k).to_owned()
+            },
+            checked: *k == kind_now,
+            disabled: false,
+        })
+        .collect();
+    let rows = pages
+        .iter()
+        .filter(|m| kind_now == "all" || m.kind.label() == kind_now)
+        .filter(|m| match host_now {
+            "all" => true,
+            "shared" => m.host == "all",
+            h => m.host == h,
+        })
+        .filter(|m| matches(q, &[&m.name, &m.description]))
+        .map(|m| MemoryRow {
+            name: m.name.clone(),
+            file: m.file.clone(),
+            description: m.description.clone(),
+            kind: m.kind.label().to_owned(),
+            kind_class: kind_class(&m.kind),
+            host: if m.host == "all" {
+                String::new()
+            } else {
+                m.host.clone()
+            },
+            href: memory_href(m),
+        })
+        .collect();
+    let select = select && scope.project().is_none();
+    MemoryList {
+        rows,
+        total: pages.len(),
+        q: q.to_owned(),
+        kinds,
+        hosts,
+        kept_by: pages.iter().find_map(|m| m.kept_by).map(|k| AgentMark {
+            icon: icons::icon(k),
+            label: format!("{}'s notes", short(k)),
+        }),
+        project: scope.project().map(ToString::to_string),
+        select,
+        select_href: memory_list_href(scope, q, kind_now, host_now, !select),
+        back: memory_list_href(scope, q, kind_now, host_now, false),
+    }
+}
+
+#[derive(Debug)]
+pub struct LinkRow {
+    pub name: String,
+    pub exists: bool,
+}
+
+#[derive(Debug)]
+pub struct MemoryDetail {
+    pub name: String,
+    pub file: String,
+    pub can_delete: bool,
+    pub description: String,
+    pub kind: String,
+    pub kind_class: &'static str,
+    pub host: String,
+    pub path: String,
+    pub links: Vec<LinkRow>,
+    pub backlinks: Vec<String>,
+    pub body_html: String,
+}
+
+#[must_use]
+pub fn memory_detail(snap: &Snapshot, scope: &Scope, name: &str) -> Option<MemoryDetail> {
+    let pages = &snap.catalog.memory;
+    let page = pages.iter().find(|m| m.name == name && &m.scope == scope)?;
+    let names = memory_names(&snap.catalog);
+    Some(MemoryDetail {
+        name: page.name.clone(),
+        file: page.file.clone(),
+        can_delete: page.scope == Scope::Global && !page.file.is_empty(),
+        description: page.description.clone(),
+        kind: page.kind.label().to_owned(),
+        kind_class: kind_class(&page.kind),
+        host: page.host.clone(),
+        path: page.path.clone(),
+        links: page
+            .links
+            .iter()
+            .map(|l| LinkRow {
+                name: l.clone(),
+                exists: names.contains(l.as_str()),
+            })
+            .collect(),
+        backlinks: pages
+            .iter()
+            .filter(|m| m.links.iter().any(|l| l == name))
+            .map(|m| m.name.clone())
+            .collect(),
+        body_html: markdown::render(&page.body, &names),
+    })
+}
+
+// ---------------------------------------------------------------- hooks
+
+#[derive(Debug)]
+pub struct MixtapeHookRow {
+    pub name: String,
+    pub scope_key: String,
+    pub scope_label: String,
+    pub description: String,
+    pub event: &'static str,
+    pub matcher: String,
+    pub run: String,
+    pub timeout: String,
+    pub harnesses: String,
+    pub path: String,
+    pub ok: bool,
+    /// "box only", when limited to machines.
+    pub machines: String,
+    /// Why that limit holds no machine it can run on, when it holds none.
+    pub machines_problem: String,
+    /// A script outside its folder that its `run.sh` calls, which other machines may lack.
+    pub calls_outside: String,
+    /// Other local paths its command names ("Also names").
+    pub also: String,
+}
+
+#[derive(Debug)]
+pub struct FoundHookRow {
+    pub icon: &'static str,
+    pub harness: &'static str,
+    pub event: String,
+    pub matcher: String,
+    pub command: String,
+    pub timeout: String,
+    pub config: String,
+}
+
+#[derive(Debug)]
+pub struct Hooks {
+    pub mixtape: Vec<MixtapeHookRow>,
+    pub found: Vec<FoundHookRow>,
+}
+
+#[must_use]
+pub fn hooks(snap: &Snapshot, paired: &[String]) -> Hooks {
+    let mixtape = snap
+        .catalog
+        .hooks
+        .iter()
+        .map(|h| MixtapeHookRow {
+            name: h.name.to_string(),
+            scope_key: match &h.scope {
+                Scope::Global => "global".to_owned(),
+                Scope::Project(p) => p.to_string(),
+            },
+            scope_label: match &h.scope {
+                Scope::Global => "Global".to_owned(),
+                Scope::Project(p) => p.to_string(),
+            },
+            description: h.manifest.description.clone(),
+            event: h.manifest.event.label(),
+            matcher: h
+                .manifest
+                .matcher
+                .clone()
+                .unwrap_or_else(|| "every tool".to_owned()),
+            run: h.manifest.run.clone(),
+            timeout: h
+                .manifest
+                .timeout
+                .map_or_else(|| "default".to_owned(), |t| format!("{t}s")),
+            harnesses: h.manifest.harnesses.as_ref().map_or_else(
+                || "every agent with this event".to_owned(),
+                |hs| join_names(hs),
+            ),
+            path: h.path.clone(),
+            ok: h.script_present,
+            machines: h
+                .manifest
+                .machines
+                .as_ref()
+                .map_or_else(String::new, |m| format!("{} only", m.join(", "))),
+            machines_problem: h
+                .manifest
+                .machines
+                .as_ref()
+                .and_then(|m| machines_problem(m, paired))
+                .unwrap_or_default(),
+            calls_outside: h.command().map_or_default(|c| {
+                c.scripts_outside()
+                    .map(|s| s.path.shown())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }),
+            also: h.command().map_or_default(|c| c.also.join(", ")),
+        })
+        .collect();
+    let found = snap
+        .harnesses
+        .iter()
+        .flat_map(|h| {
+            h.hooks.iter().map(move |f| FoundHookRow {
+                icon: icons::icon(h.kind),
+                harness: short(h.kind),
+                event: f.event.clone(),
+                matcher: f.matcher.clone().unwrap_or_else(|| "every tool".to_owned()),
+                command: mask_secrets(&f.command),
+                timeout: f.timeout.map_or_else(String::new, |t| format!("{t}s")),
+                config: h.hook_config.clone().unwrap_or_default(),
+            })
+        })
+        .collect();
+    Hooks { mixtape, found }
+}
+
+/// Why a hook's `machines` limit holds no machine it can run on: an empty list, or names
+/// no paired machine has. None when one of them is paired.
+fn machines_problem(machines: &[String], paired: &[String]) -> Option<String> {
+    if machines.is_empty() {
+        return Some("runs on no machine: its machines list is empty".to_owned());
+    }
+    let known = machines.iter().any(|m| {
+        paired
+            .iter()
+            .any(|p| p.trim().eq_ignore_ascii_case(m.trim()))
+    });
+    (!known).then(|| {
+        format!(
+            "runs only on {}, but no machine is paired as {}",
+            machines.join(", "),
+            machines.join(" or ")
+        )
+    })
+}
+
+// ---------------------------------------------------------------- machines
+
+#[derive(Debug)]
+pub struct HarnessLine {
+    pub icon: &'static str,
+    pub name: &'static str,
+    /// Skills from Mixtape, in ink.
+    pub skills: String,
+    /// Outside or broken skills; empty when there are none.
+    pub skills_extra: String,
+    /// `"warn"` once the machine has applied an update; normal ink before.
+    pub skills_extra_class: &'static str,
+    pub instructions: String,
+    pub instructions_class: &'static str,
+    pub hooks: String,
+    pub dirs: Vec<String>,
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
+#[derive(Debug)]
+pub struct Machine {
+    pub name: String,
+    pub hub: bool,
+    pub summary: String,
+    pub harnesses: Vec<HarnessLine>,
+    pub absent: Vec<&'static str>,
+    /// Clients (one per OS account) paired on this machine.
+    pub clients: Vec<PairedClient>,
+}
+
+#[derive(Debug)]
+pub struct PairedClient {
+    pub id: String,
+    pub user: String,
+    pub status: String,
+    /// When a machine that's behind will catch up; empty when it's up to date.
+    pub next: &'static str,
+    pub class: &'static str,
+    pub problems: Vec<String>,
+    /// One line saying mixtaped kept files edited on this machine in its copies; empty when
+    /// it holds none.
+    pub kept_edits: String,
+    /// It has sent at least one report (paired but silent doesn't count as reporting).
+    pub reporting: bool,
+    /// Its MCP gateway token, in words; filled in by the Machines page.
+    pub gateway: String,
+    /// It holds a live gateway token, which can be revoked.
+    pub gateway_live: bool,
+}
+
+/// The hub itself, from a live look at its own harness folders.
+fn hub_machine(snap: &Snapshot, hub: &str, applied: bool) -> Machine {
+    let mut lines = Vec::new();
+    let mut absent = Vec::new();
+    let outside_total = snap.outside.skills.iter().filter(|s| !s.kept).count();
+    for k in HarnessKind::agents() {
+        let Some(h) = harness(snap, k) else { continue };
+        if !h.present {
+            absent.push(short(k));
+            continue;
+        }
+        let entries: Vec<&InstalledSkill> = h.skill_dirs.iter().flat_map(|d| &d.entries).collect();
+        let from: BTreeSet<&str> = entries
+            .iter()
+            .filter(|e| matches!(e, InstalledSkill::FromMixtape { .. }))
+            .map(|e| e.name())
+            .collect();
+        let outside: BTreeSet<&str> = entries
+            .iter()
+            .filter(|e| matches!(e, InstalledSkill::Outside { .. }))
+            .map(|e| e.name())
+            .collect();
+        let broken = entries
+            .iter()
+            .filter(|e| matches!(e, InstalledSkill::Broken { .. }))
+            .count();
+        let mut parts = Vec::new();
+        if !outside.is_empty() {
+            parts.push(format!("{} outside", outside.len()));
+        }
+        if broken > 0 {
+            parts.push(format!("{broken} broken"));
+        }
+        let skills_extra = parts.join(", ");
+        let skills_extra_class = if applied { "warn" } else { "" };
+        let (instructions, instructions_class) = match h.instructions.first().map(|i| &i.link) {
+            Some(InstructionLink::Linked) => ("Global AGENTS.md linked".to_owned(), "ok"),
+            Some(InstructionLink::Imports) => ("Global AGENTS.md imported".to_owned(), "ok"),
+            Some(InstructionLink::Separate) => (
+                "Own instructions file".to_owned(),
+                if applied { "warn" } else { "" },
+            ),
+            Some(InstructionLink::Missing) | None => (
+                "No global instructions".to_owned(),
+                if applied { "warn" } else { "" },
+            ),
+        };
+        lines.push(HarnessLine {
+            icon: icons::icon(k),
+            name: short(k),
+            skills: plural(from.len(), "skill from Mixtape", "skills from Mixtape"),
+            skills_extra,
+            skills_extra_class,
+            instructions,
+            instructions_class,
+            hooks: match h.hooks.len() {
+                0 => String::new(),
+                1 => "1 hook".to_owned(),
+                n => format!("{n} hooks"),
+            },
+            dirs: h
+                .skill_dirs
+                .iter()
+                .filter(|d| d.exists)
+                .map(|d| d.path.clone())
+                .chain(h.instructions.iter().map(|i| i.path.clone()))
+                .chain(h.hook_config.iter().cloned())
+                .collect(),
+        });
+    }
+    Machine {
+        name: hub.to_owned(),
+        hub: true,
+        summary: format!(
+            "{}{}",
+            plural(lines.len(), "agent", "agents"),
+            if outside_total > 0 {
+                format!(
+                    " · {}",
+                    plural(
+                        outside_total,
+                        "skill outside Mixtape",
+                        "skills outside Mixtape"
+                    )
+                )
+            } else {
+                String::new()
+            }
+        ),
+        harnesses: lines,
+        absent,
+        clients: Vec::new(),
+    }
+}
+
+#[must_use]
+pub fn machines(
+    snap: &Snapshot,
+    hub: &str,
+    others: &[String],
+    clients: &[crate::clients::Client],
+    latest: Option<u64>,
+) -> Vec<Machine> {
+    let hub_applied = clients
+        .iter()
+        .filter(|c| c.machine.eq_ignore_ascii_case(hub))
+        .any(|c| c.report.as_ref().and_then(|r| r.release).is_some());
+    let mut out = vec![hub_machine(snap, hub, hub_applied)];
+    // Other machines: the tracked names plus any machine a client paired from.
+    let mut names: Vec<String> = others
+        .iter()
+        .filter(|m| !m.eq_ignore_ascii_case(hub))
+        .cloned()
+        .collect();
+    for c in clients {
+        if !c.machine.eq_ignore_ascii_case(hub)
+            && !names.iter().any(|n| n.eq_ignore_ascii_case(&c.machine))
+        {
+            names.push(c.machine.clone());
+        }
+    }
+    out.extend(names.into_iter().map(|name| Machine {
+        summary: String::new(),
+        harnesses: Vec::new(),
+        absent: Vec::new(),
+        clients: Vec::new(),
+        hub: false,
+        name,
+    }));
+    for m in &mut out {
+        m.clients = clients
+            .iter()
+            .filter(|c| c.machine.eq_ignore_ascii_case(&m.name))
+            .map(|c| paired(c, latest))
+            .collect();
+        if !m.hub {
+            if let Some(report) = clients
+                .iter()
+                .filter(|c| c.machine.eq_ignore_ascii_case(&m.name))
+                .find_map(|c| c.report.as_ref())
+            {
+                let applied = report.release.is_some();
+                m.harnesses = report
+                    .harnesses
+                    .iter()
+                    .filter(|h| h.present && !h.kind.is_host())
+                    .map(|h| report_line(h, applied))
+                    .collect();
+            }
+            m.summary = if m.clients.is_empty() {
+                "Not paired yet".to_owned()
+            } else {
+                format!("{} paired", m.clients.len())
+            };
+        }
+    }
+    out
+}
+
+fn ago(secs: u64) -> String {
+    let now = crate::clients::now();
+    match now.saturating_sub(secs) {
+        s if s < 90 => "just now".to_owned(),
+        s if s < 90 * 60 => format!("{} min ago", s / 60),
+        s if s < 36 * 3600 => format!("{} h ago", s / 3600),
+        s => format!("{} days ago", s / 86_400),
+    }
+}
+
+fn paired(c: &crate::clients::Client, latest: Option<u64>) -> PairedClient {
+    let applied = c.report.as_ref().and_then(|r| r.release);
+    let (status, class) = match (applied, latest) {
+        (_, None) => ("No update yet".to_owned(), "muted"),
+        (Some(a), Some(l)) if a >= l => (format!("Update {a}, up to date"), "ok"),
+        (Some(a), Some(l)) => (format!("Update {a}, {} behind", l - a), "warn"),
+        (None, Some(_)) => ("Hasn't applied an update".to_owned(), "warn"),
+    };
+    let seen = c
+        .last_seen
+        .map_or_else(|| "never seen".to_owned(), |t| format!("seen {}", ago(t)));
+    // mixtaped checks every minute; a machine quiet for longer is off or can't reach the hub.
+    let behind = latest.is_some_and(|l| applied.is_none_or(|a| a < l));
+    let checking = c
+        .last_seen
+        .is_some_and(|t| crate::clients::now().saturating_sub(t) < 5 * 60);
+    let next = match (behind, checking) {
+        (false, _) => "",
+        (true, true) => "Applies at the next check, within a minute",
+        (true, false) => "Applies when this machine next checks in",
+    };
+    PairedClient {
+        id: c.id.clone(),
+        user: c.user.clone(),
+        status: format!("{status} · {seen}"),
+        next,
+        class,
+        problems: c
+            .report
+            .as_ref()
+            .map_or_else(Vec::new, |r| r.problems.clone()),
+        kept_edits: c
+            .report
+            .as_ref()
+            .map_or_else(String::new, |r| kept_edits_line(&r.kept_edits)),
+        reporting: c.report.is_some(),
+        gateway: String::new(),
+        gateway_live: false,
+    }
+}
+
+/// "Kept 2 local edits" (files edited on this machine in Mixtape's copies, which mixtaped
+/// keeps in ~/.local/state/mixtape-client/replaced), or nothing when mixtaped holds none.
+fn kept_edits_line(kept: &[mixtape_core::distribution::KeptCopy]) -> String {
+    let n = kept.len();
+    if n == 0 {
+        return String::new();
+    }
+    let many = if n >= mixtape_core::distribution::MAX_KEPT_EDITS {
+        " or more"
+    } else {
+        ""
+    };
+    format!(
+        "Kept {n}{many} local {}",
+        if n == 1 { "edit" } else { "edits" }
+    )
+}
+
+fn report_line(h: &mixtape_core::distribution::HarnessReport, applied: bool) -> HarnessLine {
+    let mut parts = Vec::new();
+    if h.skills_outside > 0 {
+        parts.push(format!("{} outside", h.skills_outside));
+    }
+    if h.broken > 0 {
+        parts.push(format!("{} broken", h.broken));
+    }
+    let (instructions, instructions_class) = match h.instructions.as_str() {
+        "linked" => ("Global AGENTS.md linked".to_owned(), "ok"),
+        "imports" => ("Global AGENTS.md imported".to_owned(), "ok"),
+        "separate" => (
+            "Own instructions file".to_owned(),
+            if applied { "warn" } else { "" },
+        ),
+        _ => (
+            "No global instructions".to_owned(),
+            if applied { "warn" } else { "" },
+        ),
+    };
+    HarnessLine {
+        icon: icons::icon(h.kind),
+        name: short(h.kind),
+        skills: match h.skills_from_mixtape {
+            1 => "1 skill from Mixtape".to_owned(),
+            n => format!("{n} skills from Mixtape"),
+        },
+        skills_extra: parts.join(", "),
+        skills_extra_class: if applied { "warn" } else { "" },
+        instructions,
+        instructions_class,
+        hooks: [
+            (h.hooks_managed, "hook", "hooks"),
+            (h.agents_from_mixtape, "subagent", "subagents"),
+            (h.mcp_from_mixtape, "MCP", "MCP"),
+        ]
+        .into_iter()
+        .filter_map(|(n, one, many)| match n {
+            0 => None,
+            1 => Some(format!("1 {one}")),
+            n => Some(format!("{n} {many}")),
+        })
+        .collect::<Vec<_>>()
+        .join(" · "),
+        dirs: Vec::new(),
+    }
+}
+
+// ---------------------------------------------------------------- secrets
+
+/// Hides values that look like credentials in a hook's command (in `mixtape-core`, so the
+/// scripts Bring in carries are held to the same check).
+pub use mixtape_core::catalog::secret::mask_secrets;
+
+#[cfg(test)]
+mod tests {
+    use super::{join_names, mask_secrets, paired, report_line};
+    use mixtape_core::kernel::HarnessKind;
+
+    #[test]
+    fn a_machine_behind_says_when_it_will_catch_up() {
+        let client = |applied: Option<u64>, seen_ago: Option<u64>| {
+            let now = crate::clients::now();
+            serde_json::from_value::<crate::clients::Client>(serde_json::json!({
+                "id": "c1", "machine": "box", "user": "me", "token_hash": "x", "paired": 0,
+                "last_seen": seen_ago.map(|s| now - s),
+                "report": applied.map(|a| serde_json::json!({
+                    "release": a, "at": 0, "harnesses": [], "problems": []
+                })),
+            }))
+            .unwrap()
+        };
+        let soon = "Applies at the next check, within a minute";
+        assert_eq!(paired(&client(Some(2), Some(30)), Some(3)).next, soon);
+        assert_eq!(paired(&client(None, Some(30)), Some(3)).next, soon);
+        assert_eq!(paired(&client(Some(3), Some(30)), Some(3)).next, "");
+        assert_eq!(
+            paired(&client(None, Some(30)), None).next,
+            "",
+            "no update at all"
+        );
+        assert_eq!(
+            paired(&client(Some(2), Some(3600)), Some(3)).next,
+            "Applies when this machine next checks in",
+            "a machine that has gone quiet isn't promised a minute"
+        );
+        assert_eq!(
+            paired(&client(None, None), Some(3)).next,
+            "Applies when this machine next checks in"
+        );
+    }
+
+    #[test]
+    fn a_harness_row_counts_hooks_subagents_and_mcp_servers() {
+        // A report from an older client has no `agents_from_mixtape` or `mcp_from_mixtape`.
+        let old = r#"{"kind":"claude-code","present":true,"skills_from_mixtape":1,"skills_outside":0,"broken":0,"instructions":"imports","hooks_managed":1}"#;
+        let mut h: mixtape_core::distribution::HarnessReport = serde_json::from_str(old).unwrap();
+        assert_eq!(report_line(&h, true).hooks, "1 hook");
+        h.agents_from_mixtape = 2;
+        assert_eq!(report_line(&h, true).hooks, "1 hook · 2 subagents");
+        h.mcp_from_mixtape = 2;
+        assert_eq!(report_line(&h, true).hooks, "1 hook · 2 subagents · 2 MCP");
+        h.hooks_managed = 0;
+        h.mcp_from_mixtape = 0;
+        assert_eq!(report_line(&h, true).hooks, "2 subagents");
+    }
+
+    #[test]
+    fn masks_credentials_but_keeps_ordinary_commands() {
+        assert_eq!(
+            mask_secrets("python3 ~/.claude/hooks/no-worktrees-in-projects.py"),
+            "python3 ~/.claude/hooks/no-worktrees-in-projects.py"
+        );
+        assert_eq!(mask_secrets("API_KEY=abc123 run.sh"), "API_KEY=•••• run.sh");
+        assert_eq!(
+            mask_secrets("curl -H \"Authorization: Bearer sk-live-1\" x"),
+            "curl -H \"Authorization: Bearer •••• x"
+        );
+        assert_eq!(
+            mask_secrets("notify ghp_abcdefghijklmnop1234567890"),
+            "notify ••••"
+        );
+    }
+
+    #[test]
+    fn names_read_as_english() {
+        assert_eq!(join_names(&[HarnessKind::Pi]), "Pi");
+        assert_eq!(
+            join_names(&[HarnessKind::ClaudeCode, HarnessKind::Codex, HarnessKind::Pi]),
+            "Claude, Codex and Pi"
+        );
+    }
+}

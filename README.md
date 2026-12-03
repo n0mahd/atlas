@@ -3,13 +3,13 @@
 One place for your complete agent setup: skills, instruction files, memory and hooks (MCP
 servers next), carried to every machine, harness and login.
 
-The hub runs on Linux. atlasd, the client, runs on Linux (x86_64 and ARM) and macOS
+The hub runs on Linux. mixtaped, the client, runs on Linux (x86_64 and ARM) and macOS
 (Apple silicon and Intel).
 
 - **Hub:** a web app, reached over your Tailscale network, that keeps everything in a git
   repo of your own. Edits need a passkey, and one tap saves them and sends them to your
   machines.
-- **atlasd:** a small service on each machine that applies the signed updates to each
+- **mixtaped:** a small service on each machine that applies the signed updates to each
   agent's own config (Claude Code, Codex, OpenCode, Pi, Antigravity and others) and
   reports what it applied.
 
@@ -33,11 +33,11 @@ On the Linux machine that will be the hub, pick its Tailscale address and a port
 `https://hub.example.ts.net:7443`):
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/n0mahd/atlas/main/deploy/get.sh \
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/n0mahd/mixtape/main/deploy/get.sh \
   | sh -s -- https://hub.example.ts.net:7443
 ```
 
-1. That downloads the latest GitHub release (`atlas-hub` and all four `atlasd` client
+1. That downloads the latest GitHub release (`mixtape-hub` and all four `mixtaped` client
    builds, checked against `SHA256SUMS`), sets up a starter knowledge repo if you have
    none, starts the user service, puts it on your tailnet, and prints a link to create
    your passkey. Then give the knowledge repo a remote and push it, as the script says.
@@ -62,4 +62,4 @@ deploy/test-install.sh   # the installer, in throwaway homes with stand-in syste
 
 MIT, see [LICENSE](LICENSE). Report security problems privately as
 [SECURITY.md](SECURITY.md) describes. Bugs and ideas go to the
-[issue tracker](https://github.com/n0mahd/atlas/issues).
+[issue tracker](https://github.com/n0mahd/mixtape/issues).

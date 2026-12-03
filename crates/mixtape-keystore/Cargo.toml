@@ -1,0 +1,21 @@
+[package]
+name = "mixtape-keystore"
+description = "The hub's keystore: MCP keys encrypted at rest with age, held in memory as Secret<T>."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+mixtape-core = { path = "../mixtape-core" }
+# Pinned exactly: every stored key and every backup is an age file. X25519 for the hub's
+# own identity, scrypt for passphrase backups; no optional features.
+age = { version = "=0.12.1", default-features = false }
+thiserror.workspace = true
+zeroize = "1"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

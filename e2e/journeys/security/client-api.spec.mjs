@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, expect, shot } from "../../lib/owner.mjs";
 import { machine } from "../../lib/world.mjs";
-import { atlasd, pairCodeFromUi, pairedMachine, request } from "../../lib/security.mjs";
+import { mixtaped, pairCodeFromUi, pairedMachine, request } from "../../lib/security.mjs";
 
 test.use({ worldOptions: { label: "client-api" } });
 test.describe.configure({ mode: "serial" });
@@ -38,11 +38,11 @@ const call = (world, [method, p, body], authorization) =>
 test("setup: a paired laptop and a CLI token, made the owner's way", async ({ owner, world }) => {
   const laptop = await pairedMachine(world, "laptop", await pairCodeFromUi(owner));
   t.laptop = laptop;
-  t.client = /token = "([0-9a-f]{64})"/.exec(laptop.read(".config/atlas/client.toml"))[1];
+  t.client = /token = "([0-9a-f]{64})"/.exec(laptop.read(".config/mixtape/client.toml"))[1];
   await owner.goto("/settings#cli-tokens");
   await owner.getByPlaceholder("Name this workstation").fill("workstation");
   await owner.getByRole("button", { name: "Create token" }).click();
-  t.cli = /atlasd auth \S+ ([0-9a-f]{64})/.exec(await owner.locator("#cli-tokens pre.ink-block").innerText())[1];
+  t.cli = /mixtaped auth \S+ ([0-9a-f]{64})/.exec(await owner.locator("#cli-tokens pre.ink-block").innerText())[1];
   // Controls: each token works where it belongs.
   expect((await call(world, routes.client[0], `Bearer ${t.client}`)).status).toBe(204);
   expect((await call(world, routes.admin[0], `Bearer ${t.cli}`)).status).toBe(200);
@@ -88,7 +88,7 @@ test("pairing refuses a made-up code, and a wrong hub address doesn't spend a re
   const code = await pairCodeFromUi(owner);
   expect((await pair(code, "https://evil.example")).status).toBe(400);
   const m = await pairedMachine(world, "desk", code);
-  expect(m.exists(".config/atlas/client.toml")).toBe(true);
+  expect(m.exists(".config/mixtape/client.toml")).toBe(true);
 });
 
 test("a machine the owner unpairs loses access at once", async ({ owner, world }) => {
@@ -101,10 +101,10 @@ test("a machine the owner unpairs loses access at once", async ({ owner, world }
   await expect(ledger.locator(".client-row")).toHaveCount(0);
   await shot(owner, "laptop unpaired");
   for (const route of routes.client) expect((await call(world, route, `Bearer ${t.client}`)).status, route[1]).toBe(401);
-  const run = await atlasd(t.laptop, "run");
+  const run = await mixtaped(t.laptop, "run");
   expect(run.out).toMatch(/isn't paired with/);
   // The other paired machine still works.
   const desk = machine(world, "desk");
-  const token = /token = "([0-9a-f]{64})"/.exec(desk.read(".config/atlas/client.toml"))[1];
+  const token = /token = "([0-9a-f]{64})"/.exec(desk.read(".config/mixtape/client.toml"))[1];
   expect((await call(world, routes.client[0], `Bearer ${token}`)).status).toBe(204);
 });

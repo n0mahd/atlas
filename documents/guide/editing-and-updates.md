@@ -31,7 +31,7 @@ instruction file or memory page asks for one passkey tap. That tap:
 2. pushes your knowledge repo, so machines can fetch it,
 3. builds an update and signs it with your passkey.
 
-You'll see "Saved". Each machine's atlasd checks
+You'll see "Saved". Each machine's mixtaped checks
 every minute and applies it.
 
 If you close the passkey prompt, the edit is still saved. The page says "Saved. Not on
@@ -84,9 +84,9 @@ same way.
 |---|---|---|
 | Global skills, instructions | Your knowledge repo | The next update (Save sends) |
 | Public skills | Your public skills repo | The next update, after you push that repo yourself |
-| Memory | Your knowledge repo | Through git; atlasd doesn't install memory pages |
-| Subagents (`agents/<name>.md`) | Your knowledge repo | The next update; atlasd links them for Claude Code only, for now |
-| MCP servers (`mcp.toml`) | Your knowledge repo | The next update; atlasd writes them into each harness's MCP config |
+| Memory | Your knowledge repo | Through git; mixtaped doesn't install memory pages |
+| Subagents (`agents/<name>.md`) | Your knowledge repo | The next update; mixtaped links them for Claude Code only, for now |
+| MCP servers (`mcp.toml`) | Your knowledge repo | The next update; mixtaped writes them into each harness's MCP config |
 | Project skills, instructions | That project's repo, on `main` | Through the project repo itself |
 
 Mixtape never pushes the public skills repo. Check it for private details, then push it by
@@ -120,7 +120,7 @@ machine: it lives in the hub's keystore, set under **MCP → Keys** (the field i
 and saving asks for a passkey tap; the key is never shown again). A server that needs one
 is a `hub` server (a command the hub runs, with the key in its environment) or a `remote`
 one (an address the hub forwards to, adding the key). Agents reach both through the hub's
-gateway with their machine's own gateway token, which atlasd keeps in a private file and
+gateway with their machine's own gateway token, which mixtaped keeps in a private file and
 points Claude Code, OpenCode and Pi at; Codex and Antigravity can't read a token from a
 file, so they don't get these servers. A value that looks like a key anywhere else is
 refused: "This looks like a key or token, so it can't go in mcp.toml. Set it as a key on the
@@ -175,13 +175,13 @@ env = { GITHUB_TOKEN = "{secret:github}" }   # the whole value names the key
   the check before sending shows those files.
 - A server that's wrong is skipped and reported on the Machines page; the others still go
   out.
-- In Claude Code the servers come from a plugin Mixtape keeps in `~/.claude/skills/atlas-mcp`,
-  so their tools are named `mcp__plugin_atlas-mcp_<server>__<tool>`. If you also set a
+- In Claude Code the servers come from a plugin Mixtape keeps in `~/.claude/skills/mixtape-mcp`,
+  so their tools are named `mcp__plugin_mixtape-mcp_<server>__<tool>`. If you also set a
   server up by hand (`claude mcp add`), Mixtape says so: remove your copy to avoid duplicates.
 - In other agents a server you set up by hand under the same name is left as it is and
   reported; remove it there if you want Mixtape's.
 - The first time Mixtape changes an agent's own MCP config file it keeps a copy of it as it
-  was, with the other copies atlasd keeps (`~/.local/state/atlas-client/replaced/`).
+  was, with the other copies mixtaped keeps (`~/.local/state/mixtape-client/replaced/`).
 
 ## "N changes aren't on your machines yet"
 

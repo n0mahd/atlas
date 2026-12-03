@@ -1,8 +1,8 @@
 /*
  * A test clock for the hub: LD_PRELOAD this and clock_gettime() adds the number of
- * seconds written in $ATLAS_CLOCK_FILE to the wall clock and the monotonic clocks. The
+ * seconds written in $MIXTAPE_CLOCK_FILE to the wall clock and the monotonic clocks. The
  * file is read on every call, so a running hub can be moved forward in time. Nothing in
- * Atlas is patched; only libc's answer changes.
+ * Mixtape is patched; only libc's answer changes.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -13,7 +13,7 @@
 typedef int (*real_t)(clockid_t, struct timespec *);
 
 static long offset(void) {
-    const char *path = getenv("ATLAS_CLOCK_FILE");
+    const char *path = getenv("MIXTAPE_CLOCK_FILE");
     long secs = 0;
     if (!path) return 0;
     FILE *f = fopen(path, "r");
