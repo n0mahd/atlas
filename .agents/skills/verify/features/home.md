@@ -24,7 +24,8 @@ Instructions, Memory, Hooks, MCP servers), and **To review** when something wait
 - Only the first step left with an action has the solid button; the rest are plain.
 - No duplicates: while step 4 is open, To review leaves the waiting line to it, and while
   step 2 is open, To review leaves outside items to it.
-- To review lists what is waiting to send (with **Send**), hooks to repair, Tidy up's
+- To review lists what is waiting to send (with **Send**), items the content scanner
+  flags (the red `!`, "Skill poisoned", a few words, **Show** to its page), hooks to repair, Tidy up's
   offer, outside notes and the owner's own outside hooks not yet decided on (**Review**,
   to that page's Outside Mixtape), project skills Claude can't use, and problems.
 - A read-only hub (no passkeys configured) shows no Get started.

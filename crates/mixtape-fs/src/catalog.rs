@@ -9,6 +9,7 @@ use mixtape_core::catalog::{
     SkillFrontmatter, SkillHome, split_frontmatter,
 };
 use mixtape_core::kernel::{HarnessKind, Scope, Slug};
+use mixtape_core::scan::{Flag, Format, not_scanned, scan};
 use mixtape_core::untrusted::{Markdown, Untrusted};
 use serde::de::DeserializeOwned;
 
@@ -25,6 +26,8 @@ const MAX_SKILLS_PER_HOME: usize = 2000;
 /// Bytes read for one snapshot. A huge or hostile repo can't exhaust memory.
 const MAX_SNAPSHOT_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_DEPTH: usize = 4;
+/// Bytes of a skill's other files (scripts, references) scanned per skill.
+const SKILL_FILES_BUDGET: u64 = 4 * 1024 * 1024;
 
 /// Reads everything in the store. Never fails as a whole: anything unreadable becomes a
 /// [`Problem`] next to the items that did load.
@@ -237,6 +240,7 @@ impl Reader<'_> {
                 scope: scope.clone(),
                 file_name: file.to_owned(),
                 path: self.sources.display(&shown),
+                flags: scan(&text, Format::Markdown),
                 body: Untrusted::new(Markdown(text)),
             });
         }
@@ -327,6 +331,8 @@ impl Reader<'_> {
             if let Some(why) = &skipped {
                 self.problem(&shown, why.clone());
             }
+            let mut flags = scan(&text, Format::Markdown);
+            flags.extend(self.scan_other_files(&folder, &files));
             self.catalog.skills.push(Skill {
                 name: slug,
                 home: home.clone(),
@@ -337,8 +343,55 @@ impl Reader<'_> {
                 executables,
                 skipped,
                 body: Untrusted::new(Markdown(body)),
+                flags,
             });
         }
+    }
+
+    /// Flags in a skill's other files. Text files are scanned within the budgets; a text
+    /// file past them is flagged as not scanned; files that aren't UTF-8 text (images,
+    /// archives) are skipped.
+    fn scan_other_files(&mut self, folder: &Dir, files: &[String]) -> Vec<Flag> {
+        let mut flags = Vec::new();
+        let mut used = 0u64;
+        for file in files {
+            let Ok(meta) = folder.metadata(file) else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let size = meta.len();
+            if size > MAX_FILE_BYTES
+                || used + size > SKILL_FILES_BUDGET
+                || self.bytes + size > MAX_SNAPSHOT_BYTES
+            {
+                if looks_like_text(folder, file) {
+                    flags.push(
+                        not_scanned("Too large to check, or past what Mixtape reads for one skill")
+                            .in_file(file),
+                    );
+                }
+                continue;
+            }
+            let mut bytes = Vec::new();
+            let read = folder
+                .open(file)
+                .and_then(|f| f.take(MAX_FILE_BYTES).read_to_end(&mut bytes));
+            let Ok(n) = read else {
+                continue;
+            };
+            used += n as u64;
+            self.bytes += n as u64;
+            if let Ok(text) = String::from_utf8(bytes) {
+                flags.extend(
+                    scan(&text, Format::of(file))
+                        .into_iter()
+                        .map(|f| f.in_file(file)),
+                );
+            }
+        }
+        flags
     }
 
     fn load_memory(
@@ -392,6 +445,7 @@ impl Reader<'_> {
             page.scope = scope.clone();
             page.kept_by = kept_by;
             page.file = in_repo;
+            page.flags = scan(&text, Format::Markdown);
             self.catalog.memory.push(page);
         }
     }
@@ -482,6 +536,20 @@ impl Reader<'_> {
             } else {
                 None
             };
+            let mut flags: Vec<Flag> = scan(&text, Format::Code)
+                .into_iter()
+                .map(|f| f.in_file("hook.toml"))
+                .collect();
+            if script_present {
+                let script = join(rel, &format!("{name}/{}", manifest.run));
+                if let Some(body) = self.read_text(dir, &shown.join(&manifest.run), &script) {
+                    flags.extend(
+                        scan(&body, Format::Code)
+                            .into_iter()
+                            .map(|f| f.in_file(&manifest.run)),
+                    );
+                }
+            }
             self.catalog.hooks.push(HookDef {
                 name: slug,
                 scope: scope.clone(),
@@ -489,6 +557,7 @@ impl Reader<'_> {
                 path: self.sources.display(&manifest_path),
                 script_present,
                 script_line,
+                flags,
             });
         }
     }
@@ -561,6 +630,22 @@ impl Reader<'_> {
                 EntryKind::Dir | EntryKind::Symlink => {}
             }
         }
+    }
+}
+
+/// Whether a file starts as UTF-8 text (a character cut at the end of the sample is fine).
+fn looks_like_text(dir: &Dir, rel: &str) -> bool {
+    let mut head = Vec::new();
+    if dir
+        .open(rel)
+        .and_then(|f| f.take(4096).read_to_end(&mut head))
+        .is_err()
+    {
+        return false;
+    }
+    match std::str::from_utf8(&head) {
+        Ok(_) => true,
+        Err(e) => e.error_len().is_none(),
     }
 }
 

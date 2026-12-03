@@ -1242,3 +1242,63 @@ fn import_verified_pack_leaves_live_copy_untouched_on_refusal() {
         .collect();
     assert_eq!(siblings, vec!["knowledge"], "staging dirs are cleaned up");
 }
+
+#[test]
+fn many_files_are_read_at_a_commit_in_one_go() {
+    let dir = fixture();
+    let p = dir.path();
+    fs::create_dir_all(p.join("memory")).unwrap();
+    // More than a pipe holds, so the request list itself must stream.
+    let mut paths = Vec::new();
+    for i in 0..3000 {
+        let rel = format!("memory/note-with-a-long-name-{i:04}.md");
+        fs::write(p.join(&rel), format!("note {i}\n")).unwrap();
+        paths.push(rel);
+    }
+    fs::write(p.join("big.md"), "x".repeat(5000)).unwrap();
+    fs::write(p.join("with space.md"), "spaced\n").unwrap();
+    sh(p, &["add", "."]);
+    sh(p, &["commit", "--quiet", "-m", "notes"]);
+    let head = sh(p, &["rev-parse", "HEAD"]).trim().to_owned();
+    // Changed after the commit: the commit's text is what's read.
+    fs::write(p.join("a.md"), "changed\n").unwrap();
+    let repo = Repo::open(p).unwrap();
+    paths.extend(
+        [
+            "a.md",
+            "big.md",
+            "with space.md",
+            "missing.md",
+            "memory",
+            "../x",
+        ]
+        .map(String::from),
+    );
+    let read = repo.files_at(&head, &paths, 1024, 1 << 20).unwrap();
+    let files = &read.files;
+    assert_eq!(files.len(), 3002, "every note, a.md and the spaced name");
+    let text = |name: &str| {
+        files
+            .iter()
+            .find(|(p, _)| p == name)
+            .map(|(_, b)| String::from_utf8_lossy(b).into_owned())
+    };
+    assert_eq!(text("a.md").as_deref(), Some("a.md v1\n"));
+    assert_eq!(text("with space.md").as_deref(), Some("spaced\n"));
+    assert_eq!(
+        text("memory/note-with-a-long-name-2999.md").as_deref(),
+        Some("note 2999\n")
+    );
+    assert_eq!(text("big.md"), None, "larger than the limit");
+    assert_eq!(text("memory"), None, "a folder is not a file");
+    // What wasn't read is said, never dropped: the big file and the path that can't be
+    // asked for. Missing files and folders aren't files there, so they aren't listed.
+    assert_eq!(read.skipped, vec!["../x".to_owned(), "big.md".to_owned()]);
+    let budget = repo.files_at(&head, &paths, 1024, 30).unwrap();
+    assert!(budget.files.len() < 5, "the budget caps the bytes read");
+    assert_eq!(
+        budget.files.len() + budget.skipped.len(),
+        3004,
+        "every file is either read or listed as skipped"
+    );
+}

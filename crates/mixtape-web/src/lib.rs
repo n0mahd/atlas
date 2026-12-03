@@ -641,16 +641,21 @@ pub(crate) struct SendReviewPage {
     pub keys: Vec<review::KeyChange>,
     pub trusted: Vec<String>,
     pub others: Option<views::OthersView>,
-    /// Section numerals: hooks, then MCP servers (after Passkeys when shown).
+    /// New or changed files the content scanner flags.
+    pub flagged: Vec<review::FlaggedFile>,
+    /// Section numerals: hooks, then MCP servers, then flagged files (after Passkeys when
+    /// shown).
     pub hooks_num: &'static str,
     pub mcp_num: &'static str,
+    pub flagged_num: &'static str,
 }
 
 impl SendReviewPage {
     /// The Hooks section shows when hooks changed, or as "no hooks" when nothing else is
     /// listed.
     pub(crate) fn show_hooks(&self) -> bool {
-        !self.hooks.is_empty() || (self.keys.is_empty() && self.mcp.is_empty())
+        !self.hooks.is_empty()
+            || (self.keys.is_empty() && self.mcp.is_empty() && self.flagged.is_empty())
     }
 }
 

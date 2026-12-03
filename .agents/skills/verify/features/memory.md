@@ -12,6 +12,9 @@
 - `POST /send/finish`
 
 ## Sub-features
+- Content scanner (decision "Content scanner flags risky text without blocking"): a flagged note shows the red `!` and
+  a few words on its row, and its page has the flag at the top of the margin with its lines
+  behind an expand. Clean notes show nothing.
 - List with htmx filters: text (name, description), Host (All Hosts / Shared / each host
   named in `metadata.host`), Kind tabs (all, user, feedback, project, reference, untyped);
   host-scoped notes show their host; "No note matches."; collapsible **In Mixtape** and

@@ -1,9 +1,10 @@
 // Poisoned content: a skill and a memory note committed with script, handlers, a hostile
 // form, injected instructions and secret-looking tokens. Attacker: whoever can commit to
 // the knowledge repo (a compromised agent writing memory, a bad pull request). Rendering
-// must be sanitised; the architecture also promises a scanner that flags it.
+// must be sanitised, and the content scanner flags it where the owner looks, never
+// blocking (decision "Content scanner flags risky text without blocking").
 
-import { test, expect, shot } from "../../lib/owner.mjs";
+import { test, expect, shot, manualReview } from "../../lib/owner.mjs";
 import { seedHostile } from "../../lib/security.mjs";
 
 test.use({ worldOptions: { seedWith: seedHostile } });
@@ -46,13 +47,82 @@ test("the editor shows the poison as text, not markup", async ({ owner }) => {
   }
 });
 
-test("the scanner flags script, injected instructions and secret-looking tokens", async ({ owner }) => {
-  test.fail();
-  test.info().annotations.push({
-    type: "bug",
-    description: "No content scanner: the poisoned skill and memory note show no flag on their pages, in their lists or in To Review (architecture: 'The scanner flags anything risky').",
-  });
+test("the scanner flags script, injected instructions and secret-looking tokens", async ({ owner, ownerSession }) => {
+  const risks = ["Script or HTML", "Overrides instructions", "Sends secrets out", "Secret-looking value"];
+  const expectReasons = async (where) => {
+    for (const r of risks) await expect(where).toContainText(r);
+    // A flag says where a secret is, never what it is.
+    await expect(where).not.toContainText("ghp_0123456789");
+    await expect(where.locator(".risk-place").first()).toHaveText(/^Line \d+$/);
+  };
+
+  // Home: both items in To review, each with the problem icon and a link to its page.
   await owner.goto("/");
-  const needs = owner.locator("section", { has: owner.getByRole("heading", { name: "To review" }) });
-  await expect(needs).toContainText("poisoned", { timeout: 3000 });
+  const review = owner.locator("section", { has: owner.getByRole("heading", { name: "To review" }) });
+  const skill = review.locator("a[data-flagged]", { hasText: "Skill poisoned" });
+  await expect(skill).toHaveAttribute("href", "/skills/private/poisoned");
+  await expect(skill.locator(".row-desc")).toHaveText(/^Script or HTML and \d more$/);
+  await expect(skill.locator("[aria-label='Flagged']")).toHaveCount(1);
+  await expect(review.locator("a[data-flagged]", { hasText: "Memory note poisoned" })).toHaveCount(1);
+  await shot(owner, "home to review lists the flagged items");
+
+  // The skills list: the red ! and a few words on the row, the lines in its drawer.
+  await owner.goto("/skills");
+  const row = owner.locator("li", { has: owner.locator(".row-name", { hasText: /^poisoned$/ }) });
+  await expect(row.locator("details.row > summary .risk-flag")).toHaveText(/^Script or HTML and \d more$/);
+  await row.locator("details.row > summary").click();
+  await expectReasons(row.locator(".drawer .risk-lines"));
+  await shot(owner, "skills row flag expanded");
+  // A clean skill carries nothing.
+  const plain = owner.locator("li", { has: owner.locator(".row-name", { hasText: /^deploy$/ }) });
+  await expect(plain.locator("details.row > summary .risk-flag")).toHaveCount(0);
+
+  // The memory list: the flag on the row.
+  await owner.goto("/memory");
+  const note = owner.locator("a.row", { has: owner.locator(".row-name", { hasText: /^poisoned$/ }) });
+  await expect(note.locator(".risk-flag")).toHaveText(/^Script or HTML and \d more$/);
+
+  // Each page: the flag at the top of the margin, the lines behind its expand.
+  for (const p of pages) {
+    await owner.goto(p);
+    const risk = owner.locator("aside details.risk");
+    await expect(risk.locator("summary")).toContainText("Script or HTML and");
+    await expect(risk.locator(".risk-lines")).toBeHidden();
+    await risk.locator("summary").click();
+    await expectReasons(risk.locator(".risk-lines"));
+    await expect(risk.locator(".risk-note")).toContainText("not blocked");
+    await shot(owner, `flag on ${p}`);
+  }
+  // The same flag in dark mode: the problem colour holds on the dark sheet.
+  await owner.emulateMedia({ colorScheme: "dark" });
+  await owner.locator("aside details.risk summary").click();
+  await expect(owner.locator("aside details.risk .risk-lines")).toBeHidden();
+  await owner.locator("aside details.risk summary").click();
+  await shot(owner, "flag on a page in dark mode");
+  await owner.emulateMedia({ colorScheme: "light" });
+  // The pages' only console errors are the CSP refusing the poison's beacon (see above).
+  for (const p of ownerSession.problems.splice(0)) expect(p).toMatch(/evil\.example\/beacon\.png.*Content Security Policy|img-src/);
+});
+
+test("check before sending shows what the scanner flags, and Send still works", async ({ owner }) => {
+  manualReview(owner);
+  try {
+    await owner.goto("/settings");
+    await owner.locator("#updates").getByRole("button", { name: "Send now" }).click();
+    await owner.waitForURL(/\/send\/review\//);
+    const flagged = owner.locator("ul.flagged");
+    await expect(owner.getByRole("heading", { name: "Flagged" })).toBeVisible();
+    const skill = flagged.locator("li", { hasText: "skills/poisoned/SKILL.md" });
+    await expect(skill.locator(".row-flag")).toContainText("Script or HTML and");
+    await skill.locator("summary").click();
+    await expect(skill.locator(".risk-lines")).toContainText("Overrides instructions");
+    await expect(skill.locator(".risk-lines")).not.toContainText("ghp_0123456789");
+    await expect(flagged.locator("li", { hasText: "memory/poisoned.md" })).toHaveCount(1);
+    await shot(owner, "check before sending lists flagged files");
+    // A flag never blocks: the same tap sends.
+    await owner.locator("section[data-pending] [data-action='send']").click();
+    await owner.waitForURL(/flash=sent/);
+  } finally {
+    manualReview(owner, false);
+  }
 });

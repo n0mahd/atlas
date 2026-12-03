@@ -6,6 +6,7 @@
     {{ v.body_html|safe }}
   </article>
   <aside class="aside">
+    {% include "risk.html" %}
     <dl class="facts">
       <dt>Lives in</dt><dd>{{ v.lives_in }}</dd>
       <dt>File</dt><dd class="mono">{{ crate::views::breakable(v.path)|safe }}</dd>

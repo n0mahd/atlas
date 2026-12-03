@@ -34,6 +34,8 @@ pub struct InstructionFile {
     /// Where it lives, for display (home shown as `~`).
     pub path: String,
     pub body: Untrusted<Markdown>,
+    /// What the content scanner found in it.
+    pub flags: Vec<crate::scan::Flag>,
 }
 
 /// Something in the store Mixtape could not read as intended. Shown, never hidden.

@@ -923,8 +923,17 @@ async fn once_applied_only_what_the_owner_asked_for_and_is_missing_is_flagged() 
     assert!(!list.body.contains("Not in Codex"), "{}", list.body);
     let attention = get(&hub, "/skills?attention=1").await;
     assert!(attention.body.contains("private/a"), "{}", attention.body);
+    // pdf needs a look only for the script in its notes (the content scanner), never
+    // for Codex lacking it.
     assert!(
-        !attention.body.contains("private/pdf"),
+        !attention.body.contains("Not in Codex"),
+        "{}",
+        attention.body
+    );
+    assert!(
+        attention.body.contains(
+            r#"<span class="risk-place">references/notes.md, line 2</span><span class="risk-label">Script or HTML</span>"#
+        ),
         "{}",
         attention.body
     );

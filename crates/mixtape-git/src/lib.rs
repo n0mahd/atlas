@@ -149,6 +149,15 @@ pub struct ChangedPath {
     pub path: String,
 }
 
+/// What [`Repo::files_at`] read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FilesAt {
+    /// Each file read, with its path.
+    pub files: Vec<(String, Vec<u8>)>,
+    /// Files there that weren't read: over the size limit or the budget, or unreadable.
+    pub skipped: Vec<String>,
+}
+
 /// A git working tree, addressed by its top-level directory.
 #[derive(Debug, Clone)]
 pub struct Repo {
@@ -1881,6 +1890,88 @@ impl Repo {
         Ok(changed)
     }
 
+    /// The files at `paths` in `commit`, each at most `max` bytes, read with two git
+    /// processes however many there are. Paths that aren't files there are left out; files
+    /// that are larger, would pass `budget` bytes in all, or couldn't be read are listed
+    /// in [`FilesAt::skipped`], never dropped quietly.
+    ///
+    /// # Errors
+    /// `InvalidPath` for `commit`, or git fails.
+    pub fn files_at(
+        &self,
+        commit: &str,
+        paths: &[String],
+        max: u64,
+        budget: u64,
+    ) -> Result<FilesAt, GitError> {
+        check_oid(commit)?;
+        let mut out = FilesAt::default();
+        let (wanted, odd): (Vec<&String>, Vec<&String>) = paths
+            .iter()
+            .partition(|p| !p.contains('\n') && check_rel(Path::new(p.as_str())).is_ok());
+        out.skipped.extend(odd.into_iter().cloned());
+        if wanted.is_empty() {
+            return Ok(out);
+        }
+        let ask: String = wanted
+            .iter()
+            .map(|p| [commit, ":", p, "\n"].concat())
+            .collect();
+        let check = self.git_with_input(
+            &[
+                "cat-file",
+                "--batch-check=%(objectname) %(objecttype) %(objectsize)",
+            ],
+            ask.into_bytes(),
+        )?;
+        let answers = String::from_utf8_lossy(&check.stdout);
+        let mut answers = answers.lines();
+        let mut blobs: Vec<(&String, String)> = Vec::new();
+        let mut total = 0u64;
+        for path in wanted {
+            let Some(line) = answers.next() else {
+                out.skipped.push(path.clone());
+                continue;
+            };
+            let mut f = line.split(' ');
+            let (Some(oid), Some("blob"), Some(size)) = (f.next(), f.next(), f.next()) else {
+                continue;
+            };
+            match size.parse::<u64>() {
+                Ok(size) if size <= max && total + size <= budget => {
+                    total += size;
+                    blobs.push((path, oid.to_owned()));
+                }
+                _ => out.skipped.push(path.clone()),
+            }
+        }
+        if blobs.is_empty() {
+            return Ok(out);
+        }
+        let ask: String = blobs.iter().map(|(_, oid)| [oid, "\n"].concat()).collect();
+        let read = self.git_with_input(&["cat-file", "--batch"], ask.into_bytes())?;
+        // Each answer is "<oid> blob <size>\n", the bytes, then "\n".
+        let mut rest = read.stdout.as_slice();
+        for (path, _) in blobs {
+            let size = rest.iter().position(|b| *b == b'\n').and_then(|nl| {
+                let header = String::from_utf8_lossy(&rest[..nl]).into_owned();
+                rest = &rest[nl + 1..];
+                header.split(' ').nth(2)?.parse::<usize>().ok()
+            });
+            match size {
+                Some(size) if rest.len() >= size => {
+                    out.files.push((path.clone(), rest[..size].to_vec()));
+                    rest = rest.get(size + 1..).unwrap_or_default();
+                }
+                _ => {
+                    out.skipped.push(path.clone());
+                    rest = &[];
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// The bytes of the file at `rel` in `commit`. None when there is no file there.
     ///
     /// # Errors
@@ -2114,6 +2205,27 @@ impl Repo {
 
     fn git<S: AsRef<OsStr>>(&self, args: &[S], timeout: Duration) -> Result<Output, GitError> {
         let out = self.run(args, timeout)?;
+        if out.status.success() {
+            Ok(out)
+        } else {
+            Err(command_error(args, &out))
+        }
+    }
+
+    /// Runs git with `input` on its stdin, written from another thread so a large input
+    /// can't fill the pipe while git's output waits to be read.
+    fn git_with_input(&self, args: &[&str], input: Vec<u8>) -> Result<Output, GitError> {
+        use std::io::Write as _;
+        let (reader, mut writer) = io::pipe()?;
+        let feeder = std::thread::spawn(move || {
+            // git may stop reading early; a broken pipe then is not an error here.
+            let _ = writer.write_all(&input);
+        });
+        let out = self.run_with(args, LOCAL_TIMEOUT, true, |cmd| {
+            cmd.stdin(Stdio::from(reader));
+        });
+        let _ = feeder.join();
+        let out = out?;
         if out.status.success() {
             Ok(out)
         } else {

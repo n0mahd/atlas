@@ -6,14 +6,15 @@
       <span class="row-main">
         <span class="row-name">{{ r.name }}</span>
       </span>
-      {% if r.conflict %}<span class="row-flag-icon" role="img" aria-label="Conflict" title="Conflict"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>{% else if !r.flag.is_empty() %}<span class="row-flag">{{ r.flag }}</span>{% else if !r.reasons.is_empty() %}<span class="row-flag-icon" role="img" aria-label="To review" title="To review"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>{% endif %}
+      {% if !r.risk.is_empty() %}<span class="row-flag risk-flag" title="{{ r.risk.summary }}">{% include "flag_icon.html" %}<span class="risk-text">{{ r.risk.summary }}</span></span>{% else if r.conflict %}<span class="row-flag-icon" role="img" aria-label="Conflict" title="Conflict"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>{% else if !r.flag.is_empty() %}<span class="row-flag">{{ r.flag }}</span>{% else if !r.reasons.is_empty() %}<span class="row-flag-icon" role="img" aria-label="To review" title="To review"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>{% endif %}
       <span class="marks{% if r.all %} all{% endif %}">{% for m in r.marks %}<span class="mark" role="img" aria-label="{{ m.label }}" title="{{ m.label }}">{{ m.icon|safe }}</span>{% endfor %}</span>
       <span class="row-switch-slot" aria-hidden="true"></span>
       <span class="chev" aria-hidden="true"></span>
     </summary>
     <div class="drawer">
       {% if !r.description.is_empty() %}<p class="drawer-desc">{{ r.description }}</p>{% endif %}
-      {% if !r.reasons.is_empty() %}<ul class="reasons">{% for why in r.reasons %}<li>{{ why }}</li>{% endfor %}</ul>{% endif %}
+      {% if !r.risk.is_empty() %}<ul class="risk-lines">{% for l in r.risk.items %}<li><span class="risk-place">{{ l.place }}</span><span class="risk-label">{{ l.label }}</span><span class="risk-why">{{ l.reason }}</span></li>{% endfor %}</ul>{% endif %}
+      {% if !r.other_reasons().is_empty() %}<ul class="reasons">{% for why in r.other_reasons() %}<li>{{ why }}</li>{% endfor %}</ul>{% endif %}
       {% if let Some(p) = place_row %}
       {% include "skill_place.html" %}
       {% else %}

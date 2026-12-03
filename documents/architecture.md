@@ -19,6 +19,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | How one agent's config is written | `crates/mixtape-harness/src/lib.rs` and that format's module; golden files in `crates/mixtape-harness/tests/` |
 | MCP servers | `crates/mixtape-core/src/catalog/mcp.rs` (rules), `crates/mixtape-core/src/catalog/secret.rs` (the one key detector), `crates/mixtape-fs/src/mcp.rs` (parsing, editing `mcp.toml`, scanning agents' own configs, `Unpinned`: which repo a path lives in), `crates/mixtape-fs/src/gitconfig.rs` (a checkout's remotes, read from `.git`), `crates/mixtape-harness/src/mcp/` (formats, and `outside.rs` reading agents' own servers), `crates/mixtape-client/src/plan/mcp.rs` (mixtaped), `crates/mixtape-web/src/mcp.rs` (the page), `crates/mixtape-web/src/review/mcp.rs` (the check before sending) |
 | Reading the store and agent folders | `crates/mixtape-fs/src/catalog.rs`, `crates/mixtape-fs/src/harness.rs` |
+| The content scanner and its flags | `crates/mixtape-core/src/scan.rs` (the checks; secrets go to `crates/mixtape-core/src/catalog/secret.rs`), `crates/mixtape-fs/src/catalog.rs` (each item's flags), `crates/mixtape-web/src/views.rs` (`Risk`), `crates/mixtape-web/src/review.rs` (`flagged_files`), `crates/mixtape-web/templates/risk.html` |
 | Where a skill goes (agents, projects) | `documents/skills.md`, `crates/mixtape-core/src/catalog/placement.rs`, `crates/mixtape-harness/src/placement.rs`, `crates/mixtape-web/src/skills_place.rs` |
 | A change that touches several files | `crates/mixtape-web/src/change.rs`, `crates/mixtape-fs/src/library.rs` |
 | Per-agent skill switches | `crates/mixtape-harness/src/switches.rs`, `crates/mixtape-harness/HARNESSES.md` |
@@ -99,6 +100,9 @@ In `mixtape-core` today:
 - **Catalog**: skills, instruction files, memory, hooks, placements, MCP servers.
 - **Release**: numbered, signed snapshots of what goes out to machines.
 - **Distribution**: what a machine reports and what pairing exchanges.
+- **Scanning** (`mixtape_core::scan`): the content scanner's pure checks. It judges secrets
+  with `mixtape_core::catalog::secret` (`secret_lines`), the one key detector, and keeps no
+  second list of what a key looks like.
 - **Shared kernel** (kept tiny): IDs, `Scope`, `HarnessKind`, `TreeHash`.
 
 Elsewhere or planned:
@@ -112,8 +116,11 @@ Elsewhere or planned:
 
 ## How a change travels
 1. An edit in the UI becomes a git commit.
-2. Planned: a scanner flags anything risky (it never blocks silently). Today nothing
-   inspects content before it is saved or sent.
+2. The content scanner flags anything risky; it never blocks (decision "Content scanner
+   flags risky text without blocking"). It runs with every read of the store
+   (`crates/mixtape-fs/src/catalog.rs` keeps each item's flags), so a flag shows on the
+   item's row, on its page and in Home's To review; and on the files an update adds or
+   changes, read at the pinned commits, which opens the check page before the tap (step 4).
 3. Save sends (decision 0024): the hub builds update N (a signed release underneath),
    pinning Knowledge at its local HEAD when ahead of upstream or when it has no remote
    (otherwise its upstream) and public skills at their upstream commit (or HEAD when it
@@ -122,8 +129,9 @@ Elsewhere or planned:
    Project repos aren't pinned: the update only names each project and its remote, so
    mixtaped can find its checkouts (decision 0027).
 4. The same Save asks for one passkey tap, which signs the update. When the update adds or
-   changes a hook, an MCP server or the passkeys machines trust, the owner first sees a
-   check page built from the exact manifest bytes being signed (decision 0040); nothing
+   changes a hook, an MCP server or the passkeys machines trust, or carries a new or
+   changed file the scanner flags, the owner first sees a check page built from the exact
+   manifest bytes being signed (decision 0040); nothing
    leaves the hub before the tap. Once the passkey signature checks out, the hub pushes
    only the exact Knowledge commit the update pins (when Knowledge has a remote and its
    upstream doesn't already hold it) and then stores the update; if the push fails,
@@ -296,8 +304,8 @@ signatures/attestations automatically in the installers.
 | Another tailnet device | Only listed Tailscale logins can read; changes need a passkey session; each machine has its own token. tailscaled replaces any login header a client sends. |
 | Another process on the hub machine | The login header counts only on connections from tailscaled's user id (root or the hub's own user; nothing else can open the socket), so a process of the hub's user can't claim the owner's login on the socket. Not solved: any local process, another user's included, can open the hub's own Tailscale address, where `tailscale serve` attaches the hub machine's login, which the installer allows; it can read the hub and, in the first-run window, enrol the first passkey (mitigation: a hub machine only the owner uses, or a tag or separate login for it outside `allowed_logins`). Also, the hub's user can edit `hub.toml` (say, `serve_uid`) or the hub binary and restart the hub, and can write to the repos directly. The hub warns at start when `serve_uid` is its own user id. |
 | Hub web process starting SSH sessions | Only behind a passkey session and CSRF; the target is checked strictly and passed after `--`, never through a shell (decision 0025). |
-| Poisoned content (skills, memory, hooks) | `Untrusted<Markdown>` and sanitised rendering keep it from running in the hub's pages. Nothing yet checks what the text tells an agent to do. Planned: a scanner that flags it. |
-| Secret leaks | Tokens are stored as hashes; secret-looking values in hook commands are masked on screen (`mask_secrets`). MCP keys are age-encrypted, read only into `Secret<T>`, never logged or returned, and reach only their own server. Nothing yet stops a secret being typed into a file that goes to git. |
+| Poisoned content (skills, memory, hooks) | `Untrusted<Markdown>` and sanitised rendering keep it from running in the hub's pages. The content scanner (`crates/mixtape-core/src/scan.rs`) flags injected instructions, hidden characters, script or HTML and download-and-run commands on the item and before sending; it flags and never blocks, and its short pattern lists catch the common forms, not every rewording. A skill's other text files are scanned too. A file too large to check (over 1 MiB, or past a read budget) is flagged "Not scanned", never passed as clean. |
+| Secret leaks | Tokens are stored as hashes; secret-looking values in hook commands are masked on screen (`mask_secrets`). MCP keys are age-encrypted, read only into `Secret<T>`, never logged or returned, and reach only their own server. The scanner flags secret-looking values in skills, instructions, memory and hooks (judged by `mixtape_core::catalog::secret`, the one key detector), without repeating them, but doesn't stop the save or the send. |
 | A compromised MCP package run on the hub | It runs walled off: no sight of the keystore, the hub's state, config, home or repos, no privileges, and it dies with its server. It holds its own key and the hub's network: loopback services, the LAN and the tailnet stay in reach (debt register). |
 | A stolen agent config | It holds that machine's gateway token, not a key: the owner revokes it on Machines with a passkey tap, and each server's `machines` and `tools` lists bound what it can reach. |
 | Bad client writes | Pure plans, dry runs, managed entries only, atomic writes. |

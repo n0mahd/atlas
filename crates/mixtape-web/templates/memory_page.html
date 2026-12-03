@@ -6,6 +6,7 @@
     {{ v.body_html|safe }}
   </article>
   <aside class="aside">
+    {% include "risk.html" %}
     <dl class="facts">
       <dt>Kind</dt><dd class="{{ v.kind_class }}">{{ v.kind }}</dd>
       <dt>Host</dt><dd class="mono">{{ v.host }}</dd>

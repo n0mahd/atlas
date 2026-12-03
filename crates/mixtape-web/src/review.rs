@@ -1,6 +1,7 @@
 //! What an update changes, for the owner to see before the passkey signs it. Hooks and MCP
 //! servers run on every machine by themselves, so a new or changed one is shown in full
-//! before sending; skills, instructions, memory notes and subagents are only counted.
+//! before sending; skills, instructions, memory notes and subagents are only counted,
+//! unless the content scanner flags one, which is then listed with its flags.
 //!
 //! Everything here is read from the exact commits the update pins (never HEAD), so the
 //! page shows what the signature will cover.
@@ -270,14 +271,83 @@ pub(crate) struct Review {
     pub others: Others,
     /// Everything counted that changed, however it was made, for the line beside the tap.
     pub changed: Others,
+    /// New or changed files the content scanner flags, as the update pins them.
+    pub flagged: Vec<FlaggedFile>,
 }
 
 impl Review {
     /// Whether the owner must look before signing: a hook, an MCP server or a trusted
-    /// passkey changes.
+    /// passkey changes, or the scanner flags something new or changed. The page only
+    /// shows; Send stays.
     pub(crate) fn needs_look(&self) -> bool {
-        !self.hooks.is_empty() || !self.mcp.is_empty() || !self.keys.is_empty()
+        !self.hooks.is_empty()
+            || !self.mcp.is_empty()
+            || !self.keys.is_empty()
+            || !self.flagged.is_empty()
     }
+}
+
+/// The new or changed files machines carry to agents, which the scanner reads; `mcp.toml`
+/// has its own checks.
+fn scanned_paths(id: &SourceId, changed: &[mixtape_git::ChangedPath]) -> Vec<String> {
+    changed
+        .iter()
+        .filter(|c| c.change != mixtape_git::Change::Deleted)
+        .filter(|c| {
+            matches!(
+                classify(id, &c.path),
+                Kind::Runs(Runs::Hook(_) | Runs::SkillStarts(_)) | Kind::Acted(_)
+            )
+        })
+        .map(|c| c.path.clone())
+        .collect()
+}
+
+/// A new or changed file that the content scanner flags.
+#[derive(Clone, Debug)]
+pub(crate) struct FlaggedFile {
+    /// Its path in its repo, with the repo named when it isn't Knowledge.
+    pub name: String,
+    pub risk: crate::views::Risk,
+}
+
+/// Bytes the scanner reads from one repo for one update; a first update of a huge store
+/// stops there rather than slow the page.
+const SCAN_BUDGET: u64 = 32 * 1024 * 1024;
+
+/// Scans the new or changed files machines act on, read at `head`. A file that isn't
+/// read (too large, past the budget, or a read that failed) is listed as not scanned, so
+/// the page still shows it. Files that aren't UTF-8 text (images, archives) are skipped.
+fn flagged_files(repo: &Repo, id: &SourceId, head: &str, paths: &[String]) -> Vec<FlaggedFile> {
+    use mixtape_core::scan::{Format, MAX_SCAN_BYTES, not_scanned, scan};
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let (files, skipped) = match repo.files_at(head, paths, MAX_SCAN_BYTES as u64, SCAN_BUDGET) {
+        Ok(read) => (read.files, read.skipped),
+        Err(_) => (Vec::new(), paths.to_vec()),
+    };
+    let name = |path: String| match id {
+        SourceId::Knowledge => path,
+        _ => format!("{path} ({})", crate::release::label(id)),
+    };
+    let too_large = not_scanned("Too large to check here, or past what one check reads");
+    let mut out: Vec<FlaggedFile> = files
+        .into_iter()
+        .filter_map(|(path, bytes)| {
+            let text = String::from_utf8(bytes).ok()?;
+            let flags = scan(&text, Format::of(&path));
+            (!flags.is_empty()).then(|| FlaggedFile {
+                name: name(path),
+                risk: crate::views::Risk::of(&flags),
+            })
+        })
+        .collect();
+    out.extend(skipped.into_iter().map(|path| FlaggedFile {
+        name: name(path),
+        risk: crate::views::Risk::of(std::slice::from_ref(&too_large)),
+    }));
+    out
 }
 
 /// A passkey the update adds to or removes from what machines trust.
@@ -405,6 +475,9 @@ pub(crate) fn review(sources: &Sources, previous: Option<&Manifest>, next: &Mani
                 Kind::Other => {}
             }
         }
+        let scanned = scanned_paths(&src.id, &changed);
+        out.flagged
+            .extend(flagged_files(&repo, &src.id, head, &scanned));
         for name in &hooks {
             if let Some(h) = hook_change(&repo, base.as_deref(), head, name) {
                 out.hooks.push(h);

@@ -1726,3 +1726,34 @@ twice. Pi now gets no links of its own when Codex's folder already reaches it.
 Subagents and slash commands for these agents are left to the branches doing that for
 every agent; HARNESSES.md notes the folders seen. Marks: Cursor's, Gemini's and Copilot's
 from Simple Icons (CC0), Kiro's from Lobe Icons (MIT), each in one colour.
+
+## 0077 · 2026-12-03 · Content scanner flags risky text without blocking
+Mixtape scans what it carries to agents for six kinds of risk: secret-looking values,
+instructions aimed at the agent (override its rules, keep things from the owner, send keys
+or SSH files out), hidden characters (zero-width and bidirectional controls, tag
+characters), script or HTML in markdown, and commands that download and run code; a file
+it can't check is the sixth. The checks are pure functions in `mixtape_core::scan`, each a
+short explicit list with its own table test; few false flags matter more than coverage,
+because a page of flags teaches the owner to skip them. Code blocks and inline code are
+exempt from the HTML check only.
+
+Secrets are not judged by the scanner itself: it asks `mixtape_core::catalog::secret`
+(`secret_lines`, every line `secret_line` would find), so the hub has one key detector for
+`mcp.toml`, carried hook scripts and the scanner alike. Porting the scanner taught that
+detector to skip filler such as `ghp_xxxx…`. Its prose limits are in the strategy's debt
+register.
+
+A flag is shown, never enforced: saving and sending go ahead. It sits where the owner
+already looks, in the design's problem language (the red circle-exclamation and
+`--problem`): the icon and a few words on the item's row (skills, instructions, memory,
+hooks), the lines (where, what, why; never the secret itself) behind an expand in the
+skill drawer, the hook drawer and at the top of each page's margin; a row in Home's To
+review; and a Flagged section on the check before sending (decision 0040), which now also
+opens when an update carries a new or changed file the scanner flags, read from the pinned
+commits. Clean items show nothing. The catalog read computes flags once per snapshot, so
+pages don't rescan. A skill's other text files are scanned as well, within a per-skill
+budget. Every check is linear in the text and a scan reads at most 1 MiB; a larger file,
+or one past a read budget (per skill on the lists, per update on the check page), is
+flagged "Not scanned: too large" and so still opens the check page; it is never treated as
+clean. Files that aren't UTF-8 text are skipped. Not covered yet: agents' own files outside
+Mixtape.

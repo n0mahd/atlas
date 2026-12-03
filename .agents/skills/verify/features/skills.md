@@ -38,6 +38,11 @@
 - Save refusals: the file has uncommitted hand edits; the file changed since the editor
   opened (text kept in the editor); saving identical text commits nothing.
 - Markdown sanitising: `<script>`, `on*=` handlers and `javascript:` links render inert.
+- Content scanner (decision "Content scanner flags risky text without blocking"): a flagged skill (its `SKILL.md` or
+  another text file in its folder) shows the red `!` and a few words on its row (before
+  Conflict and placement flags), its lines (place, label, reason; never a secret) first in
+  the drawer, and counts in **Needs attention**; the skill page has the same flag at the
+  top of the margin, its lines behind an expand. Clean skills show nothing.
 - Library (decision 0027): **New skill** (name, one-line description, Global or this
   project; a taken or invalid name is refused in place), **Delete…** with a confirmation,
   **Select** with a bulk bar (turn on or off for one or every agent, move to Global or a

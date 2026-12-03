@@ -58,6 +58,8 @@ pub struct MemoryPage {
     /// Other pages this one links to with `[[name]]`.
     pub links: Vec<String>,
     pub body: Untrusted<Markdown>,
+    /// What the content scanner found in the file, set by the reader.
+    pub flags: Vec<crate::scan::Flag>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -109,6 +111,7 @@ impl MemoryPage {
             path,
             links: wiki_links(body),
             body: Untrusted::new(Markdown(body.to_owned())),
+            flags: Vec::new(),
         }
     }
 }

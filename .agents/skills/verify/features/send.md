@@ -46,6 +46,10 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
   `removing_a_case_variant_mcp_toml_needs_a_look`.
 - Settings → Updates lists "Update N · date · passkey name", newest first.
 - `/releases` redirects to Settings → Updates.
+- The check page also opens when the update carries a new or changed file the content
+  scanner flags, or that is too large to check ("Not scanned: too large"), in a
+  **Flagged** section: each file with the red `!`, its path and a few words; its lines
+  (where, what, why; never the secret) behind the row's expand. Send still works.
 
 ## How to get to it (owner's view)
 Home → Get started's step 4, or To review → Send. Or Settings → Updates → Send now. Or any Knowledge edit page

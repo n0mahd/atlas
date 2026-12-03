@@ -7,6 +7,9 @@
 - `POST /hooks/{scope}/{name}/machine` (Home's **This machine only**)
 
 ## Sub-features
+- Content scanner (decision "Content scanner flags risky text without blocking"): a flagged
+  hook (its `hook.toml` or script) shows the red `!` and a few words on its
+  row in place of other flags, its lines first in the drawer. Clean ones show nothing.
 - **In Mixtape**: each `hooks/<name>/hook.toml` with description, event in words,
   "Script missing" flag, and a drawer with scope, tools (matcher), runs (script · timeout),
   agents, file, and inline **Delete hook** confirmation (when signed in, removes the hook's

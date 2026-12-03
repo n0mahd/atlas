@@ -61,6 +61,8 @@ pub struct Skill {
     /// for what Mixtape installs (a link leading out of the skill's own folder).
     pub skipped: Option<String>,
     pub body: Untrusted<Markdown>,
+    /// What the content scanner found in `SKILL.md` and the skill's other text files.
+    pub flags: Vec<crate::scan::Flag>,
 }
 
 /// The frontmatter fields Mixtape reads from `SKILL.md`. Others are kept in the file but
