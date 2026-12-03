@@ -1308,3 +1308,10 @@ the hub shows (machine reports from atlasd, some MCP and import notices) still s
 crates, the `atlasd` and `atlas-hub` binaries and services, config and state paths, the
 repository and the site's domain, with a migration for machines already paired. Until
 then, user-facing text says Mixtape while commands and paths still say atlas.
+
+## 00XX · 2026-12-03 · The landing page moves to mixtapeai.dev
+The owner bought `mixtapeai.dev` for Mixtape. The site's Worker is now `mixtape-site` and serves
+both `mixtapeai.dev` and `www.mixtapeai.dev` as Workers custom domains; the page's canonical and
+sharing URLs name the bare domain. Everything else in decision 0017 stands. A deploy under the
+new name creates a new Worker rather than renaming `atlas-site`, so the old Worker keeps
+the old domain until the owner deletes it once the new domain serves the page.

@@ -1,7 +1,8 @@
 # Mixtape landing page copy
 
-Target: the public landing page (domain to be decided; `wrangler.jsonc` still points at the
-old one). Brand spec: `documents/design.md`.
+Target: the public landing page at `https://mixtapeai.dev/` (the Worker `mixtape-site` in
+`wrangler.jsonc` serves `mixtapeai.dev` and `www.mixtapeai.dev`; the canonical URL is the bare
+domain). Brand spec: `documents/design.md`.
 
 ## Voice
 
@@ -21,6 +22,8 @@ ground. All caps only for the wordmark and the tagline.
 
 - **Title tag:** `Mixtape: configure your AI agents once for every machine`
 - **Meta description:** `Mixtape keeps your agents' skills, instructions, memory, hooks and MCP servers in one git repo on your own hub, and carries them to every agent on every machine.`
+- **Sharing:** canonical and `og:url` `https://mixtapeai.dev/`; `og:image` `https://mixtapeai.dev/logo-512.png`
+  (the emblem, 512×512) with a `summary` Twitter card.
 
 ## 1. Hero
 
@@ -71,5 +74,5 @@ ground. All caps only for the wordmark and the tagline.
 
 ## 7. Status and footer
 
-- **Status:** `In development. You can view and edit everything in the hub today; machine sync is next.`
+- **Status:** `Early software by one developer. It works day to day; expect changes between versions.`
 - **Footer:** cassette mark, `MIXTAPE`, `Open source under the MIT licence. Source on GitHub`

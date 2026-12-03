@@ -8,9 +8,17 @@
 <meta name="theme-color" content="#0A0A0C">
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="canonical" href="https://mixtapeai.dev/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Mixtape">
+<meta property="og:url" content="https://mixtapeai.dev/">
 <meta property="og:title" content="Mixtape: configure your AI agents once for every machine">
 <meta property="og:description" content="Mixtape keeps your agents' skills, instructions, memory, hooks and MCP servers in one git repo on your own hub, and carries them to every agent on every machine.">
-<meta property="og:image" content="https://atlas.abdlh.com/logo-512.png">
+<meta property="og:image" content="https://mixtapeai.dev/logo-512.png">
+<meta property="og:image:width" content="512">
+<meta property="og:image:height" content="512">
+<meta property="og:image:alt" content="The Mixtape cassette emblem">
+<meta name="twitter:card" content="summary">
 <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/alfa-slab-one.woff2" as="font" type="font/woff2" crossorigin>
 <style>
@@ -20,7 +28,7 @@
 
 :root {
   --tape: #0A0A0C; --ground: #0F0E11; --surface: #18171B; --hair: #2A282E; --hair-strong: #45424C;
-  --ink: #EDEAE4; --muted: #A9A4B1; --cream: #FFF4DC;
+  --ink: #EDEAE4; --soft: #CFCAD5; --muted: #A9A4B1; --cream: #FFF4DC;
   --red: #FF4436; --orange: #FF8A1F; --amber: #FFB800; --green: #3DBE7A; --cyan: #3EC6E0;
   --problem: #FF6B60;
   --ui: "Inter", system-ui, sans-serif; --display: "Alfa Slab One", Georgia, serif; --mono: "IBM Plex Mono", ui-monospace, monospace;
@@ -29,6 +37,7 @@
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
 body { margin: 0; background: var(--ground); color: var(--ink); font-family: var(--ui); font-size: 17px; line-height: 1.55; }
 a { color: var(--cyan); text-underline-offset: 3px; }
 a:focus-visible, .btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
@@ -60,7 +69,8 @@ h1 { margin: 34px 0 0; font-family: var(--display); font-weight: 400; font-size:
 /* sections */
 section { padding: 88px 0 0; }
 .kicker { margin: 0 0 10px; font-weight: 700; font-size: 13px; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); }
-h2 { margin: 0; font-size: clamp(28px, 4vw, 38px); line-height: 1.15; font-weight: 700; letter-spacing: -.01em; color: var(--cream); text-wrap: balance; }
+h2 { margin: 0; font-size: clamp(28px, 4vw, 38px); line-height: 1.15; font-weight: 700; letter-spacing: -.01em; color: var(--cream); text-wrap: balance; scroll-margin-top: 32px; }
+.keep { white-space: nowrap; }
 .intro { margin: 12px 0 0; max-width: 36em; font-size: 18px; color: var(--muted); }
 
 /* the five stripes: one row for each thing on the tape */
@@ -69,7 +79,7 @@ h2 { margin: 0; font-size: clamp(28px, 4vw, 38px); line-height: 1.15; font-weigh
 .track .no { font-family: var(--mono); font-size: 14px; color: var(--muted); }
 .track .bar { height: 10px; border-radius: 2px; background: var(--c); box-shadow: 0 0 14px color-mix(in srgb, var(--c) 45%, transparent); }
 .track h3 { margin: 0; font-size: 22px; font-weight: 700; color: var(--cream); }
-.track p { margin: 0; font-size: 17px; color: #CFCAD5; }
+.track p { margin: 0; font-size: 17px; color: var(--soft); }
 .s1 { --c: var(--red); } .s2 { --c: var(--orange); } .s3 { --c: var(--amber); } .s4 { --c: var(--green); } .s5 { --c: var(--cyan); }
 
 /* before and after */
@@ -103,12 +113,12 @@ figcaption { margin-top: 12px; font-size: 16px; font-weight: 500; }
 .steps li { padding: 22px; border: 1px solid var(--hair); border-radius: 10px; background: var(--surface); }
 .steps .no { display: block; font-family: var(--mono); font-size: 14px; color: var(--muted); }
 .steps h3 { margin: 6px 0 6px; font-size: 22px; font-weight: 700; color: var(--cream); }
-.steps p { margin: 0; color: #CFCAD5; }
+.steps p { margin: 0; color: var(--soft); }
 
 /* guarantees */
 .vows { list-style: none; margin: 40px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px; }
 .vows h3 { margin: 0 0 6px; font-size: 17px; font-weight: 700; color: var(--cream); }
-.vows p { margin: 0; font-size: 16px; color: #CFCAD5; }
+.vows p { margin: 0; font-size: 16px; color: var(--soft); }
 
 /* works with */
 .with { margin: 28px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 14px 28px; }
@@ -116,7 +126,7 @@ figcaption { margin-top: 12px; font-size: 16px; font-weight: 500; }
 .with .logo { width: 20px; height: 20px; flex: none; fill: currentColor; color: var(--ink); }
 .with .more { color: var(--muted); font-weight: 400; }
 
-.status { margin: 88px 0 0; padding: 16px 20px; border: 1px solid var(--hair); border-left: 4px solid var(--amber); border-radius: 6px; font-size: 16px; color: #CFCAD5; }
+.status { margin: 88px 0 0; padding: 16px 20px; border: 1px solid var(--hair); border-left: 4px solid var(--amber); border-radius: 6px; font-size: 16px; color: var(--soft); }
 .status b { margin-right: 8px; color: var(--cream); }
 
 footer { margin-top: 72px; padding: 32px 0 48px; border-top: 1px solid var(--hair); }
@@ -150,7 +160,7 @@ footer p { margin: 0 0 0 auto; font-size: 15px; color: var(--muted); }
   figure { padding: 16px 12px 14px; }
   .ledger col.agent { width: 34%; }
   tbody th { font-size: 14px; }
-  .t { height: 32px; font-size: 12px; }
+  .t { height: 32px; font-size: 12px; transform: rotate(calc(var(--r, 0deg) / 2)); }
   .steps { grid-template-columns: 1fr; gap: 14px; }
   .vows { grid-template-columns: 1fr; gap: 22px; }
   .status { margin-top: 64px; }
@@ -160,14 +170,14 @@ footer p { margin: 0 0 0 auto; font-size: 15px; color: var(--muted); }
 </head>
 <body>
 
-<header class="hero">
+<header class="hero" id="top">
   <div class="wrap">
     <img class="emblem" src="/emblem.svg" width="200" height="130" alt="">
     <h1>MIXTAPE</h1>
     <p class="tagline">RECORD ONCE · PLAY EVERYWHERE</p>
     <p class="lede">Mixtape keeps your AI agents' skills, instructions, memory, hooks and MCP servers in one git repo on your own hub, and carries them to every agent on every machine.</p>
     <div class="actions">
-      <a class="btn btn-primary gh" href="https://github.com/n0mahd/atlas" aria-label="Mixtape on GitHub"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>View on GitHub<span class="stars" hidden><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.75.75 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/></svg><b></b></span></a>
+      <a class="btn btn-primary gh" href="https://github.com/n0mahd/atlas"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>View on GitHub<span class="stars" hidden><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.75.75 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/></svg><b></b></span></a>
       <a class="btn btn-ghost" href="#how">How it works</a>
     </div>
   </div>
@@ -190,7 +200,7 @@ footer p { margin: 0 0 0 auto; font-size: 15px; color: var(--muted); }
 
 <section aria-labelledby="diff">
   <p class="kicker">The difference</p>
-  <h2 id="diff">Copies drift. One source doesn't.</h2>
+  <h2 id="diff">Copies drift. <span class="keep">One source doesn't.</span></h2>
   <div class="proof">
     <figure class="before">
       <table class="ledger">
@@ -260,7 +270,7 @@ footer p { margin: 0 0 0 auto; font-size: 15px; color: var(--muted); }
 
 <footer>
   <div class="wrap">
-    <a class="foot-brand" href="#"><img src="/mark.svg" width="30" height="30" alt=""><span>MIXTAPE</span></a>
+    <a class="foot-brand" href="#top" aria-label="Mixtape, back to top"><img src="/mark.svg" width="30" height="30" alt=""><span>MIXTAPE</span></a>
     <p>Open source under the MIT licence. <a href="https://github.com/n0mahd/atlas">Source on GitHub</a></p>
   </div>
 </footer>
@@ -268,7 +278,7 @@ footer p { margin: 0 0 0 auto; font-size: 15px; color: var(--muted); }
 <script>
 (function () {
   var box = document.querySelector(".gh .stars"); if (!box) return;
-  function show(n) { if (typeof n !== "number" || n < 1) return; box.querySelector("b").textContent = n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : String(n); box.hidden = false; box.parentNode.setAttribute("aria-label", "Mixtape on GitHub, " + n + " stars"); }
+  function show(n) { if (typeof n !== "number" || n < 1) return; box.querySelector("b").textContent = n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : String(n); box.hidden = false; box.parentNode.setAttribute("aria-label", "View on GitHub, " + n + " stars"); }
   var key = "mixtape-stars", now = Date.now();
   try { var c = JSON.parse(localStorage.getItem(key)); if (c && now - c.t < 3600000) { show(c.n); return; } } catch (e) {}
   fetch("https://api.github.com/repos/n0mahd/atlas").then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {

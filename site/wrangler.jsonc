@@ -1,6 +1,9 @@
 {
-  "name": "atlas-site",
+  "name": "mixtape-site",
   "compatibility_date": "2026-11-01",
   "assets": { "directory": "./public" },
-  "routes": [{ "pattern": "atlas.abdlh.com", "custom_domain": true }]
+  "routes": [
+    { "pattern": "mixtapeai.dev", "custom_domain": true },
+    { "pattern": "www.mixtapeai.dev", "custom_domain": true }
+  ]
 }

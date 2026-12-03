@@ -51,7 +51,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/n0mahd/a
 
 The [user guide](documents/guide/README.md) covers each step. The design is in
 `documents/` (strategy, architecture, decisions) and setup files are in `deploy/`. The
-public site (atlas.abdlh.com) is in `site/`.
+public site (mixtapeai.dev) is in `site/`.
 
 ```sh
 cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
