@@ -1,0 +1,32 @@
+#cloud-config
+# Golden image for stock Debian 12 (bookworm) genericcloud, baked once by e2e/vm/bake.sh.
+# Intentionally minimal: nothing is installed, so the journeys meet real stock Debian
+# (no git; polkit is there, so lingering works) and install git themselves for the full
+# sync check.
+# @SSH_PUBLIC_KEY@ is replaced at bake time with the cache's own throwaway key.
+hostname: mixtape-debian
+ssh_pwauth: false
+disable_root: false
+users:
+  - name: mix
+    gecos: Mixtape VM
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys:
+      - "@SSH_PUBLIC_KEY@"
+package_update: false
+write_files:
+  - path: /root/.ssh/authorized_keys
+    permissions: "0600"
+    content: |
+      @SSH_PUBLIC_KEY@
+runcmd:
+  - [touch, /etc/cloud/cloud-init.disabled]
+  # runcmd goes on past a failed command, so the marker bake.sh waits for depends on the checks.
+  - [sh, -c, "test -x /usr/bin/curl && echo MIXTAPE_BAKE_DONE > /dev/ttyS0"]
+power_state:
+  mode: poweroff
+  delay: now
+  timeout: 60
+  condition: true

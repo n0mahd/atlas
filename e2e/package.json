@@ -5,6 +5,8 @@
   "description": "End-to-end verification of Mixtape: a throwaway hub and mixtaped driven as the owner would. See .agents/skills/verify/SKILL.md.",
   "scripts": {
     "verify": "playwright test",
+    "verify:vm": "playwright test -c playwright.vm.config.mjs",
+    "vm:bake": "bash vm/bake.sh",
     "perf": "MIXTAPE_VERIFY_PERF=1 MIXTAPE_VERIFY_WORKERS=1 playwright test --project desktop",
     "report": "playwright show-report ../target/verify/latest/report"
   },

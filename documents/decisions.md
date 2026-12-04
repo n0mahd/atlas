@@ -2179,3 +2179,19 @@ as an error, so a red line on a machine's card means "this machine needs your at
   `the_wording_the_classifier_reads_is_what_mixtaped_writes` fails if `mixtape-client`
   rewords a line the classifier reads; `e2e/journeys/day-in-the-life/hooks-and-machines-day.spec.mjs`
   drives both on real machines.
+
+## 0090 · 2026-12-04 · Real machines under KVM, and CI on every platform Mixtape runs on
+The journeys' machines were fake homes on the test machine, with `systemctl` and
+`loginctl` shimmed, so the install script's systemd timer, lingering, a reboot, a stock
+distribution's missing packages or AppArmor, and a machine's own clock were never run.
+- **A VM level** (`e2e/vm/`, `npm run verify:vm`) boots stock Ubuntu 24.04, Debian 12 and
+  Arch Linux cloud images under KVM, unprivileged, each on a copy-on-write overlay of a
+  golden image baked once by `e2e/vm/bake.sh` into `~/.cache/mixtape-vm/` (never in the
+  repo, nor its throwaway SSH key). The guests reach the world's hub at the browser's own
+  `http://localhost:<port>` through an SSH reverse forward, so no TLS or CA is faked and
+  dropping the forward takes a machine offline. It stays out of `npm run verify`: it needs
+  KVM and about 4.5 GB, and its waits are real minute timers.
+- **CI** checks x86_64 and arm64 Linux and Apple Silicon macOS (the Mac crates and
+  `e2e/vm/macos-apfs.sh`, under bash 3.2 and APFS), and runs the desktop journeys in three
+  shards on every push; a nightly workflow adds phone width, perf and the VM level.
+  Runners skip the pixel and text baselines, which are recorded on the owner's machine.

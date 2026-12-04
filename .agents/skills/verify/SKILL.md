@@ -44,6 +44,7 @@ error or CSP violation, and records a screenshot per meaningful step, a video an
 | Touched | After a change: the features it touches (find them in `features/`) | `npx playwright test journeys/<area>` |
 | Full | Before merging to `main` or rolling out | `npm run verify`, then `npm run perf` (alone: timings next to other workers are noise), plus the Rust checks below |
 | Live | After a deploy: a read-only look at the real hub | `MIXTAPE_VERIFY_LIVE=<hub address> npx playwright test journeys/live` |
+| VM | After changing the install script, the systemd units, lingering, the desktop launcher, SSH install or anything clock- or OS-dependent in mixtaped | `npm run vm:bake` (once), then `npm run verify:vm`; on a Mac, `e2e/vm/macos-apfs.sh` (see "VMs") |
 | Nightly | Unattended, on a worker machine | See "Nightly" |
 
 Rust checks that belong to a full run:
@@ -115,6 +116,32 @@ browser aborts (and the journey fails on) anything but GET. Pass the hub's addre
 `MIXTAPE_VERIFY_LIVE` (never in the repo); without it the journey skips. Its screenshots hold
 the owner's real data, so they stay in `target/verify/` and are never committed or shared.
 
+## VMs
+
+The main suite's machines are fake homes on this machine, with `systemctl` and `loginctl`
+shimmed. The VM level runs the same owner (a throwaway hub, Chromium, a virtual passkey)
+against real machines: stock Ubuntu 24.04, Debian 12 and Arch Linux under KVM
+(`e2e/lib/vm.mjs`, journeys in `e2e/vm/journeys/`). They run the hub's real install
+script and the static musl mixtaped it hands out, with real `systemd --user` timers,
+lingering across a real reboot, real sshd for Install over SSH, and their own clocks.
+
+- **Bake** once: `cd e2e && npm run vm:bake` (or `bash vm/bake.sh --distro ubuntu`).
+  It needs `/dev/kvm`, `qemu-system-x86_64`, `qemu-img` and `cloud-localds` (or
+  genisoimage/xorriso), downloads the stock cloud images (checked against their published
+  checksums), runs each one's cloud-init from `e2e/vm/cloud-init/` and keeps an 8G golden
+  qcow2 per distribution plus a throwaway SSH key in `~/.cache/mixtape-vm/` (about 4.5 GB).
+- **Run**: `npm run verify:vm` (one worker; about 20 minutes, mostly waiting on the
+  machines' own minute timers). Global setup builds the static guest mixtaped (`cargo
+  zigbuild`, or `cargo build` with musl-tools) and says how to set up whatever is missing.
+- Each VM boots from a copy-on-write overlay in its world (`worlds/*/vms/<name>/`, with its
+  serial console log), so golden images are never written. The guest reaches the hub at
+  the browser's own `http://localhost:<port>` through an SSH reverse forward held as root;
+  `vm.disconnectHub()` drops it to take the machine offline.
+- **Mac**: `e2e/vm/macos-apfs.sh` on an Apple Silicon Mac (CI runs it on `macos-15`):
+  the served install script under macOS's `/bin/sh` (bash 3.2), the Mac crates' tests on
+  APFS, and mixtaped against an empty home. It runs in a `mktemp -d` home with a fake
+  `launchctl` and checks the real `~/Library/LaunchAgents` is untouched.
+
 ## Real harnesses
 
 The journeys in `journeys/harnesses/` run the installed harness binaries (Claude Code,
@@ -129,7 +156,10 @@ and a copy breaks the real login. A harness without an offline probe is listed a
 
 Each world's fixture teardown stops only the processes that world started (its hub and
 proxy; Playwright closes its browsers). Nothing is ever killed by process name. After an
-aborted run, stop leftover hubs with `kill $(cat target/verify/<run>/worlds/*/hub.pid)`, not by name. Every file in `target/verify/<run>/` stays as
+aborted run, stop leftover hubs with `kill $(cat target/verify/<run>/worlds/*/hub.pid)`, not by name.
+The VM level's `fleet` fixture powers off every VM it started; after an aborted run, stop
+leftovers with `kill $(cat target/verify/<run>/worlds/*/vms/*/qemu.pid)`. Delete the baked
+images and key with `e2e/vm/bake.sh --clean` (or `rm -rf ~/.cache/mixtape-vm`). Every file in `target/verify/<run>/` stays as
 evidence. Delete old runs by hand (`rm -rf target/verify/2026-*`) when the disk needs it.
 
 ## Maintain
@@ -158,6 +188,12 @@ change:
   model in `crates/mixtape-client/tests/model.rs` to cover the new rule.
 
 ## Nightly
+
+`.github/workflows/nightly.yml` runs every journey at both widths, `npm run perf` and the
+VM level on GitHub's runners each night (and by hand); `ci.yml` runs the desktop journeys
+in three shards on every push. Both skip the pixel and text baselines
+(`--ignore-snapshots`): they are recorded on the owner's machine and fonts differ on the
+runners, so they stay part of the full local run.
 
 Run the full level unattended on a worker machine: a separate checkout of the pushed
 branch, with Chromium and the harness binaries installed and no access to the owner's real

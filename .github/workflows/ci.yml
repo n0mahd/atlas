@@ -1,5 +1,8 @@
-# Runs what AGENTS.md asks for before a merge. The toolchain comes from
-# rust-toolchain.toml; actions are pinned by commit.
+# Runs what AGENTS.md asks for before a merge, on the platforms Mixtape runs on: x86_64
+# and arm64 Linux (hub and mixtaped) and Apple Silicon macOS (mixtaped), plus the
+# end-to-end journeys in three shards. The toolchain comes from rust-toolchain.toml;
+# actions are pinned by commit. The slower levels (phone width, perf, real VMs) run in
+# nightly.yml.
 name: ci
 
 on:
@@ -15,8 +18,12 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     env:
       CARGO_TERM_COLOR: always
     steps:
@@ -28,18 +35,77 @@ jobs:
       # Hub-run MCP servers run in a bubblewrap sandbox, and their tests start real ones.
       # Ubuntu's AppArmor stops unprivileged user namespaces unless this is turned off.
       - name: Bubblewrap
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y --no-install-recommends bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           bwrap --version
       - name: Format
+        if: runner.os == 'Linux'
         run: cargo fmt --all --check
       - name: Lint
+        if: runner.os == 'Linux'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
+        if: runner.os == 'Linux'
         run: cargo test --workspace --locked
       - name: Hub installer
+        if: runner.os == 'Linux'
         run: deploy/test-install.sh
+      # A Mac runs mixtaped only: its crates, on APFS (case-insensitive), under bash 3.2.
+      - name: Test (macOS crates)
+        if: runner.os == 'macOS'
+        run: cargo test --locked -p mixtape-core -p mixtape-harness -p mixtape-git -p mixtape-verify -p mixtape-fs -p mixtape-client
+      - name: macOS checks
+        if: runner.os == 'macOS'
+        run: bash e2e/vm/macos-apfs.sh
+
+  e2e:
+    # The journeys at desktop width, split three ways. Pixel baselines are recorded on the
+    # owner's machine and fonts differ here, so screenshot and text baselines are left to
+    # the full local run (--ignore-snapshots); every other assertion runs.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      CARGO_TERM_COLOR: always
+      MIXTAPE_VERIFY_WORKERS: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Bubblewrap
+        run: |
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: Build
+        run: cargo build --locked -p mixtape-hub -p mixtape-client
+      - name: Playwright
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Journeys (shard ${{ matrix.shard }}/3)
+        working-directory: e2e
+        run: npx playwright test --project desktop --ignore-snapshots --shard=${{ matrix.shard }}/3
+      - name: Report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-${{ matrix.shard }}
+          # latest is a link to the run itself; leave it out so the run isn't uploaded twice.
+          path: |
+            target/verify/
+            !target/verify/latest
+          retention-days: 14
 
   deny:
     # Advisories, licences, duplicate versions and sources, as deny.toml sets them.
