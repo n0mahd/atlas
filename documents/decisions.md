@@ -2015,3 +2015,43 @@ correctly, and waits for one the owner's passkey signs. Two things kept it waiti
 The machine's refusal itself is unchanged: a delegated update can't vouch for an
 owner-signed change the machine never saw. Driven end to end in
 `e2e/journeys/day-in-the-life/multi-machine-day.spec.mjs`.
+
+## 0084 · 2026-12-04 · Configurable background sync key lifetime
+Decision 0081 fixed the delegation at 24 hours, so an owner who keeps background sync on
+taps the passkey every day for edits that are routine by construction. The owner now picks
+the lifetime: **24 hours** (still the default), **1 week**, **3 months**, **1 year** or
+**Never expire**.
+- **Signed, not configured on the hub.** `Delegation.expires_at` becomes `Option<u64>`
+  (`#[serde(default, skip_serializing_if = "Option::is_none")]`). A bounded expiry
+  serialises exactly as the plain integer did, so existing delegations keep their bytes;
+  `None` leaves the field out and means no expiry. Either way it is inside the bytes the
+  owner's passkey signs, so a hub can't extend or drop an expiry without a tap. Clients
+  built before this read a never-expiring delegation as malformed and refuse it (fail
+  closed): they need the new `mixtaped` before Never expire helps them.
+- **Bounds (`mixtape-verify`).** `MAX_DELEGATION_TTL` becomes 366 days, for bounded
+  expiries only. `verify_delegation_at` still checks the passkey over the domain-separated
+  challenge before parsing, `deny_unknown_fields`, format, hub, `RoutineOnly`, the Ed25519
+  key, 5-minute `issued_at` skew and the `delegations_not_before` revocation epoch for every
+  delegation, never-expiring ones included; `exp > issued_at`, the 366-day bound, wall-clock
+  expiry and `manifest.created <= exp` apply only when there is an `exp`.
+  `TrustLevel::Delegated { expires_at: Option<u64> }`.
+- **Hub.** `mixtape_core::release::DelegationLifetime` holds the five presets (`24h`,
+  `1w`, `3m`, `1y`, `never`). The choice is `delegation_ttl` in `<state>/settings.json`
+  (`#[serde(default)]`; an unknown value reads as a day). Settings → Background sync has a
+  **Key lifetime** picker (`POST /settings/sync-lifetime`, session + CSRF, the five presets
+  only). `POST /delegation/start` takes `{ "ttl": "<preset>" }` (which also becomes the
+  setting, so picking and unlocking is one step), falls back to the setting, and still
+  takes `ttl_secs` (1 s to 366 days) for scripts. `DelegationStatus` gains `never_expires`;
+  the hub reads a stored delegation's times from its signed bytes, not the plain copies.
+- **Ending one.** A never-expiring delegation ends only by revocation: **Lock now** (or
+  removing a passkey) stops the hub signing at once and records a cutoff, and the next
+  owner-signed update carries `delegations_not_before` so every machine refuses it. Until
+  that tap, a machine would still accept a routine update signed with the old key, so the
+  key's protection is the hub's: a hub that has been taken over keeps a never-expiring key
+  until the owner's next honest owner-signed update, where a bounded key would have run
+  out. The routine-only scope each machine enforces (decision 0081) is unchanged, so what
+  such a key can send stays routine. The pages say plainly that Lock now plus the next
+  passkey-signed update is what retires it.
+- **Pages.** The Unlock button names the lifetime ("Unlock for 1 week", "Unlock until
+  locked"); an unlocked never-expiring delegation reads "Background sync unlocked · no
+  expiry" with no countdown, and the countdown shows days for long lifetimes.

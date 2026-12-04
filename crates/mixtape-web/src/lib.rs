@@ -528,6 +528,7 @@ pub fn router(state: AppState, access: Access) -> Router {
             "/settings",
             get(edit::settings_page).post(edit::settings_save),
         )
+        .route("/settings/sync-lifetime", post(edit::sync_lifetime_save))
         .route("/settings/keys/{id}/remove", post(edit::remove_key))
         .route("/settings/tokens", post(edit::create_token))
         .route("/settings/tokens/{id}/remove", post(edit::remove_token))

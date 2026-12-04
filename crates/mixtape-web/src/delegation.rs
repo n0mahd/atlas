@@ -1,15 +1,17 @@
-//! Timed 24-hour passkey delegation for routine background sync.
+//! Passkey delegation for routine background sync.
 //!
-//! One passkey tap authorises an ephemeral Ed25519 keypair held by the hub for up to 24
-//! hours (`DelegationScope::RoutineOnly`). Routine updates (skills, instructions, memory,
-//! placements, non-executing commands/subagents) can then auto-release without another
-//! passkey tap, while every client machine (`mixtaped`) cryptographically enforces the
+//! One passkey tap authorises an ephemeral Ed25519 keypair held by the hub for the lifetime
+//! the owner chose (24 hours by default, up to a year, or until locked:
+//! [`DelegationLifetime`]) with `DelegationScope::RoutineOnly`. Routine updates (skills,
+//! instructions, memory, placements, non-executing commands/subagents) can then
+//! auto-release without another passkey tap, while every client machine (`mixtaped`) cryptographically enforces the
 //! routine-only scope before applying any delegated release.
 //!
 //! The active delegation and its ephemeral Ed25519 secret key are stored in
 //! `<state>/delegation.json` (mode `0600`), wrapped in [`zeroize::Zeroizing`] in memory,
 //! cleared automatically on expiry or revoke, and never logged or returned in HTTP
-//! responses or `Debug`.
+//! responses or `Debug`. A delegation that never expires ends only with Lock now (and, on
+//! the machines, the revocation epoch the next owner-signed update carries).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -24,8 +26,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use ed25519_dalek::{Signer as _, SigningKey};
 use mixtape_core::release::{
-    DelegatedSignature, Delegation, DelegationScope, FORMAT, MAX_DELEGATION_TTL, Signature,
-    SignedDelegation,
+    DelegatedSignature, Delegation, DelegationLifetime, DelegationScope, FORMAT,
+    MAX_DELEGATION_TTL, Signature, SignedDelegation,
 };
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -44,8 +46,26 @@ const CEREMONIES_PER_SESSION: usize = 4;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct DelegationStatus {
     pub active: bool,
+    /// When an active delegation ends; `None` while locked or when it never expires.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<u64>,
+    /// Active with no expiry: it lasts until Lock now.
+    pub never_expires: bool,
+}
+
+impl DelegationStatus {
+    fn active(expires_at: Option<u64>) -> Self {
+        Self {
+            active: true,
+            expires_at,
+            never_expires: expires_at.is_none(),
+        }
+    }
+}
+
+/// Whether a delegation ending at `expires_at` (never, when `None`) is still live at `now`.
+fn live(expires_at: Option<u64>, now: u64) -> bool {
+    expires_at.is_none_or(|e| now < e)
 }
 
 /// Active delegation held in memory. Deliberately has no `Debug` impl so the secret key
@@ -54,7 +74,7 @@ struct ActiveDelegation {
     delegation: SignedDelegation,
     secret_key: Zeroizing<[u8; 32]>,
     issued_at: u64,
-    expires_at: u64,
+    expires_at: Option<u64>,
 }
 
 /// A delegation ceremony waiting for the owner's passkey tap.
@@ -62,7 +82,7 @@ struct PendingDelegation {
     delegation_bytes: Vec<u8>,
     secret_key: Zeroizing<[u8; 32]>,
     issued_at: u64,
-    expires_at: u64,
+    expires_at: Option<u64>,
     session: String,
     expires: Instant,
 }
@@ -96,12 +116,15 @@ impl<'de> Deserialize<'de> for ZeroizingString {
 }
 
 /// On-disk JSON representation stored at `<state>/delegation.json` (mode `0600`).
+/// `issued_at` and `expires_at` are copies for people reading the file; loading takes both
+/// from the owner-signed delegation bytes.
 #[derive(Serialize, Deserialize)]
 struct StoredDelegation {
     delegation: SignedDelegation,
     secret_key: ZeroizingString,
     issued_at: u64,
-    expires_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expires_at: Option<u64>,
 }
 
 /// On-disk JSON representation stored at `<state>/delegation-revoked.json` (mode `0600`).
@@ -164,18 +187,15 @@ impl DelegationStore {
     }
 
     /// Current status at Unix time `now`. Automatically clears and removes an expired
-    /// delegation.
+    /// delegation; one without an expiry stays active until revoked.
     #[must_use]
     pub fn status(&self, now: u64) -> DelegationStatus {
         let Ok(mut slot) = self.active.lock() else {
             return DelegationStatus::default();
         };
         if let Some(a) = slot.as_ref() {
-            if now < a.expires_at {
-                return DelegationStatus {
-                    active: true,
-                    expires_at: Some(a.expires_at),
-                };
+            if live(a.expires_at, now) {
+                return DelegationStatus::active(a.expires_at);
             }
             *slot = None;
             remove_file_quiet(&self.path);
@@ -183,7 +203,7 @@ impl DelegationStore {
         DelegationStatus::default()
     }
 
-    /// True if a live unexpired delegation is active at `now`.
+    /// True if a live delegation (unexpired, or without an expiry) is active at `now`.
     #[must_use]
     pub fn is_active(&self, now: u64) -> bool {
         self.status(now).active
@@ -222,8 +242,9 @@ impl DelegationStore {
     }
 
     /// Starts a delegation ceremony: generates a fresh ephemeral Ed25519 keypair, builds
-    /// the [`Delegation`] bytes (`issued_at`, `expires_at = issued_at + ttl`), stores the
-    /// pending ceremony bound to `session`, and returns `(pending_id, challenge_digest, expires_at)`.
+    /// the [`Delegation`] bytes (`issued_at`, `expires_at = issued_at + ttl`, or no expiry
+    /// when `ttl_secs` is `None`), stores the pending ceremony bound to `session`, and
+    /// returns `(pending_id, challenge_digest, expires_at)`.
     ///
     /// # Errors
     /// If OS randomness fails or the delegation JSON cannot be serialised.
@@ -232,11 +253,11 @@ impl DelegationStore {
         hub_origin: &str,
         session: String,
         now: u64,
-        ttl_secs: u64,
-    ) -> Result<(String, [u8; 32], u64), String> {
-        let ttl = ttl_secs.clamp(1, MAX_DELEGATION_TTL);
+        ttl_secs: Option<u64>,
+    ) -> Result<(String, [u8; 32], Option<u64>), String> {
         let issued_at = now.max(self.revoked_before().unwrap_or(0));
-        let expires_at = issued_at.saturating_add(ttl);
+        let expires_at =
+            ttl_secs.map(|ttl| issued_at.saturating_add(ttl.clamp(1, MAX_DELEGATION_TTL)));
         let secret_key = fresh_secret_seed()?;
         let signing = SigningKey::from_bytes(&secret_key);
         let delegate_public_key = mixtape_verify::encode(signing.verifying_key().as_bytes());
@@ -317,7 +338,7 @@ impl DelegationStore {
     ) -> Option<DelegatedSignature> {
         let mut slot = self.active.lock().ok()?;
         let active = slot.as_ref()?;
-        if now >= active.expires_at {
+        if !live(active.expires_at, now) {
             *slot = None;
             remove_file_quiet(&self.path);
             return None;
@@ -338,7 +359,7 @@ impl DelegationStore {
         delegation: SignedDelegation,
         secret_key: [u8; 32],
         issued_at: u64,
-        expires_at: u64,
+        expires_at: Option<u64>,
     ) -> Result<(), String> {
         self.activate(ActiveDelegation {
             delegation,
@@ -368,7 +389,14 @@ fn load_from_disk(path: &Path, now: u64, revoked_before: Option<u64>) -> Option<
         remove_file_quiet(path);
         return None;
     };
-    if now >= stored.expires_at || revoked_before.is_some_and(|cutoff| stored.issued_at < cutoff) {
+    // The times come from the bytes the owner's passkey signed, never the plain copies.
+    let Ok(signed) = serde_json::from_slice::<Delegation>(&stored.delegation.bytes) else {
+        remove_file_quiet(path);
+        return None;
+    };
+    if !live(signed.expires_at, now)
+        || revoked_before.is_some_and(|cutoff| signed.issued_at < cutoff)
+    {
         remove_file_quiet(path);
         return None;
     }
@@ -384,8 +412,8 @@ fn load_from_disk(path: &Path, now: u64, revoked_before: Option<u64>) -> Option<
     Some(ActiveDelegation {
         delegation: stored.delegation,
         secret_key: arr,
-        issued_at: stored.issued_at,
-        expires_at: stored.expires_at,
+        issued_at: signed.issued_at,
+        expires_at: signed.expires_at,
     })
 }
 
@@ -427,15 +455,55 @@ fn write_private_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SyncView {
     pub active: bool,
-    /// Unix time the delegation ends, for the page script's countdown.
+    /// Active and without an expiry: it lasts until Lock now.
+    pub never: bool,
+    /// Unix time the delegation ends, for the page script's countdown (0 when it never does).
     pub expires_at: u64,
-    /// "22h 15m", what is left of an active delegation.
+    /// "22h 15m" or "6d 23h", what is left of an active delegation.
     pub left: String,
-    /// "09:40 UTC" or "tomorrow 09:40 UTC", when it ends.
+    /// "09:40 UTC", "tomorrow 09:40 UTC" or "2026-12-11 09:40 UTC", when it ends.
     pub until: String,
     /// No update is signed with the owner's passkey yet, so nothing can sync on its own:
     /// machines learn the owner's keys from that first tap.
     pub first: bool,
+    /// The lifetime the next unlock asks for (the owner's setting).
+    pub lifetime: DelegationLifetime,
+}
+
+impl SyncView {
+    /// The setting's short name, for the Unlock button's `data-delegation-ttl`.
+    pub(crate) fn ttl(&self) -> &'static str {
+        self.lifetime.key()
+    }
+
+    /// "Unlock for 24 hours", or "Unlock until locked".
+    pub(crate) fn unlock_label(&self) -> String {
+        unlock_label(self.lifetime)
+    }
+
+    /// "for 24 hours", or "until you lock it", to end a sentence about unlocking.
+    pub(crate) fn for_how_long(&self) -> String {
+        match self.lifetime.ttl_secs() {
+            Some(_) => format!("for {}", self.lifetime.label()),
+            None => "until you lock it".to_owned(),
+        }
+    }
+
+    /// The choices Settings offers, as `(key, label, chosen)`.
+    pub(crate) fn lifetimes(&self) -> Vec<(&'static str, &'static str, bool)> {
+        DelegationLifetime::ALL
+            .into_iter()
+            .map(|l| (l.key(), l.label(), l == self.lifetime))
+            .collect()
+    }
+}
+
+/// The Unlock button's words for `lifetime`.
+pub(crate) fn unlock_label(lifetime: DelegationLifetime) -> String {
+    match lifetime.ttl_secs() {
+        Some(_) => format!("Unlock for {}", lifetime.label()),
+        None => "Unlock until locked".to_owned(),
+    }
 }
 
 impl SyncView {
@@ -449,38 +517,44 @@ impl SyncView {
         let now = crate::clients::now();
         let status = w.delegation.status(now);
         let first = !crate::distribute::has_owner_release(w);
-        Some(Self::at(status, first, now))
+        Some(Self::at(status, first, now, w.settings().delegation_ttl))
     }
 
-    fn at(status: DelegationStatus, first: bool, now: u64) -> Self {
+    fn at(status: DelegationStatus, first: bool, now: u64, lifetime: DelegationLifetime) -> Self {
+        let never = status.active && status.expires_at.is_none();
         let expires_at = status.expires_at.filter(|_| status.active).unwrap_or(0);
         Self {
-            active: status.active && expires_at > now,
+            active: never || (status.active && expires_at > now),
+            never,
             expires_at,
             left: time_left(expires_at.saturating_sub(now)),
             until: until(expires_at, now),
             first,
+            lifetime,
         }
     }
 }
 
-/// "22h 15m", "40m" or "under a minute".
+/// "6d 23h", "22h 15m", "40m" or "under a minute".
 pub(crate) fn time_left(secs: u64) -> String {
-    let (h, m) = (secs / 3600, (secs % 3600) / 60);
-    match (h, m) {
-        (0, 0) => "under a minute".to_owned(),
-        (0, m) => format!("{m}m"),
-        (h, m) => format!("{h}h {m}m"),
+    let (d, h, m) = (secs / 86_400, (secs % 86_400) / 3600, (secs % 3600) / 60);
+    match (d, h, m) {
+        (0, 0, 0) => "under a minute".to_owned(),
+        (0, 0, m) => format!("{m}m"),
+        // Under two days reads in hours, as a day's unlock always has.
+        (0 | 1, _, m) => format!("{}h {m}m", secs / 3600),
+        (d, h, _) => format!("{d}d {h}h"),
     }
 }
 
-/// When `at` falls, in UTC, with "tomorrow" when it isn't the same UTC day as `now`.
+/// When `at` falls, in UTC: the time alone on the same UTC day as `now`, "tomorrow" on the
+/// next, and the date after that.
 fn until(at: u64, now: u64) -> String {
     let clock = format!("{:02}:{:02} UTC", (at / 3600) % 24, (at / 60) % 60);
-    if at / 86_400 == now / 86_400 {
-        clock
-    } else {
-        format!("tomorrow {clock}")
+    match (at / 86_400).saturating_sub(now / 86_400) {
+        0 => clock,
+        1 => format!("tomorrow {clock}"),
+        _ => crate::edit::when(at),
     }
 }
 
@@ -500,6 +574,10 @@ fn session_of(w: &Writer, headers: &HeaderMap) -> Option<String> {
 
 #[derive(Default, Deserialize)]
 struct StartRequest {
+    /// One of the presets (`24h`, `1w`, `3m`, `1y`, `never`). Left out, the hub's setting.
+    #[serde(default)]
+    ttl: Option<String>,
+    /// An exact lifetime in seconds, for tests and scripts; at most a year.
     #[serde(default)]
     ttl_secs: Option<u64>,
 }
@@ -522,13 +600,14 @@ struct StartOptions {
     user_verification: &'static str,
     timeout: u32,
     pending: String,
-    expires_at: u64,
+    expires_at: Option<u64>,
 }
 
 /// `POST /delegation/start`: creates a fresh ephemeral Ed25519 keypair, builds the
-/// `Delegation` bytes (`RoutineOnly`, up to 24h), stores the 5-minute pending ceremony,
-/// and returns WebAuthn `PublicKeyCredentialRequestOptions` with challenge
-/// `SHA-256(delegation.bytes)`.
+/// `Delegation` bytes (`RoutineOnly`, for the requested preset or the hub's setting; a
+/// preset named here also becomes the setting), stores the 5-minute pending ceremony, and
+/// returns WebAuthn `PublicKeyCredentialRequestOptions` with challenge
+/// `SHA-256(DELEGATION_CHALLENGE_DOMAIN || delegation.bytes)`.
 pub(crate) async fn start(
     State(s): State<AppState>,
     headers: HeaderMap,
@@ -553,12 +632,33 @@ pub(crate) async fn start(
             "Add a passkey that can sign (ES256 or Ed25519) first.".into(),
         ));
     }
-    let ttl = req.ttl_secs.unwrap_or(MAX_DELEGATION_TTL);
-    if ttl == 0 || ttl > MAX_DELEGATION_TTL {
-        return Err(AppError::Bad(
-            "Delegation duration must be between 1 second and 24 hours.".into(),
-        ));
-    }
+    let ttl = match (req.ttl.as_deref(), req.ttl_secs) {
+        (Some(key), _) => {
+            let Some(lifetime) = DelegationLifetime::from_key(key) else {
+                return Err(AppError::Bad(
+                    "Choose 24 hours, 1 week, 3 months, 1 year or Never expire.".into(),
+                ));
+            };
+            let settings = w.settings();
+            if settings.delegation_ttl != lifetime {
+                w.save_settings(crate::edit::Settings {
+                    delegation_ttl: lifetime,
+                    ..settings
+                })
+                .map_err(AppError::Bad)?;
+            }
+            lifetime.ttl_secs()
+        }
+        (None, Some(secs)) => {
+            if secs == 0 || secs > MAX_DELEGATION_TTL {
+                return Err(AppError::Bad(
+                    "Delegation duration must be between 1 second and one year.".into(),
+                ));
+            }
+            Some(secs)
+        }
+        (None, None) => w.settings().delegation_ttl.ttl_secs(),
+    };
     let now = crate::clients::now();
     let (pending, digest, expires_at) = w
         .delegation
@@ -592,7 +692,8 @@ pub(crate) struct FinishRequest {
 #[derive(Serialize)]
 struct FinishResponse {
     active: bool,
-    expires_at: u64,
+    expires_at: Option<u64>,
+    never_expires: bool,
     released: Option<u64>,
 }
 
@@ -643,10 +744,13 @@ pub(crate) async fn finish(
             tracing::error!("couldn't persist active delegation: {e}");
             AppError::Internal
         })?;
-    tracing::warn!(
-        "24-hour routine background sync delegation unlocked (expires at {})",
-        pending.expires_at
-    );
+    if let Some(at) = pending.expires_at {
+        tracing::warn!("routine background sync delegation unlocked (expires at {at})");
+    } else {
+        tracing::warn!(
+            "routine background sync delegation unlocked (no expiry; ends with Lock now)"
+        );
+    }
     let released = match crate::distribute::try_auto_release(&s).await {
         AutoReleaseOutcome::Released(n) => Some(n),
         _ => None,
@@ -654,6 +758,7 @@ pub(crate) async fn finish(
     Ok(Json(FinishResponse {
         active: true,
         expires_at: pending.expires_at,
+        never_expires: pending.expires_at.is_none(),
         released,
     })
     .into_response())
@@ -704,11 +809,7 @@ pub(crate) async fn revoke(
     }
     tracing::warn!("timed background sync delegation revoked");
     if wants_json(&headers) {
-        Ok(Json(DelegationStatus {
-            active: false,
-            expires_at: None,
-        })
-        .into_response())
+        Ok(Json(DelegationStatus::default()).into_response())
     } else {
         // A Lock now form names the page it sits on; anything else goes to Settings.
         let next = form_urlencoded::parse(&body)
@@ -719,7 +820,7 @@ pub(crate) async fn revoke(
 }
 
 /// `GET /delegation/status`: requires an authenticated passkey session and returns
-/// `{ active, expires_at }` (never secret key material).
+/// `{ active, expires_at, never_expires }` (never secret key material).
 pub(crate) async fn status(
     State(s): State<AppState>,
     headers: HeaderMap,
@@ -759,18 +860,53 @@ mod tests {
         let now = 1_796_288_400;
         assert_eq!(until(now + 5400, now), "10:30 UTC");
         assert_eq!(until(now + 23 * 3600, now), "tomorrow 08:00 UTC");
-        let on = DelegationStatus {
-            active: true,
-            expires_at: Some(now + 3600),
-        };
-        let v = SyncView::at(on, false, now);
-        assert!(v.active && v.left == "1h 0m" && v.expires_at == now + 3600);
-        let off = SyncView::at(DelegationStatus::default(), true, now);
+        // Longer lifetimes: days and a date.
+        assert_eq!(time_left(30 * 3600 + 60), "30h 1m");
+        assert_eq!(time_left(7 * 86_400 - 60), "6d 23h");
+        assert_eq!(time_left(365 * 86_400), "365d 0h");
+        assert_eq!(until(now + 7 * 86_400, now), "2026-12-10 09:00 UTC");
+        let day = DelegationLifetime::Day;
+        let on = DelegationStatus::active(Some(now + 3600));
+        let v = SyncView::at(on, false, now, day);
+        assert!(v.active && !v.never && v.left == "1h 0m" && v.expires_at == now + 3600);
+        let off = SyncView::at(DelegationStatus::default(), true, now, day);
         assert!(!off.active && off.first && off.expires_at == 0);
+        assert_eq!(off.unlock_label(), "Unlock for 24 hours");
+        assert_eq!(off.for_how_long(), "for 24 hours");
+
+        // Never expire: active with no countdown, and the button says so.
+        let never = SyncView::at(
+            DelegationStatus::active(None),
+            false,
+            now,
+            DelegationLifetime::Never,
+        );
+        assert!(never.active && never.never && never.expires_at == 0);
+        assert_eq!(never.unlock_label(), "Unlock until locked");
+        assert_eq!(never.for_how_long(), "until you lock it");
+        assert_eq!(never.ttl(), "never");
+        let labels: Vec<String> = DelegationLifetime::ALL
+            .into_iter()
+            .map(unlock_label)
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Unlock for 24 hours",
+                "Unlock for 1 week",
+                "Unlock for 3 months",
+                "Unlock for 1 year",
+                "Unlock until locked"
+            ]
+        );
     }
 
     async fn unlock(hub: &SendHub) -> Value {
-        let (status, body) = call(&hub.app, hub.post("/delegation/start", "{}", true)).await;
+        unlock_with(hub, "{}").await
+    }
+
+    async fn unlock_with(hub: &SendHub, request: &str) -> Value {
+        let (status, body) = call(&hub.app, hub.post("/delegation/start", request, true)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let start: Value = serde_json::from_str(&body).unwrap();
         let pending = start["pending"].as_str().unwrap();
@@ -1214,7 +1350,7 @@ mod tests {
         let expired_seed = fresh_secret_seed().unwrap();
         let expired_signing = SigningKey::from_bytes(&expired_seed);
         let past_issued = now.saturating_sub(7200);
-        let past_expires = now.saturating_sub(3600);
+        let past_expires = Some(now.saturating_sub(3600));
         let del = Delegation {
             format: FORMAT,
             hub: ORIGIN.to_owned(),
@@ -1389,5 +1525,246 @@ mod tests {
             "outside git commit must not ride along: {outcome:?}"
         );
         assert_eq!(hub.writer().releases.numbers(), vec![1, 2]);
+    }
+
+    /// A signed-in form post, as a browser sends one.
+    fn form(hub: &SendHub, path: &str, body: String) -> Request<Body> {
+        Request::post(path)
+            .header("tailscale-user-login", LOGIN)
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(
+                header::COOKIE,
+                format!("{}={}", crate::auth::COOKIE, hub.cookie),
+            )
+            .body(Body::from(body))
+            .unwrap()
+    }
+
+    /// The owner picks how long one tap keeps background sync unlocked. The choice is
+    /// kept, offered only as the five presets, and signed into the delegation.
+    #[tokio::test]
+    async fn the_chosen_key_lifetime_is_kept_and_signed_into_the_delegation() {
+        let hub = SendHub::new();
+        seed_owner_v1(&hub).await;
+        let page = |path: &str| call(&hub.app, hub.get(path));
+        let form = |path: &str, body: String| form(&hub, path, body);
+
+        // The default is a day.
+        assert_eq!(
+            hub.writer().settings().delegation_ttl,
+            DelegationLifetime::Day
+        );
+        let (_, settings) = page("/settings").await;
+        assert!(
+            settings.contains(r#"<option value="24h" selected>24 hours</option>"#),
+            "{settings}"
+        );
+        assert!(
+            settings.contains(r#"data-delegation-ttl="24h""#),
+            "{settings}"
+        );
+
+        // Only the presets are accepted, and only with the session's CSRF token.
+        let (st, _) = call(
+            &hub.app,
+            form(
+                "/settings/sync-lifetime",
+                format!("csrf={}&ttl=2y", hub.csrf),
+            ),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, _) = call(
+            &hub.app,
+            form("/settings/sync-lifetime", "csrf=nope&ttl=1w".into()),
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert_eq!(
+            hub.writer().settings().delegation_ttl,
+            DelegationLifetime::Day
+        );
+
+        let res = hub
+            .app
+            .clone()
+            .oneshot(form(
+                "/settings/sync-lifetime",
+                format!("csrf={}&ttl=1w", hub.csrf),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            hub.writer().settings().delegation_ttl,
+            DelegationLifetime::Week
+        );
+        let (_, settings) = page("/settings").await;
+        assert!(settings.contains("Unlock for 1 week"), "{settings}");
+        assert!(
+            settings.contains(r#"<option value="1w" selected>1 week</option>"#),
+            "{settings}"
+        );
+        let (_, home) = page("/").await;
+        assert!(home.contains("Unlock for 1 week"), "{home}");
+        assert!(home.contains("on their own for 1 week"), "{home}");
+
+        // Saving the other settings keeps it; it is persisted across restarts.
+        let (st, _) = call(
+            &hub.app,
+            form("/settings", format!("csrf={}&send_on_save=1", hub.csrf)),
+        )
+        .await;
+        assert_eq!(st, StatusCode::SEE_OTHER);
+        assert_eq!(
+            hub.writer().settings().delegation_ttl,
+            DelegationLifetime::Week
+        );
+        let saved: Value = serde_json::from_slice(
+            &std::fs::read(hub.writer().state_dir.join("settings.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved["delegation_ttl"], "1w");
+
+        // Unlocking with the default asks for the saved week, signed into the delegation.
+        let done = unlock(&hub).await;
+        let now = crate::clients::now();
+        let week_end = done["expires_at"].as_u64().unwrap();
+        assert!(
+            (now + 7 * 86_400 - 5..=now + 7 * 86_400 + 5).contains(&week_end),
+            "{done}"
+        );
+        assert_eq!(done["never_expires"], false);
+        assert!(hub.writer().delegation.revoke().is_ok());
+
+        // A preset other than the five is refused at unlock too.
+        let (st, _) = call(
+            &hub.app,
+            hub.post("/delegation/start", r#"{"ttl":"2y"}"#, true),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+
+    /// "Never expire" stays unlocked until Lock now, and machines verify its updates at any
+    /// later time until the revocation epoch Lock now records reaches them.
+    #[tokio::test]
+    async fn never_expire_lasts_until_lock_now_and_lock_now_revokes_it_on_machines() {
+        let hub = SendHub::new();
+        seed_owner_v1(&hub).await;
+        let page = |path: &str| call(&hub.app, hub.get(path));
+        let form = |path: &str, body: String| form(&hub, path, body);
+
+        // Never expire: picked at unlock, it becomes the setting and leaves no expiry in the
+        // signed bytes.
+        std::fs::write(hub.knowledge.join("AGENTS.md"), "# Routine forever\n").unwrap();
+        git(&hub.knowledge, &["add", "AGENTS.md"]);
+        git(
+            &hub.knowledge,
+            &["commit", "-q", "-m", "routine\n\nMixtape-Change: hub"],
+        );
+        let done = unlock_with(&hub, r#"{"ttl":"never"}"#).await;
+        assert_eq!(done["never_expires"], true, "{done}");
+        assert!(done["expires_at"].is_null(), "{done}");
+        assert_eq!(
+            hub.writer().settings().delegation_ttl,
+            DelegationLifetime::Never
+        );
+        let released = done["released"]
+            .as_u64()
+            .expect("the routine edit goes out at once");
+
+        let ten_years = crate::clients::now() + 10 * 365 * 86_400;
+        assert!(hub.writer().delegation.is_active(ten_years));
+        let reopened = DelegationStore::open(&hub.writer().state_dir);
+        assert!(
+            reopened.is_active(ten_years),
+            "survives a restart, without expiry"
+        );
+        let (_, status) = page("/delegation/status").await;
+        let status: Value = serde_json::from_str(&status).unwrap();
+        assert_eq!(status["active"], true);
+        assert_eq!(status["never_expires"], true);
+        assert!(status.get("expires_at").is_none(), "{status}");
+
+        // The delegated update verifies on a machine years later, as Delegated with no expiry.
+        let rel = hub.writer().releases.get(released).unwrap();
+        let del = rel.delegated.as_ref().unwrap();
+        let signed: Delegation = serde_json::from_slice(&del.delegation.bytes).unwrap();
+        assert_eq!(signed.expires_at, None);
+        assert!(!String::from_utf8_lossy(&del.delegation.bytes).contains("expires_at"));
+        let keys = hub.writer().signer.owner_keys();
+        let verified = mixtape_verify::verify_release_at(
+            &rel,
+            ORIGIN,
+            &keys,
+            Some(released - 1),
+            ten_years,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            verified.trust_level(),
+            mixtape_core::release::TrustLevel::Delegated { expires_at: None }
+        );
+
+        // Pages say so, with no countdown.
+        let (_, home) = page("/").await;
+        assert!(home.contains("Background sync unlocked"), "{home}");
+        assert!(home.contains("no expiry"), "{home}");
+        assert!(!home.contains("data-expires-at"), "{home}");
+        let (_, settings) = page("/settings").await;
+        assert!(settings.contains("no expiry"), "{settings}");
+        assert!(settings.contains("Lock now"), "{settings}");
+        assert!(!settings.contains("data-expires-at"), "{settings}");
+
+        // Lock now ends it, and the cutoff it records revokes it on the machines.
+        let res = hub
+            .app
+            .clone()
+            .oneshot(form(
+                "/delegation/revoke",
+                format!("csrf={}&next=%2F", hub.csrf),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        assert!(!hub.writer().delegation.is_active(crate::clients::now()));
+        assert!(!hub.writer().state_dir.join("delegation.json").exists());
+        let cutoff = hub.writer().delegation.revoked_before().unwrap();
+        assert!(cutoff > signed.issued_at);
+        assert_eq!(
+            mixtape_verify::verify_release_at(
+                &rel,
+                ORIGIN,
+                &keys,
+                Some(released - 1),
+                ten_years,
+                Some(cutoff),
+            )
+            .unwrap_err(),
+            mixtape_verify::ReleaseRefused::Signature(
+                mixtape_verify::VerifyError::DelegationRevoked
+            )
+        );
+        let (_, home) = page("/").await;
+        assert!(home.contains("Unlock until locked"), "{home}");
+    }
+
+    /// Settings written before the lifetime existed read as a day; an unknown value too,
+    /// without losing the other settings.
+    #[test]
+    fn older_settings_files_read_as_a_day() {
+        let old: crate::edit::Settings =
+            serde_json::from_str(r#"{"push_after_save":true,"send_on_save":false}"#).unwrap();
+        assert_eq!(old.delegation_ttl, DelegationLifetime::Day);
+        assert!(old.push_after_save && !old.send_on_save);
+        let odd: crate::edit::Settings = serde_json::from_str(
+            r#"{"push_after_save":true,"send_on_save":true,"delegation_ttl":"forever"}"#,
+        )
+        .unwrap();
+        assert_eq!(odd.delegation_ttl, DelegationLifetime::Day);
+        assert!(odd.push_after_save);
     }
 }

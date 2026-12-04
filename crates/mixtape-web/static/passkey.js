@@ -144,9 +144,10 @@
   }
 
   // Background sync (decision 0081): one tap signs a routine-only delegation that lets the
-  // hub send routine updates on its own for 24 hours. Resolves once the hub holds it.
-  async function unlockSync() {
-    var opts = await post("/delegation/start", {});
+  // hub send routine updates on its own for the chosen lifetime (24 hours by default, or
+  // until locked). Resolves once the hub holds it.
+  async function unlockSync(ttl) {
+    var opts = await post("/delegation/start", ttl ? { ttl: ttl } : {});
     var cred = await navigator.credentials.get({ publicKey: {
       challenge: toBuf(opts.challenge),
       rpId: opts.rpId,
@@ -179,29 +180,50 @@
     if (!window.PublicKeyCredential || !window.fetch) return fail("This browser can't use passkeys.");
     if (error) error.hidden = true;
     button.disabled = true;
+    // Settings' Key lifetime picker counts even before its Save: unlocking saves it too.
+    var pick = document.querySelector("[data-delegation-ttl-pick]");
+    var ttl = pick ? pick.value : button.dataset.delegationTtl;
     // The page shows the live state, and any update the unlock sent at once.
-    unlockSync().then(function () { location.reload(); }).catch(function (e) {
+    unlockSync(ttl).then(function () { location.reload(); }).catch(function (e) {
       button.disabled = false;
       fail(e && e.name === "NotAllowedError" ? "The passkey prompt was closed, so background sync stays locked." : (e.message || String(e)));
     });
   });
 
-  // What is left of an unlocked background sync, counted down on the page.
+  // The Unlock button names the lifetime picked on Settings, before it is saved.
+  var unlockWords = { "24h": "Unlock for 24 hours", "1w": "Unlock for 1 week", "3m": "Unlock for 3 months", "1y": "Unlock for 1 year", "never": "Unlock until locked" };
+  document.addEventListener("change", function (event) {
+    var pick = event.target.closest("[data-delegation-ttl-pick]");
+    if (!pick) return;
+    document.querySelectorAll("[data-delegation-unlock]").forEach(function (b) {
+      if (unlockWords[pick.value]) b.textContent = unlockWords[pick.value];
+      b.dataset.delegationTtl = pick.value;
+    });
+  });
+
+  // What is left of an unlocked background sync, counted down on the page. A delegation
+  // that never expires has no data-expires-at value, and no countdown.
   function left(secs) {
-    var h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60);
+    var d = Math.floor(secs / 86400), h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60);
+    if (d >= 2) return d + "d " + (h % 24) + "h";
     if (h > 0) return h + "h " + m + "m";
     return m > 0 ? m + "m" : "under a minute";
   }
+  function timed() {
+    return Array.prototype.filter.call(document.querySelectorAll("[data-expires-at]"), function (el) {
+      return (el.getAttribute("data-expires-at") || "").trim() !== "";
+    });
+  }
   function countdown() {
     var now = Date.now() / 1000, ended = false;
-    document.querySelectorAll("[data-expires-at]").forEach(function (el) {
+    timed().forEach(function (el) {
       var secs = Number(el.getAttribute("data-expires-at")) - now;
       if (secs <= 0) ended = true;
       else el.textContent = left(secs);
     });
     if (ended) location.reload();
   }
-  if (document.querySelector("[data-expires-at]")) {
+  if (timed().length) {
     countdown();
     setInterval(countdown, 30000);
   }

@@ -41,15 +41,15 @@
   {% if sy.active %}
   <div class="sync-line">
     <span class="sync-dot" aria-hidden="true"></span>
-    <span class="row-main"><span class="row-name plain" id="sync-home">Background sync unlocked <span class="sync-left">· <span data-expires-at="{{ sy.expires_at }}">{{ sy.left }}</span> left</span></span></span>
+    <span class="row-main"><span class="row-name plain" id="sync-home">Background sync unlocked <span class="sync-left">· {% if sy.never %}no expiry{% else %}<span data-expires-at="{{ sy.expires_at }}">{{ sy.left }}</span> left{% endif %}</span></span></span>
     <form class="inline-form" method="post" action="/delegation/revoke"><input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="next" value="/"><button class="button-plain button-small" type="submit">Lock now</button></form>
   </div>
   <p class="sync-note">Routine edits and clean skill updates sync on their own. Hooks, MCP servers, keys, scripts and flagged files still ask for your passkey.</p>
   {% else %}
   <div class="sync-line" data-delegation>
     <span class="sync-dot off" aria-hidden="true"></span>
-    <span class="row-main"><span class="row-name plain" id="sync-home">Background sync locked</span><span class="row-desc wrap">Every change waits for a passkey tap. Unlock to let routine edits and clean skill updates go through on their own for a day.</span></span>
-    <button class="button-ink button-small" type="button" data-delegation-unlock>Unlock for 24 hours</button>
+    <span class="row-main"><span class="row-name plain" id="sync-home">Background sync locked</span><span class="row-desc wrap">Every change waits for a passkey tap. Unlock to let routine edits and clean skill updates go through on their own {{ sy.for_how_long() }}.</span></span>
+    <button class="button-ink button-small" type="button" data-delegation-unlock data-delegation-ttl="{{ sy.ttl() }}">{{ sy.unlock_label() }}</button>
   </div>
   <p class="marginalia warn-note sync-error" data-error hidden role="alert"></p>
   {% endif %}

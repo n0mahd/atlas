@@ -1134,7 +1134,7 @@ fn parse_diff(text: &str, dir: &str) -> Vec<DiffLine> {
 }
 
 /// Checks whether every difference between `old_tree` and `new_tree` in `repo` (for
-/// `source`) is strictly routine and safe to apply under a timed 24-hour delegation.
+/// `source`) is strictly routine and safe to apply under a routine-only delegation.
 ///
 /// Uses a strict allow-list model: returns an empty list ONLY when every change stays
 /// inside allowed routine content paths, carries mode `100644`, is valid NUL-free UTF-8

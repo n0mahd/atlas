@@ -20,17 +20,29 @@
       <input type="hidden" name="csrf" value="{{ page.csrf }}">
       <input type="hidden" name="next" value="/settings#background-sync">
       <span class="sync-dot" aria-hidden="true"></span>
+      {% if sy.never %}
+      <span class="row-main"><span class="row-name">Background sync unlocked <span class="sync-left">· no expiry</span></span><span class="row-desc">Lasts until you lock it</span></span>
+      {% else %}
       <span class="row-main"><span class="row-name">Unlocked until <span class="mono">{{ sy.until }}</span></span><span class="row-desc"><span data-expires-at="{{ sy.expires_at }}">{{ sy.left }}</span> left · ends on its own</span></span>
+      {% endif %}
       <button class="button-plain" type="submit">Lock now</button>
     </form>
     {% else %}
     <div class="setting-row"{% if !sy.first %} data-delegation{% endif %}>
       <span class="sync-dot off" aria-hidden="true"></span>
-      <span class="row-main"><span class="row-name">Locked</span><span class="row-desc">{% if sy.first %}Send your first update with a passkey tap. Your machines learn your passkey from it, and then one tap can unlock routine syncing for 24 hours.{% else %}Every change waits for a passkey tap. One tap unlocks routine syncing for 24 hours.{% endif %}</span></span>
-      {% if !sy.first %}<button class="button-ink" type="button" data-delegation-unlock>Unlock for 24 hours</button>{% endif %}
+      <span class="row-main"><span class="row-name">Locked</span><span class="row-desc">{% if sy.first %}Send your first update with a passkey tap. Your machines learn your passkey from it, and then one tap can unlock routine syncing {{ sy.for_how_long() }}.{% else %}Every change waits for a passkey tap. One tap unlocks routine syncing {{ sy.for_how_long() }}.{% endif %}</span></span>
+      {% if !sy.first %}<button class="button-ink" type="button" data-delegation-unlock data-delegation-ttl="{{ sy.ttl() }}">{{ sy.unlock_label() }}</button>{% endif %}
       <p class="marginalia warn-note sync-error" data-error hidden role="alert"></p>
     </div>
     {% endif %}
+    <form method="post" action="/settings/sync-lifetime" class="setting-row" id="sync-lifetime">
+      <input type="hidden" name="csrf" value="{{ page.csrf }}">
+      <label class="row-main" for="sync-ttl"><span class="row-name">Key lifetime</span><span class="row-desc">How long one tap keeps routine syncing unlocked{% if sy.active %}, from the next unlock{% endif %}. Lock now stops it at once, and your next passkey-signed update retires the key on every machine.</span></label>
+      <select id="sync-ttl" class="select" name="ttl" data-delegation-ttl-pick>
+        {% for (key, label, chosen) in sy.lifetimes() %}<option value="{{ key }}"{% if chosen %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <button class="button-plain" type="submit">Save</button>
+    </form>
     <div class="rule-cols">
       <div class="rule-col">
         <h3>Synced automatically while unlocked</h3>

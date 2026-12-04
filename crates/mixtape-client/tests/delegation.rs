@@ -50,7 +50,7 @@ fn sign_delegated(
         hub: HUB.to_owned(),
         delegate_public_key: encode(delegate.verifying_key().as_bytes()),
         issued_at,
-        expires_at,
+        expires_at: Some(expires_at),
         scope: DelegationScope::RoutineOnly,
     };
     let del_bytes = serde_json::to_vec(&del).unwrap();

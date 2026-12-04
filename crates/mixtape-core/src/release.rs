@@ -14,8 +14,81 @@ use crate::kernel::{Slug, TreeHash};
 /// bump would make every older client refuse every update until it is upgraded.
 pub const FORMAT: u32 = 1;
 
-/// Maximum lifetime of a timed passkey delegation (24 hours, in seconds).
-pub const MAX_DELEGATION_TTL: u64 = 24 * 3600;
+/// Maximum lifetime of a bounded passkey delegation (one year plus a leap day, in
+/// seconds). A delegation may instead carry no expiry at all ([`DelegationLifetime::Never`]),
+/// which only the owner's passkey can grant; it ends with a revocation epoch
+/// ([`Manifest::delegations_not_before`]).
+pub const MAX_DELEGATION_TTL: u64 = 366 * 86_400;
+
+/// The lifetimes the owner can choose for background sync (decision "Configurable
+/// background sync key lifetime"). The default is a day.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DelegationLifetime {
+    #[default]
+    #[serde(rename = "24h")]
+    Day,
+    #[serde(rename = "1w")]
+    Week,
+    #[serde(rename = "3m")]
+    ThreeMonths,
+    #[serde(rename = "1y")]
+    Year,
+    #[serde(rename = "never")]
+    Never,
+}
+
+impl DelegationLifetime {
+    /// Every lifetime, shortest first, as Settings lists them.
+    pub const ALL: [Self; 5] = [
+        Self::Day,
+        Self::Week,
+        Self::ThreeMonths,
+        Self::Year,
+        Self::Never,
+    ];
+
+    /// The short name forms and settings use (`24h`, `1w`, `3m`, `1y`, `never`).
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Day => "24h",
+            Self::Week => "1w",
+            Self::ThreeMonths => "3m",
+            Self::Year => "1y",
+            Self::Never => "never",
+        }
+    }
+
+    /// The lifetime a [`key`](Self::key) names.
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|l| l.key() == key)
+    }
+
+    /// Seconds until expiry, or `None` for a delegation that never expires.
+    #[must_use]
+    pub fn ttl_secs(self) -> Option<u64> {
+        match self {
+            Self::Day => Some(86_400),
+            Self::Week => Some(7 * 86_400),
+            Self::ThreeMonths => Some(90 * 86_400),
+            Self::Year => Some(365 * 86_400),
+            Self::Never => None,
+        }
+    }
+
+    /// The owner-facing name ("24 hours", "Never expire").
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Day => "24 hours",
+            Self::Week => "1 week",
+            Self::ThreeMonths => "3 months",
+            Self::Year => "1 year",
+            Self::Never => "Never expire",
+        }
+    }
+}
 
 /// Domain-separation prefix hashed before [`Delegation`] bytes when computing the WebAuthn
 /// challenge, so a delegation assertion can never be confused with a release [`Manifest`]
@@ -32,8 +105,9 @@ pub enum DelegationScope {
     RoutineOnly,
 }
 
-/// An owner-authorised timed delegation granting an ephemeral hub Ed25519 key permission
-/// to sign routine updates until `expires_at`. Serialised once; the owner's passkey signs
+/// An owner-authorised delegation granting an ephemeral hub Ed25519 key permission to sign
+/// routine updates until `expires_at` (or, when that is absent, until a newer owner-signed
+/// update revokes it). Serialised once; the owner's passkey signs
 /// `SHA-256(DELEGATION_CHALLENGE_DOMAIN || bytes)`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,8 +119,12 @@ pub struct Delegation {
     pub delegate_public_key: String,
     /// Seconds since the Unix epoch when the delegation was issued.
     pub issued_at: u64,
-    /// Seconds since the Unix epoch when the delegation expires.
-    pub expires_at: u64,
+    /// Seconds since the Unix epoch when the delegation expires. `None` (left out of the
+    /// JSON) means it never expires; `Some` serialises exactly as the plain integer did, so
+    /// bounded delegations keep their bytes. Either way it is inside the owner-signed bytes,
+    /// so the hub can't extend or drop it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
     pub scope: DelegationScope,
 }
 
@@ -75,8 +153,9 @@ pub struct DelegatedSignature {
 pub enum TrustLevel {
     /// Signed directly by an enrolled owner passkey.
     Owner,
-    /// Signed by an ephemeral key authorised under an owner-signed routine-only delegation.
-    Delegated { expires_at: u64 },
+    /// Signed by an ephemeral key authorised under an owner-signed routine-only delegation;
+    /// `None` when that delegation never expires.
+    Delegated { expires_at: Option<u64> },
 }
 
 /// Which store repo a source is.
@@ -684,10 +763,15 @@ mod tests {
             hub: "https://hub.example".into(),
             delegate_public_key: "pk".into(),
             issued_at: 1000,
-            expires_at: 1000 + MAX_DELEGATION_TTL,
+            expires_at: Some(1000 + MAX_DELEGATION_TTL),
             scope: DelegationScope::RoutineOnly,
         };
         let del_json = serde_json::to_string(&delegation).unwrap();
+        // A bounded expiry keeps the plain-integer bytes older clients read.
+        assert!(
+            del_json.contains(&format!(r#""expires_at":{},"#, 1000 + MAX_DELEGATION_TTL)),
+            "{del_json}"
+        );
         assert!(del_json.contains(r#""scope":"routine-only""#), "{del_json}");
         assert_eq!(
             serde_json::from_str::<Delegation>(&del_json).unwrap(),
@@ -723,6 +807,18 @@ mod tests {
             "Delegation must reject unknown fields"
         );
 
+        // A delegation that never expires leaves the field out entirely.
+        let never = Delegation {
+            expires_at: None,
+            ..delegation.clone()
+        };
+        let never_json = serde_json::to_string(&never).unwrap();
+        assert!(!never_json.contains("expires_at"), "{never_json}");
+        assert_eq!(
+            serde_json::from_str::<Delegation>(&never_json).unwrap(),
+            never
+        );
+
         // M4: delegations_not_before is omitted when None and round-trips when Some.
         let mut m_rev = manifest(6);
         assert!(
@@ -734,5 +830,22 @@ mod tests {
         let rev_json = serde_json::to_string(&m_rev).unwrap();
         assert!(rev_json.contains(r#""delegations_not_before":1700000500"#));
         assert_eq!(serde_json::from_str::<Manifest>(&rev_json).unwrap(), m_rev);
+    }
+
+    #[test]
+    fn lifetimes_round_trip_and_stay_within_the_bound() {
+        for l in DelegationLifetime::ALL {
+            assert_eq!(DelegationLifetime::from_key(l.key()), Some(l));
+            assert_eq!(
+                serde_json::to_string(&l).unwrap(),
+                format!("\"{}\"", l.key())
+            );
+            if let Some(ttl) = l.ttl_secs() {
+                assert!(ttl <= MAX_DELEGATION_TTL, "{l:?}");
+            }
+        }
+        assert_eq!(DelegationLifetime::default(), DelegationLifetime::Day);
+        assert_eq!(DelegationLifetime::from_key("2y"), None);
+        assert_eq!(DelegationLifetime::Never.ttl_secs(), None);
     }
 }
