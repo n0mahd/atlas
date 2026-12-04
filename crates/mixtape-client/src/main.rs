@@ -398,7 +398,7 @@ fn run(paths: &Paths, mode: Mode, after_self_update: bool) -> Result<ExitCode, S
             state = pass.state;
             continue;
         }
-        if !dry_run && reachable && report(paths, &config, &pass) {
+        if !dry_run && reachable && report(paths, &config, &pass) && !pass.failed {
             reported(paths, &mut pass.state)?;
         }
         return Ok(if pass.failed {
