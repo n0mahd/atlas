@@ -128,19 +128,64 @@ pub fn installable_text(file: &Path, within: &Path) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "it isn't text (UTF-8)".to_owned())
 }
 
+/// Whether a link at `link` in a skill `folder` may be followed: it resolves inside the
+/// folder, or, given the `repo` the folder is in, to a regular file inside that repo
+/// (within [`MAX_BYTES`]) whose path there has no hidden part (`.git`, `.env`,
+/// `.private/…`). Links inside a repo are followed (strategy); a link out of the repo, into a
+/// hidden path, to a folder elsewhere in the repo, or broken, is not.
+fn link_allowed(link: &Path, folder: &Path, repo: Option<&Path>) -> bool {
+    if resolves_inside(link, folder) {
+        return true;
+    }
+    let Some(repo) = repo else {
+        return false;
+    };
+    let (Ok(target), Ok(root)) = (std::fs::canonicalize(link), std::fs::canonicalize(repo)) else {
+        return false;
+    };
+    let Ok(rel) = target.strip_prefix(&root) else {
+        return false;
+    };
+    let plain = rel
+        .components()
+        .all(|c| matches!(c, Component::Normal(n) if !n.as_encoded_bytes().starts_with(b".")));
+    plain
+        && !rel.as_os_str().is_empty()
+        && std::fs::metadata(&target).is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES)
+}
+
 /// The same rule for a whole folder Mixtape links agents to (a skill): a real folder whose
-/// `required` file passes [`installable_file`], and no link anywhere inside it that leads
-/// out of the folder, since agents read through the folder's links. Bounded like
-/// [`read_tree`].
+/// `required` file is a regular file or a link [`link_allowed`] follows, and no link
+/// anywhere inside it that it doesn't, since agents read through the folder's links. With
+/// `repo` (the repo the folder is in), a link to a plain file elsewhere in that repo is
+/// followed; without, only links inside the folder are. Bounded like [`read_tree`].
 ///
 /// # Errors
 /// The first reason the folder can't be installed, naming the entry.
-pub fn installable_folder(folder: &Path, required: &str) -> Result<(), String> {
+pub fn installable_folder(
+    folder: &Path,
+    required: &str,
+    repo: Option<&Path>,
+) -> Result<(), String> {
     if !is_real_dir(folder) {
         return Err("external symlink".to_owned());
     }
-    installable_file(&folder.join(required), folder)
-        .map_err(|why| format!("{required} ({why})"))?;
+    let file = folder.join(required);
+    match std::fs::symlink_metadata(&file) {
+        Err(_) => Err("missing"),
+        Ok(m) if m.file_type().is_symlink() => {
+            if link_allowed(&file, folder, repo)
+                && std::fs::metadata(&file).is_ok_and(|m| m.is_file())
+            {
+                Ok(())
+            } else {
+                Err("external symlink")
+            }
+        }
+        Ok(m) if m.is_file() => Ok(()),
+        Ok(_) => Err("not a regular file"),
+    }
+    .map_err(|why| format!("{required} ({why})"))?;
     if let Some(found) = starting_file(folder) {
         return Err(format!(
             "it holds {found}, which an agent would start by itself, so machines don't install it"
@@ -148,7 +193,7 @@ pub fn installable_folder(folder: &Path, required: &str) -> Result<(), String> {
     }
     if let Some(rel) = links_in(folder)?
         .into_iter()
-        .find(|rel| !resolves_inside(&folder.join(rel), folder))
+        .find(|rel| !link_allowed(&folder.join(rel), folder, repo))
     {
         return Err(format!("{} (external symlink)", rel.display()));
     }

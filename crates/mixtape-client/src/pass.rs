@@ -9,6 +9,7 @@ use mixtape_core::distribution::{KeptCopy, MAX_KEPT_EDITS, Report};
 use mixtape_core::release::{Manifest, SignedRelease, SourceId};
 use mixtape_verify::{ApplicableRelease, TrustLevel};
 
+use crate::clock::Clock;
 use crate::config::{Config, HOW_TO_PAIR, Paths, State};
 use crate::keep::Keeper;
 use crate::plan::Action;
@@ -109,6 +110,22 @@ pub fn run(
     dry_run: bool,
     now: u64,
 ) -> Pass {
+    run_with(paths, config, state, fetched, hub, dry_run, Clock::at(now))
+}
+
+/// [`run`] on `clock`: a new delegated update is refused while the clock is known not to
+/// be synchronized yet ([`crate::clock`]); owner-signed updates are taken either way.
+#[must_use]
+pub fn run_with(
+    paths: &Paths,
+    config: &Config,
+    state: &State,
+    fetched: Fetched,
+    hub: &dyn sources::Hub,
+    dry_run: bool,
+    clock: Clock,
+) -> Pass {
+    let now = clock.now;
     let mut out = Outcome::default();
     let mut failed = false;
     let mut changed_for = None;
@@ -146,6 +163,13 @@ pub fn run(
                 failed = true;
                 out.problems
                     .push(format!("refused update {}: {e}", signed.number));
+            }
+            Ok(checked) if waits_for_the_clock(&checked, clock) => {
+                failed = true;
+                out.problems.push(format!(
+                    "refused update {}: this machine's clock is not synchronized yet, so it can't judge when the delegation expires; waiting for NTP or an owner-signed update",
+                    checked.release.number()
+                ));
             }
             Ok(checked) => {
                 let n = checked.release.number();
@@ -199,6 +223,14 @@ pub fn run(
     // Held to the end of the pass.
     drop(lock);
     pass
+}
+
+/// A new delegated update waits while the clock is known not to be synchronized: its
+/// delegation's expiry is judged by that clock. Asks the clock only then.
+fn waits_for_the_clock(checked: &release::Checked, clock: Clock) -> bool {
+    checked.newer
+        && matches!(checked.release.trust_level(), TrustLevel::Delegated { .. })
+        && (clock.synchronized)() == Some(false)
 }
 
 /// Syncs (or inspects for dry-run) a checked release, applies it, and updates `next`.
@@ -626,6 +658,53 @@ fn said_once(paths: &Paths, lines: Vec<String>, dry_run: bool, out: &mut Outcome
             )
         })
     };
+}
+
+/// Whether `mixtaped run` prints a pass's problems. They go to the hub in every report;
+/// printing them every minute too would fill the journal (or `~/Library/Logs/mixtaped.log`,
+/// which nothing rotates) with the same lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Said {
+    /// Print them all: a dry run (a look), or not the ones the last run printed.
+    Changed,
+    /// The same problems the last run printed: print nothing.
+    Unchanged,
+    /// The last run printed problems and this one has none: say they cleared.
+    Cleared,
+}
+
+/// Whether `mixtaped run` prints a pass's `problems`: compares them with those the last
+/// real run printed, kept beside `state.json` in `problems-said.json` (0600), written only
+/// when they change and never by a dry run. Called by the binary after a pass, so a pass
+/// itself (an unreachable hub, a refused update) still leaves the home as it was.
+#[must_use]
+pub fn said(paths: &Paths, problems: &[String], dry_run: bool) -> Said {
+    if dry_run {
+        return Said::Changed;
+    }
+    let file = paths.state.with_file_name("problems-said.json");
+    let before: Option<BTreeSet<String>> = std::fs::read(&file)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    let now: BTreeSet<String> = problems.iter().cloned().collect();
+    if before.as_ref().map_or(now.is_empty(), |b| *b == now) {
+        return Said::Unchanged;
+    }
+    let _ = if now.is_empty() {
+        std::fs::remove_file(&file)
+    } else {
+        serde_json::to_vec(&now)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| {
+                std::fs::create_dir_all(paths.state.parent().unwrap_or(Path::new(".")))?;
+                crate::fsx::write_atomic(&file, &bytes, Some(0o600))
+            })
+    };
+    if now.is_empty() {
+        Said::Cleared
+    } else {
+        Said::Changed
+    }
 }
 
 /// The project checkouts and memory store this machine plans with.

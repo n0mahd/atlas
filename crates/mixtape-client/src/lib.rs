@@ -11,6 +11,7 @@
 pub mod apply;
 pub mod bring;
 pub mod checkout;
+pub mod clock;
 pub mod config;
 pub mod defs;
 pub mod desired;

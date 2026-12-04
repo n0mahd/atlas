@@ -63,14 +63,17 @@ const CHECK_DOWNLOADS: usize = 5;
 /// Diff text shown on one preview, in all.
 const SHOWN_TOTAL: usize = 1024 * 1024;
 
-/// The hub's update checker: the GitHub reader, the last check's listings, and
-/// in-memory auto-update review items.
+/// The hub's update checker: the GitHub reader, the last check's listings, and the
+/// auto-update review items (kept in `<state>/auto-review.json` when the hub can write, so
+/// Home's To review survives a restart).
 #[derive(Debug)]
 pub(crate) struct Updates {
     github: GitHub,
     global_lock: PathBuf,
     last: tokio::sync::Mutex<Option<Arc<Check>>>,
     review: tokio::sync::Mutex<BTreeMap<(String, String), batch::AutoReviewItem>>,
+    /// `<state>/auto-review.json`; None on a read-only hub.
+    review_file: Option<PathBuf>,
     global_lock_write: tokio::sync::Mutex<()>,
 }
 
@@ -121,8 +124,12 @@ impl Updates {
     /// The `skills` CLI's global lock at its default place under the home. The hub binary
     /// passes the real place (it reads the environment) with
     /// [`crate::AppState::with_skills_lock`].
-    pub(crate) fn new(sources: &Sources) -> Self {
-        Self::with(github::API, lock::global_lock_path(&sources.home, None))
+    pub(crate) fn new(sources: &Sources, state_dir: Option<&Path>) -> Self {
+        Self::with(
+            github::API,
+            lock::global_lock_path(&sources.home, None),
+            state_dir,
+        )
     }
 
     /// Where the `skills` CLI's global lock is read from (the skill library uses it too).
@@ -130,12 +137,15 @@ impl Updates {
         &self.global_lock
     }
 
-    pub(crate) fn with(api: &str, global_lock: PathBuf) -> Self {
+    /// Review items held before a restart are read back from `state_dir`.
+    pub(crate) fn with(api: &str, global_lock: PathBuf, state_dir: Option<&Path>) -> Self {
+        let review_file = state_dir.map(|d| d.join(batch::REVIEW_FILE));
         Self {
             github: GitHub::new(api),
             global_lock,
             last: tokio::sync::Mutex::new(None),
-            review: tokio::sync::Mutex::new(BTreeMap::new()),
+            review: tokio::sync::Mutex::new(batch::load_review_items(review_file.as_deref())),
+            review_file,
             global_lock_write: tokio::sync::Mutex::new(()),
         }
     }

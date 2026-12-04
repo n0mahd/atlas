@@ -84,7 +84,9 @@ test("running the script installs, pairs and sets up the timer on a fresh machin
   expect(systemctl[0]).toBe("systemctl --user show-environment");
   expect(systemctl.slice(-2)).toEqual(["systemctl --user daemon-reload", "systemctl --user enable --now mixtaped.timer"]);
   expect(systemctl.filter((l) => / start /.test(l)), "nothing starts the service").toEqual([]);
-  expect(m.read(".fake-loginctl.log").trim()).toBe("loginctl enable-linger verify");
+  // Lingering is turned on, then asked about: the shim answers nothing, which isn't a no.
+  expect(m.read(".fake-loginctl.log").trim().split("\n")).toEqual(["loginctl enable-linger verify", "loginctl show-user verify -p Linger"]);
+  expect(r.out).not.toContain("Couldn't turn on lingering");
 
   // The shimmed service never ran, so run what it would run.
   const run = await runAsMachine(fake, m, "$HOME/.local/bin/mixtaped run");

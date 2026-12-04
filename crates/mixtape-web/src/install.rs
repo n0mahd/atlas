@@ -144,6 +144,17 @@ elif ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environme
   echo "Nothing was installed or paired." >&2
   exit 1
 fi
+# mixtaped keeps its copies with git. On a Mac, /usr/bin/git is only a stub until the
+# Command Line Tools are installed, and running it opens an install dialog every time.
+if [ "$os" = macos ]; then
+  if ! xcode-select -p >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then
+    echo "git (Xcode Command Line Tools) is required. Run 'xcode-select --install' first. Nothing was installed or paired." >&2
+    exit 1
+  fi
+elif ! command -v git >/dev/null 2>&1; then
+  echo "git is required for mixtaped. Install git first, then re-run this command. Nothing was installed or paired." >&2
+  exit 1
+fi
 
 echo "Downloading mixtaped for $os on $arch…"
 tmp="$(mktemp)"
@@ -235,6 +246,7 @@ trap 'exit 130' INT TERM HUP
 /// The script from the first pass on: the plan, the one question, the pass itself, then
 /// the timer or launchd agent.
 fn first_pass() -> String {
+    let desktop = desktop_launcher();
     format!(
         r#"
 
@@ -301,6 +313,10 @@ units="${{XDG_CONFIG_HOME:-$HOME/.config}}/systemd/user"
 mkdir -p "$units"
 cat > "$units/mixtaped.service" <<'UNIT'
 {SERVICE}UNIT
+# Folders outside the home that mixtaped writes to (project_roots in client.toml) stay
+# read-only under the unit's ProtectSystem=strict unless it names them. mixtaped prints
+# one ReadWritePaths= line per folder; only plain absolute paths are let through.
+"$HOME/.local/bin/mixtaped" sandbox-paths | grep -E '^ReadWritePaths=-/[^[:space:][:cntrl:]"\\%]+$' >> "$units/mixtaped.service" || true
 cat > "$units/mixtaped.timer" <<'UNIT'
 {TIMER}UNIT
 systemctl --user daemon-reload
@@ -311,24 +327,46 @@ if [ "$start" = no ]; then
   exit 0
 fi
 systemctl --user enable --now mixtaped.timer
-if ! loginctl enable-linger "${{USER:-$(id -un)}}" >/dev/null 2>&1; then
-  echo "Couldn't turn on lingering (loginctl enable-linger), so mixtaped only runs while you're logged in."
+# Lingering keeps this account's timer running while nobody is logged in. Turning it on
+# can fail quietly (a server without polkit), so ask afterwards; no answer is no news.
+login="${{USER:-$(id -un)}}"
+lingers=yes
+if ! loginctl enable-linger "$login" >/dev/null 2>&1; then
+  lingers=no
+elif [ "$(loginctl show-user "$login" -p Linger 2>/dev/null || true)" = "Linger=no" ]; then
+  lingers=no
 fi
-# Add a desktop app-launcher entry on Linux desktops (skipped on headless machines and macOS).
-if command -v omarchy-launch-webapp >/dev/null 2>&1 || [ -n "${{XDG_CURRENT_DESKTOP:-}}" ] || [ -n "${{DISPLAY:-}}" ] || [ -n "${{WAYLAND_DISPLAY:-}}" ]; then
-  apps="${{XDG_DATA_HOME:-$HOME/.local/share}}/applications"
+if [ "$lingers" = no ]; then
+  echo "Couldn't turn on lingering (loginctl enable-linger), so mixtaped only runs while you're logged in. To keep it running when you're logged out, ask an admin to run: sudo loginctl enable-linger $login" >&2
+fi
+{desktop}finished=yes
+if [ "$lingers" = no ]; then
+  echo "Done. mixtaped checks for updates every minute while you're logged in (log: journalctl --user -u mixtaped)."
+else
+  echo "Done. mixtaped checks for updates every minute (log: journalctl --user -u mixtaped)."
+fi
+"#
+    )
+}
+
+/// On a Linux desktop, an app-launcher entry that opens the hub (skipped on headless
+/// machines; macOS never gets here).
+fn desktop_launcher() -> String {
+    r#"# Add a desktop app-launcher entry on Linux desktops (skipped on headless machines and macOS).
+if command -v omarchy-launch-webapp >/dev/null 2>&1 || [ -n "${XDG_CURRENT_DESKTOP:-}" ] || [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
   icons="$apps/icons"
   mkdir -p "$icons"
   icon_tmp="$(mktemp)"
-  icon_status="$(curl -sSL -w '%{{http_code}}' -o "$icon_tmp" "$hub/static/icon-512.png" 2>/dev/null || true)"
+  icon_status="$(curl -sSL -w '%{http_code}' -o "$icon_tmp" "$hub/static/icon-512.png" 2>/dev/null || true)"
   if [ "$icon_status" = 200 ] && [ -s "$icon_tmp" ]; then
     mv -f "$icon_tmp" "$icons/Mixtape.png"
   else
     rm -f "$icon_tmp"
   fi
-  host="${{hub#*://}}"
-  host="${{host%%/*}}"
-  host="${{host%%:*}}"
+  host="${hub#*://}"
+  host="${host%%/*}"
+  host="${host%%:*}"
   wm_browser=chrome
   if command -v xdg-settings >/dev/null 2>&1; then
     case "$(xdg-settings get default-web-browser 2>/dev/null || true)" in
@@ -350,14 +388,12 @@ Terminal=false
 Type=Application
 Icon=$icons/Mixtape.png
 StartupNotify=true
-StartupWMClass=${{wm_browser}}-${{host}}__-Default
+StartupWMClass=${wm_browser}-${host}__-Default
 DESKTOP
   update-desktop-database "$apps" >/dev/null 2>&1 || true
 fi
-finished=yes
-echo "Done. mixtaped checks for updates every minute (log: journalctl --user -u mixtaped)."
 "#
-    )
+        .to_owned()
 }
 
 /// A client build, by operating system and architecture.
@@ -469,7 +505,7 @@ mod tests {
         let run = at(&text, "mixtaped\" run --summary");
         let timer = at(
             &text,
-            "systemctl --user enable --now mixtaped.timer\nif ! loginctl",
+            "systemctl --user enable --now mixtaped.timer\n# Lingering",
         );
         let agent = at(
             &text,
@@ -495,7 +531,10 @@ mod tests {
             pair < plan && plan < ask && ask < read && read < run,
             "{text}"
         );
-        let timer = at(&text, "systemctl --user enable --now mixtaped.timer\nif !");
+        let timer = at(
+            &text,
+            "systemctl --user enable --now mixtaped.timer\n# Lingering",
+        );
         let no = at(
             &text,
             "if [ \"$start\" = no ]; then\n  finished=yes\n  echo \"Nothing was changed.",
@@ -766,6 +805,208 @@ mod tests {
         assert!(text[linger..].contains("mixtaped only runs while you're logged in"));
     }
 
+    /// A folder of fake commands, each `name` running `body`, plus links to the few real
+    /// tools the snippets need; nothing else (no git) is on this PATH.
+    fn fake_path(fakes: &[(&str, &str)]) -> tempfile::TempDir {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        for tool in ["id", "cat", "mkdir", "grep"] {
+            let real = ["/usr/bin", "/bin"]
+                .iter()
+                .map(|d| std::path::Path::new(d).join(tool))
+                .find(|p| p.exists())
+                .unwrap();
+            std::os::unix::fs::symlink(real, dir.path().join(tool)).unwrap();
+        }
+        for (name, body) in fakes {
+            let fake = dir.path().join(name);
+            std::fs::write(&fake, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        dir
+    }
+
+    /// Runs `snippet` under `/bin/sh -eu` with only `path` on PATH; exit code and output.
+    fn run_snippet(snippet: &str, path: &std::path::Path, home: &std::path::Path) -> (i32, String) {
+        let out = Command::new("/bin/sh")
+            .args(["-eu", "-c", snippet])
+            .env_clear()
+            .env("PATH", path)
+            .env("HOME", home)
+            .env("USER", "verify")
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr),
+        )
+    }
+
+    /// One run of the preflight: the OS, the fake commands on PATH, and why it stops (None:
+    /// it goes on).
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], Option<&'a str>);
+
+    /// git is checked before anything is downloaded or paired: missing on Linux, or on a
+    /// Mac without the Command Line Tools (whose /usr/bin/git is a stub that opens an
+    /// install dialog), the script stops and says what to do.
+    #[test]
+    fn checks_for_git_before_downloading_or_pairing() {
+        let text = script();
+        let start = at(&text, "uid=\"$(id -u)\"");
+        let git = at(&text, "command -v git");
+        let download = at(&text, "echo \"Downloading mixtaped");
+        let pair = at(&text, "mixtaped\" pair \"$hub\" \"$code\"");
+        assert!(start < git && git < download && download < pair);
+        let preflight = &text[start..download];
+        let home = tempfile::tempdir().unwrap();
+        let ok = "exit 0";
+        let cases: [Case; 6] = [
+            (
+                "linux",
+                &[("systemctl", ok)],
+                Some(
+                    "git is required for mixtaped. Install git first, then re-run this command. Nothing was installed or paired.",
+                ),
+            ),
+            ("linux", &[("systemctl", ok), ("git", ok)], None),
+            (
+                "macos",
+                &[("launchctl", ok), ("git", ok), ("xcode-select", "exit 2")],
+                Some(
+                    "git (Xcode Command Line Tools) is required. Run 'xcode-select --install' first. Nothing was installed or paired.",
+                ),
+            ),
+            (
+                "macos",
+                &[("launchctl", ok), ("xcode-select", ok)],
+                Some("xcode-select --install"),
+            ),
+            (
+                "macos",
+                &[("launchctl", ok), ("git", ok), ("xcode-select", ok)],
+                None,
+            ),
+            // No user services: said first, as before.
+            ("linux", &[("git", ok)], Some("no systemd user services")),
+        ];
+        for (os, fakes, refused) in cases {
+            let bin = fake_path(fakes);
+            let snippet = format!("os={os}\n{preflight}echo preflight-passed\n");
+            let (code, out) = run_snippet(&snippet, bin.path(), home.path());
+            match refused {
+                Some(why) => {
+                    assert_eq!(code, 1, "{os} {fakes:?}: {out}");
+                    assert!(out.contains(why), "{os} {fakes:?}: {out}");
+                    assert!(!out.contains("preflight-passed"), "{out}");
+                }
+                None => assert!(
+                    out.contains("preflight-passed") && code == 0,
+                    "{os} {fakes:?}: {out}"
+                ),
+            }
+        }
+    }
+
+    /// Lingering that didn't take (`enable-linger` failing, or `show-user` answering
+    /// `Linger=no`) is said, and Done doesn't claim mixtaped runs while logged out. No
+    /// answer from `show-user` (an old loginctl, a test shim) isn't taken as a no.
+    #[test]
+    fn lingering_that_didnt_take_is_said_and_done_says_while_logged_in() {
+        let text = script();
+        let start = at(&text, "# Lingering keeps");
+        let desktop = at(&text, "# Add a desktop app-launcher entry");
+        let done = at(&text, "finished=yes\nif [ \"$lingers\" = no ]");
+        let snippet = format!("{}{}", &text[start..desktop], &text[done..]);
+        let home = tempfile::tempdir().unwrap();
+        let logged_out = "mixtaped checks for updates every minute (log:";
+        let only_logged_in = "every minute while you're logged in";
+        for (loginctl, lingers) in [
+            ("case \"$1\" in enable-linger) exit 1;; esac; exit 0", false),
+            (
+                "case \"$1\" in show-user) echo Linger=no;; esac; exit 0",
+                false,
+            ),
+            (
+                "case \"$1\" in show-user) echo Linger=yes;; esac; exit 0",
+                true,
+            ),
+            ("exit 0", true),
+            ("case \"$1\" in show-user) exit 1;; esac; exit 0", true),
+        ] {
+            let bin = fake_path(&[("loginctl", loginctl)]);
+            let (code, out) = run_snippet(&snippet, bin.path(), home.path());
+            assert_eq!(code, 0, "{loginctl}: {out}");
+            if lingers {
+                assert!(out.contains(logged_out), "{loginctl}: {out}");
+                assert!(
+                    !out.contains("Couldn't turn on lingering"),
+                    "{loginctl}: {out}"
+                );
+            } else {
+                assert!(out.contains(only_logged_in), "{loginctl}: {out}");
+                assert!(!out.contains(logged_out), "{loginctl}: {out}");
+                assert!(
+                    out.contains("Couldn't turn on lingering")
+                        && out.contains("sudo loginctl enable-linger verify"),
+                    "{loginctl}: {out}"
+                );
+            }
+        }
+    }
+
+    /// Folders outside the home in `project_roots` get a `ReadWritePaths=` line in the
+    /// unit (the sandbox leaves them read-only otherwise); a line that isn't exactly one
+    /// plain path never reaches the unit.
+    #[test]
+    fn folders_outside_the_home_are_named_in_the_unit_and_nothing_else_is() {
+        let text = script();
+        let start = at(&text, "units=\"${XDG_CONFIG_HOME");
+        let end = at(&text, "cat > \"$units/mixtaped.timer\"");
+        let snippet = &text[start..end];
+        let home = tempfile::tempdir().unwrap();
+        let printed = [
+            "ReadWritePaths=-/srv/work",
+            "ReadWritePaths=-/mnt/repos",
+            "ReadWritePaths=-/srv/my work",
+            "ReadWritePaths=-/srv/%h",
+            "ReadWritePaths=-/srv/back\\\\slash",
+            "ReadWritePaths=-relative",
+            "ExecStart=/bin/evil",
+            "ReadWritePaths=-/srv/x ExecStartPre=/bin/evil",
+        ];
+        let fake = format!(
+            "printf '%s\\n' {}",
+            printed.map(|l| format!("'{l}'")).join(" ")
+        );
+        let bin = fake_path(&[]);
+        std::fs::create_dir_all(home.path().join(".local/bin")).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let m = home.path().join(".local/bin/mixtaped");
+            std::fs::write(
+                &m,
+                format!("#!/bin/sh\n[ \"$1\" = sandbox-paths ] || exit 9\n{fake}\n"),
+            )
+            .unwrap();
+            std::fs::set_permissions(&m, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let (code, out) = run_snippet(snippet, bin.path(), home.path());
+        assert_eq!(code, 0, "{out}");
+        let unit =
+            std::fs::read_to_string(home.path().join(".config/systemd/user/mixtaped.service"))
+                .unwrap();
+        assert!(unit.starts_with(SERVICE), "{unit}");
+        assert_eq!(
+            &unit[SERVICE.len()..],
+            "ReadWritePaths=-/srv/work\nReadWritePaths=-/mnt/repos\n"
+        );
+        // The unit's last section is [Service], so the lines land there.
+        let last = SERVICE.rfind("\n[").map_or(0, |i| i + 1);
+        assert!(SERVICE[last..].starts_with("[Service]"));
+        assert!(SERVICE.contains("ProtectSystem=strict"));
+    }
+
     /// The binary download shows the hub's message instead of curl -f's bare status,
     /// and the checksum is still checked.
     #[test]
@@ -821,7 +1062,7 @@ mod tests {
         let start = at(&text, "# Add a desktop app-launcher entry");
         let end = at(
             &text,
-            "finished=yes\necho \"Done. mixtaped checks for updates every minute (log: journalctl",
+            "finished=yes\nif [ \"$lingers\" = no ]; then\n  echo \"Done.",
         );
         let block = &text[start..end];
         assert!(at(&text, "exit 0\nfi\n\nunits=") < start);

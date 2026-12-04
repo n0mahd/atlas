@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use mixtape_client::config::{CliConfig, Config, Paths, State};
+use mixtape_client::clock::{self, Clock};
+use mixtape_client::config::{self as client_config, CliConfig, Config, Paths, State};
 use mixtape_client::pass::{self, Fetched};
 use mixtape_client::{http, release, ssh};
 use mixtape_core::distribution::PairRequest;
@@ -25,6 +26,8 @@ usage:
                                                   shows what would change, --summary says
                                                   what changed in two or three lines
   mixtaped status                                   show the pairing and the pending plan
+  mixtaped sandbox-paths                            the ReadWritePaths= lines the Linux service
+                                                  needs for folders outside the home
   mixtaped ui [--print]                             open Local Mixtape, this machine's page, in
                                                   the browser; --print shows its address
   mixtaped auth <hub-url> <token>                   save a CLI token from Settings → CLI tokens
@@ -66,6 +69,7 @@ fn main() -> ExitCode {
             ["run", "--dry-run"] => run(&paths, Mode::DryRun),
             ["run", "--summary"] => run(&paths, Mode::Summary),
             ["status"] => status(&paths),
+            ["sandbox-paths"] => sandbox_paths(&paths),
             ["ui"] => ui(&paths, mixtape_client::ui::Open::Browser),
             ["ui", "--print"] => ui(&paths, mixtape_client::ui::Open::Print),
             ["auth", hub, token] => auth(&paths, hub, token),
@@ -121,6 +125,17 @@ fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// The wall clock, asking whether it is synchronized before a delegated update is taken
+/// (`mixtape_client::clock`). `MIXTAPE_SKIP_CLOCK_SYNC_CHECK` (any value) skips asking, for
+/// a machine that keeps time some way the kernel doesn't report.
+fn clock() -> Clock {
+    let mut clock = Clock::system();
+    if std::env::var_os("MIXTAPE_SKIP_CLOCK_SYNC_CHECK").is_some() {
+        clock.synchronized = clock::unknown;
+    }
+    clock
 }
 
 fn pair(
@@ -229,23 +244,31 @@ fn run(paths: &Paths, mode: Mode) -> Result<ExitCode, String> {
     {
         let _ = mixtape_client::gateway::store(&paths.home, &gw_token);
     }
-    let pass = pass::run(
+    let pass = pass::run_with(
         paths,
         &config,
         &state,
         fetched,
         &trees(&config),
         dry_run,
-        now(),
+        clock(),
     );
     let summary = mode == Mode::Summary;
     let lines = if summary { &pass.summary } else { &pass.lines };
     for line in lines {
         println!("{line}");
     }
-    for p in &pass.problems {
-        if !(summary && pass.left_alone.contains(p)) {
-            eprintln!("problem: {p}");
+    // The timer's run prints standing problems only when they change; every report
+    // still carries them all. A look (--dry-run) or the install's --summary says them all.
+    match (mode, pass::said(paths, &pass.problems, dry_run)) {
+        (Mode::Full, pass::Said::Unchanged) => {}
+        (Mode::Full, pass::Said::Cleared) => println!("Problems cleared."),
+        _ => {
+            for p in &pass.problems {
+                if !(summary && pass.left_alone.contains(p)) {
+                    eprintln!("problem: {p}");
+                }
+            }
         }
     }
     if !dry_run {
@@ -298,21 +321,74 @@ fn status(paths: &Paths) -> Result<ExitCode, String> {
     );
     let names: Vec<&str> = state.owner_keys.iter().map(|k| k.name.as_str()).collect();
     println!("Trusted passkeys: {}", names.join(", "));
+    for note in sandbox_notes(paths, &config) {
+        println!("Note: {note}");
+    }
     println!("Plan for the hub's latest update:");
-    let pass = pass::run(
+    let pass = pass::run_with(
         paths,
         &config,
         &state,
         fetch(&config),
         &trees(&config),
         true,
-        now(),
+        clock(),
     );
     for line in &pass.lines {
         println!("  {line}");
     }
     for p in &pass.problems {
         println!("  problem: {p}");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The systemd user unit the install script writes, when there is one.
+fn installed_unit(paths: &Paths) -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| paths.home.join(".config"))
+        .join("systemd/user/mixtaped.service")
+}
+
+/// What `mixtaped status` says about folders outside the home that the installed service
+/// can't write to (its sandbox keeps them read-only unless the unit names them).
+fn sandbox_notes(paths: &Paths, config: &Config) -> Vec<String> {
+    if !cfg!(target_os = "linux") {
+        return Vec::new();
+    }
+    let Ok(unit) = std::fs::read_to_string(installed_unit(paths)) else {
+        return Vec::new();
+    };
+    let named: Vec<&str> = unit.lines().map(str::trim).collect();
+    config
+        .outside_home_writes(&paths.home)
+        .into_iter()
+        .filter_map(|folder| match folder {
+            Ok(dir) if named.contains(&client_config::unit_line(&dir).as_str()) => None,
+            Ok(dir) => Some(format!(
+                "{dir} is outside your home, and the mixtaped service can't write there (ProtectSystem=strict). Run the hub's install command again, or add `{}` under [Service] in ~/.config/systemd/user/mixtaped.service and run `systemctl --user daemon-reload`.",
+                client_config::unit_line(&dir)
+            )),
+            Err(why) => Some(format!(
+                "{why}, so the mixtaped service can't be let write there; move that folder somewhere plainer or into your home."
+            )),
+        })
+        .collect()
+}
+
+/// The `ReadWritePaths=` lines the service needs, one per line, for the install script to
+/// add to the unit; a folder that can't be named safely is said on stderr instead.
+fn sandbox_paths(paths: &Paths) -> Result<ExitCode, String> {
+    let config = Config::load(&paths.config)?;
+    for folder in config.outside_home_writes(&paths.home) {
+        match folder {
+            Ok(dir) => println!("{}", client_config::unit_line(&dir)),
+            Err(why) => eprintln!(
+                "note: {why}, so the mixtaped service can't write there; move that folder somewhere plainer or into your home."
+            ),
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

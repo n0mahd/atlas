@@ -130,7 +130,10 @@ const SNAPSHOT_TTL: std::time::Duration = std::time::Duration::from_secs(3);
 impl AppState {
     #[must_use]
     pub fn new(sources: Sources, hub: &str, others: Vec<String>, writer: Option<Writer>) -> Self {
-        let updates = Arc::new(updates::Updates::new(&sources));
+        let updates = Arc::new(updates::Updates::new(
+            &sources,
+            writer.as_ref().map(|w| w.state_dir.as_path()),
+        ));
         if let Some(w) = &writer {
             w.machines.seed(&others);
         }
@@ -170,7 +173,11 @@ impl AppState {
     /// out (the CLI honours `XDG_STATE_HOME`); without this, `~/.agents/.skill-lock.json`.
     #[must_use]
     pub fn with_skills_lock(mut self, global_lock: std::path::PathBuf) -> Self {
-        self.updates = Arc::new(updates::Updates::with(updates::GITHUB_API, global_lock));
+        self.updates = Arc::new(updates::Updates::with(
+            updates::GITHUB_API,
+            global_lock,
+            self.writer.as_ref().map(|w| w.state_dir.as_path()),
+        ));
         self
     }
 
@@ -188,7 +195,11 @@ impl AppState {
             api.starts_with("http://127.0.0.1:"),
             "the GitHub stand-in must be on 127.0.0.1"
         );
-        self.updates = Arc::new(updates::Updates::with(api, global_lock));
+        self.updates = Arc::new(updates::Updates::with(
+            api,
+            global_lock,
+            self.writer.as_ref().map(|w| w.state_dir.as_path()),
+        ));
         self
     }
 

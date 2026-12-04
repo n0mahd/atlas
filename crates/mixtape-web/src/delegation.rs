@@ -389,7 +389,9 @@ fn load_from_disk(path: &Path, now: u64, revoked_before: Option<u64>) -> Option<
     })
 }
 
-fn write_private_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+/// Writes `value` as JSON to `path` (0600) through a fresh temp file (`create_new`),
+/// `sync_all` and a rename, so a reader sees the old file or the new one, never half.
+pub(crate) fn write_private_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
 

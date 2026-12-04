@@ -105,9 +105,11 @@ skills work about to land):
    peer over a Unix socket. The hub checks the socket peer's user id instead.)
 
 Then the standing items:
-- mixtaped runs every minute (decision 0042). An idle run prints nothing, but a problem it
-  reports (an unreachable hub, a file left alone) repeats every minute: in the journal on
-  Linux, and in `~/Library/Logs/mixtaped.log` on a Mac, which nothing rotates.
+- mixtaped runs every minute (decision 0042). An idle run prints nothing, and a standing
+  problem (an unreachable hub, a file left alone) is printed only when the set of problems
+  changes (`pass::Said`, kept in `problems-said.json`); every report to the hub still
+  carries them all. A problem whose wording changes each run (one naming a count) still
+  prints each time, and `~/Library/Logs/mixtaped.log` on a Mac is still never rotated.
 - Reading trusts the `Tailscale-User-Login` header from `tailscale serve` (decision 0012),
   but only on connections from tailscaled's user id (`serve_uid`, root by default); writes
   need a passkey (0016). A process running as the hub's user can still reach the socket,
@@ -132,7 +134,20 @@ Then the standing items:
 - Saving runs `git` in project repos the owner also works in by hand; a save refuses when
   the file has other uncommitted changes, but can't stop the owner committing meanwhile.
 - Links inside a repo are followed unless they point at a hidden file (`.env`, `.git`).
-  Stricter would be "only files git tracks"; revisit when edits commit through Mixtape.
+  For a skill mixtaped installs, a link out of its own folder is followed only to a plain
+  file (not a folder) inside the same repo or checkout, with no hidden part in its path
+  (`mixtape_fs::library::installable_folder`). Stricter would be "only files git tracks";
+  revisit when edits commit through Mixtape.
+- A delegated update is accepted until its delegation expires by this machine's wall clock.
+  On Linux a pass refuses a new delegated update while the kernel says the clock isn't
+  synchronized (`mixtape_client::clock`, via `timedatectl`), and still takes owner-signed
+  ones. Where nothing answers (macOS, containers without systemd) the clock is trusted as
+  before; `MIXTAPE_SKIP_CLOCK_SYNC_CHECK` turns the check off for a machine that keeps time
+  some way the kernel doesn't report.
+- mixtaped's Linux service runs with `ProtectSystem=strict`: only the home stays writable.
+  A `project_roots` or `memory_store` folder outside the home gets a `ReadWritePaths=` line
+  when the install script writes the unit (`mixtaped sandbox-paths`); one added to
+  `client.toml` later needs the script run again, which `mixtaped status` says.
 - One hook script and matcher can't serve every harness: Antigravity names tools
   differently (`run_command`, not `Bash`) and sends different JSON. For now `harnesses` in
   `hook.toml` limits a hook; per-harness matchers would fix it properly.

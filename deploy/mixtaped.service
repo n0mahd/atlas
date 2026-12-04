@@ -15,7 +15,11 @@ ExecStart=%h/.local/bin/mixtaped run
 UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes
-# Home stays writable: harness configs, links and local copies live there.
+# Home stays writable: harness configs, links and local copies live there. Everything
+# else is read-only, so the install script adds a `ReadWritePaths=-<dir>` line below for
+# each folder outside the home that mixtaped writes to (project_roots and memory_store in
+# client.toml; `mixtaped sandbox-paths` prints them, `mixtaped status` names any missing).
+# Keep [Service] the last section: those lines are appended to the end of this file.
 ProtectSystem=strict
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 LockPersonality=yes

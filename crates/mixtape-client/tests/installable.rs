@@ -1,6 +1,6 @@
 //! What mixtaped installs from a pinned repo must be a regular file or real folder, or a
-//! link that stays inside the item's own folder; anything else is skipped and named in
-//! the machine's report.
+//! link that stays inside the item's own folder (for a skill, also a link to a plain file
+//! elsewhere in the same repo); anything else is skipped and named in the machine's report.
 
 mod common;
 
@@ -88,5 +88,79 @@ fn skills_hooks_and_subagents_that_link_out_of_their_folder_are_skipped_and_repo
     assert!(
         settings.contains("mixtape:guard"),
         "the executable hook still installs"
+    );
+}
+
+/// Links inside a repo are followed: a knowledge skill or project skill whose SKILL.md is
+/// a link to a plain file elsewhere in the same repo installs, while a link above the repo's
+/// root or into `.git` is still refused.
+#[test]
+fn a_skill_linked_to_a_file_elsewhere_in_its_repo_installs() {
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let k = w.knowledge_remote();
+    write(&k.join("docs/shared.md"), "---\nname: shared\n---\n");
+    std::fs::create_dir_all(k.join("skills/shared")).unwrap();
+    symlink("../../docs/shared.md", k.join("skills/shared/SKILL.md")).unwrap();
+    w.change_knowledge(&[]);
+
+    let checkout_files = [
+        ("AGENTS.md", "# Buzz\n"),
+        (
+            "desktop/src/skill.md",
+            "---\nname: desktop-screenshot\n---\n",
+        ),
+        ("loot.md", "---\nname: loot\n---\n"),
+    ];
+    let buzz = w.checkout("buzz", "buzz", &checkout_files);
+    let skill = |name: &str| buzz.join(".agents/skills").join(name);
+    std::fs::create_dir_all(skill("desktop-screenshot")).unwrap();
+    symlink(
+        "../../../desktop/src/skill.md",
+        skill("desktop-screenshot/SKILL.md"),
+    )
+    .unwrap();
+    // Above the checkout's root.
+    write(
+        &buzz.parent().unwrap().join("escape.md"),
+        "---\nname: x\n---\n",
+    );
+    std::fs::create_dir_all(skill("escape")).unwrap();
+    symlink("../../../../escape.md", skill("escape/SKILL.md")).unwrap();
+    // Into .git.
+    std::fs::create_dir_all(skill("gitconfig")).unwrap();
+    symlink("../../../.git/config", skill("gitconfig/SKILL.md")).unwrap();
+
+    let pass = w.apply(1, &key);
+    let h = w.home().to_path_buf();
+    assert!(
+        h.join(".claude/skills/shared/SKILL.md").is_file(),
+        "a knowledge skill linked inside its repo installs: {:?}",
+        pass.problems
+    );
+    assert!(
+        buzz.join(".claude/skills/desktop-screenshot/SKILL.md")
+            .is_file(),
+        "a project skill linked inside its checkout installs: {:?}",
+        pass.problems
+    );
+    let said = |part: &str| pass.problems.iter().any(|p| p.contains(part));
+    assert!(!said("shared"), "{:?}", pass.problems);
+    assert!(!said("desktop-screenshot"), "{:?}", pass.problems);
+    for refused in ["escape", "gitconfig"] {
+        assert!(
+            !exists(&buzz.join(".claude/skills").join(refused)),
+            "{refused} must not be linked"
+        );
+    }
+    assert!(
+        said("escape skipped: SKILL.md (external symlink)"),
+        "{:?}",
+        pass.problems
+    );
+    assert!(
+        said("gitconfig skipped: SKILL.md (external symlink)"),
+        "{:?}",
+        pass.problems
     );
 }

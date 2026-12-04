@@ -583,7 +583,10 @@ pub(crate) async fn apply_all(
 /// A skill whose upstream update was NOT auto-applied by the background timer because it
 /// had local edits, clashes, content scanner flags, or executable (`0755`) files.
 /// Surfaced in Home's **To review** section so the owner reviews and taps their passkey.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Kept in [`REVIEW_FILE`] so a hub restart doesn't empty To review until the next check
+/// (up to six hours): names, the source slug, the reason and the scanner's flag labels,
+/// never file content.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AutoReviewItem {
     pub home_key: String,
     pub name: String,
@@ -591,6 +594,34 @@ pub struct AutoReviewItem {
     pub reason: String,
     pub flags: Vec<String>,
     pub href: String,
+}
+
+/// Where the held auto-update review items are kept, in the hub's state folder.
+pub(crate) const REVIEW_FILE: &str = "auto-review.json";
+
+/// The largest review file read back.
+const MAX_REVIEW_FILE: u64 = 1024 * 1024;
+
+/// The review items a previous run kept in `path`; none when there is no file, it is too
+/// big, or it doesn't parse.
+pub(crate) fn load_review_items(
+    path: Option<&std::path::Path>,
+) -> BTreeMap<(String, String), AutoReviewItem> {
+    use std::io::Read as _;
+    let Some(path) = path else {
+        return BTreeMap::new();
+    };
+    let mut bytes = Vec::new();
+    let read =
+        std::fs::File::open(path).and_then(|f| f.take(MAX_REVIEW_FILE + 1).read_to_end(&mut bytes));
+    if read.is_err() || bytes.len() as u64 > MAX_REVIEW_FILE {
+        return BTreeMap::new();
+    }
+    serde_json::from_slice::<Vec<AutoReviewItem>>(&bytes)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|i| ((i.home_key.clone(), i.name.clone()), i))
+        .collect()
 }
 
 /// Summary of one clean skill update committed by the background auto-update loop, passed
@@ -690,17 +721,48 @@ impl Updates {
     }
 
     pub(crate) async fn record_review_item(&self, item: AutoReviewItem) {
-        self.review
-            .lock()
-            .await
-            .insert((item.home_key.clone(), item.name.clone()), item);
+        let mut review = self.review.lock().await;
+        let key = (item.home_key.clone(), item.name.clone());
+        if review.get(&key) != Some(&item) {
+            review.insert(key, item);
+            self.save_review_items(&review).await;
+        }
     }
 
     pub(crate) async fn clear_review_item(&self, home_key: &str, name: &str) {
-        self.review
-            .lock()
-            .await
-            .remove(&(home_key.to_owned(), name.to_owned()));
+        let mut review = self.review.lock().await;
+        if review
+            .remove(&(home_key.to_owned(), name.to_owned()))
+            .is_some()
+        {
+            self.save_review_items(&review).await;
+        }
+    }
+
+    /// Writes the items to [`REVIEW_FILE`] (removed when none are left), with the lock on
+    /// them still held so two changes can't land out of order. A failure is logged: the
+    /// items stay in memory for this run.
+    async fn save_review_items(&self, review: &BTreeMap<(String, String), AutoReviewItem>) {
+        let Some(path) = self.review_file.clone() else {
+            return;
+        };
+        let items: Vec<AutoReviewItem> = review.values().cloned().collect();
+        let res = tokio::task::spawn_blocking(move || {
+            if items.is_empty() {
+                match std::fs::remove_file(&path) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+                    _ => Ok(()),
+                }
+            } else {
+                crate::delegation::write_private_json(&path, &items)
+            }
+        })
+        .await;
+        match res {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::warn!("auto-update review items not saved: {e}"),
+            Err(e) => tracing::warn!("auto-update review save task failed: {e}"),
+        }
     }
 
     /// Snapshot of pending auto-update review items (for tests and views).
@@ -1024,5 +1086,67 @@ mod tests {
         let names: Vec<_> = got.iter().map(|r| (r.0.as_str(), r.1.as_str())).collect();
         assert_eq!(names, [("private", "alpha"), ("shop", "gamma")]);
         assert!(parse_batch_requests(&fields(&[("l0", "a1"), ("u0", "a2")])).is_err());
+    }
+
+    fn item(name: &str) -> super::AutoReviewItem {
+        super::AutoReviewItem {
+            home_key: "private".into(),
+            name: name.into(),
+            source: "owner/skills".into(),
+            reason: "Upstream changes clash with your local edits".into(),
+            flags: vec!["prompt-injection".into()],
+            href: format!("/updates/private/{name}"),
+        }
+    }
+
+    fn updates(state: Option<&std::path::Path>) -> crate::updates::Updates {
+        crate::updates::Updates::with(
+            "http://127.0.0.1:9",
+            std::path::PathBuf::from("/nonexistent/.skill-lock.json"),
+            state,
+        )
+    }
+
+    /// A held auto-update stays in Home's To review across a hub restart, and goes once
+    /// it is reviewed.
+    #[tokio::test]
+    async fn held_auto_updates_survive_a_restart() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let state = tempfile::tempdir().unwrap();
+        let file = state.path().join(super::REVIEW_FILE);
+        let hub = updates(Some(state.path()));
+        hub.record_review_item(item("alpha")).await;
+        hub.record_review_item(item("beta")).await;
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        drop(hub);
+
+        let restarted = updates(Some(state.path()));
+        assert_eq!(
+            restarted.review_items().await,
+            vec![item("alpha"), item("beta")]
+        );
+        restarted.clear_review_item("private", "alpha").await;
+        drop(restarted);
+
+        let again = updates(Some(state.path()));
+        assert_eq!(again.review_items().await, vec![item("beta")]);
+        again.clear_review_item("private", "beta").await;
+        assert!(!file.exists(), "nothing held, no file");
+        assert_eq!(updates(Some(state.path())).review_items().await, vec![]);
+    }
+
+    /// A read-only hub keeps them in memory only; a damaged file is ignored.
+    #[tokio::test]
+    async fn without_a_state_folder_or_with_a_damaged_file_nothing_breaks() {
+        let hub = updates(None);
+        hub.record_review_item(item("alpha")).await;
+        assert_eq!(hub.review_items().await, vec![item("alpha")]);
+
+        let state = tempfile::tempdir().unwrap();
+        std::fs::write(state.path().join(super::REVIEW_FILE), "{not json").unwrap();
+        assert_eq!(updates(Some(state.path())).review_items().await, vec![]);
     }
 }
