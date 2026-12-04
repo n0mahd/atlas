@@ -314,6 +314,46 @@ systemctl --user enable --now mixtaped.timer
 if ! loginctl enable-linger "${{USER:-$(id -un)}}" >/dev/null 2>&1; then
   echo "Couldn't turn on lingering (loginctl enable-linger), so mixtaped only runs while you're logged in."
 fi
+# Add a desktop app-launcher entry on Linux desktops (skipped on headless machines and macOS).
+if command -v omarchy-launch-webapp >/dev/null 2>&1 || [ -n "${{XDG_CURRENT_DESKTOP:-}}" ] || [ -n "${{DISPLAY:-}}" ] || [ -n "${{WAYLAND_DISPLAY:-}}" ]; then
+  apps="${{XDG_DATA_HOME:-$HOME/.local/share}}/applications"
+  icons="$apps/icons"
+  mkdir -p "$icons"
+  icon_tmp="$(mktemp)"
+  icon_status="$(curl -sSL -w '%{{http_code}}' -o "$icon_tmp" "$hub/static/icon-512.png" 2>/dev/null || true)"
+  if [ "$icon_status" = 200 ] && [ -s "$icon_tmp" ]; then
+    mv -f "$icon_tmp" "$icons/Mixtape.png"
+  else
+    rm -f "$icon_tmp"
+  fi
+  host="${{hub#*://}}"
+  host="${{host%%/*}}"
+  host="${{host%%:*}}"
+  wm_browser=chrome
+  if command -v xdg-settings >/dev/null 2>&1; then
+    case "$(xdg-settings get default-web-browser 2>/dev/null || true)" in
+      *brave*|*Brave*) wm_browser=brave ;;
+    esac
+  fi
+  if command -v omarchy-launch-webapp >/dev/null 2>&1; then
+    exec_cmd="omarchy-launch-webapp \"$hub/\""
+  else
+    exec_cmd="xdg-open \"$hub/\""
+  fi
+  cat > "$apps/Mixtape.desktop" <<DESKTOP
+[Desktop Entry]
+Version=1.0
+Name=Mixtape
+Comment=Mixtape
+Exec=$exec_cmd
+Terminal=false
+Type=Application
+Icon=$icons/Mixtape.png
+StartupNotify=true
+StartupWMClass=${{wm_browser}}-${{host}}__-Default
+DESKTOP
+  update-desktop-database "$apps" >/dev/null 2>&1 || true
+fi
 finished=yes
 echo "Done. mixtaped checks for updates every minute (log: journalctl --user -u mixtaped)."
 "#
@@ -756,5 +796,118 @@ mod tests {
             "{err}"
         );
         assert!(err.contains("Nothing was installed or paired."), "{err}");
+    }
+
+    fn make_isolated_core_bin(root: &std::path::Path) -> std::path::PathBuf {
+        let core_bin = root.join("core-bin");
+        std::fs::create_dir_all(&core_bin).unwrap();
+        for tool in ["mkdir", "mktemp", "mv", "rm", "cat"] {
+            let src = std::path::Path::new("/usr/bin").join(tool);
+            let target = if src.exists() {
+                src
+            } else {
+                std::path::Path::new("/bin").join(tool)
+            };
+            std::os::unix::fs::symlink(target, core_bin.join(tool)).unwrap();
+        }
+        core_bin
+    }
+
+    #[test]
+    fn linux_desktop_launcher_is_created_on_desktops_and_skipped_when_headless() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let text = script();
+        let start = at(&text, "# Add a desktop app-launcher entry");
+        let end = at(
+            &text,
+            "finished=yes\necho \"Done. mixtaped checks for updates every minute (log: journalctl",
+        );
+        let block = &text[start..end];
+        assert!(at(&text, "exit 0\nfi\n\nunits=") < start);
+
+        let write_bin = |dir: &std::path::Path, name: &str, body: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let fake_curl = "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in -o) shift; printf PNG > \"$1\" ;; esac\n  shift\ndone\nprintf 200\n";
+        let run_block = |extra_env: &[(&str, &str)], path_env: &str, h: &std::path::Path| {
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args([
+                "-eu",
+                "-c",
+                &format!("hub=\"https://hub.example.ts.net:7443\"\n{block}"),
+            ])
+            .env_clear()
+            .env("HOME", h)
+            .env("PATH", path_env);
+            for (k, v) in extra_env {
+                cmd.env(k, v);
+            }
+            let out = cmd.output().unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let core_bin = make_isolated_core_bin(dir.path());
+
+        // 1. Omarchy desktop with Brave default browser.
+        let (bin, home) = (dir.path().join("bin"), dir.path().join("home"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        write_bin(&bin, "omarchy-launch-webapp", "#!/bin/sh\nexit 0\n");
+        write_bin(
+            &bin,
+            "xdg-settings",
+            "#!/bin/sh\necho brave-browser.desktop\n",
+        );
+        write_bin(&bin, "curl", fake_curl);
+        run_block(
+            &[],
+            &format!("{}:{}", bin.display(), core_bin.display()),
+            &home,
+        );
+        let desktop =
+            std::fs::read_to_string(home.join(".local/share/applications/Mixtape.desktop"))
+                .unwrap();
+        assert!(
+            desktop.contains("Exec=omarchy-launch-webapp \"https://hub.example.ts.net:7443/\"")
+        );
+        assert!(desktop.contains("StartupWMClass=brave-hub.example.ts.net__-Default"));
+        assert_eq!(
+            std::fs::read(home.join(".local/share/applications/icons/Mixtape.png")).unwrap(),
+            b"PNG"
+        );
+
+        // 2. Generic Linux desktop (GNOME + Chromium) & 3. Headless Linux skip.
+        let (bin2, home2, home3) = (
+            dir.path().join("bin2"),
+            dir.path().join("home2"),
+            dir.path().join("home3"),
+        );
+        for d in [&bin2, &home2, &home3] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        write_bin(&bin2, "xdg-settings", "#!/bin/sh\necho chromium.desktop\n");
+        write_bin(&bin2, "curl", fake_curl);
+        let path2 = format!("{}:{}", bin2.display(), core_bin.display());
+        run_block(&[("XDG_CURRENT_DESKTOP", "GNOME")], &path2, &home2);
+        let desktop2 =
+            std::fs::read_to_string(home2.join(".local/share/applications/Mixtape.desktop"))
+                .unwrap();
+        assert!(desktop2.contains("Exec=xdg-open \"https://hub.example.ts.net:7443/\""));
+        assert!(desktop2.contains("StartupWMClass=chrome-hub.example.ts.net__-Default"));
+
+        run_block(&[], &path2, &home3);
+        assert!(
+            !home3
+                .join(".local/share/applications/Mixtape.desktop")
+                .exists()
+        );
     }
 }

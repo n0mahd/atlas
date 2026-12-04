@@ -24,7 +24,7 @@
     </div>
     {% for c in m.clients %}
     <div class="row static client-row">
-      <span class="row-main"><span class="row-name">{{ c.user }}</span><span class="row-desc {{ c.class }}">{{ c.status }}</span>{% if !c.next.is_empty() %}<span class="row-desc muted">{{ c.next }}</span>{% endif %}{% if !c.kept_edits.is_empty() %}<span class="row-desc" title="In ~/.local/state/mixtape-client/replaced. Make the change in Mixtape to keep it.">{{ c.kept_edits }}</span>{% endif %}{% for p in c.problems %}<span class="row-desc warn">{{ p }}</span>{% endfor %}</span>
+      <span class="row-main"><span class="row-name">{{ c.user }}</span><span class="row-desc {{ c.class }}">{{ c.status }}</span>{% if !c.next.is_empty() %}<span class="row-desc muted">{{ c.next }}</span>{% endif %}{% if !c.kept_edits.is_empty() %}<span class="row-desc" title="In ~/.local/state/mixtape-client/replaced. Make the change in Mixtape to keep it.">{{ c.kept_edits }}</span>{% endif %}{% for p in c.problems %}<span class="row-desc {{ p.class }}">{{ p.text }}{% if !p.hint.is_empty() %} {{ p.hint }}{% endif %}{% if !p.href.is_empty() %} <a href="{{ p.href }}">{{ p.link_label }}</a>{% endif %}</span>{% endfor %}</span>
       {% if page.signed_in %}
       <details class="confirm-remove" data-key="unpair/{{ c.id }}">
         <summary class="button-plain button-sm" title="Unpair {{ c.user }} on {{ m.name }}" aria-label="Unpair {{ c.user }} on {{ m.name }}">Unpair</summary>

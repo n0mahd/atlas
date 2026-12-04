@@ -1111,13 +1111,17 @@ fn an_unpaired_login_is_told_how_to_pair() {
 
     let tmp = tempfile::tempdir().unwrap();
     let fresh = Paths::new(tmp.path());
-    for e in [
-        Config::load(&fresh.config).unwrap_err(),
-        State::load(&fresh.state).unwrap_err(),
+    for (e, file) in [
+        (Config::load(&fresh.config).unwrap_err(), "client.toml"),
+        (State::load(&fresh.state).unwrap_err(), "state.json"),
     ] {
         assert!(
             e.starts_with("this login isn't paired with a hub yet."),
             "{e}"
+        );
+        assert!(
+            e.contains(file),
+            "error should name the missing file {file}: {e}"
         );
         assert!(e.contains("mixtaped pair <hub-url> <code>"), "{e}");
     }
@@ -2744,5 +2748,38 @@ fn pi_reads_codexs_folder_so_it_gets_no_second_link() {
     assert!(
         !h.join(".pi/agent/skills").exists(),
         "Pi would see it twice"
+    );
+}
+
+#[test]
+fn pi_cleans_up_adopted_skill_links_when_skill_is_placed_in_agents_dir() {
+    use std::os::unix::fs::symlink;
+
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let h = w.home().to_path_buf();
+    let old_store = h.join("old-store/skills");
+    fs::create_dir_all(old_store.join("alpha")).unwrap();
+    fs::create_dir_all(old_store.join("local-only")).unwrap();
+    fs::create_dir_all(h.join(".pi/agent/skills")).unwrap();
+    symlink(old_store.join("alpha"), h.join(".pi/agent/skills/alpha")).unwrap();
+    symlink(
+        old_store.join("local-only"),
+        h.join(".pi/agent/skills/local-only"),
+    )
+    .unwrap();
+    w.config.adopt = vec!["~/old-store/skills".to_owned()];
+
+    let release = signed(&w.manifest(1, &[&key]), &key);
+    let pass = w.run(&release, false);
+    assert!(!pass.failed, "{:?}", pass.problems);
+    assert!(h.join(".agents/skills/alpha").exists());
+    assert!(
+        !h.join(".pi/agent/skills/alpha").exists(),
+        "adopted duplicate in ~/.pi/agent/skills must be removed once placed in ~/.agents/skills"
+    );
+    assert!(
+        h.join(".pi/agent/skills/local-only").exists(),
+        "adopted link for a skill Mixtape doesn't manage stays untouched"
     );
 }

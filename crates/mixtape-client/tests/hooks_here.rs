@@ -84,6 +84,24 @@ fn a_wrapped_script_missing_here_skips_the_hook_and_says_so() {
     );
     assert!(settings.contains("mixtape:wrapped"), "{settings}");
     assert_eq!(managed, 2);
+
+    // If the script later disappears from the machine, the next pass removes the
+    // previously installed Mixtape hook entry so Claude doesn't run a broken command.
+    fs::remove_file(w.home().join(".claude/hooks/guard.py")).unwrap();
+    let (problems, settings, managed) = run(&mut w, &key);
+    assert!(
+        problems.contains(
+            &"hook wrapped skipped here: ~/.claude/hooks/guard.py is not on this machine"
+                .to_owned()
+        ),
+        "{problems:?}"
+    );
+    assert!(
+        !settings.contains("mixtape:wrapped"),
+        "missing script must remove the old managed hook entry: {settings}"
+    );
+    assert!(settings.contains("mixtape:guard"), "{settings}");
+    assert_eq!(managed, 1);
 }
 
 #[test]

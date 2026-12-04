@@ -12,6 +12,7 @@ link ~/.gemini/config/skills/beta → ~/.local/share/mixtape/sources/public-skil
 link ~/.gemini/config/skills/gamma → ~/.local/share/mixtape/sources/knowledge/skills/gamma
 link ~/.gemini/config/skills/kept → ~/.local/share/mixtape/sources/knowledge/skills/kept
 link ~/.gemini/config/skills/moved → ~/.local/share/mixtape/sources/knowledge/skills/moved
+remove link ~/.codex/skills/moved (it pointed at /R/old/moved)
 write ~/.claude/CLAUDE.md (add the import of the global instructions)
     | # Mine
     | @/R/home/.local/share/mixtape/sources/knowledge/AGENTS.md

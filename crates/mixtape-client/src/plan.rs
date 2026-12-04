@@ -531,11 +531,16 @@ fn home_links(
         );
     }
     let mut seen: BTreeSet<&str> = placed.folders.iter().map(|(f, _)| *f).collect();
+    let placed_names: BTreeSet<&str> = placed
+        .folders
+        .iter()
+        .flat_map(|(_, skills)| skills.keys().map(String::as_str))
+        .collect();
     for dir in harnesses.iter().flat_map(|l| l.skill_dirs) {
         if seen.insert(dir)
             && let Some(own) = managed.first()
         {
-            unlink_all(plan, &home.join(dir), own);
+            unlink_unused_skill_dir(plan, &home.join(dir), own, &managed[1..], &placed_names);
         }
     }
     plan.conflicts.extend(placed.stuck);
@@ -966,6 +971,38 @@ fn same_file(path: &Path, source: &Path) -> Option<Vec<u8>> {
     };
     let was = small(path, false)?;
     (small(source, true)? == was).then_some(was)
+}
+
+/// Removes every link into `own` from a folder Mixtape no longer places skills in, plus
+/// any adopted link (`adopt_roots`) whose skill name is already placed elsewhere by Mixtape
+/// (so secondary folders like `~/.pi/agent/skills` don't keep stale duplicates beside
+/// `~/.agents/skills`). Nothing else there is touched or reported.
+fn unlink_unused_skill_dir(
+    plan: &mut Plan,
+    dir: &Path,
+    own: &Path,
+    adopt_roots: &[PathBuf],
+    placed_names: &BTreeSet<&str>,
+) {
+    plan.look_for_leftovers(dir);
+    let Ok(Some(current)) = current_entries(dir, "", "skill") else {
+        return;
+    };
+    let mut roots = Vec::with_capacity(1 + adopt_roots.len());
+    roots.push(own.to_path_buf());
+    roots.extend_from_slice(adopt_roots);
+    let planned = plan_skill_links(dir, &current, &BTreeMap::new(), &roots);
+    for op in planned.ops {
+        if let SkillOp::RemoveLink { name, target } = op {
+            let into_own = target.starts_with(own);
+            if into_own || placed_names.contains(name.as_str()) {
+                plan.actions.push(Action::RemoveLink {
+                    path: dir.join(name),
+                    target,
+                });
+            }
+        }
+    }
 }
 
 /// Removes every link into `own` from a folder Mixtape no longer places skills in. Nothing

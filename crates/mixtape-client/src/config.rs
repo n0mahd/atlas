@@ -13,10 +13,14 @@ use crate::fsx;
 pub const HOW_TO_PAIR: &str = "To pair, choose Pair on the hub's Machines page and run the command it shows on this machine, or run `mixtaped pair <hub-url> <code>`.";
 
 /// Why the pairing or trust file can't be read: a missing one means this login was never
-/// paired, which deserves plain words rather than "No such file or directory".
+/// paired (or is missing one of the two files), which deserves plain words naming the
+/// missing path rather than bare "No such file or directory".
 fn unpaired(path: &Path, e: &std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::NotFound {
-        format!("this login isn't paired with a hub yet. {HOW_TO_PAIR}")
+        format!(
+            "this login isn't paired with a hub yet. Missing {}. {HOW_TO_PAIR}",
+            path.display()
+        )
     } else {
         format!("can't read {}: {e}", path.display())
     }

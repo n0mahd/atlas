@@ -1851,6 +1851,49 @@ pub struct Machine {
     pub clients: Vec<PairedClient>,
 }
 
+/// One notice or warning reported by a paired client on the Machines page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientNote {
+    pub text: String,
+    /// `"muted"` for actionable notices (such as unimported memory notes); `"warn"` for problems.
+    pub class: &'static str,
+    /// Optional action link (e.g. `"/memory"`).
+    pub href: &'static str,
+    pub link_label: &'static str,
+    /// Optional fix guidance appended after `text`.
+    pub hint: &'static str,
+}
+
+impl ClientNote {
+    fn from_problem(text: String) -> Self {
+        if text.contains("aren't in Mixtape yet") {
+            return Self {
+                text,
+                class: "muted",
+                href: "/memory",
+                link_label: "Bring in on Memory",
+                hint: "",
+            };
+        }
+        if text.contains("(external symlink)") {
+            return Self {
+                text,
+                class: "warn",
+                href: "",
+                link_label: "",
+                hint: "Replace the symlink with a regular file inside the skill folder so Mixtape can sync it.",
+            };
+        }
+        Self {
+            text,
+            class: "warn",
+            href: "",
+            link_label: "",
+            hint: "",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct PairedClient {
     pub id: String,
@@ -1859,7 +1902,7 @@ pub struct PairedClient {
     /// When a machine that's behind will catch up; empty when it's up to date.
     pub next: &'static str,
     pub class: &'static str,
-    pub problems: Vec<String>,
+    pub problems: Vec<ClientNote>,
     /// One line saying mixtaped kept files edited on this machine in its copies; empty when
     /// it holds none.
     pub kept_edits: String,
@@ -2068,10 +2111,13 @@ fn paired(c: &crate::clients::Client, latest: Option<u64>) -> PairedClient {
         status: format!("{status} · {seen}"),
         next,
         class,
-        problems: c
-            .report
-            .as_ref()
-            .map_or_else(Vec::new, |r| r.problems.clone()),
+        problems: c.report.as_ref().map_or_else(Vec::new, |r| {
+            r.problems
+                .iter()
+                .cloned()
+                .map(ClientNote::from_problem)
+                .collect()
+        }),
         kept_edits: c
             .report
             .as_ref()
@@ -2367,5 +2413,30 @@ mod tests {
             join_names(&[HarnessKind::ClaudeCode, HarnessKind::Codex, HarnessKind::Pi]),
             "Claude, Codex and Pi"
         );
+    }
+
+    #[test]
+    fn machine_client_notes_distinguish_memory_notices_external_symlinks_and_warnings() {
+        use super::ClientNote;
+
+        let mem = ClientNote::from_problem(
+            "5 notes in ~/.claude/projects/-home-u-Projects-app/memory aren't in Mixtape yet, so the folder stays; bring them in from the hub's Memory page".to_owned(),
+        );
+        assert_eq!(mem.class, "muted");
+        assert_eq!(mem.href, "/memory");
+        assert_eq!(mem.link_label, "Bring in on Memory");
+
+        let link =
+            ClientNote::from_problem("skill demo skipped: SKILL.md (external symlink)".to_owned());
+        assert_eq!(link.class, "warn");
+        assert!(
+            link.hint
+                .contains("Replace the symlink with a regular file")
+        );
+
+        let err = ClientNote::from_problem("hook guard skipped here: missing".to_owned());
+        assert_eq!(err.class, "warn");
+        assert_eq!(err.href, "");
+        assert_eq!(err.hint, "");
     }
 }

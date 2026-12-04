@@ -69,7 +69,8 @@ fn fixture(root: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     // ~/.agents/skills: an adopted link to repoint.
     fs::create_dir_all(home.join(".agents/skills")).unwrap();
     symlink(adopt.join("moved"), home.join(".agents/skills/moved")).unwrap();
-    // ~/.codex/skills: an old managed link Mixtape no longer uses, left alone.
+    // ~/.codex/skills: an adopted link in a secondary folder Mixtape no longer places in,
+    // removed because `moved` is already placed in ~/.agents/skills.
     fs::create_dir_all(home.join(".codex/skills")).unwrap();
     symlink(adopt.join("moved"), home.join(".codex/skills/moved")).unwrap();
     // ~/.pi/agent/skills is a link to another folder.
