@@ -36,7 +36,8 @@ workstation CLI (decisions 0019, 0031).
 - **Status**: the title count pluralises ("1 machine" vs "N machines"); per machine "N paired",
   per client "Update N, up to date · seen just now" or "Update N, 1 behind", problems it
   reported that need fixing there (only faults, in problem red: a refused update, an
-  unsynced clock, a revoked gateway token, a file it can't write, a folder of the owner's
+  unsynced clock, a mixtaped build that was rolled back or didn't match the signed digest,
+  a revoked gateway token, a file it can't write, a folder of the owner's
   own in the way, a link out of the repository with "Its symlink points outside the
   repository, so Mixtape won't follow it."; notes not in Mixtape yet go to Home's To
   review and "hook <name> skipped here" shows nowhere, decision 0089), one line "Kept N local edits" (its title says where mixtaped keeps them and to
@@ -57,7 +58,9 @@ workstation CLI (decisions 0019, 0031).
   at the next login; without a terminal (SSH, the journeys) it applies
   as before. The hub's address and each build's SHA-256 are filled in;
   `/install/mixtaped-linux-<arch>` (GET) serves `<state>/dist/mixtaped-linux-<arch>`; no build
-  yet → "This hub has no mixtaped builds to hand out yet."; other names 404.
+  yet → "This hub has no mixtaped builds to hand out yet."; other names 404. Paired machines
+  download the same file to self-update, only when its SHA-256 is the one an owner-signed
+  update names (see mixtaped.md).
   Beside the timer it writes `~/.config/systemd/user/mixtaped-wake.service` (the file as in
   `deploy/`) and runs `systemctl --user enable --now mixtaped-wake.service` after enabling
   the timer; on macOS `mixtaped-wake.plist` (`dev.mixtapeai.mixtaped-wake`, KeepAlive) beside

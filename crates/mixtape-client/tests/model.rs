@@ -109,6 +109,7 @@ fn universe() -> Vec<Offer> {
                     owner_keys: keys.iter().map(|w| owner_key(*w)).collect(),
                     projects: Vec::new(),
                     delegations_not_before: None,
+                    client_builds: std::collections::BTreeMap::new(),
                 };
                 let bytes = serde_json::to_vec(&manifest).unwrap();
                 let digest = Sha256::digest(&bytes)

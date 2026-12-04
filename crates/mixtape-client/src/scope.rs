@@ -9,7 +9,10 @@
 //! 3. Source repositories and their remotes/metadata are unchanged (every source matches
 //!    `state.last_sources` in every field other than `commit` and `tree`, and upgraded
 //!    clients without `last_sources` fail closed until an owner-signed update is applied).
-//! 4. Every added, modified, deleted, or mode-changed path between the previously applied
+//! 4. The mixtaped builds it names are unchanged (`manifest.client_builds ==
+//!    state.last_client_builds`): swapping the client binary runs new code on every machine,
+//!    so it always needs the owner's passkey (decision "Signed self-updating mixtaped").
+//! 5. Every added, modified, deleted, or mode-changed path between the previously applied
 //!    tree and the newly fetched verified tree passes [`mixtape_fs::review::routine_diff_reasons`]
 //!    (strict path allow-list, no case collisions, mode `100644` only, NUL-free UTF-8 `<= 1 MiB`,
 //!    no shebangs or executable/code extensions, strict frontmatter key allow-lists and YAML
@@ -53,6 +56,12 @@ pub fn check_manifest(manifest: &Manifest, state: &State) -> Result<(), String> 
     if manifest.projects != state.last_projects {
         return Err(
             "delegated updates cannot add, remove, or repoint project remotes; tap your passkey on the hub to send this update"
+                .to_owned(),
+        );
+    }
+    if manifest.client_builds != state.last_client_builds {
+        return Err(
+            "this delegated update changes mixtaped client builds (requires a passkey tap); tap your passkey on the hub to send this update"
                 .to_owned(),
         );
     }

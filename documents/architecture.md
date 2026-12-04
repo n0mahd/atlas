@@ -14,7 +14,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | Sign-in, sessions, passkeys | `crates/mixtape-web/src/auth.rs`, `crates/mixtape-signer/src/lib.rs`; who a request is from: `crates/mixtape-tailscale/src/lib.rs` |
 | Sending an update | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/delegation.rs` (routine delegation for the owner's chosen key lifetime), `crates/mixtape-web/src/release.rs`, `crates/mixtape-core/src/release.rs`, `crates/mixtape-fs/src/review.rs` (what an update changes, for the check before sending, routine delegation scope, and Local Mixtape) |
 | Pairing and installing on a machine | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/clients.rs` (who a paired machine is), `crates/mixtape-web/src/install.rs`, `crates/mixtape-client/src/ssh.rs` (`mixtaped machines add`) |
-| What mixtaped does on a machine | `crates/mixtape-client/src/pass.rs` (one run), `crates/mixtape-client/src/scope.rs` (delegated routine-only enforcement), `crates/mixtape-client/src/clock.rs` (whether the clock can judge a delegation's expiry), `crates/mixtape-client/src/plan.rs`, `crates/mixtape-client/src/apply.rs` |
+| What mixtaped does on a machine | `crates/mixtape-client/src/pass.rs` (one run), `crates/mixtape-client/src/self_update.rs` (swapping in the mixtaped build the owner signed, with rollback), `crates/mixtape-client/src/scope.rs` (delegated routine-only enforcement), `crates/mixtape-client/src/clock.rs` (whether the clock can judge a delegation's expiry), `crates/mixtape-client/src/plan.rs`, `crates/mixtape-client/src/apply.rs` |
 | How a machine hears of a new update at once | `crates/mixtape-web/src/events.rs` (`GET /api/events`: the newest number only), `crates/mixtape-client/src/wake.rs` (`mixtaped wake`, which starts a pass with a fixed command), `deploy/mixtaped-wake.service` |
 | How a machine gets the pinned files | `crates/mixtape-web/src/trees.rs` (hub side), `crates/mixtape-client/src/sources.rs` (machine side), the pack and tree-validation functions in `crates/mixtape-git/src/lib.rs` |
 | How one agent's config is written | `crates/mixtape-harness/src/lib.rs` and that format's module; golden files in `crates/mixtape-harness/tests/` |
@@ -232,6 +232,11 @@ cross-machine memory return"). A machine never commits.
   run, and auto-update never applies edited, conflicted, flagged or executable skills
   without owner review (decision 0030 and "Updatable skills").
 - mixtaped runs as a user service, never as root, and never executes content it receives.
+  The one binary it runs is a mixtaped build whose SHA-256 an owner-signed update names
+  for its target (`Manifest::client_builds`), checked before it is made runnable; a
+  delegated update can't change those digests, and a build that fails its first run is
+  rolled back to the previous one (`crates/mixtape-client/src/self_update.rs`, decision
+  "Signed self-updating mixtaped").
   A local stdio MCP server starts, and a hook is installed, only if it arrived in a
   signed release (decisions 0009, 0010).
 - The hub serves an MCP server through its gateway, and starts a hub-run one, only from
@@ -242,7 +247,8 @@ cross-machine memory return"). A machine never commits.
   (decision 0040).
 - A machine trusts the hub once, at pairing: the installer and the mixtaped build come
   from the hub, checked only against the hub's own checksum, and the owner keys a
-  machine will accept arrive then.
+  machine will accept arrive then. After that a machine runs only the mixtaped build whose
+  digest an update those keys signed names.
 - MCP keys never leave the hub. They are age files in the hub's keystore, read only into
   `Secret<T>`, and the gateway adds each one only to requests for its own server, at the
   URL in the signed config (no redirects), or to its hub-run server's environment. Agents
@@ -363,6 +369,8 @@ dependencies are declared once, in the workspace `Cargo.toml`. `deploy/get.sh` a
 `deploy/install.sh` check `SHA256SUMS` from the same release before installing anything
 (catching corrupted or mismatched files; the trust root is the release and
 `deploy/get.sh` on `main`).
+Paired machines take a newer mixtaped only by a digest the owner's passkey signed
+(decision "Signed self-updating mixtaped").
 Planned: signing release binaries with a separate owner key, and verifying
 signatures/attestations automatically in the installers.
 
@@ -408,6 +416,7 @@ Ubuntu, Debian and Arch machines under KVM, against the same throwaway hub and o
 | A hub-run server's own folder | `<state>/mcp-servers/<name>/`: `home` (its `HOME` and download cache) and `work` (where it starts); the only part of the hub's files it sees |
 | Proposals from machines | `<state>/proposals.json` on the hub (0600), out of git: the content until the owner decides, then only the record |
 | Notes a machine already sent | `~/.local/state/mixtape-client/memory-returned.json` (0600): keys only |
+| mixtaped builds on a machine | `~/.local/lib/mixtape/versions/<sha256-16>/mixtaped` (with `.install-complete`), `current` and `previous` links to them, `~/.local/bin/mixtaped` linking to `current`; how the last swap went in `~/.local/state/mixtape-client/update-state.json` (0600) |
 | A machine's gateway token | `~/.local/state/mixtape-client/gateway/` on each machine (0600): the token in the three forms agents read it in; agents' configs name the files |
 | Projects, machines | `mixtape.toml` in the hub's data repo |
 

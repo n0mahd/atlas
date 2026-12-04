@@ -5,6 +5,8 @@
 //! fetched from git matches the pinned trees. The hub can't sign, so a compromised hub
 //! can't push changes. Pure types and rules here; signing and checking live in adapters.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::kernel::{Slug, TreeHash};
@@ -353,6 +355,50 @@ pub struct Manifest {
     /// Omitted when `None` for full backward compatibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegations_not_before: Option<u64>,
+    /// The mixtaped builds machines should run, by target ([`CLIENT_TARGETS`]). Only the
+    /// owner's passkey changes them: a delegated update carries the previous ones forward
+    /// unchanged, and machines refuse one that doesn't. Left out when empty, so updates
+    /// without builds keep their bytes; older clients ignore the field.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub client_builds: BTreeMap<String, ClientBuild>,
+}
+
+/// The machines mixtaped is built for, as they name a build (`mixtaped-<target>` in the
+/// hub's `dist/` folder) and as keys of [`Manifest::client_builds`].
+pub const CLIENT_TARGETS: [&str; 4] = [
+    "linux-x86_64",
+    "linux-aarch64",
+    "macos-aarch64",
+    "macos-x86_64",
+];
+
+/// One mixtaped build an update names, by the SHA-256 of its exact bytes. Only an update the
+/// owner's passkey signed may change these (decision "Signed self-updating mixtaped"): a
+/// machine swaps its own client only for a build whose digest the owner signed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientBuild {
+    /// 64 lowercase hex digits.
+    pub sha256: String,
+    /// The build's version, when the hub knows it. Shown only; the digest is what counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+impl ClientBuild {
+    /// The first 16 hex digits, the name of the build's folder on a machine.
+    #[must_use]
+    pub fn prefix(&self) -> &str {
+        self.sha256.get(..16).unwrap_or(&self.sha256)
+    }
+}
+
+/// Whether `text` is a SHA-256 in the form [`ClientBuild::sha256`] holds.
+#[must_use]
+pub fn is_sha256_hex(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// The remote as machines may see it in an update. A user name alone is dropped from
@@ -440,12 +486,17 @@ pub enum ReleaseRejected {
     DuplicateSource,
     #[error("release was signed for hub {got}, not {expected}")]
     WrongHub { expected: String, got: String },
+    #[error("release names a mixtaped build for an unknown target {0:?}")]
+    UnknownClientTarget(String),
+    #[error("release names a mixtaped build for {0} whose SHA-256 isn't 64 lowercase hex digits")]
+    BadClientDigest(String),
 }
 
 impl Manifest {
     /// The rules a client applies after the signature checks out: a format it knows,
     /// the hub it paired with, a number above the last one it applied (no replays or
-    /// rollbacks), at least one key, and each source once.
+    /// rollbacks), at least one key, each source once, and client builds only for known
+    /// targets with well-formed digests.
     ///
     /// # Errors
     /// The first rule the release breaks.
@@ -474,6 +525,14 @@ impl Manifest {
         ids.sort();
         if ids.windows(2).any(|w| w[0] == w[1]) {
             return Err(ReleaseRejected::DuplicateSource);
+        }
+        for (target, build) in &self.client_builds {
+            if !CLIENT_TARGETS.contains(&target.as_str()) {
+                return Err(ReleaseRejected::UnknownClientTarget(target.clone()));
+            }
+            if !is_sha256_hex(&build.sha256) {
+                return Err(ReleaseRejected::BadClientDigest(target.clone()));
+            }
         }
         Ok(())
     }
@@ -574,6 +633,7 @@ mod tests {
             }],
             projects: Vec::new(),
             delegations_not_before: None,
+            client_builds: BTreeMap::new(),
         }
     }
 
@@ -830,6 +890,70 @@ mod tests {
         let rev_json = serde_json::to_string(&m_rev).unwrap();
         assert!(rev_json.contains(r#""delegations_not_before":1700000500"#));
         assert_eq!(serde_json::from_str::<Manifest>(&rev_json).unwrap(), m_rev);
+    }
+
+    #[test]
+    fn client_builds_are_left_out_when_empty_and_checked_when_present() {
+        let m = manifest(3);
+        let json = serde_json::to_string(&m).unwrap();
+        assert!(!json.contains("client_builds"), "{json}");
+        assert_eq!(json, OLD, "an update without builds keeps its bytes");
+
+        let mut m = manifest(4);
+        m.client_builds.insert(
+            "linux-x86_64".into(),
+            ClientBuild {
+                sha256: "ab".repeat(32),
+                version: None,
+            },
+        );
+        let json = serde_json::to_string(&m).unwrap();
+        assert!(
+            json.ends_with(&format!(
+                r#""client_builds":{{"linux-x86_64":{{"sha256":"{}"}}}}}}"#,
+                "ab".repeat(32)
+            )),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<Manifest>(&json).unwrap(), m);
+        // An older client reads the same bytes and ignores the field.
+        let old: OldManifest = serde_json::from_str(&json).unwrap();
+        assert_eq!(old.number, 4);
+        assert!(m.check("https://hub.example", None).is_ok());
+        assert_eq!(m.client_builds["linux-x86_64"].prefix(), "abababababababab");
+
+        let mut bad = m.clone();
+        bad.client_builds.insert(
+            "windows-x86_64".into(),
+            ClientBuild {
+                sha256: "ab".repeat(32),
+                version: None,
+            },
+        );
+        assert_eq!(
+            bad.check("https://hub.example", None),
+            Err(ReleaseRejected::UnknownClientTarget(
+                "windows-x86_64".into()
+            ))
+        );
+        for digest in [
+            "AB".repeat(32),
+            "ab".repeat(31),
+            "zz".repeat(32),
+            String::new(),
+        ] {
+            let mut bad = m.clone();
+            bad.client_builds
+                .get_mut("linux-x86_64")
+                .unwrap()
+                .sha256
+                .clone_from(&digest);
+            assert_eq!(
+                bad.check("https://hub.example", None),
+                Err(ReleaseRejected::BadClientDigest("linux-x86_64".into())),
+                "{digest}"
+            );
+        }
     }
 
     #[test]

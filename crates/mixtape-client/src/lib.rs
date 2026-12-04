@@ -8,7 +8,8 @@
 //! for the hub ([`report`]). [`pass`] strings them together. After a run that reached the
 //! hub, Claude Code's notes Mixtape lacks go back to it as proposals ([`memory_return`],
 //! [`outbox`]). [`wake`] listens to the hub and starts a pass as soon as a newer update is
-//! stored. Nothing here runs content it receives.
+//! stored. Nothing here runs content it receives; the one binary it ever runs is a
+//! mixtaped build whose digest the owner's passkey signed ([`self_update`]).
 
 pub mod apply;
 pub mod bring;
@@ -34,6 +35,7 @@ pub mod projects;
 pub mod release;
 pub mod report;
 pub mod scope;
+pub mod self_update;
 pub mod sources;
 pub mod ssh;
 pub mod tree;

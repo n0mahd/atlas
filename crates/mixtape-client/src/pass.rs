@@ -355,6 +355,7 @@ fn run_checked(
             next.owner_keys = manifest.owner_keys;
             next.last_projects = manifest.projects;
             next.last_sources = manifest.sources;
+            next.last_client_builds = manifest.client_builds;
             if let Some(cutoff) = manifest.delegations_not_before {
                 next.delegations_not_before = Some(
                     next.delegations_not_before

@@ -1398,6 +1398,51 @@ mod tests {
         );
     }
 
+    /// A new mixtaped build is never routine: background sync carries the builds the last
+    /// update named forward and never takes new ones from `dist`, which wait for a tap.
+    #[tokio::test]
+    async fn background_sync_never_sends_a_new_mixtaped_build() {
+        let hub = SendHub::new();
+        seed_owner_v1(&hub).await;
+        let signed = hub.latest_manifest().client_builds;
+        assert!(signed.contains_key("linux-x86_64"), "{signed:?}");
+        let _ = unlock(&hub).await;
+
+        let dist = hub.home.join("state/dist");
+        std::fs::write(dist.join("mixtaped-linux-x86_64"), b"a newer build").unwrap();
+        std::fs::write(dist.join("mixtaped-macos-aarch64"), b"a mac build").unwrap();
+        std::fs::write(hub.knowledge.join("AGENTS.md"), "# Routine change\n").unwrap();
+        git(&hub.knowledge, &["add", "AGENTS.md"]);
+        git(
+            &hub.knowledge,
+            &["commit", "-q", "-m", "routine\n\nMixtape-Change: hub"],
+        );
+        let outcome = crate::distribute::try_auto_release(&hub.state).await;
+        assert!(
+            matches!(outcome, crate::distribute::AutoReleaseOutcome::Released(2)),
+            "{outcome:?}"
+        );
+        let m2 = hub.latest_manifest();
+        assert!(hub.writer().releases.get(2).unwrap().delegated.is_some());
+        assert_eq!(
+            m2.client_builds, signed,
+            "the signed builds, carried forward"
+        );
+        let note = crate::distribute::builds_waiting(&hub.state).await.unwrap();
+        assert!(note.contains("linux-x86_64, macos-aarch64"), "{note}");
+
+        // The next passkey-signed update names them.
+        hub.send_all().await;
+        let m3 = hub.latest_manifest();
+        assert_ne!(m3.client_builds, signed);
+        assert_eq!(m3.client_builds.len(), 2);
+        assert!(
+            crate::distribute::builds_waiting(&hub.state)
+                .await
+                .is_none()
+        );
+    }
+
     #[tokio::test]
     async fn m5_hub_serves_tree_for_already_stored_expired_delegated_release() {
         let hub = SendHub::new();
@@ -1443,6 +1488,7 @@ mod tests {
             owner_keys: hub.writer().signer.owner_keys(),
             projects: Vec::new(),
             delegations_not_before: None,
+            client_builds: std::collections::BTreeMap::new(),
         };
         let m2_bytes = serde_json::to_vec(&m2).unwrap();
         let m2_digest: [u8; 32] = sha2::Sha256::digest(&m2_bytes).into();

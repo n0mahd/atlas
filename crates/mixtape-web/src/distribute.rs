@@ -261,6 +261,31 @@ async fn changes_since_sent(s: &AppState) -> Option<Waiting> {
     .ok()
 }
 
+/// New mixtaped builds in the hub's `dist` folder that the latest update doesn't name yet,
+/// in a calm line: they reach machines only with the next update the owner's passkey signs,
+/// never through background sync (decision "Signed self-updating mixtaped"). None before
+/// the first update, which names whatever is there.
+pub(crate) async fn builds_waiting(s: &AppState) -> Option<String> {
+    let w = s.writer.as_ref()?;
+    let latest = w.releases.latest().and_then(|r| decode_manifest(&r))?;
+    let dist = w.state_dir.join("dist");
+    let targets = tokio::task::spawn_blocking(move || {
+        release::builds_to_send(&release::client_builds(&dist), &latest.client_builds)
+    })
+    .await
+    .ok()?;
+    match targets.as_slice() {
+        [] => None,
+        [one] => Some(format!(
+            "A new mixtaped build for {one} is ready. It goes out with your next passkey-signed update."
+        )),
+        many => Some(format!(
+            "New mixtaped builds for {} are ready. They go out with your next passkey-signed update.",
+            many.join(", ")
+        )),
+    }
+}
+
 /// Whether this machine's agents show what the owner asked for, so a difference there is
 /// worth flagging: an update has been sent, mixtaped on the hub's own machine reported
 /// applying the latest one, and no saved change waits to be sent. Until then every
@@ -432,6 +457,9 @@ fn prepare(
     .into_iter()
     .flatten()
     .max();
+    // Only an update the owner's passkey signs names new mixtaped builds; the check page
+    // lists any that change (decision "Signed self-updating mixtaped").
+    manifest.client_builds = release::client_builds(&writer.state_dir.join("dist"));
     notes.extend(
         skipped
             .iter()
@@ -501,6 +529,7 @@ async fn build_pending(
                 && p.owner_keys == manifest.owner_keys
                 && p.projects == manifest.projects
                 && p.delegations_not_before == manifest.delegations_not_before
+                && p.client_builds == manifest.client_builds
         })
     {
         return Ok(Built::Nothing(note));
@@ -961,6 +990,10 @@ fn run_auto_release(
         Err(e) => return AutoReleaseOutcome::NeedsPasskey(vec![e]),
     };
     candidate.delegations_not_before = previous.delegations_not_before;
+    // A new mixtaped build runs new code on every machine: never routine. Background sync
+    // carries the builds the last update named forward and never takes them from `dist`;
+    // machines refuse a delegated update that changes them (`mixtape_client::scope`).
+    candidate.client_builds.clone_from(&previous.client_builds);
 
     if candidate.projects != previous.projects {
         return AutoReleaseOutcome::NeedsPasskey(vec![
@@ -1086,7 +1119,7 @@ pub(crate) async fn review_build(
 }
 
 /// The check page's section numerals, in order of the sections shown.
-const SECTION_NUMS: [&str; 4] = ["I", "II", "III", "IV"];
+const SECTION_NUMS: [&str; 5] = ["I", "II", "III", "IV", "V"];
 
 /// The check page: each new or changed hook in full, read from exactly the commits the
 /// update pins, with Send (the passkey tap) and Not now.
@@ -1127,6 +1160,7 @@ pub(crate) async fn review_page(
         mcp: p.review.mcp.clone(),
         keys: p.review.keys.clone(),
         trusted: p.review.trusted.clone(),
+        builds: p.review.builds.clone(),
         others: crate::views::OthersView::of(&p.review.others),
         flagged: p
             .review
@@ -1137,11 +1171,16 @@ pub(crate) async fn review_page(
                 risk: crate::views::Risk::of(&f.flags),
             })
             .collect(),
+        builds_num: "",
         hooks_num: "",
         mcp_num: "",
         flagged_num: "",
     };
     let mut n = usize::from(!page.keys.is_empty() || !page.trusted.is_empty());
+    if !page.builds.is_empty() {
+        page.builds_num = SECTION_NUMS[n];
+        n += 1;
+    }
     if page.show_hooks() {
         page.hooks_num = SECTION_NUMS[n];
         n += 1;
@@ -2173,7 +2212,7 @@ pub(crate) mod tests {
             Self { state, app, ..self }
         }
 
-        fn latest_manifest(&self) -> Manifest {
+        pub(crate) fn latest_manifest(&self) -> Manifest {
             super::decode_manifest(&self.writer().releases.latest().unwrap()).unwrap()
         }
     }
@@ -2774,6 +2813,62 @@ pub(crate) mod tests {
             .collect();
         names.sort();
         assert_eq!(names, vec!["Laptop", "Phone"]);
+    }
+
+    /// An update the passkey signs names the mixtaped builds in `dist` by digest; a new one
+    /// alone is worth sending, is said calmly on Home and Settings until then, and is shown
+    /// on the check page before the tap.
+    #[tokio::test]
+    async fn a_new_mixtaped_build_is_named_shown_before_the_tap_and_signed() {
+        let hub = SendHub::new();
+        hub.send_all().await;
+        let hex = |b: &[u8]| sha256_hex(std::str::from_utf8(b).unwrap());
+        let first = hub.latest_manifest().client_builds;
+        assert_eq!(first.len(), 1);
+        assert_eq!(first["linux-x86_64"].sha256, hex(b"build"));
+        assert!(super::builds_waiting(&hub.state).await.is_none());
+
+        let dist = hub.home.join("state/dist");
+        std::fs::write(dist.join("mixtaped-linux-x86_64"), b"build two").unwrap();
+        std::fs::write(dist.join("mixtaped-macos-aarch64"), b"mac").unwrap();
+        let note = "New mixtaped builds for linux-x86_64, macos-aarch64 are ready. They go out with your next passkey-signed update.";
+        assert_eq!(
+            super::builds_waiting(&hub.state).await.as_deref(),
+            Some(note)
+        );
+        for page in ["/", "/settings"] {
+            let (status, html) = call(&hub.app, hub.get(page)).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(html.contains(note), "{page}: {html}");
+        }
+
+        let opts = hub.start("").await;
+        let (id, page) = review_page(&hub, &opts).await;
+        assert!(page.contains("mixtaped builds"), "{page}");
+        let short = |b: &[u8]| hex(b)[..12].to_owned();
+        assert!(
+            page.contains(&format!(
+                "New build {} (was {})",
+                short(b"build two"),
+                short(b"build")
+            )),
+            "{page}"
+        );
+        assert!(
+            page.contains(&format!("New build {}", short(b"mac"))),
+            "{page}"
+        );
+        assert!(page.contains(r#"data-build="macos-aarch64""#), "{page}");
+        let opts = hub.start(&id).await;
+        assert!(opts["challenge"].is_string(), "{opts}");
+        let (status, body) = hub.sign(&id).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let signed = hub.latest_manifest().client_builds;
+        assert_eq!(signed["linux-x86_64"].sha256, hex(b"build two"));
+        assert_eq!(signed["macos-aarch64"].sha256, hex(b"mac"));
+        assert!(super::builds_waiting(&hub.state).await.is_none());
+        let (_, html) = call(&hub.app, hub.get("/")).await;
+        assert!(!html.contains("mixtaped build"), "{html}");
     }
 
     #[tokio::test]
@@ -4264,6 +4359,7 @@ pub(crate) mod tests {
             owner_keys: hub.writer().signer.owner_keys(),
             projects: Vec::new(),
             delegations_not_before: None,
+            client_builds: std::collections::BTreeMap::new(),
         };
         let forged_signed = super::SignedRelease::owner(
             99,

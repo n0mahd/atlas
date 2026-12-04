@@ -787,11 +787,14 @@ pub(crate) struct SendReviewPage {
     pub mcp: Vec<review::McpChange>,
     pub keys: Vec<review::KeyChange>,
     pub trusted: Vec<String>,
+    /// mixtaped builds machines will swap in, or stop being given.
+    pub builds: Vec<review::BuildChange>,
     pub others: Option<views::OthersView>,
     /// New or changed files the content scanner flags.
     pub flagged: Vec<FlaggedFileView>,
-    /// Section numerals: hooks, then MCP servers, then flagged files (after Passkeys when
-    /// shown).
+    /// Section numerals: mixtaped builds, hooks, then MCP servers, then flagged files
+    /// (after Passkeys when shown).
+    pub builds_num: &'static str,
     pub hooks_num: &'static str,
     pub mcp_num: &'static str,
     pub flagged_num: &'static str,
@@ -809,7 +812,10 @@ impl SendReviewPage {
     /// listed.
     pub(crate) fn show_hooks(&self) -> bool {
         !self.hooks.is_empty()
-            || (self.keys.is_empty() && self.mcp.is_empty() && self.flagged.is_empty())
+            || (self.keys.is_empty()
+                && self.builds.is_empty()
+                && self.mcp.is_empty()
+                && self.flagged.is_empty())
     }
 }
 
@@ -1000,6 +1006,14 @@ async fn overview(
     let mut from = proposal_review::home_notices(&s);
     from.append(&mut v.notices);
     v.notices = from;
+    // New mixtaped builds wait for the passkey, never for background sync.
+    if let Some(text) = distribute::builds_waiting(&s).await {
+        v.notices.push(views::Notice {
+            text,
+            href: "/settings#updates".to_owned(),
+            action: "Send",
+        });
+    }
     let held = s.updates.review_items().await;
     // Until the first update is signed, Get started's Send is the step that matters.
     let sync = delegation::SyncView::of(&s, page.signed_in).filter(|v| !v.first);

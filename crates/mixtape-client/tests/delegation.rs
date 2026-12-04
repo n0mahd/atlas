@@ -400,6 +400,68 @@ fn key_rotation_is_refused_under_delegation() {
     assert_delegated_refused(&mut w, &r2, NOW + 10, "owner passkeys", "key rotation");
 }
 
+/// Swapping the client binary runs new code on every machine, so a delegated update may
+/// never add, change or drop a mixtaped build; one that carries the owner-signed builds
+/// forward unchanged applies.
+#[test]
+fn a_change_to_mixtaped_builds_is_refused_under_delegation() {
+    use mixtape_core::release::ClientBuild;
+    let build = |c: char| ClientBuild {
+        sha256: c.to_string().repeat(64),
+        version: None,
+    };
+    let key = Key::new(1, "laptop");
+    let mut w = World::new(&key);
+    let mut m1 = Manifest {
+        created: NOW,
+        ..w.manifest(1, &[&key])
+    };
+    m1.client_builds.insert("linux-x86_64".into(), build('a'));
+    let p1 = run_at(&mut w, &signed(&m1, &key), NOW);
+    assert!(!p1.failed, "{:?}", p1.problems);
+    assert_eq!(
+        w.state.last_client_builds, m1.client_builds,
+        "an owner-signed update's builds are kept as the trusted ones"
+    );
+    let del_key = delegate_key(42);
+
+    let base = w.manifest(2, &[&key]);
+    let changed = |builds: &[(&str, char)]| {
+        let mut m = Manifest {
+            created: NOW + 10,
+            ..base.clone()
+        };
+        m.client_builds = builds
+            .iter()
+            .map(|(t, c)| ((*t).to_owned(), build(*c)))
+            .collect();
+        sign_delegated(&m, &key, &del_key, NOW, NOW + 3600)
+    };
+    for (label, builds) in [
+        ("changed build", vec![("linux-x86_64", 'b')]),
+        (
+            "added build",
+            vec![("linux-x86_64", 'a'), ("macos-aarch64", 'c')],
+        ),
+        ("removed build", vec![]),
+    ] {
+        let r2 = changed(&builds);
+        assert_delegated_refused(
+            &mut w,
+            &r2,
+            NOW + 10,
+            "changes mixtaped client builds (requires a passkey tap)",
+            label,
+        );
+    }
+
+    let r2 = changed(&[("linux-x86_64", 'a')]);
+    let p2 = run_at(&mut w, &r2, NOW + 10);
+    assert!(!p2.failed, "carried forward unchanged: {:?}", p2.problems);
+    assert_eq!(w.state.last_applied, Some(2));
+    assert_eq!(w.state.last_client_builds, m1.client_builds);
+}
+
 #[test]
 fn project_remote_change_is_refused_under_delegation() {
     let (mut w, owner, del_key) = bootstrap_owner_v1();
@@ -1081,6 +1143,7 @@ fn m4_owner_release_revocation_epoch_rejects_earlier_delegations_on_client() {
     let m2 = Manifest {
         created: NOW + 500,
         delegations_not_before: Some(NOW + 500),
+        client_builds: std::collections::BTreeMap::new(),
         ..w.manifest(2, &[&owner])
     };
     let p2 = run_at(&mut w, &signed(&m2, &owner), NOW + 500);

@@ -2,12 +2,15 @@
 //! machines use, keep signed ones, and hand the latest to paired clients. The hub never
 //! signs (decisions 0007, 0022).
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 use mixtape_core::kernel::TreeHash;
 use mixtape_core::release::{
-    CommitId, FORMAT, Manifest, OwnerKey, ProjectRef, SignedRelease, Source, SourceId,
-    without_credentials,
+    CLIENT_TARGETS, ClientBuild, CommitId, FORMAT, Manifest, OwnerKey, ProjectRef, SignedRelease,
+    Source, SourceId, without_credentials,
 };
 use mixtape_fs::Sources;
 use mixtape_verify::VerifiedRelease;
@@ -97,8 +100,93 @@ pub fn build(
         owner_keys,
         projects,
         delegations_not_before: None,
+        client_builds: std::collections::BTreeMap::new(),
     };
     Ok((manifest, skipped))
+}
+
+/// The mixtaped builds in the hub's `dist` folder (`mixtaped-<target>`), by target with
+/// their SHA-256: what an update the owner's passkey signs names for machines to run
+/// (decision "Signed self-updating mixtaped"). Only owner-signed updates take them from here;
+/// a delegated one carries the last signed update's forward. Each file is hashed again
+/// only when its size or modification time changes.
+#[must_use]
+pub fn client_builds(dist: &Path) -> BTreeMap<String, ClientBuild> {
+    type Seen = HashMap<PathBuf, (u64, SystemTime, String)>;
+    static SEEN: OnceLock<Mutex<Seen>> = OnceLock::new();
+    let seen = SEEN.get_or_init(Mutex::default);
+    let mut out = BTreeMap::new();
+    for target in CLIENT_TARGETS {
+        let path = dist.join(format!("mixtaped-{target}"));
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let known = seen.lock().ok().and_then(|map| {
+            map.get(&path)
+                .filter(|(len, at, _)| *len == meta.len() && *at == modified)
+                .map(|(_, _, sha)| sha.clone())
+        });
+        let sha = if let Some(sha) = known {
+            sha
+        } else {
+            let Ok(sha) = sha256_file(&path) else {
+                continue;
+            };
+            if let Ok(mut map) = seen.lock() {
+                map.insert(path, (meta.len(), modified, sha.clone()));
+            }
+            sha
+        };
+        out.insert(
+            target.to_owned(),
+            ClientBuild {
+                sha256: sha,
+                version: None,
+            },
+        );
+    }
+    out
+}
+
+fn sha256_file(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().iter().fold(String::new(), |mut s, b| {
+        use std::fmt::Write as _;
+        let _ = write!(s, "{b:02x}");
+        s
+    }))
+}
+
+/// Targets whose build in `dist` differs from what `signed` names, in words for the owner:
+/// "linux-x86_64", or empty when the latest signed update already names them all.
+#[must_use]
+pub fn builds_to_send(
+    dist: &BTreeMap<String, ClientBuild>,
+    signed: &BTreeMap<String, ClientBuild>,
+) -> Vec<String> {
+    CLIENT_TARGETS
+        .iter()
+        .filter(|t| dist.get(**t).map(|b| &b.sha256) != signed.get(**t).map(|b| &b.sha256))
+        .filter(|t| dist.contains_key(**t))
+        .map(|t| (*t).to_owned())
+        .collect()
 }
 
 fn project_remote(root: &Path) -> Result<String, String> {
@@ -363,6 +451,7 @@ mod tests {
                 owner_keys: Vec::new(),
                 projects: Vec::new(),
                 delegations_not_before: None,
+                client_builds: std::collections::BTreeMap::new(),
             })
         };
         assert!(store.latest().is_none());
@@ -383,6 +472,7 @@ mod tests {
             owner_keys: Vec::new(),
             projects: Vec::new(),
             delegations_not_before: None,
+            client_builds: std::collections::BTreeMap::new(),
         })
     }
 

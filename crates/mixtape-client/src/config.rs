@@ -4,7 +4,9 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use mixtape_core::release::{OwnerKey, ProjectRef, Source};
+use std::collections::BTreeMap;
+
+use mixtape_core::release::{ClientBuild, OwnerKey, ProjectRef, Source};
 use serde::{Deserialize, Serialize};
 
 use crate::fsx;
@@ -283,6 +285,10 @@ pub struct State {
     /// introduce a new source repo, drop one, or alter a source's remote or metadata.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub last_sources: Vec<Source>,
+    /// The mixtaped builds the last applied owner-signed release named, so a delegated
+    /// update cannot change them ([`crate::scope`]): swapping the client is never routine.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub last_client_builds: BTreeMap<String, ClientBuild>,
     /// Client-side delegation revocation epoch (Unix seconds). Advanced monotonically
     /// whenever an owner-signed release carries `delegations_not_before`; any delegated
     /// release whose delegation was issued before this timestamp is rejected.

@@ -270,6 +270,9 @@ pub struct Review {
     pub keys: Vec<KeyChange>,
     /// First update only: every passkey the machines will trust (listed, not a change).
     pub trusted: Vec<String>,
+    /// mixtaped builds machines will swap in or stop being given, against the last update.
+    /// None on the first update: machines run the builds they were installed from.
+    pub builds: Vec<BuildChange>,
     /// What else changed outside Mixtape (or since the last update), for the line on the page.
     pub others: Others,
     /// Everything counted that changed, however it was made, for the line beside the tap.
@@ -279,14 +282,15 @@ pub struct Review {
 }
 
 impl Review {
-    /// Whether the owner must look before signing: a hook, an MCP server or a trusted
-    /// passkey changes, or the scanner flags something new or changed. The page only
-    /// shows; Send stays.
+    /// Whether the owner must look before signing: a hook, an MCP server, a trusted
+    /// passkey or a mixtaped build changes, or the scanner flags something new or changed.
+    /// The page only shows; Send stays.
     #[must_use]
     pub fn needs_look(&self) -> bool {
         !self.hooks.is_empty()
             || !self.mcp.is_empty()
             || !self.keys.is_empty()
+            || !self.builds.is_empty()
             || !self.flagged.is_empty()
     }
 }
@@ -379,6 +383,75 @@ impl KeyChange {
     }
 }
 
+/// How an update changes one target's mixtaped build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildChangeKind {
+    /// Machines of this kind get a build they had none of.
+    Added,
+    /// Machines of this kind swap their mixtaped for another build.
+    Changed,
+    /// No build is named for this kind any more; machines keep the one they run.
+    Removed,
+}
+
+/// One target's mixtaped build an update names differently: a binary every such machine
+/// will run, so the owner always sees it before signing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuildChange {
+    /// `linux-x86_64` and the like.
+    pub target: String,
+    /// The first 12 hex digits of the SHA-256 named before, when there was one.
+    pub was: Option<String>,
+    /// The first 12 hex digits of the SHA-256 named now, unless it is removed.
+    pub now: Option<String>,
+    pub change: BuildChangeKind,
+}
+
+impl BuildChange {
+    /// "New build 1a2b3c4d5e6f (was 9f8e7d6c5b4a)".
+    #[must_use]
+    pub fn text(&self) -> String {
+        let now = self.now.as_deref().unwrap_or_default();
+        let was = self.was.as_deref().unwrap_or_default();
+        match self.change {
+            BuildChangeKind::Added => format!("New build {now}"),
+            BuildChangeKind::Changed => format!("New build {now} (was {was})"),
+            BuildChangeKind::Removed => format!("No build named (was {was}); machines keep theirs"),
+        }
+    }
+}
+
+/// The mixtaped builds that differ between two updates, by target.
+fn build_changes(previous: &Manifest, next: &Manifest) -> Vec<BuildChange> {
+    let short = |b: &mixtape_core::release::ClientBuild| b.sha256.chars().take(12).collect();
+    let mut targets: Vec<&String> = previous
+        .client_builds
+        .keys()
+        .chain(next.client_builds.keys())
+        .collect();
+    targets.sort();
+    targets.dedup();
+    targets
+        .into_iter()
+        .filter_map(|target| {
+            let was = previous.client_builds.get(target);
+            let now = next.client_builds.get(target);
+            let change = match (was, now) {
+                (None, Some(_)) => BuildChangeKind::Added,
+                (Some(a), Some(b)) if a.sha256 != b.sha256 => BuildChangeKind::Changed,
+                (Some(_), None) => BuildChangeKind::Removed,
+                _ => return None,
+            };
+            Some(BuildChange {
+                target: target.clone(),
+                was: was.map(short),
+                now: now.map(short),
+                change,
+            })
+        })
+        .collect()
+}
+
 /// The owner keys that differ between two updates. A key counts as the same only when its
 /// id, algorithm and public key all match.
 fn key_changes(previous: &Manifest, next: &Manifest) -> Vec<KeyChange> {
@@ -437,7 +510,7 @@ fn root_of(sources: &Sources, id: &SourceId) -> Option<PathBuf> {
 pub fn review(sources: &Sources, previous: Option<&Manifest>, next: &Manifest) -> Review {
     let mut out = Review::default();
     match previous {
-        Some(p) => out.keys = key_changes(p, next),
+        Some(p) => (out.keys, out.builds) = (key_changes(p, next), build_changes(p, next)),
         None => out.trusted = next.owner_keys.iter().map(|k| k.name.clone()).collect(),
     }
     let mut outside_known = true;
@@ -2345,6 +2418,77 @@ fn check_routine_blob(
 mod tests {
     use super::*;
 
+    /// A new mixtaped build is a binary every machine of that kind runs: the owner always
+    /// looks first. The first update names what machines were installed from: no change.
+    #[test]
+    fn a_changed_mixtaped_build_needs_a_look() {
+        use mixtape_core::release::ClientBuild;
+        let with = |builds: &[(&str, char)]| Manifest {
+            format: 1,
+            number: 1,
+            created: 0,
+            hub: "https://hub.test".to_owned(),
+            sources: Vec::new(),
+            owner_keys: Vec::new(),
+            projects: Vec::new(),
+            delegations_not_before: None,
+            client_builds: builds
+                .iter()
+                .map(|(t, c)| {
+                    (
+                        (*t).to_owned(),
+                        ClientBuild {
+                            sha256: c.to_string().repeat(64),
+                            version: None,
+                        },
+                    )
+                })
+                .collect(),
+        };
+        let before = with(&[("linux-x86_64", 'a'), ("macos-aarch64", 'c')]);
+        let none = Review {
+            builds: build_changes(&before, &before),
+            ..Review::default()
+        };
+        assert!(none.builds.is_empty() && !none.needs_look());
+
+        let after = with(&[("linux-x86_64", 'b'), ("linux-aarch64", 'd')]);
+        let r = Review {
+            builds: build_changes(&before, &after),
+            ..Review::default()
+        };
+        assert!(r.needs_look());
+        let texts: Vec<(String, String)> = r
+            .builds
+            .iter()
+            .map(|b| (b.target.clone(), b.text()))
+            .collect();
+        assert_eq!(
+            texts,
+            vec![
+                ("linux-aarch64".into(), "New build dddddddddddd".into()),
+                (
+                    "linux-x86_64".into(),
+                    "New build bbbbbbbbbbbb (was aaaaaaaaaaaa)".into()
+                ),
+                (
+                    "macos-aarch64".into(),
+                    "No build named (was cccccccccccc); machines keep theirs".into()
+                ),
+            ]
+        );
+
+        let sources = Sources {
+            home: std::path::PathBuf::from("/nowhere"),
+            knowledge: std::path::PathBuf::from("/nowhere/knowledge"),
+            public_skills: None,
+            projects: Vec::new(),
+        };
+        let first = review(&sources, None, &after);
+        assert!(first.builds.is_empty() && !first.needs_look());
+        assert_eq!(review(&sources, Some(&before), &after).builds, r.builds);
+    }
+
     #[test]
     fn hub_commits_are_known_by_subject() {
         assert!(hub_subject("Edit skill deploy in Mixtape"));
@@ -2391,6 +2535,7 @@ mod tests {
             owner_keys: Vec::new(),
             projects: Vec::new(),
             delegations_not_before: None,
+            client_builds: std::collections::BTreeMap::new(),
         };
         let r = review(&sources, None, &next);
         assert_eq!(r.hooks.len(), 1, "{:?}", r.hooks);

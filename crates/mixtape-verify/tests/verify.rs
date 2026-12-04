@@ -636,6 +636,7 @@ fn manifest_json(number: u64) -> Vec<u8> {
         owner_keys: Vec::new(),
         projects: Vec::new(),
         delegations_not_before: None,
+        client_builds: std::collections::BTreeMap::new(),
     })
     .unwrap()
 }
@@ -759,6 +760,7 @@ fn manifest_with_keys(number: u64, created: u64, keys: Vec<OwnerKey>) -> Vec<u8>
         owner_keys: keys,
         projects: Vec::new(),
         delegations_not_before: None,
+        client_builds: std::collections::BTreeMap::new(),
     })
     .unwrap()
 }

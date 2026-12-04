@@ -331,6 +331,7 @@ mod tests {
                 owner_keys: Vec::new(),
                 projects: Vec::new(),
                 delegations_not_before: None,
+                client_builds: std::collections::BTreeMap::new(),
             });
             self.writer().releases.save(&release).unwrap();
         }

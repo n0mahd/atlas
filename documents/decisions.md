@@ -2357,3 +2357,65 @@ moment a newer update is stored, without the hub gaining any way to tell a machi
 - Tests: `events::tests` (mixtape-web), `wake::tests` (mixtape-client), the installer's
   `install::tests`, and `e2e/journeys/distribute/wake.spec.mjs` (a Save reaches a listening
   machine within five seconds, by passkey and by delegation; unpairing ends the stream).
+
+## 0095 · 2026-12-04 · Signed self-updating mixtaped
+Machines upgrade their own client from the hub, and only to a build whose digest the
+owner's passkey signed. Swapping the binary runs new code on every machine, so it is never
+routine and never falls inside a background-sync delegation.
+- **The update names the builds.** `Manifest::client_builds` maps a target
+  (`linux-x86_64`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`) to the SHA-256 of a
+  build (`ClientBuild`); `Manifest::check` refuses an unknown target or a malformed digest.
+  Left out when empty, so updates without builds keep their bytes and older clients ignore
+  it (no `FORMAT` bump).
+- **Only a passkey tap changes them.** Send (and Send on save) hashes the
+  `mixtaped-<target>` files in `<state>/dist/` into the update (`mixtape_web::release::client_builds`,
+  re-hashed only when a file's size or time changes). Background sync carries the last
+  update's builds forward and never reads `dist/`. mixtaped keeps the builds of the last
+  owner-signed update it applied (`State::last_client_builds`) and `scope::check_manifest`
+  refuses any delegated update whose builds differ ("changes mixtaped client builds
+  (requires a passkey tap)"). A machine upgraded by hand from a build without the field
+  waits for one owner-signed update before taking delegated ones, as with `last_sources`.
+- **The owner sees every change first.** A build added, changed or removed against the last
+  update makes Send open Check before sending, which lists it by target with the first 12
+  hex digits of old and new (`mixtape_fs::review::BuildChange`). The first update names
+  what machines were installed from and lists nothing. Home's To review and Settings say
+  calmly when `dist/` holds builds the latest update doesn't name yet; a builds-only change
+  is worth sending on its own.
+- **On the machine** (`mixtape_client::self_update`, before the pass in `mixtaped run`):
+  when the verified update is the owner's (or, for a delegated one, the builds the last
+  owner-signed update named) and names a build for this target that isn't what
+  `~/.local/bin/mixtaped` leads to, mixtaped downloads `<hub>/install/mixtaped-<target>`
+  (64 MiB at most, no redirects) to a 0600 temp file, checks its SHA-256 before making it
+  runnable, moves it to `~/.local/lib/mixtape/versions/<sha256-16>/mixtaped` and writes
+  `.install-complete` last. The new build must answer `--version` within 5 seconds. The
+  build it replaces is kept in its own version folder first (copied from a plain
+  `~/.local/bin/mixtaped`), then `previous`, `current` and `~/.local/bin/mixtaped` (to
+  `current`) are each replaced in one step and `update-state.json` says `pending`. The new
+  build runs this pass (`mixtaped run --after-self-update`, which ends in success whenever
+  the pass ran to the end, whatever it found); on success the state says `ok`, every build
+  but `current` and `previous` is pruned and the old process exits without a report of its
+  own. On failure `current` goes back at once, the broken folder goes, the state says
+  `rolled_back` for that digest, and the old build runs the pass and reports the fault.
+- **Not again, and nothing when there's nothing to do.** A `rolled_back` digest isn't
+  tried again until an update names another; a download that didn't match is `refused`
+  and tried again after an hour (the hub serves new builds before the owner signs them).
+  Either stays a fault on Machines (`ProblemKind::Other`), said once in the log. When the
+  installed build is the signed one, or the update names none for this machine, the pass
+  writes nothing and asks the hub for nothing more (decision 0042). A
+  `~/.local/bin/mixtaped` that leads anywhere but `versions/` (a package, a build folder)
+  is never replaced.
+- **Which binary is "installed".** What `~/.local/bin/mixtaped` resolves to, not
+  `current_exe()`: the service runs that path, so on a machine set up by the install script
+  they are the same, and a developer's own build run by hand still updates the install the
+  timer uses. The systemd unit needs no change: `ProtectSystem=strict` leaves the home,
+  so `~/.local/lib/mixtape` and `~/.local/bin`, writable.
+- **What this doesn't cover.** The trust root is still the hub at pairing (the install
+  script's build is checked only against the hub's own checksum), builds aren't signed with
+  a separate key, and the hub can't tell a build's version (it never runs one).
+- Tests: `client_builds_are_left_out_when_empty_and_checked_when_present`
+  (`mixtape-core`), `crates/mixtape-client/tests/self_update.rs`,
+  `a_change_to_mixtaped_builds_is_refused_under_delegation`
+  (`crates/mixtape-client/tests/delegation.rs`), `a_changed_mixtaped_build_needs_a_look`
+  (`mixtape-fs`), `a_new_mixtaped_build_is_named_shown_before_the_tap_and_signed` and
+  `background_sync_never_sends_a_new_mixtaped_build` (`mixtape-web`), and
+  `e2e/journeys/distribute/self-update.spec.mjs`.
