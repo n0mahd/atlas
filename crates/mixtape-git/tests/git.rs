@@ -1077,11 +1077,40 @@ fn committed_tree(build: impl FnOnce(&Path)) -> (TempDir, String) {
     (src, tree)
 }
 
+/// A tree built straight through git's index so case-colliding entries can be created on
+/// case-insensitive filesystems (macOS APFS) as well as Linux.
+fn index_tree(entries: &[(&str, &str)]) -> (TempDir, String) {
+    let src = fixture();
+    let blob = src.path().join(".git/mixtape-test-blob");
+    for (rel, content) in entries {
+        fs::write(&blob, content).unwrap();
+        let oid = sh(src.path(), &["hash-object", "-w", ".git/mixtape-test-blob"])
+            .trim()
+            .to_owned();
+        sh(
+            src.path(),
+            &[
+                "-c",
+                "core.ignorecase=false",
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("100644,{oid},{rel}"),
+            ],
+        );
+    }
+    let _ = fs::remove_file(&blob);
+    let tree = sh(src.path(), &["-c", "core.ignorecase=false", "write-tree"])
+        .trim()
+        .to_owned();
+    (src, tree)
+}
+
 #[test]
 fn validate_tree_refuses_paths_that_collide_when_case_is_ignored() {
     use mixtape_git::TreeLimits;
-    let refused = |build: &dyn Fn(&Path)| {
-        let (src, tree) = committed_tree(build);
+    let refused = |entries: &[(&str, &str)]| {
+        let (src, tree) = index_tree(entries);
         let repo = Repo::open(src.path()).unwrap();
         match repo.validate_tree(&tree, TreeLimits::DEFAULT) {
             Err(GitError::UnsafeTree(why)) => why,
@@ -1089,40 +1118,24 @@ fn validate_tree_refuses_paths_that_collide_when_case_is_ignored() {
         }
     };
     // Two skill folders a Mac would check out as one.
-    let why = refused(&|root| {
-        for name in ["skills/Foo", "skills/foo"] {
-            fs::create_dir_all(root.join(name)).unwrap();
-            fs::write(root.join(name).join("SKILL.md"), name).unwrap();
-        }
-    });
+    let why = refused(&[
+        ("skills/Foo/SKILL.md", "skills/Foo"),
+        ("skills/foo/SKILL.md", "skills/foo"),
+    ]);
     assert!(why.contains("ignores case"), "{why}");
     // Two files differing only in case.
-    refused(&|root| {
-        fs::write(root.join("README.md"), "a").unwrap();
-        fs::write(root.join("readme.md"), "b").unwrap();
-    });
+    refused(&[("README.md", "a"), ("readme.md", "b")]);
     // A file and a folder of the same name, either way round.
-    refused(&|root| {
-        fs::write(root.join("Docs"), "a").unwrap();
-        fs::create_dir_all(root.join("docs")).unwrap();
-        fs::write(root.join("docs/x.md"), "b").unwrap();
-    });
-    refused(&|root| {
-        fs::create_dir_all(root.join("Docs/deep")).unwrap();
-        fs::write(root.join("Docs/deep/x.md"), "a").unwrap();
-        fs::write(root.join("docs"), "b").unwrap();
-    });
+    refused(&[("Docs", "a"), ("docs/x.md", "b")]);
+    refused(&[("Docs/deep/x.md", "a"), ("docs", "b")]);
 
     // Names that merely share a prefix, or folders of different case at different
     // depths, are fine.
-    let (src, tree) = committed_tree(|root| {
-        fs::create_dir_all(root.join("skills/foo")).unwrap();
-        fs::write(root.join("skills/foo/SKILL.md"), "a").unwrap();
-        fs::create_dir_all(root.join("skills/foo-bar")).unwrap();
-        fs::write(root.join("skills/foo-bar/SKILL.md"), "b").unwrap();
-        fs::create_dir_all(root.join("Notes/foo")).unwrap();
-        fs::write(root.join("Notes/foo/x.md"), "c").unwrap();
-    });
+    let (src, tree) = index_tree(&[
+        ("skills/foo/SKILL.md", "a"),
+        ("skills/foo-bar/SKILL.md", "b"),
+        ("Notes/foo/x.md", "c"),
+    ]);
     let repo = Repo::open(src.path()).unwrap();
     repo.validate_tree(&tree, TreeLimits::DEFAULT).unwrap();
 }
