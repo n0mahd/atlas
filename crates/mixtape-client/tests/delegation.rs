@@ -32,6 +32,40 @@ fn commit_file(dir: &Path, rel: &str, content: &str) {
     git(dir, &["commit", "-q", "-m", &format!("update {rel}")]);
 }
 
+/// Commits `rel` directly into the git index with exact casing so mixed-case and
+/// case-colliding trees can be created even on case-insensitive filesystems (macOS APFS).
+fn commit_index_file(dir: &Path, rel: &str, content: &str) {
+    let blob = dir.join(".git/mixtape-test-blob");
+    fs::write(&blob, content).unwrap();
+    let oid = git(dir, &["hash-object", "-w", ".git/mixtape-test-blob"]);
+    fs::remove_file(&blob).unwrap();
+    git(
+        dir,
+        &[
+            "-c",
+            "core.ignorecase=false",
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("100644,{oid},{rel}"),
+        ],
+    );
+    let tree = git(dir, &["-c", "core.ignorecase=false", "write-tree"]);
+    let parent = git(dir, &["rev-parse", "HEAD"]);
+    let commit = git(
+        dir,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &parent,
+            "-m",
+            &format!("update {rel}"),
+        ],
+    );
+    git(dir, &["update-ref", "HEAD", &commit]);
+}
+
 const NOW: u64 = 1_700_000_000;
 
 fn delegate_key(seed: u8) -> SigningKey {
@@ -760,7 +794,7 @@ fn h3_mixed_case_reserved_top_level_and_case_colliding_paths_are_refused() {
     {
         let (mut w, owner, del_key) = bootstrap_owner_v1();
         let k = w.knowledge_remote();
-        commit_file(&k, "Skills/notes/.mcp.json", "{}\n");
+        commit_index_file(&k, "Skills/notes/.mcp.json", "{}\n");
         refresh_knowledge_source(&mut w);
         let m2 = Manifest {
             created: NOW + 10,
@@ -774,8 +808,8 @@ fn h3_mixed_case_reserved_top_level_and_case_colliding_paths_are_refused() {
     {
         let (mut w, owner, del_key) = bootstrap_owner_v1();
         let k = w.knowledge_remote();
-        commit_file(&k, "skills/writing/Note.md", "A\n");
-        commit_file(&k, "skills/writing/note.md", "B\n");
+        commit_index_file(&k, "skills/writing/Note.md", "A\n");
+        commit_index_file(&k, "skills/writing/note.md", "B\n");
         refresh_knowledge_source(&mut w);
         let m2 = Manifest {
             created: NOW + 10,
