@@ -70,9 +70,14 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   Enforced by `crates/mixtape-web/tests/peer.rs` and `e2e/journeys/security/socket.spec.mjs`.
 - A red line on a Machines card is a fault to fix on that machine, nothing else: notes to
   bring in go to Home's To review, and hooks skipped where their script isn't go nowhere
-  (decision 0089). Enforced by
-  `machines_page_shows_only_machine_faults_never_imports_or_skipped_hooks` in
-  `crates/mixtape-web/src/views.rs` and
+  (decision 0089), routed by each problem's kind when mixtaped sends kinds and by its
+  words only for older builds; a machine merely quiet reads as asleep or offline, in muted
+  text (decision "Client versions, typed problem reports, and honest machine contact
+  state"). Enforced by
+  `machines_page_shows_only_machine_faults_never_imports_or_skipped_hooks`,
+  `typed_problems_are_routed_by_their_kind_not_their_words` and
+  `a_quiet_machine_is_asleep_unless_its_last_report_says_it_was_failing` in
+  `crates/mixtape-web/src/views.rs`, and
   `e2e/journeys/day-in-the-life/hooks-and-machines-day.spec.mjs`.
 - `mixtape-core` stays pure. Enforced by
   `crates/mixtape-core/tests/dependency_allowlist.rs`.
@@ -91,7 +96,9 @@ Roadmap after that, in order:
   build against its trusted owner keys before swapping it in atomically, keeps the
   previous binary, and rolls back if the new one fails its first pass. It matters more now
   that wire changes (such as a delegation with no expiry, decision "Configurable background
-  sync key lifetime") help only machines running the newer client.
+  sync key lifetime") help only machines running the newer client. The hub now knows which
+  build and protocol each machine runs (`clients.json`, `PROTOCOL_VERSION`) and names the
+  older ones; the self-update would act on that.
 
 ## Debt register
 Structure first, ranked by what it costs the next change (measured 2026-11-27 on the
@@ -415,13 +422,22 @@ Then the standing items:
   machine doesn't carry `.skill-lock.json` through git. Whether global lock records should
   also live inside `<knowledge>` (e.g. `mixtape/skill-sources.toml` or mirroring into
   Knowledge) is an open question.
-- A machine's report carries its problems as English sentences, and the hub reads meaning
-  back out of them by substring (`views::classify_client_message`, which keeps everything
-  but machine faults off the Machines page, decision 0089; and `views::paired` spotting a
-  refused delegated update that needs the passkey). A test pins the wordings the classifier
-  reads to `mixtape-client`'s source, and an unknown line counts as a fault, so a rewording
-  shows too much rather than hiding a fault. A small kind field on each reported problem
-  (`mixtape_core::distribution`) would end the matching.
+- A current mixtaped sends each problem's kind (`Report::problem_items`), and the hub
+  routes by it (`views::reported_lines`). Reports from mixtaped builds before protocol 2
+  carry only English sentences, which the hub still reads by substring
+  (`views::classify_client_message`, and `views::paired` for a refused delegated update);
+  a test pins those wordings to `mixtape-client`'s source, and an unknown line counts as a
+  fault. The fallback goes once no paired machine runs a build older than protocol 2. On
+  the client, kinds are attached where a problem is found, by its words in a side list
+  (`pass::Outcome::kinds`); most problem sources still return plain strings and are typed
+  `other` (a fault), which is right for routing but loses detail. Typed problem lists all
+  the way down would remove the side list.
+- The hub learns a machine couldn't reach it only from the report after the outage, so a
+  machine that never gets through again reads as asleep or offline unless its last report
+  had just come back from failing (decision "Client versions, typed problem reports, and
+  honest machine contact state"). `NetErrorKind` is read from the network library's error
+  text for DNS and TLS, which a library upgrade could reword; `http::tests` checks each
+  kind against real sockets.
 
 ## Open decisions (the owner's)
 - When the write logic moves out of `mixtape-web`, does it go into `mixtape-core` or a new

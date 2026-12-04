@@ -9,6 +9,10 @@ import { test, expect, shot, allowConsole } from "../../lib/owner.mjs";
 import { atHead, lastCommit } from "../../lib/catalog.mjs";
 import { press, remoteHead } from "../../lib/library.mjs";
 
+// Its own world: the hooks it creates must not reach other journeys that count the seeded
+// ones (worlds are per worker, so a shared one carries them into the next spec file).
+test.use({ worldOptions: { tag: "hook-editor" } });
+
 const REFUSED = /status of 409 \(Conflict\)/;
 const title = (page) => page.locator("header.masthead h1");
 const section = (page, name) => page.locator("section.section", { has: page.locator("h2", { hasText: name }) });

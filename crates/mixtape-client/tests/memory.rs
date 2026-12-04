@@ -78,6 +78,21 @@ fn a_folder_with_notes_mixtape_lacks_stays_and_is_reported() {
         "{:?}",
         pass.problems
     );
+    // The hub reads its kind, not its words: To review, never Machines (decision 0089).
+    let notes = pass
+        .report
+        .problem_items
+        .iter()
+        .find(|p| p.text.starts_with("2 notes in "))
+        .unwrap();
+    assert_eq!(
+        notes.kind,
+        mixtape_core::distribution::ProblemKind::NotesToBringIn {
+            count: 2,
+            folders: 1
+        }
+    );
+    assert!(!notes.kind.is_fault());
 }
 
 #[test]

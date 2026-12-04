@@ -43,6 +43,7 @@
       </select>
       <button class="button-plain" type="submit">Save</button>
     </form>
+    {% if !sy.older.is_empty() %}<p class="marginalia sync-older" role="note" data-older-clients{% if sy.never %} data-always{% endif %}{% if !sy.warns_older() %} hidden{% endif %}>{{ sy.older_note() }}</p>{% endif %}
     <div class="rule-cols">
       <div class="rule-col">
         <h3>Synced automatically while unlocked</h3>

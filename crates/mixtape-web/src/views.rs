@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use mixtape_core::catalog::{Catalog, ClaudeAgentsMd, MemoryKind, MemoryPage, Skill, SkillHome};
-use mixtape_core::distribution::{HarnessView, InstalledSkill, InstructionLink, ProjectView};
+use mixtape_core::distribution::{
+    HarnessView, InstalledSkill, InstructionLink, ProblemKind, ProjectView, Report,
+};
 use mixtape_core::kernel::{HarnessKind, Scope, Slug};
 use mixtape_core::scan::Flag;
 use mixtape_core::untrusted::{Markdown, Untrusted};
@@ -603,8 +605,8 @@ fn machine_notes(hub: &str, clients: &[crate::clients::Client]) -> Vec<Notice> {
             continue;
         }
         let Some(r) = &c.report else { continue };
-        for p in &r.problems {
-            let ClientMessage::NotesToBringIn(n) = classify_client_message(p) else {
+        for line in reported_lines(r) {
+            let ClientMessage::NotesToBringIn(n) = line.message else {
                 continue;
             };
             match by_machine
@@ -613,9 +615,9 @@ fn machine_notes(hub: &str, clients: &[crate::clients::Client]) -> Vec<Notice> {
             {
                 Some((_, notes, projects)) => {
                     *notes += n;
-                    *projects += 1;
+                    *projects += line.folders;
                 }
-                None => by_machine.push((&c.machine, n, 1)),
+                None => by_machine.push((&c.machine, n, line.folders)),
             }
         }
     }
@@ -1937,7 +1939,60 @@ pub enum ClientMessage {
     NotAFault,
 }
 
-/// What one reported line is; see [`ClientMessage`].
+/// One line a paired machine reported, and where it belongs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportedLine<'a> {
+    pub message: ClientMessage,
+    /// How many project memory folders a [`ClientMessage::NotesToBringIn`] covers.
+    pub folders: usize,
+    pub text: &'a str,
+    /// Its kind, when the machine's mixtaped sent kinds (protocol 2 and later).
+    pub kind: Option<&'a ProblemKind>,
+}
+
+/// Every problem in `report`, with where it belongs: by the kind mixtaped gave it when it
+/// gave kinds (`problem_items`), else, for an older mixtaped, by its words
+/// ([`classify_client_message`]).
+#[must_use]
+pub fn reported_lines(report: &Report) -> Vec<ReportedLine<'_>> {
+    if let Some(items) = report.typed_problems() {
+        return items
+            .iter()
+            .map(|p| {
+                let (message, folders) = match &p.kind {
+                    ProblemKind::NotesToBringIn { count, folders } => {
+                        (ClientMessage::NotesToBringIn(*count), *folders)
+                    }
+                    k if !k.is_fault() => (ClientMessage::NotAFault, 0),
+                    _ => (ClientMessage::Fault, 0),
+                };
+                ReportedLine {
+                    message,
+                    folders,
+                    text: &p.text,
+                    kind: Some(&p.kind),
+                }
+            })
+            .collect();
+    }
+    report
+        .problems
+        .iter()
+        .map(|text| {
+            let message = classify_client_message(text);
+            ReportedLine {
+                message,
+                folders: usize::from(matches!(message, ClientMessage::NotesToBringIn(_))),
+                text,
+                kind: None,
+            }
+        })
+        .collect()
+}
+
+/// What one reported line from an older mixtaped (no `problem_items`) is, read from its
+/// words; see [`ClientMessage`]. A current mixtaped's lines are read by their kind
+/// ([`reported_lines`]).
 #[must_use]
 pub fn classify_client_message(text: &str) -> ClientMessage {
     if let Some(n) = pending_notes(text) {
@@ -1986,7 +2041,11 @@ impl ClientNote {
 pub struct PairedClient {
     pub id: String,
     pub user: String,
+    /// "Update 4, up to date · seen just now", "… · asleep or offline for 3 h" or
+    /// "… · can't reach the hub (TLS) · last seen 3 h ago".
     pub status: String,
+    /// The mixtaped it runs, in muted words ("mixtaped 0.1.0"); empty when unknown.
+    pub version: String,
     /// When a machine that's behind will catch up; empty when it's up to date.
     pub next: &'static str,
     pub class: &'static str,
@@ -2165,7 +2224,62 @@ fn ago(secs: u64) -> String {
     }
 }
 
+/// A machine quiet for longer than this (mixtaped checks every minute) isn't checking in.
+const QUIET_AFTER: u64 = 5 * 60;
+
+/// "12 min", "3 h", "2 days": how long a machine has been quiet.
+fn for_how_long(secs: u64) -> String {
+    match secs {
+        s if s < 90 * 60 => format!("{} min", (s / 60).max(1)),
+        s if s < 36 * 3600 => format!("{} h", s / 3600),
+        s => format!("{} days", s / 86_400),
+    }
+}
+
+/// Whether a machine is in touch, in words, and the class to show them in. Only what the
+/// hub was told: a machine quiet with nothing wrong on record is asleep or offline (calm);
+/// one whose last report says it had only just got through again after failing to reach
+/// the hub is most likely failing the same way, which is a fault on that machine.
+fn contact(c: &crate::clients::Client, now: u64) -> Option<(String, &'static str)> {
+    let seen = c.last_seen?;
+    let quiet = now.saturating_sub(seen);
+    if quiet < QUIET_AFTER {
+        return None;
+    }
+    let failing = c.report.as_ref().and_then(|r| r.last_contact_error);
+    Some(match failing {
+        Some(e) => (
+            format!(
+                "can't reach the hub ({}) · last seen {}",
+                e.kind.label(),
+                ago(seen)
+            ),
+            "warn",
+        ),
+        None => (
+            format!("asleep or offline for {}", for_how_long(quiet)),
+            "muted",
+        ),
+    })
+}
+
+/// "mixtaped 0.1.0", "mixtaped 0.0.9 (older)" or "mixtaped (older build)"; empty for a
+/// machine that has never been in touch.
+fn version_line(c: &crate::clients::Client) -> String {
+    let older = if c.needs_newer_client() {
+        " (older)"
+    } else {
+        ""
+    };
+    match (&c.client_version, c.last_seen) {
+        (Some(v), _) => format!("mixtaped {v}{older}"),
+        (None, Some(_)) => "mixtaped (older build)".to_owned(),
+        (None, None) => String::new(),
+    }
+}
+
 fn paired(c: &crate::clients::Client, latest: Option<u64>) -> PairedClient {
+    let now = crate::clients::now();
     let applied = c.report.as_ref().and_then(|r| r.release);
     let (status, class) = match (applied, latest) {
         (_, None) => ("No update yet".to_owned(), "muted"),
@@ -2173,22 +2287,30 @@ fn paired(c: &crate::clients::Client, latest: Option<u64>) -> PairedClient {
         (Some(a), Some(l)) => (format!("Update {a}, {} behind", l - a), "warn"),
         (None, Some(_)) => ("Hasn't applied an update".to_owned(), "warn"),
     };
-    let seen = c
-        .last_seen
-        .map_or_else(|| "never seen".to_owned(), |t| format!("seen {}", ago(t)));
-    // mixtaped checks every minute; a machine quiet for longer is off or can't reach the hub.
+    let (seen, class) = match (contact(c, now), c.last_seen) {
+        (Some((words, class)), _) => (words, class),
+        (None, Some(t)) => (format!("seen {}", ago(t)), class),
+        (None, None) => ("never seen".to_owned(), class),
+    };
     let behind = latest.is_some_and(|l| applied.is_none_or(|a| a < l));
     let checking = c
         .last_seen
-        .is_some_and(|t| crate::clients::now().saturating_sub(t) < 5 * 60);
+        .is_some_and(|t| now.saturating_sub(t) < QUIET_AFTER);
+    let lines = c.report.as_ref().map_or_else(Vec::new, reported_lines);
     // mixtaped refuses an update signed by background sync's delegation when it carries
     // more than routine changes for this machine (it missed an owner-signed update, or is
-    // newly paired) or the delegation has expired; it says so in its report and waits for
-    // one the passkey signs.
-    let needs_tap = c.report.as_ref().is_some_and(|r| {
-        r.problems.iter().any(|p| {
-            p.starts_with("refused update ") && (p.contains("passkey") || p.contains("delegat"))
-        })
+    // newly paired), the delegation has expired, or the clock can't judge it; it says so in
+    // its report and waits for one the passkey signs. An older mixtaped says it only in
+    // words.
+    let needs_tap = lines.iter().any(|l| match l.kind {
+        Some(k) => matches!(
+            k,
+            ProblemKind::DelegationRefused | ProblemKind::ClockUntrusted
+        ),
+        None => {
+            l.text.starts_with("refused update ")
+                && (l.text.contains("passkey") || l.text.contains("delegat"))
+        }
     });
     let next = match (behind, needs_tap, checking) {
         (false, ..) => "",
@@ -2200,16 +2322,14 @@ fn paired(c: &crate::clients::Client, latest: Option<u64>) -> PairedClient {
         id: c.id.clone(),
         user: c.user.clone(),
         status: format!("{status} · {seen}"),
+        version: version_line(c),
         next,
         class,
-        problems: c.report.as_ref().map_or_else(Vec::new, |r| {
-            r.problems
-                .iter()
-                .filter(|p| classify_client_message(p) == ClientMessage::Fault)
-                .cloned()
-                .map(ClientNote::fault)
-                .collect()
-        }),
+        problems: lines
+            .iter()
+            .filter(|l| l.message == ClientMessage::Fault)
+            .map(|l| ClientNote::fault(l.text.to_owned()))
+            .collect(),
         kept_edits: c
             .report
             .as_ref()
@@ -2655,6 +2775,187 @@ mod tests {
         ] {
             assert!(text.contains(wording), "{file} no longer says {wording}");
         }
+    }
+
+    /// A current mixtaped sends each problem's kind, and the hub routes by it, never by
+    /// its words: here the words would all read as faults, but only the faults are red.
+    #[test]
+    fn typed_problems_are_routed_by_their_kind_not_their_words() {
+        use super::{ClientMessage, machines, overview, reported_lines};
+        let item = |kind: serde_json::Value, text: &str| {
+            let mut v = kind;
+            v["text"] = text.into();
+            v
+        };
+        let items = [
+            item(
+                serde_json::json!({"kind": "notes-to-bring-in", "count": 3, "folders": 2}),
+                "three notes, worded any way",
+            ),
+            item(
+                serde_json::json!({"kind": "hook-skipped", "name": "guard"}),
+                "guard isn't here",
+            ),
+            item(
+                serde_json::json!({"kind": "write-failed"}),
+                "can't write ~/.claude/settings.json",
+            ),
+            item(
+                serde_json::json!({"kind": "skill-skipped", "name": "x"}),
+                "skill x skipped: SKILL.md (external symlink)",
+            ),
+            item(
+                serde_json::json!({"kind": "hub-unreachable", "cause": "tls"}),
+                "couldn't get a gateway token",
+            ),
+            item(serde_json::json!({"kind": "auth-revoked"}), "revoked"),
+            item(
+                serde_json::json!({"kind": "something-newer"}),
+                "a newer kind",
+            ),
+        ];
+        let texts: Vec<&str> = items.iter().map(|i| i["text"].as_str().unwrap()).collect();
+        let laptop: crate::clients::Client = serde_json::from_value(serde_json::json!({
+            "id": "c-laptop", "machine": "laptop", "user": "me", "token_hash": "x",
+            "paired": 0, "last_seen": crate::clients::now(),
+            "report": { "release": 4, "at": 0, "harnesses": [], "problems": texts,
+                        "problem_items": items, "protocol_version": 2 },
+        }))
+        .unwrap();
+        let lines = reported_lines(laptop.report.as_ref().unwrap());
+        assert_eq!(lines[0].message, ClientMessage::NotesToBringIn(3));
+        assert_eq!(lines[1].message, ClientMessage::NotAFault);
+
+        let snap = empty_snapshot();
+        let shown = machines(&snap, "hub", &[], std::slice::from_ref(&laptop), Some(4));
+        let card = shown.iter().find(|m| m.name == "laptop").unwrap();
+        let red: Vec<&str> = card.clients[0]
+            .problems
+            .iter()
+            .map(|p| p.text.as_str())
+            .collect();
+        assert_eq!(red, texts[2..], "only faults, an unknown kind among them");
+        assert_eq!(
+            card.clients[0].problems[1].hint,
+            "Its symlink points outside the repository, so Mixtape won't follow it."
+        );
+        let home = overview(
+            &snap,
+            &[],
+            &Err(String::new()),
+            false,
+            "hub",
+            std::slice::from_ref(&laptop),
+        );
+        let notes: Vec<&str> = home.notices.iter().map(|n| n.text.as_str()).collect();
+        assert_eq!(
+            notes,
+            ["3 notes across 2 projects on laptop aren't in Mixtape yet"]
+        );
+
+        // An older mixtaped sends no kinds: its words are read as before.
+        let legacy = reporting("laptop", NOT_FAULTS);
+        assert!(
+            reported_lines(legacy.report.as_ref().unwrap())
+                .iter()
+                .all(|l| l.kind.is_none() && l.message != ClientMessage::Fault)
+        );
+    }
+
+    /// A delegated update refused, by kind: Machines points at Send now whatever the words.
+    #[test]
+    fn a_typed_refusal_waits_for_the_passkey() {
+        let client = |kind: &str| {
+            serde_json::from_value::<crate::clients::Client>(serde_json::json!({
+                "id": "c1", "machine": "box", "user": "me", "token_hash": "x", "paired": 0,
+                "last_seen": crate::clients::now() - 30,
+                "report": { "release": 7, "at": 0, "harnesses": [], "problems": ["no"],
+                            "problem_items": [{"kind": kind, "text": "no"}] },
+            }))
+            .unwrap()
+        };
+        let tap = "Needs an update signed with your passkey: Send now in Settings";
+        assert_eq!(paired(&client("delegation-refused"), Some(9)).next, tap);
+        assert_eq!(paired(&client("clock-untrusted"), Some(9)).next, tap);
+        assert_eq!(
+            paired(&client("write-failed"), Some(9)).next,
+            "Applies at the next check, within a minute"
+        );
+    }
+
+    /// Machines says only what the hub was told: a quiet machine with nothing wrong on
+    /// record is asleep or offline, in muted words; one whose last report had only just got
+    /// through after failing names why; a machine in touch shows as before.
+    #[test]
+    fn a_quiet_machine_is_asleep_unless_its_last_report_says_it_was_failing() {
+        let now = crate::clients::now();
+        let client = |seen_ago: Option<u64>, contact: serde_json::Value| {
+            serde_json::from_value::<crate::clients::Client>(serde_json::json!({
+                "id": "c1", "machine": "box", "user": "me", "token_hash": "x", "paired": 0,
+                "last_seen": seen_ago.map(|s| now - s),
+                "client_version": "0.1.0", "protocol_version": 2,
+                "report": { "release": 3, "at": 0, "harnesses": [], "problems": [],
+                            "last_contact_error": contact },
+            }))
+            .unwrap()
+        };
+        let recent = paired(&client(Some(30), serde_json::Value::Null), Some(3));
+        assert_eq!(recent.status, "Update 3, up to date · seen just now");
+        assert_eq!(recent.class, "ok");
+        assert_eq!(recent.version, "mixtaped 0.1.0");
+
+        let asleep = paired(&client(Some(3 * 3600), serde_json::Value::Null), Some(3));
+        assert_eq!(
+            asleep.status,
+            "Update 3, up to date · asleep or offline for 3 h"
+        );
+        assert_eq!(asleep.class, "muted", "calm, never red");
+        assert_eq!(asleep.problems, Vec::new());
+        let behind = paired(&client(Some(20 * 60), serde_json::Value::Null), Some(5));
+        assert_eq!(
+            behind.status,
+            "Update 3, 2 behind · asleep or offline for 20 min"
+        );
+        assert_eq!(behind.class, "muted");
+        assert_eq!(behind.next, "Applies when this machine next checks in");
+
+        let tls = serde_json::json!({"at": now - 4 * 3600, "kind": "tls"});
+        let failing = paired(&client(Some(3 * 3600), tls.clone()), Some(3));
+        assert_eq!(
+            failing.status,
+            "Update 3, up to date · can't reach the hub (TLS) · last seen 3 h ago"
+        );
+        assert_eq!(failing.class, "warn");
+        // Back in touch: what it said about the outage no longer colours the line.
+        let back = paired(&client(Some(30), tls), Some(3));
+        assert_eq!(back.class, "ok");
+
+        let never = paired(&client(None, serde_json::Value::Null), Some(3));
+        assert!(never.status.ends_with("never seen"), "{}", never.status);
+    }
+
+    #[test]
+    fn each_machine_names_its_mixtaped_calmly() {
+        let client = |v: serde_json::Value| {
+            let mut c = serde_json::json!({
+                "id": "c1", "machine": "box", "user": "me", "token_hash": "x", "paired": 0,
+                "last_seen": crate::clients::now(), "report": null,
+            });
+            for (k, val) in v.as_object().unwrap() {
+                c[k] = val.clone();
+            }
+            serde_json::from_value::<crate::clients::Client>(c).unwrap()
+        };
+        let current = client(serde_json::json!({"client_version": "0.1.0", "protocol_version": 2}));
+        assert_eq!(paired(&current, None).version, "mixtaped 0.1.0");
+        let older = client(serde_json::json!({"client_version": "0.0.9"}));
+        assert_eq!(paired(&older, None).version, "mixtaped 0.0.9 (older)");
+        assert_eq!(
+            paired(&client(serde_json::json!({})), None).version,
+            "mixtaped (older build)"
+        );
+        let silent = client(serde_json::json!({"last_seen": null}));
+        assert_eq!(paired(&silent, None).version, "");
     }
 
     #[test]

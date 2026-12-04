@@ -207,8 +207,124 @@ pub struct KeptCopy {
     pub copy: String,
 }
 
-/// What a client tells the hub after each run.
+/// The client protocol this build speaks, sent in every report ([`Report::protocol_version`])
+/// and in the `X-Mixtape-Protocol` header of every request to the hub.
+///
+/// - `1` (or absent): mixtaped from before never-expiring delegations and typed problems.
+///   Such a machine refuses an update signed under a delegation with no expiry, so routine
+///   updates wait there for the passkey.
+/// - `2`: accepts never-expiring delegations, reports [`Report::problem_items`] and its
+///   contact with the hub ([`Report::last_hub_ok_at`], [`Report::last_contact_error`]).
+pub const PROTOCOL_VERSION: u32 = 2;
+
+/// The header every mixtaped request carries its [`PROTOCOL_VERSION`] in.
+pub const PROTOCOL_HEADER: &str = "x-mixtape-protocol";
+
+/// Why a machine couldn't reach the hub, as far as its network library could tell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NetErrorKind {
+    /// The hub's name didn't resolve.
+    Dns,
+    /// The TLS handshake failed (a certificate, or something that isn't the hub answering).
+    Tls,
+    /// Nothing listens at the hub's address.
+    Refused,
+    /// The hub didn't answer in time.
+    Timeout,
+    /// Anything else, including a kind a newer client names.
+    #[serde(other)]
+    Other,
+}
+
+impl NetErrorKind {
+    /// "DNS", "TLS", … as a status line names it.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Dns => "DNS",
+            Self::Tls => "TLS",
+            Self::Refused => "connection refused",
+            Self::Timeout => "timed out",
+            Self::Other => "network error",
+        }
+    }
+}
+
+/// What one reported problem is, so the hub routes it without reading its words
+/// (decision 0089: only machine faults show in red on Machines).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum ProblemKind {
+    /// A request to the hub failed.
+    HubUnreachable { cause: NetErrorKind },
+    /// The hub no longer knows this login, or revoked its gateway token.
+    AuthRevoked,
+    /// A delegated update was refused: it needs one the owner's passkey signs.
+    DelegationRefused,
+    /// A delegated update waits because this machine's clock isn't synchronized.
+    ClockUntrusted,
+    /// Claude Code notes on this machine that Mixtape doesn't hold yet: Home's To review.
+    NotesToBringIn { count: usize, folders: usize },
+    /// A hook left out where what it runs isn't: a choice working as meant, never red.
+    HookSkipped { name: String },
+    /// A skill that can't be installed as it is.
+    SkillSkipped { name: String },
+    /// A planned write failed.
+    WriteFailed,
+    /// Any other fault, including a kind a newer client names.
+    #[serde(other)]
+    Other,
+}
+
+impl ProblemKind {
+    /// Whether it is a fault to fix on that machine, the only kind Machines shows in red.
+    #[must_use]
+    pub const fn is_fault(&self) -> bool {
+        !matches!(self, Self::NotesToBringIn { .. } | Self::HookSkipped { .. })
+    }
+}
+
+/// One problem a pass reports: its kind, and the sentence mixtaped printed.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ReportedProblem {
+    #[serde(flatten)]
+    pub kind: ProblemKind,
+    pub text: String,
+}
+
+/// A time mixtaped couldn't reach the hub: when the run of failures began, and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ContactError {
+    /// Seconds since the Unix epoch.
+    pub at: u64,
+    pub kind: NetErrorKind,
+}
+
+/// Reads [`Report::problem_items`] leniently: an item this build can't read (a newer
+/// client's) is dropped rather than refusing the whole report.
+fn lenient_problems<'de, D>(d: D) -> Result<Vec<ReportedProblem>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Item {
+        Known(ReportedProblem),
+        Unknown(serde::de::IgnoredAny),
+    }
+    let items: Vec<Item> = serde::Deserialize::deserialize(d)?;
+    Ok(items
+        .into_iter()
+        .filter_map(|i| match i {
+            Item::Known(p) => Some(p),
+            Item::Unknown(_) => None,
+        })
+        .collect())
+}
+
+/// What a client tells the hub after each run.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Report {
     /// The release now applied, if any.
     pub release: Option<u64>,
@@ -238,6 +354,36 @@ pub struct Report {
     /// from older clients.
     #[serde(default, skip_serializing_if = "Overrides::is_empty")]
     pub overrides: Overrides,
+    /// [`Report::problems`] again, each with its kind. Older hubs and tools keep reading
+    /// `problems`; absent from older clients, whose lines the hub still reads by their words.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "lenient_problems"
+    )]
+    pub problem_items: Vec<ReportedProblem>,
+    /// The client's [`PROTOCOL_VERSION`]; absent from older clients (protocol 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol_version: Option<u32>,
+    /// The mixtaped build, such as `0.1.0`; absent from older clients.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_version: Option<String>,
+    /// When this machine last reached the hub before this run, as its state recorded it
+    /// (seconds since the Unix epoch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_hub_ok_at: Option<u64>,
+    /// The run of failed contacts that ended with this report, if one did: sent once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_contact_error: Option<ContactError>,
+}
+
+impl Report {
+    /// Each problem with its kind: [`Report::problem_items`] when the client sent them,
+    /// else `None` (an older client: only its words are known).
+    #[must_use]
+    pub fn typed_problems(&self) -> Option<&[ReportedProblem]> {
+        (!self.problem_items.is_empty()).then_some(self.problem_items.as_slice())
+    }
 }
 
 /// Machine-only overrides: things turned off on one machine, kept in that machine's
@@ -314,4 +460,125 @@ pub struct AddMachineRequest {
 pub struct RemoveMachineResponse {
     pub removed_machine: bool,
     pub removed_clients: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_problems_ride_beside_the_words_and_round_trip() {
+        let report = Report {
+            release: Some(3),
+            at: 10,
+            problems: vec!["couldn't reach the hub (TLS)".to_owned()],
+            problem_items: vec![
+                ReportedProblem {
+                    kind: ProblemKind::HubUnreachable {
+                        cause: NetErrorKind::Tls,
+                    },
+                    text: "couldn't reach the hub (TLS)".to_owned(),
+                },
+                ReportedProblem {
+                    kind: ProblemKind::NotesToBringIn {
+                        count: 2,
+                        folders: 1,
+                    },
+                    text: "2 notes".to_owned(),
+                },
+                ReportedProblem {
+                    kind: ProblemKind::WriteFailed,
+                    text: "can't write".to_owned(),
+                },
+            ],
+            protocol_version: Some(PROTOCOL_VERSION),
+            client_version: Some("0.1.0".to_owned()),
+            last_hub_ok_at: Some(5),
+            last_contact_error: Some(ContactError {
+                at: 7,
+                kind: NetErrorKind::Dns,
+            }),
+            ..Report::default()
+        };
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(
+            json["problem_items"][0],
+            serde_json::json!({"kind": "hub-unreachable", "cause": "tls", "text": "couldn't reach the hub (TLS)"})
+        );
+        assert_eq!(json["problem_items"][2]["kind"], "write-failed");
+        assert_eq!(json["last_contact_error"]["kind"], "dns");
+        assert_eq!(serde_json::from_value::<Report>(json).unwrap(), report);
+    }
+
+    #[test]
+    fn an_older_report_reads_with_none_of_the_new_fields_and_writes_none() {
+        let old = r#"{"release":1,"at":0,"harnesses":[],"problems":["x"]}"#;
+        let report: Report = serde_json::from_str(old).unwrap();
+        assert!(report.typed_problems().is_none());
+        assert_eq!(report.protocol_version, None);
+        let again = serde_json::to_value(&report).unwrap();
+        for absent in [
+            "problem_items",
+            "protocol_version",
+            "client_version",
+            "last_hub_ok_at",
+            "last_contact_error",
+        ] {
+            assert!(again.get(absent).is_none(), "{absent} is left out");
+        }
+    }
+
+    #[test]
+    fn a_newer_clients_kinds_read_as_other_and_a_broken_item_is_dropped() {
+        let json = r#"{"release":1,"at":0,"harnesses":[],"problems":["a","b","c"],
+            "problem_items":[
+              {"kind":"disk-full","text":"a","bytes":3},
+              {"kind":"hub-unreachable","cause":"carrier-pigeon","text":"b"},
+              {"kind":"notes-to-bring-in","count":-1,"folders":1,"text":"c"},
+              {"text":"no kind"}
+            ]}"#;
+        let report: Report = serde_json::from_str(json).unwrap();
+        let kinds: Vec<&ProblemKind> = report.problem_items.iter().map(|p| &p.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                &ProblemKind::Other,
+                &ProblemKind::HubUnreachable {
+                    cause: NetErrorKind::Other
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn only_notes_and_skipped_hooks_are_not_faults() {
+        assert!(
+            !ProblemKind::NotesToBringIn {
+                count: 1,
+                folders: 1
+            }
+            .is_fault()
+        );
+        assert!(
+            !ProblemKind::HookSkipped {
+                name: "guard".to_owned()
+            }
+            .is_fault()
+        );
+        for fault in [
+            ProblemKind::HubUnreachable {
+                cause: NetErrorKind::Dns,
+            },
+            ProblemKind::AuthRevoked,
+            ProblemKind::DelegationRefused,
+            ProblemKind::ClockUntrusted,
+            ProblemKind::SkillSkipped {
+                name: "x".to_owned(),
+            },
+            ProblemKind::WriteFailed,
+            ProblemKind::Other,
+        ] {
+            assert!(fault.is_fault(), "{fault:?}");
+        }
+    }
 }

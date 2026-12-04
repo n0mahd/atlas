@@ -179,6 +179,19 @@ fn a_skipped_hook_is_said_once_and_reported_every_pass() {
         lines.contains(&line.to_owned()),
         "said the first time: {lines:?}"
     );
+    let pass = w.run(&signed(&w.manifest(1, &[&key]), &key), false);
+    let item = pass
+        .report
+        .problem_items
+        .iter()
+        .find(|p| p.text == line)
+        .expect("reported with its kind");
+    assert_eq!(
+        item.kind,
+        mixtape_core::distribution::ProblemKind::HookSkipped {
+            name: "wrapped".to_owned()
+        }
+    );
     let (problems, _, _, lines) = run_lines(&mut w, &key);
     assert!(
         problems.contains(&line.to_owned()),

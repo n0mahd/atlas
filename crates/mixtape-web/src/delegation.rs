@@ -470,6 +470,9 @@ pub(crate) struct SyncView {
     pub first: bool,
     /// The lifetime the next unlock asks for (the owner's setting).
     pub lifetime: DelegationLifetime,
+    /// Paired machines whose mixtaped is too old to accept a never-expiring delegation
+    /// (`clients::older_machines`), by name.
+    pub older: Vec<String>,
 }
 
 impl SyncView {
@@ -489,6 +492,31 @@ impl SyncView {
             Some(_) => format!("for {}", self.lifetime.label()),
             None => "until you lock it".to_owned(),
         }
+    }
+
+    /// Whether the notice about older machines applies now: a never-expiring key is in use
+    /// or is what the next unlock asks for. (Settings also shows it while the picker is
+    /// on Never expire, before Save.)
+    pub(crate) fn warns_older(&self) -> bool {
+        !self.older.is_empty() && (self.never || self.lifetime == DelegationLifetime::Never)
+    }
+
+    /// "laptop runs an older mixtaped, …": which machines won't take a never-expiring key.
+    pub(crate) fn older_note(&self) -> String {
+        let names = match self.older.as_slice() {
+            [] => return String::new(),
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        };
+        let (runs, it) = if self.older.len() == 1 {
+            ("runs", "it")
+        } else {
+            ("run", "them")
+        };
+        format!(
+            "{names} {runs} an older mixtaped, which won't accept a never-expiring key: routine \
+             updates wait there for your passkey until mixtaped is updated on {it}."
+        )
     }
 
     /// The choices Settings offers, as `(key, label, chosen)`.
@@ -519,7 +547,9 @@ impl SyncView {
         let now = crate::clients::now();
         let status = w.delegation.status(now);
         let first = !crate::distribute::has_owner_release(w);
-        Some(Self::at(status, first, now, w.settings().delegation_ttl))
+        let mut view = Self::at(status, first, now, w.settings().delegation_ttl);
+        view.older = crate::clients::older_machines(&w.clients.list());
+        Some(view)
     }
 
     fn at(status: DelegationStatus, first: bool, now: u64, lifetime: DelegationLifetime) -> Self {
@@ -533,6 +563,7 @@ impl SyncView {
             until: until(expires_at, now),
             first,
             lifetime,
+            older: Vec::new(),
         }
     }
 }
@@ -887,6 +918,36 @@ mod tests {
         assert_eq!(never.unlock_label(), "Unlock until locked");
         assert_eq!(never.for_how_long(), "until you lock it");
         assert_eq!(never.ttl(), "never");
+        // Machines whose mixtaped won't take a never-expiring key are named, calmly.
+        assert!(!never.warns_older(), "no older machines, no notice");
+        let older = SyncView {
+            older: vec!["laptop".to_owned(), "pi".to_owned()],
+            ..never.clone()
+        };
+        assert!(older.warns_older());
+        assert_eq!(
+            older.older_note(),
+            "laptop and pi run an older mixtaped, which won't accept a never-expiring key: \
+             routine updates wait there for your passkey until mixtaped is updated on them."
+        );
+        let bounded = SyncView {
+            older: vec!["laptop".to_owned()],
+            ..v.clone()
+        };
+        assert!(
+            !bounded.warns_older(),
+            "a key that expires works on every build"
+        );
+        let picked = SyncView {
+            lifetime: DelegationLifetime::Never,
+            ..bounded
+        };
+        assert!(picked.warns_older(), "the next unlock would never expire");
+        assert!(
+            picked
+                .older_note()
+                .starts_with("laptop runs an older mixtaped")
+        );
         let labels: Vec<String> = DelegationLifetime::ALL
             .into_iter()
             .map(unlock_label)
@@ -1650,6 +1711,86 @@ mod tests {
         )
         .await;
         assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+
+    /// A paired machine whose mixtaped is too old for a never-expiring key is named, in a
+    /// calm note: on Settings while Never expire is picked (held hidden for the picker
+    /// otherwise), on Home when the key in use or the next unlock never expires, and no
+    /// longer once that machine runs a current mixtaped.
+    #[tokio::test]
+    async fn machines_too_old_for_a_never_expiring_key_are_named_calmly() {
+        let hub = SendHub::new();
+        seed_owner_v1(&hub).await;
+        let page = |path: &str| call(&hub.app, hub.get(path));
+        let clients = &hub.writer().clients;
+        let laptop = clients.pair("laptop", "me", None).unwrap();
+        let mut ua = HeaderMap::new();
+        ua.insert(header::USER_AGENT, "mixtaped/0.0.9".parse().unwrap());
+        clients
+            .record(&laptop.id, None, &crate::clients::Build::of(&ua))
+            .unwrap();
+        let note = "laptop runs an older mixtaped, which won";
+
+        // A key that expires works on every build: held hidden for the picker, not on Home.
+        let (_, settings) = page("/settings").await;
+        assert!(
+            settings.contains("data-older-clients hidden>laptop runs an older mixtaped"),
+            "{settings}"
+        );
+        let (_, home) = page("/").await;
+        assert!(!home.contains("data-older-clients"), "{home}");
+
+        // Never expire saved: shown on both, before any unlock.
+        let (st, _) = call(
+            &hub.app,
+            form(
+                &hub,
+                "/settings/sync-lifetime",
+                format!("csrf={}&ttl=never", hub.csrf),
+            ),
+        )
+        .await;
+        assert_eq!(st, StatusCode::SEE_OTHER);
+        let (_, settings) = page("/settings").await;
+        assert!(
+            settings.contains("data-older-clients>laptop runs an older mixtaped"),
+            "{settings}"
+        );
+        let (_, home) = page("/").await;
+        assert!(home.contains(note), "{home}");
+
+        // Unlocked with no expiry: shown whatever the picker says, and never in red.
+        let done = unlock_with(&hub, r#"{"ttl":"never"}"#).await;
+        assert_eq!(done["never_expires"], true, "{done}");
+        let (_, settings) = page("/settings").await;
+        assert!(
+            settings.contains("data-older-clients data-always>"),
+            "{settings}"
+        );
+        let tag = settings
+            .split("data-older-clients")
+            .next()
+            .unwrap()
+            .rsplit('<')
+            .next()
+            .unwrap();
+        assert!(!tag.contains("warn"), "never red: {tag}");
+        let (_, home) = page("/").await;
+        assert!(home.contains(note), "{home}");
+
+        // Updated there: it says so, and the note goes.
+        ua.insert(
+            mixtape_core::distribution::PROTOCOL_HEADER,
+            mixtape_core::distribution::PROTOCOL_VERSION.into(),
+        );
+        ua.insert(header::USER_AGENT, "mixtaped/0.1.0".parse().unwrap());
+        clients
+            .record(&laptop.id, None, &crate::clients::Build::of(&ua))
+            .unwrap();
+        for path in ["/", "/settings"] {
+            let (_, body) = page(path).await;
+            assert!(!body.contains("data-older-clients"), "{path}: {body}");
+        }
     }
 
     /// "Never expire" stays unlocked until Lock now, and machines verify its updates at any

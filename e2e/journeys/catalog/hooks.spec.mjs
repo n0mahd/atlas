@@ -7,6 +7,10 @@ import { test, expect, shot } from "../../lib/owner.mjs";
 import { SNAPSHOT_TTL_MS, lastCommit } from "../../lib/catalog.mjs";
 import { press, remoteHead } from "../../lib/library.mjs";
 
+// Its own world: it counts the seeded hooks and deletes one, so neither another journey's
+// hooks nor its own deletion may cross over (worlds are per worker, not per spec file).
+test.use({ worldOptions: { tag: "hooks" } });
+
 const section = (page, name) => page.locator("section.section", { has: page.locator("h2", { hasText: name }) });
 
 test("hooks in Mixtape show their manifest; none outside", async ({ owner }) => {

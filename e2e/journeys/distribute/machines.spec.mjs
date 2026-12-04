@@ -88,6 +88,11 @@ test("Unpair a client: its token stops working", async ({ owner, world }) => {
   await owner.goto("/machines");
   const ledger = ledgerOf(owner, "spare");
   await expect(ledger.locator(".client-row")).toContainText("up to date");
+  // Each machine names the mixtaped it runs, calmly: never in red.
+  const version = ledger.locator(".client-version");
+  await expect(version).toHaveText(/^mixtaped \d+\.\d+\.\d+$/);
+  await expect(version).toHaveClass(/\bmuted\b/);
+  await expect(version).not.toHaveClass(/\bwarn\b/);
   await shot(owner, "spare paired and reporting");
   const confirm = ledger.locator(".client-row details.confirm-remove");
   await confirm.locator("summary[aria-label$=' on spare']").click();

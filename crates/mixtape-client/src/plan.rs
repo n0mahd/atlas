@@ -269,6 +269,9 @@ pub struct Plan {
     pub actions: Vec<Action>,
     /// Things Mixtape wanted to change but won't, because they aren't its own.
     pub conflicts: Vec<String>,
+    /// The kinds of those of `conflicts` whose kind is known (notes to bring in); the
+    /// rest are faults.
+    pub typed: Vec<mixtape_core::distribution::ReportedProblem>,
     /// The skills each agent is told to switch off, and where, whether or not its file
     /// changes this time.
     pub switches: Vec<SwitchIntent>,

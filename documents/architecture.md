@@ -30,7 +30,8 @@ when this page and the code disagree about which crates exist or which paths it 
 | Editing, adding, renaming a skill's files | `crates/mixtape-fs/src/skill_files.rs`, `crates/mixtape-web/src/skill_files.rs` |
 | The look: design system, theme switch, folding | `documents/design.md`, `crates/mixtape-web/static/mixtape.css`, `crates/mixtape-web/static/mixtape.js`, `crates/mixtape-web/templates/base.html` |
 | Home: Get started, tiles, To review | `crates/mixtape-web/src/home.rs` (Get started), `crates/mixtape-web/src/views.rs` (`overview`), `crates/mixtape-web/templates/overview.html` |
-| What a machine reports: Machines faults vs Home's To review | `crates/mixtape-web/src/views.rs` (`classify_client_message`, `paired`, `machine_notes`; decision 0089), `crates/mixtape-web/templates/machines_list.html` |
+| What a machine reports: Machines faults vs Home's To review | `crates/mixtape-core/src/distribution.rs` (`Report`, `ProblemKind`, `PROTOCOL_VERSION`), `crates/mixtape-web/src/views.rs` (`reported_lines`, then `classify_client_message` for older builds; `paired`, `machine_notes`; decision 0089), `crates/mixtape-web/src/clients.rs` (each machine's build and protocol), `crates/mixtape-web/templates/machines_list.html` |
+| How mixtaped reaches the hub, and says when it can't | `crates/mixtape-client/src/http.rs` (`net_error_kind`, `Unreachable`), `crates/mixtape-client/src/pass.rs` (`said`, the contact state in `State`), `crates/mixtape-client/src/main.rs` (clearing a reported outage) |
 | Bringing things into Mixtape, Tidy up | `crates/mixtape-fs/src/outside.rs`, `crates/mixtape-web/src/import.rs`, `crates/mixtape-web/src/tidy.rs` |
 | A hook's command and the script it carries | `crates/mixtape-core/src/catalog/hook_command.rs` (reading the line), `crates/mixtape-fs/src/hook_carry.rs` (copying the script), `crates/mixtape-web/src/hook_repair.rs` (Home's one-time repair), `crates/mixtape-client/src/desired.rs` (`keep_what_runs_here`) |
 | Instruction files | `crates/mixtape-harness/src/readers.rs`, `crates/mixtape-harness/src/instructions.rs`, `crates/mixtape-web/src/instructions_manage.rs` |
@@ -103,7 +104,8 @@ query the store directly instead of going through use cases.
 In `mixtape-core` today:
 - **Catalog**: skills, instruction files, memory, hooks, slash commands, subagents, placements, MCP servers.
 - **Release**: numbered, signed snapshots of what goes out to machines.
-- **Distribution**: what a machine reports and what pairing exchanges.
+- **Distribution**: what a machine reports (its problems with their kinds, its build and
+  protocol, its last contact with the hub) and what pairing exchanges.
 - **Scanning** (`mixtape_core::scan`): the content scanner's pure checks. It judges secrets
   with `mixtape_core::catalog::secret` (`secret_lines`), the one key detector, and keeps no
   second list of what a key looks like.

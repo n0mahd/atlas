@@ -1639,7 +1639,9 @@ pub(crate) async fn api_release(
     let Some(client) = w.clients.authenticate(&headers) else {
         return Ok((StatusCode::UNAUTHORIZED, "Unknown client token.\n").into_response());
     };
-    let _ = w.clients.record(&client.id, None);
+    let _ = w
+        .clients
+        .record(&client.id, None, &crate::clients::Build::of(&headers));
     let applied = release::Applied::parse(q.applied.as_deref());
     let mut resp = match w.releases.for_machine(applied) {
         Some(r) => Json(r).into_response(),
@@ -1667,7 +1669,11 @@ pub(crate) async fn api_report(
         return Ok((StatusCode::UNAUTHORIZED, "Unknown client token.\n").into_response());
     };
     w.clients
-        .record(&client.id, Some(report))
+        .record(
+            &client.id,
+            Some(report),
+            &crate::clients::Build::of(&headers),
+        )
         .map_err(AppError::Bad)?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -1953,6 +1959,62 @@ pub(crate) mod tests {
             html.contains("In ~/.local/state/mixtape-client/replaced. Make the change in Mixtape"),
             "{html}"
         );
+    }
+
+    /// Each paired machine's mixtaped, from its requests' user agent (older builds too)
+    /// and its report: shown in muted words on Machines and kept in `clients.json`.
+    #[tokio::test]
+    async fn the_hub_keeps_which_mixtaped_each_machine_runs() {
+        let (_tmp, state, app) = pairing_hub();
+        let (status, body) = call(&app, pair_request(&fresh_code(&state))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let resp: mixtape_core::distribution::PairResponse = serde_json::from_str(&body).unwrap();
+        let request = |r: axum::http::request::Builder, ua: &str| {
+            r.header("tailscale-user-login", "owner@github")
+                .header(header::AUTHORIZATION, format!("Bearer {}", resp.token))
+                .header(header::USER_AGENT, ua)
+        };
+        let page = || {
+            Request::get("/machines")
+                .header("tailscale-user-login", "owner@github")
+                .body(Body::empty())
+                .unwrap()
+        };
+        let get = |ua: &str| {
+            request(Request::get("/api/release"), ua)
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert_eq!(call(&app, get("curl/8")).await.0, StatusCode::NO_CONTENT);
+        let (_, html) = call(&app, page()).await;
+        assert!(
+            html.contains(
+                r#"<span class="row-desc muted client-version">mixtaped (older build)</span>"#
+            ),
+            "a build that never named itself is an older one: {html}"
+        );
+
+        // An older mixtaped names its build only in its user agent.
+        assert_eq!(
+            call(&app, get("mixtaped/0.0.9")).await.0,
+            StatusCode::NO_CONTENT
+        );
+        let (_, html) = call(&app, page()).await;
+        assert!(html.contains(">mixtaped 0.0.9 (older)</span>"), "{html}");
+
+        // A current one says its protocol in its report too, and stops counting as older.
+        let report = r#"{"release":null,"at":2,"harnesses":[],"problems":[],"protocol_version":2,"client_version":"0.1.0"}"#;
+        let post = request(Request::post("/api/report"), "mixtaped/0.1.0")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(report))
+            .unwrap();
+        assert_eq!(call(&app, post).await.0, StatusCode::NO_CONTENT);
+        let (_, html) = call(&app, page()).await;
+        assert!(html.contains(">mixtaped 0.1.0</span>"), "{html}");
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(state.join("clients.json")).unwrap()).unwrap();
+        assert_eq!(saved[0]["client_version"], "0.1.0");
+        assert_eq!(saved[0]["protocol_version"], 2);
     }
 
     // ------------------------------------------------------------ sending updates
