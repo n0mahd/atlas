@@ -8,6 +8,9 @@
 - `POST /memory/{name}/delete`
 - `GET /memory/{name}/edit`
 - `POST /memory/{name}/edit`
+- `GET /proposals`
+- `POST /proposals/{id}/approve`
+- `POST /proposals/{id}/decline`
 - `POST /send/start`
 - `POST /send/finish`
 
@@ -34,12 +37,41 @@
 - Edit and Save store notes (including `memory/hosts/<host>/…`): one Knowledge commit
   `Edit memory <name> in Mixtape`, sent.
 
+- **From your machines** (`#from-machines`, decision "Hub proposals storage and
+  cross-machine memory return"): notes paired machines sent and the owner hasn't decided on, one expandable row
+  each (file, description, machine; "In Mixtape" or "Replaces Mixtape's" when the store has
+  that file): the rendered, sanitised preview, the scanner's flags, From, Project, Found
+  (`~/...` on that machine) and Goes to (`memory/projects/<project>/<file>`). Signed in:
+  **Bring in** (or **Use this copy**) commits it to Knowledge ("Bring Claude Code's note
+  staging.md on shop in from laptop") and sends it like any save (a tap, or background sync
+  when unlocked and clean); **Decline** commits nothing. Either way the hub drops the note's
+  text and the row goes; the machine reads the outcome from `GET /api/proposals`. Signed
+  out: no buttons, "Sign in to bring them in"; a read-only hub has none. A project page
+  lists only that project's notes.
+- `/proposals` lists every kind a machine sent (notes, skills, subagents, hooks, edits)
+  the same way. A skill or hook whose name Mixtape has, or an edit made on an older
+  Knowledge, says why and offers only Decline. A hook or an edit always waits for a tap
+  (`Mixtape-Change: proposal`).
+
 ## How to get to it (owner's view)
 Rail **Memory** → filters → a row → wiki links / aside links → pencil → **Save**.
 A note's page → **Delete note** → **Delete**. Memory → **Select** → tick notes →
 **Delete** → the confirm page → **Delete N notes**. A section's header folds it.
 
 ## Journeys
+`e2e/journeys/day-in-the-life/memory-return.spec.mjs`:
+- laptop's mixtaped sends its notes once; a note with a key stays there
+- the hub refuses a note holding a key, even sent by hand
+- Home's To review leads to Memory, where each note shows with a preview
+- Bring in commits the note and sends it with a tap; Decline drops the other
+- the next update carries the note to workstation, and laptop sends nothing again
+
+Unit tests: `proposals.rs` and `proposal_review.rs` in `mixtape-web` (auth, body limit,
+keys refused, per-login limit, one proposal per key, approve commits and drops the text,
+decline drops it, signed out and read-only refused), `mixtape-client`'s
+`tests/memory_return.rs` (once per content, idle run writes and sends nothing, keys,
+`[keep]` and links stay).
+
 `e2e/journeys/catalog/memory.spec.mjs`:
 - the list filters by text, host and kind
 - a project with no notes says so
@@ -70,11 +102,11 @@ Visual baselines for Memory with Select on and the confirm page.
   `import.md`; bringing one in while background sync is unlocked sends it with no tap in
   `day-in-the-life/multi-machine-day.spec.mjs`.
 
-- Claude Code notes another paired machine reports as not in Mixtape yet show only on
-  Home's To review ("2 notes on laptop aren't in Mixtape yet", **Bring in** to
-  `/memory#outside`), never on Machines (decision 0089). This page's Outside Mixtape lists
-  only the hub's own notes, so a note that exists only on that other machine isn't listed
-  there to bring in yet.
+- Notes from another machine whose mixtaped predates the way back still show only as
+  Home's "2 notes on laptop aren't in Mixtape yet" (to `/memory#outside`, which lists only
+  the hub's own notes); updating mixtaped there turns them into proposals.
+- Non-note proposals (skills, subagents, hooks from Local Mixtape) are covered by unit
+  tests only; no journey drives `/proposals` with them yet.
 
 ## Gotchas
 - `memory/index.md` has no frontmatter and isn't listed as a note.

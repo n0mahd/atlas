@@ -82,6 +82,8 @@ pub struct Writer {
     pub machines: crate::clients::Machines,
     /// Passkey-issued tokens for the remote CLI (`mixtaped machines ...`).
     pub tokens: crate::tokens::CliTokens,
+    /// What paired machines asked to bring into Mixtape, kept out of git until decided.
+    pub proposals: crate::proposals::Proposals,
     /// Sent updates (signed releases).
     pub releases: crate::release::Store,
     /// Routine background sync delegation, for the lifetime the owner chose.
@@ -140,6 +142,7 @@ impl Writer {
             clients: crate::clients::Clients::open(state_dir),
             machines: crate::clients::Machines::open(state_dir),
             tokens: crate::tokens::CliTokens::open(state_dir),
+            proposals: crate::proposals::Proposals::open(state_dir),
             releases: crate::release::Store::new(state_dir),
             delegation: crate::delegation::DelegationStore::open(state_dir),
             pending: Mutex::new(std::collections::HashMap::new()),

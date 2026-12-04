@@ -23,6 +23,9 @@ pub const MIXTAPE_TRAILER: &str = "Mixtape-Change: hub";
 pub const MIXTAPE_MCP_TRAILER: &str = "Mixtape-Change: mcp";
 /// The trailer commits made by the hub's background skill auto-updater carry.
 pub const MIXTAPE_AUTO_UPDATE_TRAILER: &str = "Mixtape-Change: auto-update";
+/// The trailer commits bringing in a hook or an edit a machine proposed carry: background
+/// sync never sends them, so they wait for a passkey tap.
+pub const MIXTAPE_PROPOSAL_TRAILER: &str = "Mixtape-Change: proposal";
 
 fn has_mixtape_trailer(message: &str) -> bool {
     let prefix = format!("{MIXTAPE_TRAILER_KEY}:");
@@ -47,6 +50,15 @@ pub fn with_auto_update_trailer(message: &str) -> String {
         return message.to_owned();
     }
     format!("{}\n\n{MIXTAPE_AUTO_UPDATE_TRAILER}", message.trim_end())
+}
+
+/// `message` with [`MIXTAPE_PROPOSAL_TRAILER`] as its last paragraph (once).
+#[must_use]
+pub fn with_proposal_trailer(message: &str) -> String {
+    if has_mixtape_trailer(message) {
+        return message.to_owned();
+    }
+    format!("{}\n\n{MIXTAPE_PROPOSAL_TRAILER}", message.trim_end())
 }
 
 /// The git trailer key recording which paired machine submitted an MCP commit.

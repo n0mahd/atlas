@@ -2195,3 +2195,39 @@ distribution's missing packages or AppArmor, and a machine's own clock were neve
   `e2e/vm/macos-apfs.sh`, under bash 3.2 and APFS), and runs the desktop journeys in three
   shards on every push; a nightly workflow adds phone width, perf and the VM level.
   Runners skip the pixel and text baselines, which are recorded on the owner's machine.
+
+## 00XX · 2026-12-04 · Hub proposals storage and cross-machine memory return
+Claude Code's notes written on a machine other than the hub came back only through the
+knowledge repo's remote, so every machine needed it and credentials for it. mixtaped
+already queued proposals in its outbox, but the hub had nowhere to keep them.
+- **The hub keeps proposals aside, out of git.** `POST /api/proposals` (machine token;
+  body capped before it is parsed) checks each one with `proposal::check` and the one key
+  detector and refuses a note holding a key without repeating it. It is idempotent by
+  (machine, key): 201 the first time, 200 after. At most 20 open per machine and 200 on
+  the hub (429 past that). `GET /api/proposals` gives a machine its own statuses. They live
+  in `<state>/proposals.json` (0600, `create_new` + `sync_all` + rename; never written by
+  a read-only hub, which answers 404).
+- **A machine never commits and never sends.** Only the owner's **Bring in** (session,
+  CSRF, same origin) commits, through the normal save-and-send: a clean note, skill or
+  subagent may go out under routine delegation, while a hook or a file edit always needs
+  a passkey tap (its commit carries `Mixtape-Change: proposal`, which delegation refuses).
+  **Decline** commits nothing.
+- **Decided proposals keep no content.** The files are dropped on Bring in or Decline;
+  the record (machine, user, kind, name, times, state) stays so the machine isn't asked
+  again, at most 100 per hub and 30 days. A machine's proposals go when it is unpaired.
+- **mixtaped sends Claude Code's notes back.** After a run that reached the hub, each
+  `.md` note in a project's memory folder that isn't Mixtape's link yet, that Mixtape
+  doesn't hold byte for byte and that the owner didn't leave outside, is sent as a
+  project note (`memory/projects/<project>/<file>`). Its key is 32 hex digits of
+  sha256(project, file, bytes), so the same text goes once and an edited note afresh. The
+  keys handled are kept in `~/.local/state/mixtape-client/memory-returned.json` (0600),
+  written only when they change, so an idle run writes and sends nothing (decision 0042).
+  Symlinks, hidden files, non-text, files over 1 MB and notes holding a key stay on the
+  machine; a note holding a key is said once in the log, by line number only.
+- **The owner sees them where they belong.** Home's To review has one line per machine
+  ("2 notes from laptop wait to come in", **Review**) instead of the "aren't in Mixtape
+  yet" line for that machine; Memory has **From your machines**, each note with a
+  preview, its machine and where it was found; `/proposals` lists every kind.
+- Tests: `proposals::tests`, `proposal_review::tests`,
+  `crates/mixtape-client/tests/memory_return.rs` and
+  `e2e/journeys/day-in-the-life/memory-return.spec.mjs`.

@@ -90,6 +90,11 @@ pub struct NewProposal {
     pub base: Option<CommitId>,
     /// Where it was found on the machine, `~/...`, shown to the owner.
     pub found: String,
+    /// For a [`Kind::Note`] that Claude Code keeps beside one project: that project. Its
+    /// file keeps the name it has on the machine (Claude Code's own names, such as
+    /// `feedback_testing.md`), so the folder there can later become Mixtape's link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<Slug>,
 }
 
 /// Where a proposal stands.
@@ -150,6 +155,8 @@ pub enum Refused {
     Base,
     #[error("the line saying where it was found is too long")]
     Found,
+    #[error("only a memory note belongs to a project")]
+    Project,
 }
 
 /// A path inside an item: plain parts only, none hidden, at most [`MAX_DEPTH`] deep and
@@ -216,11 +223,25 @@ pub fn check(p: &NewProposal, sizes: &[usize]) -> Result<(), Refused> {
     if p.found.chars().count() > MAX_FOUND || p.found.chars().any(char::is_control) {
         return Err(Refused::Found);
     }
+    if p.project.is_some() && p.kind != Kind::Note {
+        return Err(Refused::Project);
+    }
     if p.kind != Kind::Edit {
         if p.base.is_some() {
             return Err(Refused::Base);
         }
-        Slug::new(p.name.as_str()).map_err(|_| Refused::Name(p.name.clone()))?;
+        if p.project.is_some() {
+            // A project note keeps its file's own name: a plain `.md` file name.
+            let plain = !p.name.is_empty()
+                && p.name.chars().count() <= 120
+                && !p.name.contains('/')
+                && check_path(&format!("{}.md", p.name)).is_ok();
+            if !plain {
+                return Err(Refused::Name(p.name.clone()));
+            }
+        } else {
+            Slug::new(p.name.as_str()).map_err(|_| Refused::Name(p.name.clone()))?;
+        }
     } else if p.name.is_empty()
         || p.name.chars().count() > 120
         || p.name.chars().any(char::is_control)
@@ -266,16 +287,18 @@ pub fn check(p: &NewProposal, sizes: &[usize]) -> Result<(), Refused> {
     }
 }
 
-/// Where a proposal's files go in Knowledge: the folder (or, for one-file kinds, the
-/// file) its paths are relative to. An edit's paths are already Knowledge paths.
+/// Where a proposal's files go in Knowledge: the folder its paths are relative to (for
+/// one-file kinds, the folder the file goes in). An edit's paths are already Knowledge
+/// paths, so its folder is the top (`""`).
 #[must_use]
-pub fn destination(kind: Kind, name: &str) -> String {
-    match kind {
-        Kind::Skill => format!("skills/{name}"),
-        Kind::Hook => format!("hooks/{name}"),
-        Kind::Subagent => "agents".to_owned(),
-        Kind::Note => "memory".to_owned(),
-        Kind::Edit => String::new(),
+pub fn destination(p: &NewProposal) -> String {
+    match (p.kind, &p.project) {
+        (Kind::Skill, _) => format!("skills/{}", p.name),
+        (Kind::Hook, _) => format!("hooks/{}", p.name),
+        (Kind::Subagent, _) => "agents".to_owned(),
+        (Kind::Note, Some(project)) => format!("memory/projects/{project}"),
+        (Kind::Note, None) => "memory".to_owned(),
+        (Kind::Edit, _) => String::new(),
     }
 }
 
@@ -298,6 +321,7 @@ mod tests {
                 .collect(),
             base: None,
             found: "~/.claude/skills/x".to_owned(),
+            project: None,
         }
     }
 
@@ -359,6 +383,35 @@ mod tests {
         assert_eq!(
             check(&proposal(Kind::Skill, "Not A Slug", &["SKILL.md"]), &[1]),
             Err(Refused::Name("Not A Slug".into()))
+        );
+    }
+
+    #[test]
+    fn a_project_note_keeps_its_own_file_name() {
+        let shop = Slug::new("shop").unwrap();
+        let mut p = proposal(Kind::Note, "feedback_testing", &["feedback_testing.md"]);
+        assert_eq!(
+            check(&p, &[1]),
+            Err(Refused::Name("feedback_testing".into())),
+            "a Global note's name is a slug"
+        );
+        p.project = Some(shop.clone());
+        assert_eq!(check(&p, &[1]), Ok(()));
+        assert_eq!(destination(&p), "memory/projects/shop");
+        let mut index = proposal(Kind::Note, "MEMORY", &["MEMORY.md"]);
+        index.project = Some(shop.clone());
+        assert_eq!(check(&index, &[1]), Ok(()));
+        for bad in [".env", "a/b", "", "x:y"] {
+            let mut q = proposal(Kind::Note, bad, &[&format!("{bad}.md")]);
+            q.project = Some(shop.clone());
+            assert_eq!(check(&q, &[1]), Err(Refused::Name(bad.into())), "{bad:?}");
+        }
+        let mut skill = proposal(Kind::Skill, "pdf", &["SKILL.md"]);
+        skill.project = Some(shop);
+        assert_eq!(check(&skill, &[1]), Err(Refused::Project));
+        assert_eq!(
+            destination(&proposal(Kind::Note, "idea", &["idea.md"])),
+            "memory"
         );
     }
 

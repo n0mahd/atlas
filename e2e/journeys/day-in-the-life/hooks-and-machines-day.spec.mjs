@@ -4,7 +4,7 @@
 // it into Claude Code, Codex and Gemini CLI. A hook that wraps a script only workstation
 // has goes in there, is skipped on laptop, and comes out of workstation's settings again
 // once the script is gone. Last, laptop's Claude Code memory notes that Mixtape doesn't
-// hold yet wait on Home's To review, and a project skill linking out of its repository is
+// hold yet come back as proposals waiting on Home's To review, and a project skill linking out of its repository is
 // a fault on laptop's card. Machines shows only faults to fix on that machine (decision
 // 0089): neither the skipped hook nor the notes turn a card red.
 //
@@ -210,16 +210,21 @@ test("laptop's memory notes Mixtape lacks wait on Home, not Machines; a skill li
   await noSideScroll(owner);
   await shot(owner, "machines: laptop's notes aren't a fault");
 
-  // They wait on Home's To review instead, one line for the machine.
+  // laptop's mixtaped sent them to the hub (decision "Hub proposals storage and
+  // cross-machine memory return"), so they wait on Home's To review as one line for the machine, leading to
+  // Memory where they can be brought in; the "aren't in Mixtape yet" line isn't repeated.
+  expect(out).toContain("Sent the proposal note staging to the hub.");
   await owner.goto("/");
-  const notes = owner.locator("a.row", { hasText: "2 notes on laptop aren't in Mixtape yet" });
-  await expect(notes).toHaveAttribute("href", "/memory#outside");
-  await expect(notes.locator(".link-cap")).toHaveText("Bring in");
+  const notes = owner.locator("a.row", { hasText: "2 notes from laptop wait to come in" });
+  await expect(notes).toHaveAttribute("href", "/memory#from-machines");
+  await expect(notes.locator(".link-cap")).toHaveText("Review");
+  await expect(owner.getByText("aren't in Mixtape yet")).toHaveCount(0);
   await noSideScroll(owner);
   await shot(owner, "home: laptop's notes to bring in");
   await notes.click();
-  await expect(owner).toHaveURL(/\/memory#outside$/);
+  await expect(owner).toHaveURL(/\/memory#from-machines$/);
   await expect(owner.locator("header.masthead h1")).toHaveText("Memory");
+  await expect(owner.locator("section#from-machines details.proposal")).toHaveCount(2);
   await shot(owner, "memory, from Home's To review");
 
   // A project skill whose SKILL.md links out of the shop repository is a fault on laptop.

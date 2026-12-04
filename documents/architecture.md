@@ -31,6 +31,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | The look: design system, theme switch, folding | `documents/design.md`, `crates/mixtape-web/static/mixtape.css`, `crates/mixtape-web/static/mixtape.js`, `crates/mixtape-web/templates/base.html` |
 | Home: Get started, tiles, To review | `crates/mixtape-web/src/home.rs` (Get started), `crates/mixtape-web/src/views.rs` (`overview`), `crates/mixtape-web/templates/overview.html` |
 | What a machine reports: Machines faults vs Home's To review | `crates/mixtape-web/src/views.rs` (`classify_client_message`, `paired`, `machine_notes`; decision 0089), `crates/mixtape-web/templates/machines_list.html` |
+| What machines send back (proposals, Claude Code's notes) | `crates/mixtape-client/src/memory_return.rs` (mixtaped), `crates/mixtape-core/src/proposal.rs` (rules), `crates/mixtape-web/src/proposals.rs` (store and machine API), `crates/mixtape-web/src/proposal_review.rs` (Bring in, Decline), `crates/mixtape-web/templates/from_machines.html` |
 | Bringing things into Mixtape, Tidy up | `crates/mixtape-fs/src/outside.rs`, `crates/mixtape-web/src/import.rs`, `crates/mixtape-web/src/tidy.rs` |
 | A hook's command and the script it carries | `crates/mixtape-core/src/catalog/hook_command.rs` (reading the line), `crates/mixtape-fs/src/hook_carry.rs` (copying the script), `crates/mixtape-web/src/hook_repair.rs` (Home's one-time repair), `crates/mixtape-client/src/desired.rs` (`keep_what_runs_here`) |
 | Instruction files | `crates/mixtape-harness/src/readers.rs`, `crates/mixtape-harness/src/instructions.rs`, `crates/mixtape-web/src/instructions_manage.rs` |
@@ -165,6 +166,10 @@ Elsewhere or planned:
    outside Mixtape and the edits it kept.
 
 Memory skips steps 3–5 by default: agents write it straight to git (decision 0008).
+Claude Code's notes written on another machine come back as proposals: mixtaped sends
+each one Mixtape lacks to the hub, which keeps it out of git until the owner brings it in
+(a normal commit, then steps 2–7) or declines it (decision "Hub proposals storage and
+cross-machine memory return"). A machine never commits.
 
 ## Trust model
 - The hub proposes; the user's passkey authorises (decision 0007). Nobody can send a
@@ -315,10 +320,12 @@ Built:
 - Proposals queue in `~/.local/state/mixtape-client/outbox/` (0600) and flush to the hub
   when reachable; the hub exposes `GET /api/pending` and `GET /send/check` with a matching
   check code.
+- The hub keeps proposals in `<state>/proposals.json` (`POST`/`GET /api/proposals`), and
+  the owner brings them in or declines them on Memory's From your machines and
+  `/proposals` (decision "Hub proposals storage and cross-machine memory return").
 - It holds no MCP keys and logs no requests.
 
 Planned:
-- Hub-side proposal storage and approval pages (`/api/proposals`, Home's To review).
 - The full signing view in Local Mixtape, showing a pending update from commits this
   machine checked, opening the hub only for the tap, and checking afterwards that the
   stored update is the one shown.
@@ -385,6 +392,8 @@ Ubuntu, Debian and Arch machines under KVM, against the same throwaway hub and o
 | MCP servers | `<knowledge>/mcp.toml`: local (stdio) servers, written into each harness's MCP config by mixtaped (decision 0055); hub and remote servers, which the hub's gateway serves only from the commit the latest signed update pins, plus the built-in `mixtape` server (`/gateway/mixtape`), which mixtaped writes into Claude Code's, OpenCode's and Pi's configs as the gateway's address plus a reference to the machine's token file |
 | MCP keys | `<state>/keystore/<name>.age` and `identity.txt` on the hub, never in git |
 | A hub-run server's own folder | `<state>/mcp-servers/<name>/`: `home` (its `HOME` and download cache) and `work` (where it starts); the only part of the hub's files it sees |
+| Proposals from machines | `<state>/proposals.json` on the hub (0600), out of git: the content until the owner decides, then only the record |
+| Notes a machine already sent | `~/.local/state/mixtape-client/memory-returned.json` (0600): keys only |
 | A machine's gateway token | `~/.local/state/mixtape-client/gateway/` on each machine (0600): the token in the three forms agents read it in; agents' configs name the files |
 | Projects, machines | `mixtape.toml` in the hub's data repo |
 

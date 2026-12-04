@@ -32,6 +32,11 @@ Instructions, Memory, Hooks, MCP servers), and **To review** when something wait
   ("2 notes on laptop aren't in Mixtape yet", or "N notes across P projects on <machine>
   …", **Bring in** to `/memory#outside`; never on Machines, decision 0089), project skills
   Claude can't use, and problems.
+- What paired machines sent (decision "Hub proposals storage and cross-machine memory return") comes
+  first in To review, per machine: "2 notes from laptop wait to come in" (**Review**, to
+  `/memory#from-machines`) and "1 skill from laptop waits for you" or "3 items from laptop
+  wait for you" (**Review**, to `/proposals`). A machine that sends its notes doesn't also
+  get the "aren't in Mixtape yet" line.
 - A read-only hub (no passkeys configured) shows no Get started.
 - Tiles: none while Mixtape holds and finds nothing. Five columns on desktop, three under
   1000 px, two on phones with the fifth across both.
@@ -48,8 +53,9 @@ Open the hub.
   passkey → Create passkey → Send → pair a machine with mixtaped → Home has no checklist)
 
 `e2e/journeys/day-in-the-life/hooks-and-machines-day.spec.mjs`: laptop's Claude Code notes
-not in Mixtape yet show in To review ("2 notes on laptop aren't in Mixtape yet", **Bring
-in** to Memory) and never on Machines. Unit tests: `views.rs`'s
+not in Mixtape yet come back as proposals and show in To review ("2 notes from laptop wait
+to come in", **Review** to Memory's From your machines) and never on Machines.
+`e2e/journeys/day-in-the-life/memory-return.spec.mjs` drives the rest of the way back. Unit tests: `views.rs`'s
 `machines_page_shows_only_machine_faults_never_imports_or_skipped_hooks` and
 `notes_to_bring_in_read_as_one_line_per_machine`.
 

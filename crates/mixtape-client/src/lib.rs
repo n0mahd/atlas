@@ -5,8 +5,9 @@
 //! should be installed from those copies ([`desired`]), plan the links and files each
 //! present harness needs ([`plan`]), apply the plan ([`apply`], keeping a copy of anything
 //! it replaces that the new content doesn't hold byte for byte: [`keep`]) and describe the result
-//! for the hub ([`report`]). [`pass`] strings them together. Nothing here runs content
-//! it receives.
+//! for the hub ([`report`]). [`pass`] strings them together. After a run that reached the
+//! hub, Claude Code's notes Mixtape lacks go back to it as proposals ([`memory_return`],
+//! [`outbox`]). Nothing here runs content it receives.
 
 pub mod apply;
 pub mod bring;
@@ -20,6 +21,7 @@ pub mod gateway;
 pub mod http;
 pub mod keep;
 pub mod last;
+pub mod memory_return;
 pub mod outbox;
 pub mod overrides;
 pub mod pass;

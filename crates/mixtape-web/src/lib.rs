@@ -28,6 +28,8 @@ mod mcp;
 mod mcp_bring_key;
 mod mcp_keys;
 mod memory_ops;
+mod proposal_review;
+mod proposals;
 pub mod release;
 pub mod remote;
 // What an update changes, read from its pinned commits; shared with Local Mixtape.
@@ -483,6 +485,10 @@ fn distribute_routes() -> Router<AppState> {
         .route("/api/source/{key}/{commit}", get(trees::api_source))
         .route("/api/report", post(distribute::api_report))
         .route(
+            "/api/proposals",
+            get(proposals::api_list).post(proposals::api_submit),
+        )
+        .route(
             "/api/admin/machines",
             get(distribute::api_admin_machines).post(distribute::api_admin_add_machine),
         )
@@ -507,6 +513,9 @@ pub fn router(state: AppState, access: Access) -> Router {
         .route("/memory/bulk", post(memory_ops::bulk))
         .route("/memory/{name}", get(memory_detail))
         .route("/memory/{name}/delete", post(memory_ops::delete_one))
+        .route("/proposals", get(proposals_page))
+        .route("/proposals/{id}/approve", post(proposal_review::approve))
+        .route("/proposals/{id}/decline", post(proposal_review::decline))
         .route("/mcp", get(mcp::page))
         .route("/mcp/new", get(mcp::new_form))
         .route("/mcp/save", post(mcp::save))
@@ -721,6 +730,15 @@ struct MemoryPage {
     page: Page,
     v: views::MemoryList,
     outside: import::MemoryOutside,
+    /// Notes paired machines sent, waiting for the owner.
+    from: proposal_review::FromMachines,
+}
+
+#[derive(Template)]
+#[template(path = "proposals.html")]
+struct ProposalsPage {
+    page: Page,
+    from: proposal_review::FromMachines,
 }
 
 #[derive(Template)]
@@ -973,14 +991,19 @@ async fn overview(
         .writer
         .as_ref()
         .map_or_else(Vec::new, |w| w.clients.list());
-    let v = views::overview(
+    let mut v = views::overview(
         &snap,
         &s.paired_machines(),
         &s.this_machine(),
         bringing_in,
         &s.hub,
         &clients,
+        &proposal_review::returning(&s),
     );
+    // What machines sent comes first: each line is something to decide.
+    let mut from = proposal_review::home_notices(&s);
+    from.append(&mut v.notices);
+    v.notices = from;
     let held = s.updates.review_items().await;
     // Until the first update is signed, Get started's Send is the step that matters.
     let sync = delegation::SyncView::of(&s, page.signed_in).filter(|v| !v.first);
@@ -1094,7 +1117,37 @@ async fn memory(
     page.totals = format!("{} notes", v.total);
     q.apply(&mut page, &s);
     let outside = import::memory_outside(&snap, &scope, &s.sources.home);
-    Ok(Html(MemoryPage { page, v, outside }.render()?))
+    let from = proposal_review::for_memory(&s, &scope);
+    Ok(Html(
+        MemoryPage {
+            page,
+            v,
+            outside,
+            from,
+        }
+        .render()?,
+    ))
+}
+
+/// Everything paired machines sent that waits for the owner, every kind.
+async fn proposals_page(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ListQuery>,
+) -> PageResult {
+    let snap = s.snapshot().await?;
+    let from = proposal_review::for_page(&s);
+    let mut page = s.page(
+        &headers,
+        "/",
+        "From your machines",
+        &snap,
+        &Scope::Global,
+        false,
+    );
+    page.totals = format!("{} waiting", from.rows.len());
+    q.apply(&mut page, &s);
+    Ok(Html(ProposalsPage { page, from }.render()?))
 }
 
 async fn memory_detail(
