@@ -12,7 +12,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | A page or form in the hub | `crates/mixtape-web/src/lib.rs` (routes), then the handler's module and `crates/mixtape-web/templates/` |
 | Saving an edit as a commit | `crates/mixtape-web/src/edit.rs`, `crates/mixtape-fs/src/change.rs`, `crates/mixtape-git/src/lib.rs` |
 | Sign-in, sessions, passkeys | `crates/mixtape-web/src/auth.rs`, `crates/mixtape-signer/src/lib.rs`; who a request is from: `crates/mixtape-tailscale/src/lib.rs` |
-| Sending an update | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/delegation.rs` (24-hour routine delegation), `crates/mixtape-web/src/release.rs`, `crates/mixtape-core/src/release.rs`, `crates/mixtape-fs/src/review.rs` (what an update changes, for the check before sending, routine delegation scope, and Local Mixtape) |
+| Sending an update | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/delegation.rs` (routine delegation for the owner's chosen key lifetime), `crates/mixtape-web/src/release.rs`, `crates/mixtape-core/src/release.rs`, `crates/mixtape-fs/src/review.rs` (what an update changes, for the check before sending, routine delegation scope, and Local Mixtape) |
 | Pairing and installing on a machine | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/install.rs`, `crates/mixtape-web/src/remote.rs` |
 | What mixtaped does on a machine | `crates/mixtape-client/src/pass.rs` (one run), `crates/mixtape-client/src/scope.rs` (delegated routine-only enforcement), `crates/mixtape-client/src/plan.rs`, `crates/mixtape-client/src/apply.rs` |
 | How a machine gets the pinned files | `crates/mixtape-web/src/trees.rs` (hub side), `crates/mixtape-client/src/sources.rs` (machine side), the pack and tree-validation functions in `crates/mixtape-git/src/lib.rs` |
@@ -169,14 +169,15 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
 - The hub proposes; the user's passkey authorises (decision 0007). Nobody can send a
   change to the machines without a tap from the owner's passkey: not a stolen session,
   not another device on the Tailscale network, not GitHub. With timed delegation enabled
-  (one passkey tap over a domain-separated challenge, at most 24 hours, stored at
+  (one passkey tap over a domain-separated challenge, for the lifetime the owner picks:
+  24 hours by default, up to a year, or no expiry, signed into the delegation; stored at
   `<state>/delegation.json` mode `0600` with an OS-CSPRNG zeroized ephemeral Ed25519 key),
   the hub may auto-release strictly routine UI updates (skills, instructions, memory,
   restrictive-only `placements.toml` changes, read-only subagents and plain commands; agent
   writes via `/gateway/mixtape` never auto-release and always wait for a passkey tap). Every
   client machine (`crates/mixtape-client/src/scope.rs`) cryptographically verifies the
-  delegation (enforcing expiry on its local clock and any owner-signed revocation epoch
-  `delegations_not_before`), checks frozen `owner_keys`, `projects`, and full `Source`
+  delegation (enforcing any signed expiry on its local clock and any owner-signed revocation
+  epoch `delegations_not_before`, which is the only end of a never-expiring one), checks frozen `owner_keys`, `projects`, and full `Source`
   identities (failing closed if `last_sources` is empty), and independently diffs the new
   tree against `refs/mixtape/applied^{tree}` against a strict path, mode (`100644`), UTF-8/NUL,
   shebang, extension, case-collision, hook-reference, frontmatter/YAML, `placements.toml`,

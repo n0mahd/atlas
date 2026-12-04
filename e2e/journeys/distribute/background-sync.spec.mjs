@@ -1,6 +1,7 @@
 // Background sync and updatable skills (decisions 0081 and 0082), driven as the owner would:
 // one passkey tap on Home unlocks routine syncing for 24 hours, a routine save then reaches
-// the machines with no second tap, and Lock now ends it. Auto-update has a default on
+// the machines with no second tap, and Lock now ends it. Settings' Key lifetime picks a
+// longer one, up to Never expire (decision "Configurable background sync key lifetime"). Auto-update has a default on
 // Settings and a per-skill switch in a tracked skill's drawer on Skills. Update all and Add
 // from GitHub run against the GitHub stand-in (lib/github.mjs); nothing reaches the network.
 //
@@ -164,6 +165,85 @@ test("a closed passkey prompt leaves background sync locked and says so", async 
   }
   await expect(section.locator(".section-head .count")).toHaveText("locked");
   await shot(owner, "settings: unlock cancelled");
+});
+
+test("Key lifetime: 1 week unlocks in one step, Never expire shows no expiry and still syncs routine saves, Lock now locks it", async ({ owner, world, auth }) => {
+  await owner.goto("/settings");
+  const section = owner.locator("#background-sync");
+  const lifetime = section.getByLabel("Key lifetime");
+  await expect(lifetime).toHaveValue("24h");
+  await noSideScroll(owner);
+  await shot(owner, "settings: key lifetime picker");
+
+  // Picking 1 week renames Unlock at once; unlocking without Save asks for a week and keeps it.
+  await lifetime.selectOption("1w");
+  const week = section.getByRole("button", { name: "Unlock for 1 week" });
+  await expect(week).toBeVisible();
+  const before = await taps(auth);
+  await week.click();
+  await expect(section.locator(".section-head .count")).toHaveText("unlocked");
+  expect(await taps(auth), "unlocking takes one tap").toBe(before + 1);
+  await expect(section).toContainText(/Unlocked until \d{4}-\d\d-\d\d \d\d:\d\d UTC/);
+  await expect(section).toContainText(/(6d 23h|7d 0h) left/);
+  await expect(section.getByLabel("Key lifetime")).toHaveValue("1w");
+  await shot(owner, "settings: unlocked for a week");
+  await section.getByRole("button", { name: "Lock now" }).click();
+  await owner.waitForURL(/\/settings/);
+  await expect(section.locator(".section-head .count")).toHaveText("locked");
+  await owner.goto("/");
+  await expect(owner.locator("section[data-sync]").getByRole("button", { name: "Unlock for 1 week" })).toBeVisible();
+
+  // Never expire, saved with the picker's own Save.
+  await owner.goto("/settings");
+  await section.getByLabel("Key lifetime").selectOption("never");
+  await section.locator("#sync-lifetime").getByRole("button", { name: "Save" }).click();
+  await owner.waitForURL(/flash=saved/);
+  await expect(section.getByLabel("Key lifetime")).toHaveValue("never");
+  await expect(section).toContainText("One tap unlocks routine syncing until you lock it.");
+  const never = section.getByRole("button", { name: "Unlock until locked" });
+  await expect(never).toBeVisible();
+  const locked = await taps(auth);
+  await never.click();
+  await expect(section.locator(".section-head .count")).toHaveText("unlocked");
+  expect(await taps(auth), "unlocking takes one tap").toBe(locked + 1);
+  await expect(section).toContainText("Background sync unlocked · no expiry");
+  await expect(section.locator("[data-expires-at]")).toHaveCount(0);
+  await expect(section.getByRole("button", { name: "Lock now" })).toBeVisible();
+  expect(await axe(owner)).toEqual([]);
+  await noSideScroll(owner);
+  await shot(owner, "settings: unlocked with no expiry");
+
+  const band = owner.locator("section[data-sync]");
+  await owner.goto("/");
+  await expect(band).toHaveAttribute("data-sync", "unlocked");
+  await expect(band).toContainText("Background sync unlocked · no expiry");
+  await expect(band.locator("[data-expires-at]")).toHaveCount(0);
+  expect(await axe(owner)).toEqual([]);
+  await noSideScroll(owner);
+  await shot(owner, "home: background sync unlocked, no expiry");
+
+  // A routine save still sends on its own, with no tap.
+  const updates = await updateCount(owner);
+  const unlocked = await taps(auth);
+  await owner.goto("/memory/user-tz/edit");
+  const text = owner.locator("#editor-text");
+  await text.fill(`${(await text.inputValue()).trimEnd()}\nKept in sync without expiry.\n`);
+  await owner.getByRole("button", { name: "Save" }).click();
+  await owner.waitForURL(/sent=1/);
+  await expect(owner.locator(".flash")).toHaveText("Saved");
+  expect(await taps(auth), "no second passkey tap").toBe(unlocked);
+  expect(remoteHead(world, "Knowledge")).toBe(git(world, world.knowledge, "rev-parse", "HEAD"));
+  expect(await updateCount(owner), "the save became the next update").toBe(updates + 1);
+  await shot(owner, "routine save sent under a key with no expiry");
+
+  // Lock now ends it.
+  await owner.goto("/");
+  await band.getByRole("button", { name: "Lock now" }).click();
+  await owner.waitForURL((u) => u.pathname === "/");
+  await expect(band).toHaveAttribute("data-sync", "locked");
+  await expect(band.getByRole("button", { name: "Unlock until locked" })).toBeVisible();
+  await expect(band).toContainText("on their own until you lock it");
+  await shot(owner, "home: locked again, next unlock until locked");
 });
 
 test("Auto-update: the default on Settings and one skill's own setting on Skills", async ({ owner, world }) => {

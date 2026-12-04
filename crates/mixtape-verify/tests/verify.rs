@@ -800,7 +800,7 @@ fn valid_delegation_and_delegated_release_verify() {
         hub: ORIGIN.to_owned(),
         delegate_public_key: encode(delegate.verifying_key().as_bytes()),
         issued_at: now,
-        expires_at: now + MAX_DELEGATION_TTL,
+        expires_at: Some(now + MAX_DELEGATION_TTL),
         scope: DelegationScope::RoutineOnly,
     };
     let signed_del = sign_delegation(&owner, &del);
@@ -841,18 +841,18 @@ fn delegation_rejects_expiry_ttl_skew_wrong_hub_and_forged_key() {
         hub: ORIGIN.to_owned(),
         delegate_public_key: pk.clone(),
         issued_at: now,
-        expires_at: now + 3600,
+        expires_at: Some(now + 3600),
         scope: DelegationScope::RoutineOnly,
     };
 
     // Expired at exact boundary (now == expires_at) and past it.
     let s = sign_delegation(&owner, &base);
     assert_eq!(
-        verify_delegation(&s, ORIGIN, &keys, base.expires_at).unwrap_err(),
+        verify_delegation(&s, ORIGIN, &keys, base.expires_at.unwrap()).unwrap_err(),
         VerifyError::DelegationExpired
     );
     assert_eq!(
-        verify_delegation(&s, ORIGIN, &keys, base.expires_at + 1).unwrap_err(),
+        verify_delegation(&s, ORIGIN, &keys, base.expires_at.unwrap() + 1).unwrap_err(),
         VerifyError::DelegationExpired
     );
 
@@ -864,9 +864,9 @@ fn delegation_rejects_expiry_ttl_skew_wrong_hub_and_forged_key() {
     // Within 300s skew is accepted.
     assert!(verify_delegation(&s, ORIGIN, &keys, now - 300).is_ok());
 
-    // TTL > 24h rejected.
+    // TTL > the bounded maximum (one year) rejected.
     let too_long = Delegation {
-        expires_at: now + MAX_DELEGATION_TTL + 1,
+        expires_at: Some(now + MAX_DELEGATION_TTL + 1),
         ..base.clone()
     };
     assert!(matches!(
@@ -876,7 +876,7 @@ fn delegation_rejects_expiry_ttl_skew_wrong_hub_and_forged_key() {
 
     // expires_at <= issued_at rejected.
     let zero_ttl = Delegation {
-        expires_at: now,
+        expires_at: Some(now),
         ..base.clone()
     };
     assert!(matches!(
@@ -924,7 +924,7 @@ fn delegated_release_refuses_first_release_key_rotation_ambiguous_and_expired_cr
         hub: ORIGIN.to_owned(),
         delegate_public_key: encode(delegate.verifying_key().as_bytes()),
         issued_at: now,
-        expires_at: now + 3600,
+        expires_at: Some(now + 3600),
         scope: DelegationScope::RoutineOnly,
     };
 
@@ -953,7 +953,7 @@ fn delegated_release_refuses_first_release_key_rotation_ambiguous_and_expired_cr
     );
 
     // Manifest created after delegation.expires_at is refused even if checked earlier.
-    let m_late = manifest_with_keys(2, del.expires_at + 1, keys.to_vec());
+    let m_late = manifest_with_keys(2, del.expires_at.unwrap() + 1, keys.to_vec());
     let late_rel = make_delegated_release(&owner, &delegate, &del, &m_late, 2);
     assert_eq!(
         verify_release_at(&late_rel, ORIGIN, &keys, Some(1), now + 10, None).unwrap_err(),
@@ -992,7 +992,7 @@ fn l7_domain_separation_rejects_bare_sha256_and_unknown_delegation_fields() {
         hub: ORIGIN.to_owned(),
         delegate_public_key: encode(delegate.verifying_key().as_bytes()),
         issued_at: now,
-        expires_at: now + 3600,
+        expires_at: Some(now + 3600),
         scope: DelegationScope::RoutineOnly,
     };
     let bytes = serde_json::to_vec(&del).unwrap();
@@ -1047,7 +1047,7 @@ fn m4_revocation_epoch_rejects_earlier_delegations() {
         hub: ORIGIN.to_owned(),
         delegate_public_key: encode(delegate.verifying_key().as_bytes()),
         issued_at: now,
-        expires_at: now + 3600,
+        expires_at: Some(now + 3600),
         scope: DelegationScope::RoutineOnly,
     };
     let m2 = manifest_with_keys(2, now + 10, keys.to_vec());
@@ -1073,7 +1073,7 @@ fn l1_already_applied_preserves_real_trust_level_and_m5_verify_stored_allows_exp
         hub: ORIGIN.to_owned(),
         delegate_public_key: encode(delegate.verifying_key().as_bytes()),
         issued_at: now,
-        expires_at: now + 3600,
+        expires_at: Some(now + 3600),
         scope: DelegationScope::RoutineOnly,
     };
     let m2 = manifest_with_keys(2, now + 10, keys.to_vec());
@@ -1095,12 +1095,12 @@ fn l1_already_applied_preserves_real_trust_level_and_m5_verify_stored_allows_exp
     let owner_re = already_applied(owner_rel, 2, &owner_v.digest_hex()).unwrap();
     assert_eq!(owner_re.trust_level(), TrustLevel::Owner);
 
-    // M5: verify_stored_release verifies full signature chain + TTL <= 24h without wall-clock expiry,
-    // while still rejecting a forged signature or >24h TTL.
+    // M5: verify_stored_release verifies full signature chain + TTL <= one year without wall-clock expiry,
+    // while still rejecting a forged signature or over-long TTL.
     let stored = mixtape_verify::verify_stored_release(&del_rel, ORIGIN, &keys, Some(1)).unwrap();
     assert_eq!(stored.number(), 2);
     let oversized_delegation = Delegation {
-        expires_at: now + MAX_DELEGATION_TTL + 1,
+        expires_at: Some(now + MAX_DELEGATION_TTL + 1),
         ..del
     };
     let oversized_release =
@@ -1108,5 +1108,112 @@ fn l1_already_applied_preserves_real_trust_level_and_m5_verify_stored_allows_exp
     assert!(
         mixtape_verify::verify_stored_release(&oversized_release, ORIGIN, &keys, Some(1)).is_err(),
         "verify_stored_release must still enforce MAX_DELEGATION_TTL"
+    );
+}
+
+#[test]
+fn every_lifetime_preset_verifies_and_never_expiring_delegations_end_only_by_revocation() {
+    use mixtape_core::release::DelegationLifetime;
+    let owner = Owner::es256(1);
+    let delegate = ed25519_dalek::SigningKey::from_bytes(&[31u8; 32]);
+    let now = 1_700_000_000;
+    let keys = [owner.key()];
+    for lifetime in DelegationLifetime::ALL {
+        let del = Delegation {
+            format: FORMAT,
+            hub: ORIGIN.to_owned(),
+            delegate_public_key: encode(delegate.verifying_key().as_bytes()),
+            issued_at: now,
+            expires_at: lifetime.ttl_secs().map(|t| now + t),
+            scope: DelegationScope::RoutineOnly,
+        };
+        let signed = sign_delegation(&owner, &del);
+        assert_eq!(
+            verify_delegation(&signed, ORIGIN, &keys, now + 60).unwrap(),
+            del,
+            "{lifetime:?}"
+        );
+        let m2 = manifest_with_keys(2, now + 60, keys.to_vec());
+        let rel = make_delegated_release(&owner, &delegate, &del, &m2, 2);
+        let verified = verify_release_at(&rel, ORIGIN, &keys, Some(1), now + 60, None).unwrap();
+        assert_eq!(
+            verified.trust_level(),
+            TrustLevel::Delegated {
+                expires_at: del.expires_at
+            }
+        );
+        let applied = already_applied(rel, 2, &verified.digest_hex()).unwrap();
+        assert_eq!(applied.trust_level(), verified.trust_level());
+    }
+
+    // A bounded expiry past the one-year maximum is still refused, by the client and by
+    // the hub's check of stored updates.
+    let too_long = Delegation {
+        format: FORMAT,
+        hub: ORIGIN.to_owned(),
+        delegate_public_key: encode(delegate.verifying_key().as_bytes()),
+        issued_at: now,
+        expires_at: Some(now + 400 * 86_400),
+        scope: DelegationScope::RoutineOnly,
+    };
+    assert!(matches!(
+        verify_delegation(&sign_delegation(&owner, &too_long), ORIGIN, &keys, now).unwrap_err(),
+        VerifyError::DelegationInvalid(_)
+    ));
+    let m2 = manifest_with_keys(2, now + 60, keys.to_vec());
+    let long_rel = make_delegated_release(&owner, &delegate, &too_long, &m2, 2);
+    assert!(mixtape_verify::verify_stored_release(&long_rel, ORIGIN, &keys, Some(1)).is_err());
+
+    // A never-expiring delegation still verifies years later, and a manifest created long
+    // after issue is fine...
+    let never = Delegation {
+        expires_at: None,
+        ..too_long
+    };
+    let later = now + 10 * 365 * 86_400;
+    let m_late = manifest_with_keys(2, later, keys.to_vec());
+    let never_rel = make_delegated_release(&owner, &delegate, &never, &m_late, 2);
+    assert!(verify_release_at(&never_rel, ORIGIN, &keys, Some(1), later, None).is_ok());
+    // ...but is still refused when issued in the future (clock skew)...
+    assert!(matches!(
+        verify_delegation(&sign_delegation(&owner, &never), ORIGIN, &keys, now - 301).unwrap_err(),
+        VerifyError::DelegationInvalid(_)
+    ));
+    // ...and is ended by an owner-signed revocation epoch after its issue (Lock now).
+    assert_eq!(
+        verify_release_at(&never_rel, ORIGIN, &keys, Some(1), later, Some(now + 1)).unwrap_err(),
+        ReleaseRefused::Signature(VerifyError::DelegationRevoked)
+    );
+    assert_eq!(
+        mixtape_verify::verify_delegation_at(
+            &sign_delegation(&owner, &never),
+            ORIGIN,
+            &keys,
+            later,
+            Some(now + 1)
+        )
+        .unwrap_err(),
+        VerifyError::DelegationRevoked
+    );
+
+    // An explicit `null` reads as no expiry too, but only because the owner signed it.
+    let null_bytes = format!(
+        r#"{{"format":1,"hub":"{ORIGIN}","delegate_public_key":"{}","issued_at":{now},"expires_at":null,"scope":"routine-only"}}"#,
+        encode(delegate.verifying_key().as_bytes()),
+    )
+    .into_bytes();
+    let stranger = Owner::es256(2);
+    let digest = mixtape_verify::delegation_challenge(&null_bytes);
+    let forged = SignedDelegation {
+        bytes: null_bytes,
+        signature: stranger.assert_with(
+            RP,
+            UP_UV,
+            &client_data("webauthn.get", &digest, ORIGIN, ""),
+        ),
+    };
+    assert_eq!(
+        verify_delegation(&forged, ORIGIN, &keys, now).unwrap_err(),
+        VerifyError::UnknownKey
     );
 }

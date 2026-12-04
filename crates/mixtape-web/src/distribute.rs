@@ -736,7 +736,7 @@ pub(crate) async fn send_finish(
     Ok(Json(Done { next }).into_response())
 }
 
-/// Outcome of attempting to auto-release routine changes under an active 24-hour
+/// Outcome of attempting to auto-release routine changes under an active
 /// passkey delegation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AutoReleaseOutcome {
@@ -1021,7 +1021,7 @@ fn run_auto_release(
     AutoReleaseOutcome::Released(number)
 }
 
-/// Attempts to auto-release strictly routine pending changes using an active 24-hour
+/// Attempts to auto-release strictly routine pending changes using an active
 /// passkey delegation. Leaves non-routine changes cleanly queued for a passkey tap.
 pub(crate) async fn try_auto_release(s: &AppState) -> AutoReleaseOutcome {
     let Some(w) = s.writer.as_ref().map(Arc::clone) else {

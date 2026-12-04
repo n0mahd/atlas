@@ -5,6 +5,9 @@ Light
 Dark
 IBackground synclocked
 LockedSend your first update with a passkey tap. Your machines learn your passkey from it, and then one tap can unlock routine syncing for 24 hours.
+Key lifetimeHow long one tap keeps routine syncing unlocked. Lock now stops it at once, and your next passkey-signed update retires the key on every machine.
+24 hours1 week3 months1 yearNever expire
+Save
 Synced automatically while unlocked
 Edits to skills, instructions and memory
 Turning a skill off for an agent

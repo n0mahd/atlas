@@ -14,6 +14,7 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use mixtape_core::catalog::SkillHome;
 use mixtape_core::catalog::edit::{EditTarget, RepoKind};
 use mixtape_core::kernel::{Scope, Slug};
+use mixtape_core::release::DelegationLifetime;
 use mixtape_fs::edit::{EditError, Located};
 use mixtape_signer::{PublicKeyCredential, RegisterPublicKeyCredential, Signer};
 use serde::{Deserialize, Serialize};
@@ -32,10 +33,21 @@ pub struct Settings {
     /// Saving also sends the change to the owner's machines (one passkey tap).
     #[serde(default = "yes")]
     pub send_on_save: bool,
+    /// How long one tap keeps background sync unlocked (`24h`, `1w`, `3m`, `1y`, `never`).
+    /// A value this build doesn't know reads as the default, a day.
+    #[serde(default, deserialize_with = "lenient_lifetime")]
+    pub delegation_ttl: DelegationLifetime,
 }
 
 const fn yes() -> bool {
     true
+}
+
+fn lenient_lifetime<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<DelegationLifetime, D::Error> {
+    let raw = String::deserialize(d)?;
+    Ok(DelegationLifetime::from_key(&raw).unwrap_or_default())
 }
 
 impl Default for Settings {
@@ -43,6 +55,7 @@ impl Default for Settings {
         Self {
             push_after_save: false,
             send_on_save: true,
+            delegation_ttl: DelegationLifetime::default(),
         }
     }
 }
@@ -71,7 +84,7 @@ pub struct Writer {
     pub tokens: crate::tokens::CliTokens,
     /// Sent updates (signed releases).
     pub releases: crate::release::Store,
-    /// Timed 24-hour routine background sync delegation.
+    /// Routine background sync delegation, for the lifetime the owner chose.
     pub delegation: crate::delegation::DelegationStore,
     /// Updates built and waiting for the owner's signature, by id.
     pub pending: Mutex<std::collections::HashMap<String, crate::distribute::Pending>>,
@@ -161,7 +174,7 @@ impl Writer {
             .map_or_else(|_| Settings::default(), |s| s.clone())
     }
 
-    fn save_settings(&self, new: Settings) -> Result<(), String> {
+    pub(crate) fn save_settings(&self, new: Settings) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(&new).map_err(|e| e.to_string())?;
         let tmp = self.settings_path.with_extension("json.tmp");
         let write = || -> std::io::Result<()> {
@@ -1009,9 +1022,42 @@ pub(crate) async fn settings_save(
     w.save_settings(Settings {
         push_after_save: f.push_after_save.is_some(),
         send_on_save: f.send_on_save.is_some(),
+        ..w.settings()
     })
     .map_err(AppError::Bad)?;
     Ok(Redirect::to("/settings?flash=saved").into_response())
+}
+
+#[derive(Deserialize)]
+pub struct LifetimeForm {
+    #[serde(default)]
+    csrf: String,
+    #[serde(default)]
+    ttl: String,
+}
+
+/// `POST /settings/sync-lifetime`: how long the next background sync unlock lasts. Only
+/// the five presets are accepted; the passkey still signs the expiry at unlock.
+pub(crate) async fn sync_lifetime_save(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<LifetimeForm>,
+) -> Result<Response, AppError> {
+    let w = writer(&s)?;
+    if !w.authorised(&headers, &f.csrf) {
+        return Ok(forbidden("Sign in again to change settings.\n"));
+    }
+    let Some(lifetime) = DelegationLifetime::from_key(&f.ttl) else {
+        return Err(AppError::Bad(
+            "Choose 24 hours, 1 week, 3 months, 1 year or Never expire.".into(),
+        ));
+    };
+    w.save_settings(Settings {
+        delegation_ttl: lifetime,
+        ..w.settings()
+    })
+    .map_err(AppError::Bad)?;
+    Ok(Redirect::to("/settings?flash=saved#background-sync").into_response())
 }
 
 #[derive(Deserialize)]

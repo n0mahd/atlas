@@ -42,7 +42,7 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
 - A pass with nothing to do writes nothing (decision 0042). Enforced by
   `crates/mixtape-client/tests/run.rs` and `nothing_lost.rs`.
 - An update is applied only if the owner's passkey signed it — or an active, unexpired
-  owner-signed 24-hour delegation signed it and mixtaped independently verified that every
+  (or explicitly never-expiring) and unrevoked owner-signed delegation signed it and mixtaped independently verified that every
   changed path stays within routine scope (`crates/mixtape-client/src/scope.rs`) — its
   number is higher than the last one applied and its content matches the signed tree hash,
   whether it came from the hub or a remote. Enforced by the tests in
@@ -77,6 +77,15 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
 Build order: (1) read-only hub, (2) editing, (3) client service and local
 app, replacing `~/Knowledge/bin/sync` and `link-agents`, (4) MCP list, gateway and
 keystore. Each phase must work on its own. The hub is not tied to one machine.
+
+Roadmap after that, in order:
+- **Signed self-updating `mixtaped`.** The hub serves `mixtaped` builds whose digests sit
+  in an update the owner's passkey signs (or a manifest those keys vouch for), so paired
+  machines upgrade their own client from the hub with no manual `curl`: each verifies the
+  build against its trusted owner keys before swapping it in atomically, keeps the
+  previous binary, and rolls back if the new one fails its first pass. It matters more now
+  that wire changes (such as a delegation with no expiry, decision "Configurable background
+  sync key lifetime") help only machines running the newer client.
 
 ## Debt register
 Structure first, ranked by what it costs the next change (measured 2026-11-27 on the

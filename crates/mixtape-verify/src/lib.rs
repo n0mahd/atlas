@@ -544,6 +544,8 @@ pub fn delegation_challenge(bytes: &[u8]) -> [u8; 32] {
 ///
 /// Note on wall-clock trust: delegation expiry (`now >= expires_at`) and future-issuance
 /// skew (`issued_at > now + 300`) rest on the verifier's (client machine's) local clock.
+/// A delegation without `expires_at` never expires by the clock; only a revocation epoch
+/// (`delegations_not_before`, see [`verify_delegation_at`]) ends it.
 ///
 /// # Errors
 /// The first verification or validity rule that fails.
@@ -603,13 +605,15 @@ fn verify_delegation_inner(
     let pk_bytes = decode(&parsed.delegate_public_key, "delegate public key")?;
     let _ = Key::parse(KeyAlg::EdDsa, &pk_bytes)?;
 
-    if parsed.expires_at <= parsed.issued_at {
-        return Err(VerifyError::DelegationInvalid(
-            "expiry must be after issuance",
-        ));
-    }
-    if parsed.expires_at - parsed.issued_at > MAX_DELEGATION_TTL {
-        return Err(VerifyError::DelegationInvalid("duration exceeds 24 hours"));
+    if let Some(expires_at) = parsed.expires_at {
+        if expires_at <= parsed.issued_at {
+            return Err(VerifyError::DelegationInvalid(
+                "expiry must be after issuance",
+            ));
+        }
+        if expires_at - parsed.issued_at > MAX_DELEGATION_TTL {
+            return Err(VerifyError::DelegationInvalid("duration exceeds one year"));
+        }
     }
     if let Some(cutoff) = delegations_not_before
         && parsed.issued_at < cutoff
@@ -620,7 +624,9 @@ fn verify_delegation_inner(
         if parsed.issued_at > now.saturating_add(DELEGATION_CLOCK_SKEW_SECS) {
             return Err(VerifyError::DelegationInvalid("issued in the future"));
         }
-        if now >= parsed.expires_at {
+        if let Some(expires_at) = parsed.expires_at
+            && now >= expires_at
+        {
             return Err(VerifyError::DelegationExpired);
         }
     }
@@ -680,7 +686,7 @@ pub fn verify_release_at(
 /// Verifies an already-stored release on the hub for serving its pinned trees
 /// (`/api/source/{key}/{commit}`), checking the full cryptographic signature chain,
 /// `Manifest::check`, `owner_keys` freeze, `MAX_DELEGATION_TTL`, and
-/// `manifest.created <= delegation.expires_at`, without rejecting solely because a
+/// `manifest.created <= delegation.expires_at` (when it has one), without rejecting solely because a
 /// previously-valid delegation's wall-clock `expires_at` has since passed.
 ///
 /// Never use this on `mixtaped` when adopting a new release — use [`verify_release_at`]
@@ -747,7 +753,9 @@ fn verify_release_inner(
             if manifest.owner_keys != keys {
                 return Err(ReleaseRefused::DelegatedKeyChange);
             }
-            if manifest.created > delegation.expires_at {
+            if let Some(expires_at) = delegation.expires_at
+                && manifest.created > expires_at
+            {
                 return Err(ReleaseRefused::Signature(VerifyError::DelegationExpired));
             }
             Ok(VerifiedRelease {

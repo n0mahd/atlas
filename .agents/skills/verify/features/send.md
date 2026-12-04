@@ -52,7 +52,7 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
   case needs a look. Rust: `distribute::tests` `inline_code_is_left_to_the_owner`,
   `removing_a_case_variant_mcp_toml_needs_a_look`.
 - Settings → Updates lists "Update N · date · passkey name", newest first (delegated updates show "(delegated)").
-- Timed 24-hour delegation (`POST /delegation/start`, `POST /delegation/finish`, `POST /delegation/revoke`, `GET /delegation/status`): one passkey tap unlocks routine background syncing for up to 24 hours; routine UI saves (with `send_on_save` on) auto-release without another tap, while agent writes via `/gateway/mixtape` (`Mixtape-Change: mcp`) and all non-routine changes (hooks, MCP servers, key changes, project/source remote changes, non-allow-listed paths, executable/code/binary/shebang/hook-referenced files, symlinks, disallowed frontmatter/YAML features, non-restrictive `placements.toml` edits, `runs_by_itself` commands/subagents, and content-scanner-flagged files) stay queued for a passkey tap and are refused cryptographically by every client machine (`crates/mixtape-client/tests/delegation.rs`, `crates/mixtape-web/src/delegation.rs`).
+- Background sync delegation (`POST /delegation/start` with optional `{ "ttl": "24h" | "1w" | "3m" | "1y" | "never" }`, `POST /delegation/finish`, `POST /delegation/revoke`, `GET /delegation/status` with `never_expires`; Key lifetime saved by `POST /settings/sync-lifetime`): one passkey tap unlocks routine background syncing for the chosen lifetime (24 hours by default, or until Lock now); routine UI saves (with `send_on_save` on) auto-release without another tap, while agent writes via `/gateway/mixtape` (`Mixtape-Change: mcp`) and all non-routine changes (hooks, MCP servers, key changes, project/source remote changes, non-allow-listed paths, executable/code/binary/shebang/hook-referenced files, symlinks, disallowed frontmatter/YAML features, non-restrictive `placements.toml` edits, `runs_by_itself` commands/subagents, and content-scanner-flagged files) stay queued for a passkey tap and are refused cryptographically by every client machine (`crates/mixtape-client/tests/delegation.rs`, `crates/mixtape-web/src/delegation.rs`).
 - `/releases` redirects to Settings → Updates.
 - The check page also opens when the update carries a new or changed file the content
   scanner flags, or that is too large to check ("Not scanned: too large"), in a
@@ -61,10 +61,14 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
 
 - **Background sync** on Home (signed-in owner, once the first update is signed) and in
   Settings (`#background-sync`, which explains the first tap before then): a teal dot and
-  "Background sync unlocked · Xh Ym left" (counted down by `passkey.js`) with **Lock now**
+  "Background sync unlocked · Xh Ym left" (or "6d 23h"; counted down by `passkey.js`), or
+  "· no expiry" with no countdown for Never expire, with **Lock now**
   (`POST /delegation/revoke`, back to its `next`), or a hollow dot and **Unlock for 24 hours**
-  (`[data-delegation-unlock]`: `/delegation/start` → passkey → `/delegation/finish`, then
-  reload). Settings lists what syncs automatically and what always asks for a passkey.
+  (named for the saved Key lifetime: "Unlock for 1 week", "Unlock until locked";
+  `[data-delegation-unlock][data-delegation-ttl]`: `/delegation/start` → passkey →
+  `/delegation/finish`, then reload). Settings lists what syncs automatically and what
+  always asks for a passkey, and has the **Key lifetime** picker (`#sync-ttl`; Unlock uses
+  its live value, before Save).
   Signed-out visitors see none of it.
 
 ## How to get to it (owner's view)
@@ -99,6 +103,9 @@ Also used by every other distribute journey (`sendNow` in `e2e/lib/distribute.mj
   no second tap (the virtual passkey's sign count doesn't move); **Lock now** on Home
   returns to Home, locked
 - a closed passkey prompt leaves it locked and says so in place
+- Key lifetime: picking 1 week renames Unlock at once and unlocking without Save keeps it;
+  Never expire unlocks with "no expiry" and no countdown, a routine save still sends with no
+  tap, and Lock now locks it
 
 `e2e/journeys/day-in-the-life/multi-machine-day.spec.mjs` (two paired machines, real
 mixtaped, sign counts checked at every step):
