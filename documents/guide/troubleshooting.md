@@ -104,6 +104,7 @@ On the machine:
 
 ```sh
 systemctl --user status mixtaped.timer        # is the timer running?
+systemctl --user status mixtaped-wake         # is the instant-update listener running?
 journalctl --user -u mixtaped -n 50           # what did the last runs say?
 mixtaped run --dry-run                        # run once now, changing nothing
 ```

@@ -12,6 +12,7 @@ mod core_mcp;
 pub mod delegation;
 mod distribute;
 mod edit;
+pub mod events;
 mod gateway;
 mod home;
 mod hook_ops;
@@ -310,6 +311,15 @@ impl AppState {
         self.updates.review_items().await
     }
 
+    /// Ends every machine's wake stream (`GET /api/events`) and opens no more, so the
+    /// hub's graceful shutdown isn't held open by them. The hub calls this when it is
+    /// asked to stop.
+    pub fn stop_events(&self) {
+        if let Some(w) = &self.writer {
+            w.wake.stop();
+        }
+    }
+
     /// Drops the cached read, so the next page shows a change just made.
     async fn invalidate(&self) {
         *self.cache.lock().await = None;
@@ -480,6 +490,7 @@ fn distribute_routes() -> Router<AppState> {
         .route("/install/{name}", get(install::binary))
         .route("/api/pair", post(distribute::api_pair))
         .route("/api/release", get(distribute::api_release))
+        .route("/api/events", get(events::api_events))
         .route("/api/source/{key}/{commit}", get(trees::api_source))
         .route("/api/report", post(distribute::api_report))
         .route(

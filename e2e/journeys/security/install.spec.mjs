@@ -25,6 +25,7 @@ function expectNothingInstalled(m) {
     ".config/mixtape/client.toml",
     ".config/systemd/user/mixtaped.service",
     ".config/systemd/user/mixtaped.timer",
+    ".config/systemd/user/mixtaped-wake.service",
     ".fake-loginctl.log",
   ])
     expect(m.exists(rel), `${rel} on ${m.name}`).toBe(false);

@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use mixtape_client::clock::{self, Clock};
 use mixtape_client::config::{self as client_config, CliConfig, Config, Paths, State};
 use mixtape_client::pass::{self, Fetched};
+use mixtape_client::wake::Trigger;
 use mixtape_client::{http, release, ssh};
 use mixtape_core::distribution::{PairRequest, ProblemKind};
 use mixtape_core::release::OwnerKey;
@@ -26,6 +27,10 @@ usage:
   mixtaped run [--dry-run | --summary]              apply the latest signed update; --dry-run
                                                   shows what would change, --summary says
                                                   what changed in two or three lines
+  mixtaped wake [--trigger=systemd|launchd|exec]    listen to the hub and start a pass as soon
+                                                  as it has a newer update (the timer stays
+                                                  the fallback); --trigger says how a pass is
+                                                  started (default: the service manager)
   mixtaped status                                   show the pairing and the pending plan
   mixtaped sandbox-paths                            the ReadWritePaths= lines the Linux service
                                                   needs for folders outside the home
@@ -69,6 +74,15 @@ fn main() -> ExitCode {
             ["run"] => run(&paths, Mode::Full),
             ["run", "--dry-run"] => run(&paths, Mode::DryRun),
             ["run", "--summary"] => run(&paths, Mode::Summary),
+            ["wake"] => mixtape_client::wake::run(&paths, Trigger::detect()),
+            ["wake", flag] => match flag.strip_prefix("--trigger=").and_then(Trigger::parse) {
+                Some(t) => mixtape_client::wake::run(&paths, t),
+                None => Err(USAGE.to_owned()),
+            },
+            ["wake", "--trigger", t] => match Trigger::parse(t) {
+                Some(t) => mixtape_client::wake::run(&paths, t),
+                None => Err(USAGE.to_owned()),
+            },
             ["status"] => status(&paths),
             ["sandbox-paths"] => sandbox_paths(&paths),
             ["ui"] => ui(&paths, mixtape_client::ui::Open::Browser),

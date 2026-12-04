@@ -47,6 +47,8 @@ tempfile.workspace = true
 p256.workspace = true
 tower.workspace = true
 mixtape-client = { path = "../mixtape-client" }
+# Paused time, so the wake stream's 25-second keepalive is tested without waiting.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

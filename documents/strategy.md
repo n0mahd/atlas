@@ -49,6 +49,11 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   `crates/mixtape-verify/tests/` and `crates/mixtape-client/tests/`, and by the type
   system: the hub's store takes only a `VerifiedRelease`, and the apply path only one of
   those or the update already applied.
+- The wake stream (`GET /api/events`) carries only the newest update's number, and
+  `mixtaped wake` acts on it only by starting an ordinary pass with a fixed command, at
+  most once every 5 seconds; it writes nothing itself. Enforced by `events::tests` in
+  `crates/mixtape-web/src/events.rs` and `wake::tests` in
+  `crates/mixtape-client/src/wake.rs`.
 - Secrets never enter git or the client's rendered files except where a harness needs a
   token to reach the hub's MCP gateway. MCP keys live only in the hub's keystore as
   `Secret<T>`; enforced by the tests in `crates/mixtape-keystore/tests/` and
@@ -127,7 +132,11 @@ skills work about to land):
    peer over a Unix socket. The hub checks the socket peer's user id instead.)
 
 Then the standing items:
-- mixtaped runs every minute (decision 0042). An idle run prints nothing, and a standing
+- mixtaped runs every minute (decision 0042), and also at once when `mixtaped wake` hears
+  of a newer update (decision "Instant sync wake over server-sent events"); the timer stays
+  the fallback. Under systemd a start asked for while the timer's pass runs merges into it,
+  so that update waits for a retry 20 seconds later (three at most) or the next minute.
+  The hub keeps open streams in memory only, one task each. An idle run prints nothing, and a standing
   problem (an unreachable hub, a file left alone) is printed only when the set of problems
   changes (`pass::Said`, kept in `problems-said.json`); every report to the hub still
   carries them all. A problem whose wording changes each run (one naming a count) still

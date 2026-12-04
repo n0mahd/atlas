@@ -36,10 +36,13 @@ async function expectInstalled(vm) {
   expect(mode).toBe("755");
   const config = await vm.read("~/.config/mixtape/client.toml");
   expect(config).toContain(`machine = "${vm.hostname}"`);
-  for (const unit of ["mixtaped.service", "mixtaped.timer"])
+  for (const unit of ["mixtaped.service", "mixtaped.timer", "mixtaped-wake.service"])
     expect(await vm.read(`~/.config/systemd/user/${unit}`)).toBe(fs.readFileSync(new URL(`../../../deploy/${unit}`, import.meta.url), "utf8"));
   const timer = await vm.exec("systemctl --user is-enabled mixtaped.timer; systemctl --user is-active mixtaped.timer");
   expect(timer.stdout.trim().split("\n"), both(timer)).toEqual(["enabled", "active"]);
+  // The wake listener runs beside the timer, in its own sandbox, on the real systemd.
+  const wake = await vm.exec("systemctl --user is-enabled mixtaped-wake.service; systemctl --user is-active mixtaped-wake.service");
+  expect(wake.stdout.trim().split("\n"), both(wake)).toEqual(["enabled", "active"]);
 }
 
 /** The owner's workstation on this host: a CLI token saved by `mixtaped auth`, and the

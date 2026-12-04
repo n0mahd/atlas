@@ -32,8 +32,9 @@ instruction file or memory page asks for one passkey tap. That tap:
    remote is your backup),
 3. builds an update and signs it with your passkey.
 
-You'll see "Saved". Each machine's mixtaped checks
-every minute and applies it.
+You'll see "Saved". Each machine's mixtaped hears of it within a second or two and applies
+it (`mixtaped wake`); if that listener isn't running or can't reach the hub, mixtaped still
+checks every minute.
 
 If you close the passkey prompt, the edit is still saved. The page says "Saved. Not on
 your machines yet" and offers a **Send** button.

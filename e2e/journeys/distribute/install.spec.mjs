@@ -27,8 +27,10 @@ test("the script carries the hub's address and the build's checksum", async ({ w
   expect(script).toContain(`  linux-${arch}) sum=${sha256(fs.readFileSync(file))} ;;`);
   // What the script does to the session, so the run below can shim it.
   expect(script).toContain("systemctl --user enable --now mixtaped.timer");
+  expect(script).toContain("systemctl --user enable --now mixtaped-wake.service");
   expect(script).toContain("loginctl enable-linger");
   expect(script).toContain(fs.readFileSync(path.join(REPO, "deploy/mixtaped.service"), "utf8"));
+  expect(script).toContain(fs.readFileSync(path.join(REPO, "deploy/mixtaped-wake.service"), "utf8"));
 
   const bin = await fetch(`${world.url}/install/mixtaped-linux-${arch}`);
   expect(bin.status).toBe(200);
@@ -76,13 +78,19 @@ test("running the script installs, pairs and sets up the timer on a fresh machin
   expect(config).toContain(`hub = "${world.url}"`);
   // 0041: the script adopts no folder on its own (mixtaped pair --adopt stays for the owner).
   expect(config).not.toContain(path.join(m.home, "Knowledge"));
-  for (const unit of ["mixtaped.service", "mixtaped.timer"])
+  for (const unit of ["mixtaped.service", "mixtaped.timer", "mixtaped-wake.service"])
     expect(m.read(`.config/systemd/user/${unit}`)).toBe(fs.readFileSync(path.join(REPO, "deploy", unit), "utf8"));
-  // 0041: checks for systemd user services before downloading, then sets up the timer;
-  // the first pass already ran in the foreground, so nothing starts the service.
+  // 0041: checks for systemd user services before downloading, then sets up the timer and,
+  // after it, the wake listener; the first pass already ran in the foreground, so nothing
+  // starts the service.
   const systemctl = m.read(".fake-systemctl.log").trim().split("\n");
   expect(systemctl[0]).toBe("systemctl --user show-environment");
-  expect(systemctl.slice(-2)).toEqual(["systemctl --user daemon-reload", "systemctl --user enable --now mixtaped.timer"]);
+  expect(systemctl.slice(-3)).toEqual([
+    "systemctl --user daemon-reload",
+    "systemctl --user enable --now mixtaped.timer",
+    "systemctl --user enable --now mixtaped-wake.service",
+  ]);
+  expect(r.out).not.toContain("Couldn't start mixtaped-wake.service");
   expect(systemctl.filter((l) => / start /.test(l)), "nothing starts the service").toEqual([]);
   // Lingering is turned on, then asked about: the shim answers nothing, which isn't a no.
   expect(m.read(".fake-loginctl.log").trim().split("\n")).toEqual(["loginctl enable-linger verify", "loginctl show-user verify -p Linger"]);

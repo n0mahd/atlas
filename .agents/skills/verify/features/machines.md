@@ -58,6 +58,12 @@ workstation CLI (decisions 0019, 0031).
   as before. The hub's address and each build's SHA-256 are filled in;
   `/install/mixtaped-linux-<arch>` (GET) serves `<state>/dist/mixtaped-linux-<arch>`; no build
   yet → "This hub has no mixtaped builds to hand out yet."; other names 404.
+  Beside the timer it writes `~/.config/systemd/user/mixtaped-wake.service` (the file as in
+  `deploy/`) and runs `systemctl --user enable --now mixtaped-wake.service` after enabling
+  the timer; on macOS `mixtaped-wake.plist` (`dev.mixtapeai.mixtaped-wake`, KeepAlive) beside
+  `mixtaped.plist`. If the listener can't start, the install still says Done and that
+  mixtaped still checks every minute. Stopping an earlier install stops its listener too; a
+  "n" or a stop part way starts neither / starts both again with the timer.
 - **Install over SSH** with `mixtaped machines add <target>` on the owner's computer (CLI
   token): a fresh code, `ssh -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new --
   <target> sh -c '<download to a file, then run it>' sh '<hub>' '<code>'` (works whatever

@@ -79,6 +79,9 @@ The hub itself never runs SSH: it holds no SSH access to your machines.
    running after you log out (if that can't be turned on, it says mixtaped only runs while
    you're logged in). On macOS it's a launchd agent, `~/Library/LaunchAgents/mixtaped.plist`,
    logging to `~/Library/Logs/mixtaped.log`.
+8. Starts `mixtaped wake` beside it (`mixtaped-wake.service`, or
+   `~/Library/LaunchAgents/mixtaped-wake.plist` on macOS), which applies an update the moment
+   you send it. If it can't start, the script says so and the minute timer carries on.
 
 mixtaped runs as your account. It never asks for root.
 
@@ -111,8 +114,8 @@ wait for the next run, within a minute.
    `~/.config/mixtape/hub.toml` alone, so it is safe on the hub machine too:
 
    ```sh
-   systemctl --user disable --now mixtaped.timer
-   rm ~/.config/systemd/user/mixtaped.{service,timer} ~/.local/bin/mixtaped
+   systemctl --user disable --now mixtaped.timer mixtaped-wake.service
+   rm ~/.config/systemd/user/mixtaped.{service,timer} ~/.config/systemd/user/mixtaped-wake.service ~/.local/bin/mixtaped
    rm -f ~/.config/mixtape/client.toml ~/.config/mixtape/cli.toml
    rm -r ~/.local/state/mixtape-client
    ```
@@ -125,7 +128,8 @@ wait for the next run, within a minute.
 
    ```sh
    launchctl bootout gui/$(id -u)/dev.mixtapeai.mixtaped
-   rm ~/Library/LaunchAgents/mixtaped.plist ~/.local/bin/mixtaped
+   launchctl bootout gui/$(id -u)/dev.mixtapeai.mixtaped-wake
+   rm ~/Library/LaunchAgents/mixtaped.plist ~/Library/LaunchAgents/mixtaped-wake.plist ~/.local/bin/mixtaped
    ```
 
 What stays behind, because your agents are still using it:

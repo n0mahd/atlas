@@ -302,12 +302,13 @@ async fn main() {
     state.load_gateway().await;
     let _auto_update = state.spawn_auto_update_loop(mixtape_web::DEFAULT_AUTO_UPDATE_INTERVAL);
     let serve = Serve::new(config.serve_uid.unwrap_or(Serve::DEFAULT_UID));
+    let events = state.clone();
     let app = mixtape_web::router(state, Access::new(config.allowed_logins, serve));
 
     let listener = bind_socket(&home, config.socket.as_deref(), serve.uid());
 
     axum::serve(listener, app.into_make_service_with_connect_info::<Peer>())
-        .with_graceful_shutdown(async {
+        .with_graceful_shutdown(async move {
             // systemd stops services with SIGTERM; Ctrl-C covers running by hand.
             let mut term =
                 tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
@@ -316,6 +317,9 @@ async fn main() {
                 _ = tokio::signal::ctrl_c() => {}
                 _ = term.recv() => {}
             }
+            // Machines' wake streams never finish on their own; end them so the shutdown
+            // doesn't wait on them.
+            events.stop_events();
         })
         .await
         .unwrap_or_else(|e| fail(e));
