@@ -2317,3 +2317,43 @@ SSH access to every machine, so a taken-over hub could run commands on all of th
   owned by the overflow user when root isn't mapped. That would also trust any other
   user's file there. The hub's user can't write `/usr` or `/etc` anyway, so little is lost
   (strategy's standing items).
+
+## 0094 · 2026-12-04 · Instant sync wake over server-sent events
+mixtaped ran only from its minute timer (decision 0042), so a Save reached a machine up to a
+minute later. Now each machine can also hold one stream open to the hub and start a pass the
+moment a newer update is stored, without the hub gaining any way to tell a machine what to do.
+- **The hub says one number.** `GET /api/events` (machine token, the same constant-time check
+  and calm `User-Agent` recording as `/api/release`; 401 otherwise) is a server-sent event
+  stream. On connect it sends the newest update's number, then the number of each update
+  stored, whether the passkey or background sync's delegation signed it, as `event: release`
+  / `data: {"latest":N}`, built from an integer. Nothing else goes down it: no command,
+  argument, address or update content. `GET /api/release` already gives the same token that
+  number (`x-mixtape-latest`), so the stream adds no privilege.
+- **Where the events come from.** `release::Store::save` tells `events::Wake` each update it
+  stores, and `clients::Clients` tells it each client removed or replaced by pairing again,
+  so every path that stores or unpairs is covered without the handlers knowing. An unpaired
+  client's streams end at once; a keepalive comment every 25 seconds also re-checks the
+  token. At most 4 streams per client and 64 in all (429 past that); the hub ends every
+  stream when asked to stop, so its graceful shutdown isn't held open.
+- **The machine starts a pass with a fixed command.** `mixtaped wake` (`mixtape-client::wake`)
+  reads `client.toml` and `state.json` and writes nothing. When the number is higher than the
+  update last applied there it runs `systemctl --user start --no-block mixtaped.service`,
+  `launchctl kickstart` of mixtaped's agent, or (`--trigger=exec`) its own `run`, with no
+  value from the network in any of them. The pass then fetches, verifies and applies as
+  always. At most one pass every 5 seconds, so a hostile hub flooding numbers starts no more
+  than that; the same update starts at most three (one may land while the timer's pass holds
+  the lock), then the timer takes over. It parses only `release` events and the `latest`
+  field, drops a line over 4 KiB, reconnects after 1, 2, 4… up to 60 seconds, and on 401 says
+  once that the login isn't paired and tries again each minute.
+- **The timer stays.** The installer writes and enables `mixtaped-wake.service` (hardened:
+  the whole home read-only, `ProtectSystem=strict`, `NoNewPrivileges`, address families
+  `AF_UNIX AF_INET AF_INET6`; the user bus is the `AF_UNIX` socket it needs) or
+  `dev.mixtapeai.mixtaped-wake` on macOS beside `mixtaped.timer` / `mixtaped.plist`. If the
+  listener can't start, the install still succeeds and says the timer carries on. A machine
+  whose listener is down, blocked or old behaves exactly as before.
+- **Not taken:** a push of the update itself (it would make the hub's stream something a
+  machine must parse and trust), WebSockets (two-way, more surface), and a shorter timer
+  (more idle requests for every machine, still not instant).
+- Tests: `events::tests` (mixtape-web), `wake::tests` (mixtape-client), the installer's
+  `install::tests`, and `e2e/journeys/distribute/wake.spec.mjs` (a Save reaches a listening
+  machine within five seconds, by passkey and by delegation; unpairing ends the stream).

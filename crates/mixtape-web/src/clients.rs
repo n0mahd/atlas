@@ -144,6 +144,8 @@ fn free_name(list: &[Client], machine: &str, user: &str) -> String {
 pub struct Clients {
     path: PathBuf,
     list: Mutex<Vec<Client>>,
+    /// Told each client whose token stops working, so its wake stream ends.
+    wake: Option<crate::events::Wake>,
 }
 
 #[must_use]
@@ -176,6 +178,25 @@ impl Clients {
         Self {
             path,
             list: Mutex::new(list),
+            wake: None,
+        }
+    }
+
+    /// The same clients, telling `wake` of each one removed or replaced.
+    #[must_use]
+    pub fn waking(self, wake: crate::events::Wake) -> Self {
+        Self {
+            wake: Some(wake),
+            ..self
+        }
+    }
+
+    /// Ends the wake streams of clients that are gone.
+    fn gone(&self, ids: &[String]) {
+        if let Some(wake) = &self.wake {
+            for id in ids {
+                wake.unpaired(id);
+            }
         }
     }
 
@@ -233,9 +254,16 @@ impl Clients {
         let token = crate::auth::token();
         let id = crate::auth::token()[..16].to_owned();
         let mut list = self.lock();
+        let mut gone = Vec::new();
         if let Some(old) = replaces.filter(|t| plausible(t)) {
             let old = mixtape_fs::edit::content_hash(old);
-            list.retain(|c| !crate::auth::same_secret(&c.token_hash, &old));
+            list.retain(|c| {
+                let same = crate::auth::same_secret(&c.token_hash, &old);
+                if same {
+                    gone.push(c.id.clone());
+                }
+                !same
+            });
         }
         let machine = free_name(&list, &machine, &user);
         list.push(Client {
@@ -251,6 +279,7 @@ impl Clients {
             saved_seen: None,
         });
         self.save(&mut list)?;
+        self.gone(&gone);
         Ok(Paired { id, token, machine })
     }
 
@@ -340,7 +369,9 @@ impl Clients {
     pub fn remove(&self, id: &str) -> Result<(), String> {
         let mut list = self.lock();
         list.retain(|c| c.id != id);
-        self.save(&mut list)
+        self.save(&mut list)?;
+        self.gone(&[id.to_owned()]);
+        Ok(())
     }
 
     /// Forgets every paired client on `machine` (case-insensitive); their tokens stop working.
@@ -350,18 +381,28 @@ impl Clients {
     /// If the list can't be saved.
     pub fn remove_machine(&self, machine: &str) -> Result<usize, String> {
         let mut list = self.lock();
-        let before = list.len();
+        let gone: Vec<String> = list
+            .iter()
+            .filter(|c| c.machine.eq_ignore_ascii_case(machine))
+            .map(|c| c.id.clone())
+            .collect();
         list.retain(|c| !c.machine.eq_ignore_ascii_case(machine));
-        let removed = before - list.len();
-        if removed > 0 {
+        if !gone.is_empty() {
             self.save(&mut list)?;
+            self.gone(&gone);
         }
-        Ok(removed)
+        Ok(gone.len())
     }
 
     #[must_use]
     pub fn list(&self) -> Vec<Client> {
         self.lock().clone()
+    }
+
+    /// Whether client `id` is still paired.
+    #[must_use]
+    pub fn knows(&self, id: &str) -> bool {
+        self.lock().iter().any(|c| c.id == id)
     }
 }
 

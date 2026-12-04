@@ -7,7 +7,8 @@
 //! it replaces that the new content doesn't hold byte for byte: [`keep`]) and describe the result
 //! for the hub ([`report`]). [`pass`] strings them together. After a run that reached the
 //! hub, Claude Code's notes Mixtape lacks go back to it as proposals ([`memory_return`],
-//! [`outbox`]). Nothing here runs content it receives.
+//! [`outbox`]). [`wake`] listens to the hub and starts a pass as soon as a newer update is
+//! stored. Nothing here runs content it receives.
 
 pub mod apply;
 pub mod bring;
@@ -37,6 +38,7 @@ pub mod sources;
 pub mod ssh;
 pub mod tree;
 pub mod ui;
+pub mod wake;
 
 use std::path::Path;
 

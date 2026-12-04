@@ -179,6 +179,8 @@ impl Applied {
 #[derive(Clone, Debug)]
 pub struct Store {
     dir: PathBuf,
+    /// Told the number of each update stored, for machines' wake streams.
+    wake: Option<crate::events::Wake>,
 }
 
 impl Store {
@@ -186,6 +188,16 @@ impl Store {
     pub fn new(state_dir: &Path) -> Self {
         Self {
             dir: state_dir.join("releases"),
+            wake: None,
+        }
+    }
+
+    /// The same store, telling `wake` each update it stores, whoever signed it.
+    #[must_use]
+    pub fn waking(self, wake: crate::events::Wake) -> Self {
+        Self {
+            wake: Some(wake),
+            ..self
         }
     }
 
@@ -319,9 +331,14 @@ impl Store {
         let linked = written.and_then(|()| std::fs::hard_link(&tmp, self.path(release.number)));
         let _ = std::fs::remove_file(&tmp);
         linked.map_err(|e| format!("release {} can't be saved: {e}", release.number))?;
-        std::fs::File::open(&self.dir)
+        let synced = std::fs::File::open(&self.dir)
             .and_then(|d| d.sync_all())
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string());
+        // Stored either way once linked in: machines can fetch it now.
+        if let Some(wake) = &self.wake {
+            wake.release(release.number);
+        }
+        synced
     }
 }
 

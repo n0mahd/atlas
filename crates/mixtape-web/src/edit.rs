@@ -86,6 +86,9 @@ pub struct Writer {
     pub proposals: crate::proposals::Proposals,
     /// Sent updates (signed releases).
     pub releases: crate::release::Store,
+    /// Wakes paired machines' `mixtaped wake` when an update is stored, and ends the
+    /// stream of a machine that is unpaired (`events`).
+    pub wake: crate::events::Wake,
     /// Routine background sync delegation, for the lifetime the owner chose.
     pub delegation: crate::delegation::DelegationStore,
     /// Updates built and waiting for the owner's signature, by id.
@@ -129,6 +132,7 @@ impl Writer {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        let wake = crate::events::Wake::new();
         Ok(Self {
             signer,
             auth: Auth::open(state_dir),
@@ -139,11 +143,12 @@ impl Writer {
             state_dir: state_dir.to_path_buf(),
             started: std::time::Instant::now(),
             first_run,
-            clients: crate::clients::Clients::open(state_dir),
+            clients: crate::clients::Clients::open(state_dir).waking(wake.clone()),
             machines: crate::clients::Machines::open(state_dir),
             tokens: crate::tokens::CliTokens::open(state_dir),
             proposals: crate::proposals::Proposals::open(state_dir),
-            releases: crate::release::Store::new(state_dir),
+            releases: crate::release::Store::new(state_dir).waking(wake.clone()),
+            wake,
             delegation: crate::delegation::DelegationStore::open(state_dir),
             pending: Mutex::new(std::collections::HashMap::new()),
             last_sent: Mutex::new(None),

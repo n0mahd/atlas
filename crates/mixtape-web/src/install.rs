@@ -10,7 +10,11 @@
 //! the first pass's plan (`mixtaped run --dry-run`), asks once before applying it when a
 //! person is at a terminal, runs the first pass in the foreground and prints its summary,
 //! then starts the timer (decisions: "The install script runs the first pass in the
-//! foreground"). Run without a terminal (over SSH, from a program) it doesn't ask.
+//! foreground"). Run without a terminal (over SSH, from a program) it doesn't ask. Beside
+//! the timer it starts `mixtaped wake` (`mixtaped-wake.service`, or a second launchd agent),
+//! which starts a pass as soon as the hub stores a newer update; if that can't start, the
+//! install still succeeds and the timer alone keeps the machine up to date (decision
+//! "Instant sync wake over server-sent events").
 //!
 //! The hub never runs the command itself: the owner runs it on the machine, or from their
 //! own computer with `mixtaped machines add you@host` (decision "Remove SSH from the
@@ -27,6 +31,8 @@ const ARCHES: [&str; 2] = ["x86_64", "aarch64"];
 const SERVICE: &str = include_str!("../../../deploy/mixtaped.service");
 const TIMER: &str = include_str!("../../../deploy/mixtaped.timer");
 const PLIST: &str = include_str!("../../../deploy/mixtaped.plist");
+const WAKE_SERVICE: &str = include_str!("../../../deploy/mixtaped-wake.service");
+const WAKE_PLIST: &str = include_str!("../../../deploy/mixtaped-wake.plist");
 /// Operating systems mixtaped is built for, as they appear in build names (`mixtaped-<os>-<arch>`).
 const OSES: [&str; 2] = ["linux", "macos"];
 
@@ -210,11 +216,13 @@ if [ "$os" = macos ]; then
     was_running=yes
   fi
   launchctl bootout "gui/$uid/dev.mixtapeai.mixtaped" 2>/dev/null || launchctl bootout "user/$uid/dev.mixtapeai.mixtaped" 2>/dev/null || true
+  launchctl bootout "gui/$uid/dev.mixtapeai.mixtaped-wake" 2>/dev/null || launchctl bootout "user/$uid/dev.mixtapeai.mixtaped-wake" 2>/dev/null || true
 else
   if systemctl --user is-enabled --quiet mixtaped.timer 2>/dev/null; then
     was_running=yes
   fi
   systemctl --user disable --now mixtaped.timer >/dev/null 2>&1 || true
+  systemctl --user disable --now mixtaped-wake.service >/dev/null 2>&1 || true
 fi
 # Stopped part way from here on (Ctrl-C at the question, or a step failing), an earlier
 # timer or agent runs again, and the script says so.
@@ -232,8 +240,13 @@ stopped_part_way() {
       else
         again=no
       fi
+      wake_plist="$HOME/Library/LaunchAgents/mixtaped-wake.plist"
+      if [ -e "$wake_plist" ]; then
+        launchctl bootstrap "gui/$uid" "$wake_plist" 2>/dev/null || launchctl bootstrap "user/$uid" "$wake_plist" 2>/dev/null || true
+      fi
     elif systemctl --user enable --now mixtaped.timer >/dev/null 2>&1; then
       again=yes
+      systemctl --user enable --now mixtaped-wake.service >/dev/null 2>&1 || true
     else
       again=no
     fi
@@ -260,6 +273,7 @@ trap 'exit 130' INT TERM HUP
 /// the timer or launchd agent.
 fn first_pass() -> String {
     let desktop = desktop_launcher();
+    let macos = macos_agents();
     format!(
         r#"
 
@@ -292,37 +306,7 @@ if [ "$start" = yes ]; then
   echo
 fi
 
-if [ "$os" = macos ]; then
-  # A launchd agent for this login runs mixtaped every minute (mixtaped.timer on Linux).
-  agents="$HOME/Library/LaunchAgents"
-  mkdir -p "$HOME/Library/Logs"
-  if [ "$start" = no ]; then
-    # Not in LaunchAgents, where launchd would load it at the next login.
-    plist="$HOME/.local/share/mixtape/mixtaped.plist"
-  else
-    plist="$agents/mixtaped.plist"
-  fi
-  mkdir -p "$(dirname "$plist")"
-  cat <<'PLIST' | sed "s|__HOME__|$HOME|g" > "$plist"
-{PLIST}PLIST
-  if [ "$start" = no ]; then
-    # An earlier install's agent would start at the next login, with this pairing.
-    rm -f "$agents/mixtaped.plist"
-    finished=yes
-    echo "Nothing was changed. mixtaped is paired but doesn't run on its own yet. When you're ready:"
-    echo "  ~/.local/bin/mixtaped run --summary && mkdir -p ~/Library/LaunchAgents && mv ~/.local/share/mixtape/mixtaped.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$uid ~/Library/LaunchAgents/mixtaped.plist"
-    exit 0
-  fi
-  launchctl bootout "gui/$uid/dev.mixtapeai.mixtaped" 2>/dev/null || launchctl bootout "user/$uid/dev.mixtapeai.mixtaped" 2>/dev/null || true
-  # gui/ is the logged-in desktop session; over SSH with nobody logged in, only user/ exists.
-  launchctl bootstrap "gui/$uid" "$agents/mixtaped.plist" 2>/dev/null ||
-    launchctl bootstrap "user/$uid" "$agents/mixtaped.plist"
-  finished=yes
-  echo "Done. mixtaped checks for updates every minute (log: ~/Library/Logs/mixtaped.log)."
-  exit 0
-fi
-
-units="${{XDG_CONFIG_HOME:-$HOME/.config}}/systemd/user"
+{macos}units="${{XDG_CONFIG_HOME:-$HOME/.config}}/systemd/user"
 mkdir -p "$units"
 cat > "$units/mixtaped.service" <<'UNIT'
 {SERVICE}UNIT
@@ -332,14 +316,21 @@ cat > "$units/mixtaped.service" <<'UNIT'
 "$HOME/.local/bin/mixtaped" sandbox-paths | grep -E '^ReadWritePaths=-/[^[:space:][:cntrl:]"\\%]+$' >> "$units/mixtaped.service" || true
 cat > "$units/mixtaped.timer" <<'UNIT'
 {TIMER}UNIT
+cat > "$units/mixtaped-wake.service" <<'UNIT'
+{WAKE_SERVICE}UNIT
 systemctl --user daemon-reload
 if [ "$start" = no ]; then
   finished=yes
   echo "Nothing was changed. mixtaped is paired but doesn't run on its own yet. When you're ready:"
-  echo "  ~/.local/bin/mixtaped run --summary && systemctl --user enable --now mixtaped.timer"
+  echo "  ~/.local/bin/mixtaped run --summary && systemctl --user enable --now mixtaped.timer mixtaped-wake.service"
   exit 0
 fi
 systemctl --user enable --now mixtaped.timer
+# mixtaped wake starts a pass the moment the hub has a newer update. Best effort: the timer
+# above keeps this machine up to date without it.
+if ! systemctl --user enable --now mixtaped-wake.service >/dev/null 2>&1; then
+  echo "Couldn't start mixtaped-wake.service, which applies updates the moment you send them; mixtaped still checks every minute." >&2
+fi
 # Lingering keeps this account's timer running while nobody is logged in. Turning it on
 # can fail quietly (a server without polkit), so ask afterwards; no answer is no news.
 login="${{USER:-$(id -un)}}"
@@ -358,6 +349,54 @@ if [ "$lingers" = no ]; then
 else
   echo "Done. mixtaped checks for updates every minute (log: journalctl --user -u mixtaped)."
 fi
+"#
+    )
+}
+
+/// On macOS, the launchd agents (mixtaped every minute, and `mixtaped wake`) instead of the
+/// systemd units; the script ends here there.
+fn macos_agents() -> String {
+    format!(
+        r#"if [ "$os" = macos ]; then
+  # A launchd agent for this login runs mixtaped every minute (mixtaped.timer on Linux).
+  agents="$HOME/Library/LaunchAgents"
+  mkdir -p "$HOME/Library/Logs"
+  if [ "$start" = no ]; then
+    # Not in LaunchAgents, where launchd would load it at the next login.
+    plist="$HOME/.local/share/mixtape/mixtaped.plist"
+  else
+    plist="$agents/mixtaped.plist"
+  fi
+  mkdir -p "$(dirname "$plist")"
+  cat <<'PLIST' | sed "s|__HOME__|$HOME|g" > "$plist"
+{PLIST}PLIST
+  # The second agent, mixtaped wake, beside the first: it starts a pass as soon as the
+  # hub has a newer update. Kept out of LaunchAgents too when nothing should run yet.
+  wake_plist="$(dirname "$plist")/mixtaped-wake.plist"
+  cat <<'PLIST' | sed "s|__HOME__|$HOME|g" > "$wake_plist"
+{WAKE_PLIST}PLIST
+  if [ "$start" = no ]; then
+    # An earlier install's agents would start at the next login, with this pairing.
+    rm -f "$agents/mixtaped.plist" "$agents/mixtaped-wake.plist"
+    finished=yes
+    echo "Nothing was changed. mixtaped is paired but doesn't run on its own yet. When you're ready:"
+    echo "  ~/.local/bin/mixtaped run --summary && mkdir -p ~/Library/LaunchAgents && mv ~/.local/share/mixtape/mixtaped.plist ~/.local/share/mixtape/mixtaped-wake.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$uid ~/Library/LaunchAgents/mixtaped.plist && launchctl bootstrap gui/$uid ~/Library/LaunchAgents/mixtaped-wake.plist"
+    exit 0
+  fi
+  launchctl bootout "gui/$uid/dev.mixtapeai.mixtaped" 2>/dev/null || launchctl bootout "user/$uid/dev.mixtapeai.mixtaped" 2>/dev/null || true
+  # gui/ is the logged-in desktop session; over SSH with nobody logged in, only user/ exists.
+  launchctl bootstrap "gui/$uid" "$agents/mixtaped.plist" 2>/dev/null ||
+    launchctl bootstrap "user/$uid" "$agents/mixtaped.plist"
+  # Best effort: without it, the every-minute agent above still keeps this machine current.
+  launchctl bootout "gui/$uid/dev.mixtapeai.mixtaped-wake" 2>/dev/null || launchctl bootout "user/$uid/dev.mixtapeai.mixtaped-wake" 2>/dev/null || true
+  if ! launchctl bootstrap "gui/$uid" "$agents/mixtaped-wake.plist" 2>/dev/null && ! launchctl bootstrap "user/$uid" "$agents/mixtaped-wake.plist" 2>/dev/null; then
+    echo "Couldn't start mixtaped wake, which applies updates the moment you send them; mixtaped still checks every minute." >&2
+  fi
+  finished=yes
+  echo "Done. mixtaped checks for updates every minute (log: ~/Library/Logs/mixtaped.log)."
+  exit 0
+fi
+
 "#
     )
 }
@@ -523,7 +562,7 @@ mod tests {
         let run = at(&text, "mixtaped\" run --summary");
         let timer = at(
             &text,
-            "systemctl --user enable --now mixtaped.timer\n# Lingering",
+            "systemctl --user enable --now mixtaped.timer\n# mixtaped wake",
         );
         let agent = at(
             &text,
@@ -551,7 +590,7 @@ mod tests {
         );
         let timer = at(
             &text,
-            "systemctl --user enable --now mixtaped.timer\n# Lingering",
+            "systemctl --user enable --now mixtaped.timer\n# mixtaped wake",
         );
         let no = at(
             &text,
@@ -745,7 +784,9 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let (calls, err) = stopped_by("linux", "HUP", &[("systemctl", "exit 0")], home.path());
         assert!(
-            calls.ends_with("systemctl --user enable --now mixtaped.timer\n"),
+            calls.ends_with(
+                "systemctl --user enable --now mixtaped.timer\nsystemctl --user enable --now mixtaped-wake.service\n"
+            ),
             "{calls}"
         );
         assert!(
@@ -806,7 +847,7 @@ mod tests {
         let calls = std::fs::read_to_string(&log).unwrap();
         assert_eq!(
             calls,
-            "--user is-enabled --quiet mixtaped.timer\n--user disable --now mixtaped.timer\n--user enable --now mixtaped.timer\n",
+            "--user is-enabled --quiet mixtaped.timer\n--user disable --now mixtaped.timer\n--user disable --now mixtaped-wake.service\n--user enable --now mixtaped.timer\n--user enable --now mixtaped-wake.service\n",
             "{err}"
         );
         assert!(
@@ -814,6 +855,55 @@ mod tests {
             "{err}"
         );
         assert!(!String::from_utf8_lossy(&out.stdout).contains("not-stopped"));
+    }
+
+    /// `mixtaped wake` is written with the timer and started after it, on both systems;
+    /// when it can't start, the install still finishes and says the timer carries on.
+    #[test]
+    fn starts_the_wake_listener_after_the_timer_and_survives_without_it() {
+        let text = script();
+        assert!(
+            text.contains(WAKE_SERVICE) && text.contains("ExecStart=%h/.local/bin/mixtaped wake")
+        );
+        let written = at(&text, "cat > \"$units/mixtaped-wake.service\" <<'UNIT'");
+        let reload = at(&text, "systemctl --user daemon-reload");
+        let timer = at(
+            &text,
+            "systemctl --user enable --now mixtaped.timer\n# mixtaped wake",
+        );
+        let wake = at(
+            &text,
+            "if ! systemctl --user enable --now mixtaped-wake.service",
+        );
+        let done = at(
+            &text,
+            "Done. mixtaped checks for updates every minute (log: journalctl",
+        );
+        assert!(
+            written < reload && reload < timer && timer < wake && wake < done,
+            "{text}"
+        );
+        let agent = at(
+            &text,
+            "  launchctl bootstrap \"gui/$uid\" \"$agents/mixtaped.plist\"",
+        );
+        let wake_agent = at(
+            &text,
+            "if ! launchctl bootstrap \"gui/$uid\" \"$agents/mixtaped-wake.plist\"",
+        );
+        assert!(agent < wake_agent, "{text}");
+        assert!(text.contains("<string>dev.mixtapeai.mixtaped-wake</string>"));
+
+        // Run just that step, under `sh -eu` as the script runs, with a systemctl that
+        // refuses: it says so and goes on.
+        let end = "\nfi\n";
+        let step = &text[wake..wake + text[wake..].find(end).unwrap() + end.len()];
+        let fakes = fake_path(&[("systemctl", "exit 1")]);
+        let home = tempfile::tempdir().unwrap();
+        let (code, out) = run_snippet(&format!("{step}echo went-on\n"), fakes.path(), home.path());
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("mixtaped still checks every minute"), "{out}");
+        assert!(out.contains("went-on"), "{out}");
     }
 
     #[test]

@@ -10,6 +10,7 @@ the hub can't serve it and the update names one (decision 00XX).
 ## Routes
 - `POST /api/pair`
 - `GET /api/release`
+- `GET /api/events`
 - `GET /api/source/{key}/{commit}`
 - `POST /api/report`
 - `POST /api/proposals`
@@ -17,6 +18,16 @@ the hub can't serve it and the update names one (decision 00XX).
 - `GET /machines`
 
 ## Sub-features
+- **Instant wake** (decision "Instant sync wake over server-sent events"): `mixtaped wake
+  [--trigger=systemd|launchd|exec]` holds `GET /api/events` open with the machine token
+  ("Listening to <hub> for new updates."). The hub sends `event: release` /
+  `data: {"latest":N}` on connect and for each update stored (passkey or delegation), a
+  `: keepalive` comment every 25 s, and nothing else; 401 without a paired token, 429 past
+  4 streams per machine or 64 in all. When N is above `last_applied` the listener starts
+  one pass ("The hub has a newer update; started a pass."), at most one every 5 s and three
+  per update. Unpairing ends the stream at once; the listener then says "<hub> says this
+  login isn't paired; waiting to be paired again" once and tries each minute. A lost
+  stream is retried after 1, 2, 4… 60 s.
 - Claude Code's notes go back to the hub (decision "Hub proposals storage and
   cross-machine memory return"): after a run that reached the hub, every `.md` note in Claude Code's memory
   folder of a project checked out here that is a real folder (not Mixtape's link), that
@@ -100,6 +111,10 @@ Machines → Pair → run the command on the machine; then `mixtaped run`. Statu
 Machines page after each run.
 
 ## Journeys
+`e2e/journeys/distribute/wake.spec.mjs`:
+- a Save reaches a listening machine within five seconds, by passkey and by background sync
+- unpairing the machine ends its wake stream, and the listener waits to be paired again
+
 `e2e/journeys/distribute/mixtaped.spec.mjs`:
 - laptop: pair, dry run, run, status: every harness gets its files and the owner's stay
 - harnesses that read both Claude's and Codex's folders see each skill once

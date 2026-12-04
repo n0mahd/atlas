@@ -15,6 +15,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | Sending an update | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/delegation.rs` (routine delegation for the owner's chosen key lifetime), `crates/mixtape-web/src/release.rs`, `crates/mixtape-core/src/release.rs`, `crates/mixtape-fs/src/review.rs` (what an update changes, for the check before sending, routine delegation scope, and Local Mixtape) |
 | Pairing and installing on a machine | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/clients.rs` (who a paired machine is), `crates/mixtape-web/src/install.rs`, `crates/mixtape-client/src/ssh.rs` (`mixtaped machines add`) |
 | What mixtaped does on a machine | `crates/mixtape-client/src/pass.rs` (one run), `crates/mixtape-client/src/scope.rs` (delegated routine-only enforcement), `crates/mixtape-client/src/clock.rs` (whether the clock can judge a delegation's expiry), `crates/mixtape-client/src/plan.rs`, `crates/mixtape-client/src/apply.rs` |
+| How a machine hears of a new update at once | `crates/mixtape-web/src/events.rs` (`GET /api/events`: the newest number only), `crates/mixtape-client/src/wake.rs` (`mixtaped wake`, which starts a pass with a fixed command), `deploy/mixtaped-wake.service` |
 | How a machine gets the pinned files | `crates/mixtape-web/src/trees.rs` (hub side), `crates/mixtape-client/src/sources.rs` (machine side), the pack and tree-validation functions in `crates/mixtape-git/src/lib.rs` |
 | How one agent's config is written | `crates/mixtape-harness/src/lib.rs` and that format's module; golden files in `crates/mixtape-harness/tests/` |
 | MCP servers | `crates/mixtape-core/src/catalog/mcp.rs` (rules), `crates/mixtape-core/src/catalog/secret.rs` (the one key detector), `crates/mixtape-fs/src/mcp.rs` (parsing, editing `mcp.toml`, scanning agents' own configs, `Unpinned`: which repo a path lives in), `crates/mixtape-fs/src/gitconfig.rs` (a checkout's remotes, read from `.git`), `crates/mixtape-harness/src/mcp/` (formats, and `outside.rs` reading agents' own servers), `crates/mixtape-client/src/plan/mcp.rs` (mixtaped), `crates/mixtape-web/src/mcp.rs` (the page), `crates/mixtape-fs/src/review/mcp.rs` (the check before sending) |
@@ -64,7 +65,7 @@ Built:
 | `mixtape-signer` | WebAuthn passkeys: enrolment, sign-in and signing an update. |
 | `mixtape-verify` | Checks an update's passkey signature and returns a `VerifiedRelease`, the only form the hub stores; mixtaped applies one, or the update it applied before. Pure, like the core. |
 | `mixtape-web` | The hub's UI and API (axum + askama + htmx). It also holds the write logic (saving, sending, pairing, tokens, sessions), which the target design puts behind ports in the core. |
-| `mixtape-client` | `mixtaped`: fetch, verify, plan, apply, report; the `mixtaped machines` workstation commands; and Local Mixtape, the page `mixtaped ui` serves on `127.0.0.1` (axum + askama + htmx, built with the hub's stylesheet, scripts and marks from `crates/mixtape-web/`). |
+| `mixtape-client` | `mixtaped`: fetch, verify, plan, apply, report; `mixtaped wake`, which starts a pass when the hub stores a newer update; the `mixtaped machines` workstation commands; and Local Mixtape, the page `mixtaped ui` serves on `127.0.0.1` (axum + askama + htmx, built with the hub's stylesheet, scripts and marks from `crates/mixtape-web/`). |
 | `mixtape-tailscale` | Who a request is from: the login `tailscale serve` sets, believed only on a connection whose user id, as the kernel reports it (`SO_PEERCRED`), is tailscaled's. It doesn't call Tailscale's WhoIs: over a Unix socket the peer's address is only another header. |
 | `mixtape-hub` | The hub binary: configuration, the Unix socket, first run. |
 | `mixtape-keystore` | MCP keys on the hub: one age file per key (X25519, to the hub's own identity), read only into `Secret<T>`; export and restore of an encrypted backup. No serde, no web types. |
@@ -143,7 +144,9 @@ Elsewhere or planned:
    only the exact Knowledge commit the update pins (when Knowledge has a remote and its
    upstream doesn't already hold it) and then stores the update; if the push fails,
    nothing is stored. The UI calls these "updates", never "releases".
-5. mixtaped pulls the update and checks the signature and that N is higher than the last
+5. mixtaped pulls the update, at its timer's next minute or at once when `mixtaped wake`
+   hears the new number on `GET /api/events` and starts a pass (decision "Instant sync wake
+   over server-sent events"), and checks the signature and that N is higher than the last
    one it applied. For each pinned tree its copy lacks it asks the hub
    (`GET /api/source/{key}/{commit}`, its machine token, never following redirects): the
    hub answers only for a commit a stored `VerifiedRelease` pins for that source, after
@@ -218,7 +221,11 @@ cross-machine memory return"). A machine never commits.
 - A machine token (never a gateway or CLI admin token) reads the client API, and since
   decision 00XX also the files of each tree a stored `VerifiedRelease` pins, for Knowledge
   and public skills: that tree only, never a commit, history, an unverified release or an
-  unpinned tree. Unpairing a machine ends its token.
+  unpinned tree. Unpairing a machine ends its token, and its open `GET /api/events` stream
+  with it. That stream carries only the newest update's number, which `/api/release`
+  already gives the same token; `mixtaped wake` acts on it only by starting an ordinary
+  pass with a fixed command (`systemctl --user start`, `launchctl kickstart` or its own
+  `run`), at most once every five seconds.
 - The hub also reads public GitHub repos (no sign-in) when the owner checks skills for
   updates, adds skills from GitHub, or enables opt-in skill auto-updates in
   `mixtape/placements.toml`; every file is checked against its git SHA, nothing fetched is
@@ -372,6 +379,7 @@ signatures/attestations automatically in the installers.
 | A stolen agent config | It holds that machine's gateway token, not a key: the owner revokes it on Machines with a passkey tap, and each server's `machines` and `tools` lists bound what it can reach. |
 | Bad client writes | Pure plans, dry runs, managed entries only, atomic writes. |
 | Replay of an old release | Release numbers must increase. |
+| A hub flooding wake events | The stream holds only a number; `mixtaped wake` starts at most one ordinary pass every 5 seconds (three per update), reads 4 KiB lines at most, and never passes anything it hears to a command. Each machine holds at most 4 streams and the hub 64. |
 | Tampering in transit, at the hub's file server or at GitHub | Signature and tree-hash checks in mixtaped; packs from the hub are unpacked with `--strict` in an isolated staging repo and checked against the signed tree hash and tree safety limits before moving into the live copy. |
 | Supply chain | Locked dependencies, pinned toolchain, CI with pinned actions, cargo-deny on every push, and release builds with `SHA256SUMS` and tag-only GitHub build-provenance attestations. Planned: a separate owner signing key checked by the installers. |
 
