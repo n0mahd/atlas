@@ -98,6 +98,19 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
   as a warning with the fix ("Replace the symlink with a regular file inside the skill
   folder so Mixtape can sync it.").
 
+- VM level (`npm run verify:vm`, real machines under KVM):
+  `e2e/vm/journeys/linux-install-and-timer.spec.mjs`: the one-liner on stock Ubuntu 24.04
+  (headless: no launcher), the real `mixtaped.timer` firing twice on its own, Arch with
+  `XDG_CURRENT_DESKTOP=Hyprland` (a `Mixtape.desktop` that `desktop-file-validate`
+  accepts, chrome or brave window class by the default browser, its Exec line opens the
+  hub; no polkit, so no lingering, and the script says so), `mixtape-hub add-machine` over
+  real sshd to stock Debian 12, and after a real reboot: lingering keeps Ubuntu syncing
+  with nobody logged in, while Arch (no lingering) applies nothing until mix logs in ·
+  `e2e/vm/journeys/day-in-the-life-vms.spec.mjs`: two VMs taking routine updates through
+  their own timers, one offline past the delegation's expiry on its own clock refusing the
+  delegated update and caught up by a passkey-signed hook change, and stock Ubuntu's
+  AppArmor stopping the hub's bubblewrap check.
+
 ## Evidence
 - Screenshots: machines before pairing, pairing command (and with other ways open), two
   machines paired, laptop remove asked / forgotten, spare paired / unpair asked /
@@ -110,19 +123,28 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
   `.fake-systemctl.log` / `.fake-loginctl.log`; `<world>/ssh.log` with the exact ssh argv.
 
 ## Gaps
-- The install script calls `systemctl --user` and `loginctl enable-linger`; they are shims
-  that only record their arguments, so the timer and the first `mixtaped.service` start
-  never run for real. The journey runs `~/.local/bin/mixtaped run` by hand instead.
+- In the main suite the install script's `systemctl --user` and `loginctl enable-linger`
+  are shims that only record their arguments, and the journey runs
+  `~/.local/bin/mixtaped run` by hand. The VM level runs them for real (above).
+- On stock Debian 12 (no git), mixtaped's first pass fails with "couldn't open the
+  knowledge repo's copy: No such file or directory (os error 2)": the missing file is the
+  git binary. Marked `test.fail()` with a `bug` annotation in the VM install journey. The
+  install script doesn't check for git before pairing either, as it does for systemd.
 - The script can't name the machine; mixtaped pairs under the hostname. The fake machine gets
   its name from a private UTS namespace (`unshare -r -u`); without unprivileged user
   namespaces the SSH and install journeys can't name machines.
-- Real SSH (keys, Tailscale SSH, host-key prompts, the 3-minute limit) isn't driven: `ssh`
-  is a fake that runs the command locally.
+- In the main suite `ssh` is a fake that runs the command locally. The VM level drives
+  real OpenSSH (keys, accept-new host keys) to a Debian VM; Tailscale SSH and the
+  3-minute limit still aren't driven.
 - Only the build for this machine's architecture is published and checked.
 - Reloading Settings right after creating a CLI token resubmits the POST (no redirect after
   it), which would create a second token; the journey navigates instead.
 
 ## Gotchas
+- VM level: stock images differ from desktops. The Arch cloud image has no polkit (so
+  `loginctl enable-linger` is refused for mix) and no `hostname` command; read
+  `/proc/sys/kernel/hostname` (as mixtaped does). Run anything that must not give `mix` a
+  login session (the reboot/lingering check) as root: `vm.exec(cmd, { as: "root" })`.
 - The SSH form and the ssh variant only exist after **Add a machine** (or a failed SSH
   install): they live in the closed **Other ways** row, so open its summary first.
 - Remove and Unpair are `<details class="confirm-remove">`: the labelled **Remove** /

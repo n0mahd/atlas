@@ -1,0 +1,119 @@
+# The slow levels, unattended: every journey at desktop and phone width, the timings
+# (npm run perf, alone), and real stock Linux machines under KVM (npm run verify:vm).
+# Runs on a schedule or by hand; never on push. Actions are pinned by commit.
+name: nightly
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  journeys:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+      MIXTAPE_VERIFY_WORKERS: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Bubblewrap
+        run: |
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: Build
+        run: cargo build --locked -p mixtape-hub -p mixtape-client
+      - name: Playwright
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      # Pixel and text baselines are recorded on the owner's machine (see ci.yml).
+      - name: Journeys (desktop and phone)
+        working-directory: e2e
+        run: npx playwright test --ignore-snapshots
+      - name: Perf
+        if: success() || failure()
+        working-directory: e2e
+        run: npm run perf
+      - name: Report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-journeys
+          path: |
+            target/verify/
+            !target/verify/latest
+          retention-days: 14
+
+  vms:
+    # Stock Ubuntu 24.04, Debian 12 and Arch Linux under KVM (e2e/vm). The runner exposes
+    # /dev/kvm to root only until the udev rule below opens it to the runner's user.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: QEMU and musl
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils musl-tools
+      - name: Toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add x86_64-unknown-linux-musl
+      # Golden images are rebuilt weekly (the cloud images move) or when their recipe changes.
+      - name: Week
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mixtape-vm
+          key: mixtape-vm-${{ steps.week.outputs.week }}-${{ hashFiles('e2e/vm/bake.sh', 'e2e/vm/cloud-init/*.yaml') }}
+      - name: Bake
+        working-directory: e2e
+        run: npm run vm:bake
+      - name: Playwright
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: VM journeys
+        working-directory: e2e
+        run: npm run verify:vm
+      - name: Report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-vms
+          path: |
+            target/verify/
+            !target/verify/latest
+            !target/verify/**/*.qcow2
+          retention-days: 14

@@ -1,0 +1,37 @@
+#cloud-config
+# Golden image for the Arch Linux cloud image, baked once by e2e/vm/bake.sh. Stands in
+# for an Arch/Omarchy desktop: the journeys run the install with
+# XDG_CURRENT_DESKTOP=Hyprland and a stub omarchy-launch-webapp, and check the launcher
+# entry with desktop-file-validate (desktop-file-utils, added here with git; a full
+# upgrade, since Arch doesn't support partial ones). Headless otherwise: no display, and
+# no polkit, so logind refuses mix's own lingering; the journeys check the install says so
+# and that mixtaped waits for a login after a reboot.
+# @SSH_PUBLIC_KEY@ is replaced at bake time with the cache's own throwaway key.
+hostname: mixtape-arch
+ssh_pwauth: false
+disable_root: false
+users:
+  - name: mix
+    gecos: Mixtape VM
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys:
+      - "@SSH_PUBLIC_KEY@"
+write_files:
+  - path: /root/.ssh/authorized_keys
+    permissions: "0600"
+    content: |
+      @SSH_PUBLIC_KEY@
+runcmd:
+  # The image sets up pacman's keyring on first boot; wait for it before installing.
+  - [sh, -c, "systemctl start pacman-init.service || true"]
+  - [pacman, -Syu, --noconfirm, --needed, git, desktop-file-utils]
+  - [touch, /etc/cloud/cloud-init.disabled]
+  # runcmd goes on past a failed command, so the marker bake.sh waits for depends on the checks.
+  - [sh, -c, "test -x /usr/bin/git && test -x /usr/bin/curl && test -x /usr/bin/desktop-file-validate && echo MIXTAPE_BAKE_DONE > /dev/ttyS0"]
+power_state:
+  mode: poweroff
+  delay: now
+  timeout: 60
+  condition: true

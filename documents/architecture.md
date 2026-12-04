@@ -329,7 +329,9 @@ Enrol at least two authenticators.
 
 ## Supply chain
 Built: a committed `Cargo.lock`, a pinned toolchain (`rust-toolchain.toml`), CI
-(`.github/workflows/ci.yml`) that runs fmt, clippy and the tests on every push, and a
+(`.github/workflows/ci.yml`) that runs fmt, clippy and the tests on every push on x86_64
+and arm64 Linux, the Mac crates' tests on Apple Silicon macOS, and the desktop journeys in
+three shards (`.github/workflows/nightly.yml` adds phone width, perf and real VMs), and a
 release workflow (`.github/workflows/release.yml`) that builds static Linux musl and macOS
 binaries with `SHA256SUMS` and, on `v*` tags, GitHub build-provenance attestations; every
 workflow action is pinned by commit. CI also runs cargo-deny (`deny.toml`): it fails on a
@@ -363,6 +365,9 @@ signatures/attestations automatically in the installers.
 every feature as the owner would. The project skill `.agents/skills/verify` explains how
 to run it and how to read the evidence, and its `features/` map defines coverage; the
 `feature_map` test in `mixtape-web` keeps the map in step with the router (decision 0043).
+The VM level (`e2e/vm/`, `e2e/lib/vm.mjs`) runs the install script and mixtaped on stock
+Ubuntu, Debian and Arch machines under KVM, against the same throwaway hub and owner;
+`e2e/vm/macos-apfs.sh` covers a real Mac without a VM.
 
 ## Data on disk (source of truth, in git)
 | Item | Location |

@@ -416,9 +416,14 @@ mod tests {
         }
     }
 
+    /// `MIXTAPE_DUMP_INSTALL_SCRIPT=<file>` also writes the script there, so
+    /// e2e/vm/macos-apfs.sh can hand it to macOS's own /bin/sh.
     #[test]
     fn parses_and_asks_for_a_code() {
         let text = script();
+        if let Some(out) = std::env::var_os("MIXTAPE_DUMP_INSTALL_SCRIPT") {
+            std::fs::write(out, &text).unwrap();
+        }
         let parse = Command::new("sh")
             .args(["-n", "-c", &text])
             .output()

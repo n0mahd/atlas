@@ -16,13 +16,17 @@ if (!process.env.MIXTAPE_VERIFY_RUN) {
 }
 const run = process.env.MIXTAPE_VERIFY_RUN;
 
+const vmJourneys = new RegExp(`^${path.join(import.meta.dirname, "vm").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`);
+
 const chromium = { browserName: "chromium", launchOptions: { executablePath: process.env.MIXTAPE_VERIFY_CHROMIUM } };
 
 export default defineConfig({
   testDir: ".",
   // Timings mean nothing next to other workers, so perf runs on its own (npm run perf).
   testMatch: process.env.MIXTAPE_VERIFY_PERF ? ["journeys/perf/**/*.spec.mjs"] : ["journeys/**/*.spec.mjs"],
-  testIgnore: process.env.MIXTAPE_VERIFY_PERF ? [] : ["journeys/perf/**"],
+  // Playwright reads "journeys/**" as "**/journeys/**", which would take in vm/journeys too:
+  // the VM level runs on its own (playwright.vm.config.mjs, npm run verify:vm).
+  testIgnore: [vmJourneys, ...(process.env.MIXTAPE_VERIFY_PERF ? [] : ["journeys/perf/**"])],
   globalSetup: "./lib/global-setup.mjs",
   outputDir: path.join(run, "results"),
   timeout: 60000,

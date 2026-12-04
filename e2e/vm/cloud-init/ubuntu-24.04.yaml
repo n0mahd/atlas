@@ -1,0 +1,38 @@
+#cloud-config
+# Golden image for stock Ubuntu 24.04 LTS (noble), baked once by e2e/vm/bake.sh.
+# Kept stock on purpose: AppArmor and its unprivileged-userns restriction stay as Ubuntu
+# ships them (kernel.apparmor_restrict_unprivileged_userns=1). git and curl come with the
+# image; bubblewrap is added only as a package, so the journeys can show what stock
+# AppArmor does to it. @SSH_PUBLIC_KEY@ is replaced at bake time with the cache's own
+# throwaway key (never committed).
+hostname: mixtape-ubuntu
+ssh_pwauth: false
+disable_root: false
+users:
+  - name: mix
+    gecos: Mixtape VM
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys:
+      - "@SSH_PUBLIC_KEY@"
+package_update: true
+packages:
+  - bubblewrap
+write_files:
+  # Root takes the same key: the journeys hold the hub link open as root, so a reboot
+  # check can prove mix's timer runs with no login session of mix's own.
+  - path: /root/.ssh/authorized_keys
+    permissions: "0600"
+    content: |
+      @SSH_PUBLIC_KEY@
+runcmd:
+  # The overlays boot without a seed: cloud-init has nothing more to do.
+  - [touch, /etc/cloud/cloud-init.disabled]
+  # runcmd goes on past a failed command, so the marker bake.sh waits for depends on the checks.
+  - [sh, -c, "test -x /usr/bin/git && test -x /usr/bin/curl && test -x /usr/bin/bwrap && echo MIXTAPE_BAKE_DONE > /dev/ttyS0"]
+power_state:
+  mode: poweroff
+  delay: now
+  timeout: 60
+  condition: true
