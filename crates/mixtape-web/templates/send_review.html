@@ -13,6 +13,15 @@
       {% endif %}
     </ul>
     {% endif %}
+    {% if !builds.is_empty() %}
+    <div class="section-head"><span class="num">{{ builds_num }}</span><h2>mixtaped builds</h2><span class="count">{{ builds.len() }}</span></div>
+    <p class="section-note">Each machine of this kind swaps in the new build after you send, and goes back to the build it runs now if the new one fails.</p>
+    <ul class="rows" data-builds>
+      {% for b in builds %}
+      <li><div class="row static" data-build="{{ b.target }}"><span class="row-main"><span class="row-name mono-name">{{ b.target }}</span><span class="row-desc mono">{{ b.text() }}</span></span></div></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
     {% if show_hooks() %}
     <div class="section-head"><span class="num">{{ hooks_num }}</span><h2>Hooks</h2><span class="count">{{ hooks.len() }}</span></div>
     {% if hooks.is_empty() %}<p class="empty">No hooks are new or changed.</p>{% endif %}

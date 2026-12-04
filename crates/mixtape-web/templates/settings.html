@@ -91,6 +91,7 @@
       <span class="row-main"><span class="row-name plain">{% if let Some(w) = waiting %}{{ w }}{% else %}Your machines have every saved change{% endif %}</span></span>
       <button class="button-ink" type="submit" data-action="send">Send now</button>
     </form>
+    {% if let Some(b) = builds_waiting %}<p class="marginalia" data-builds-waiting>{{ b }}</p>{% endif %}
     <p class="marginalia warn-note" data-error hidden role="alert"></p>
     {% if !updates.is_empty() %}
     <ul class="rows">

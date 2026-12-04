@@ -8,6 +8,7 @@ validated for size/file caps and safe paths/symlinks), and from the source's rem
 the hub can't serve it and the update names one (decision 00XX).
 
 ## Routes
+- `GET /install/{name}`
 - `POST /api/pair`
 - `GET /api/release`
 - `GET /api/source/{key}/{commit}`
@@ -17,6 +18,19 @@ the hub can't serve it and the update names one (decision 00XX).
 - `GET /machines`
 
 ## Sub-features
+- Self-update (decision "Signed self-updating mixtaped"): an update the owner's passkey
+  signed names a SHA-256 per target (`client_builds`); when `~/.local/bin/mixtaped` isn't
+  that build, `mixtaped run` downloads `/install/mixtaped-<target>`, checks the digest
+  before anything runs (a mismatch runs nothing, changes nothing, says "isn't the one your
+  passkey signed" and waits an hour), checks `--version` (5 s), keeps the old build, swaps
+  `~/.local/lib/mixtape/{current,previous}` and the bin link, and the new build runs the
+  pass (`run --after-self-update`). A failed first run puts the previous build back, removes
+  the new one, says "didn't work here … went back to build …" in the output and as a fault
+  on Machines, and never downloads or runs that digest again. State in
+  `~/.local/state/mixtape-client/update-state.json` (0600). An idle run on the signed build
+  writes nothing; a bin link leading outside `versions/` is never replaced. A delegated
+  update that changes the builds is refused ("requires a passkey tap"). `mixtaped
+  --version` prints `mixtaped <version>`.
 - Claude Code's notes go back to the hub (decision "Hub proposals storage and
   cross-machine memory return"): after a run that reached the hub, every `.md` note in Claude Code's memory
   folder of a project checked out here that is a real folder (not Mixtape's link), that
@@ -106,6 +120,12 @@ Machines page after each run.
 - box: only Codex, OpenCode and Grok Build; Grok gets its own hook file
 - hub down: harness files stay, mixtaped says why, and recovers when the hub is back
 
+`e2e/journeys/distribute/self-update.spec.mjs`:
+- a machine on the signed build writes nothing
+- a new build is shown on Home, Settings and Check before sending, signed, then swapped in
+  on the machine (versions, links, 0600 state, Machines up to date, idle writes nothing)
+- a build that fails its first run is rolled back, shown on Machines, and not downloaded again
+
 `e2e/journeys/distribute/more-agents.spec.mjs`:
 - Cursor, Gemini CLI, Copilot CLI and Kiro: skills, instructions, hooks, switches, owner comments/trailing commas kept, and brand marks on Machines and Instructions
 
@@ -124,6 +144,9 @@ Machines page after each run.
   (`nothing_lost.rs`, `copies.rs`, `kept_before_update.rs`), not yet by a journey.
 - Release refusal paths (bad signature, rollback, tree mismatch, key rotation) are covered
   by `crates/mixtape-client/tests/run.rs`, not by a journey: they need a forged release.
+- Self-update on macOS and a hub serving a real release build over the 64 MiB cap are not
+  driven: the journey's builds are small programs that run the debug mixtaped. Swap,
+  refusal, probe and rollback edges are in `crates/mixtape-client/tests/self_update.rs`.
 - `adopt` roots (taking over links an older script made) aren't driven end to end.
 
 ## Gotchas

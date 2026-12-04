@@ -141,6 +141,7 @@ mod tests {
             owner_keys: Vec::new(),
             projects: Vec::new(),
             delegations_not_before: None,
+            client_builds: std::collections::BTreeMap::new(),
         };
         let bytes = serde_json::to_vec(&manifest).unwrap();
         let digest = Sha256::digest(&bytes);

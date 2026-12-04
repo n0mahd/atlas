@@ -297,6 +297,46 @@ impl crate::sources::Hub for HubTrees {
     }
 }
 
+/// Downloads the hub's mixtaped build for `target` (`/install/mixtaped-<target>`) into
+/// `out`, stopping past `limit` bytes. Never follows a redirect. The caller checks the bytes
+/// against the digest the owner signed before using them.
+///
+/// # Errors
+/// The hub is unreachable, refused, or sent more than `limit` bytes.
+pub fn client_build(
+    hub: &str,
+    target: &str,
+    out: &mut dyn std::io::Write,
+    limit: u64,
+) -> Result<(), String> {
+    use std::io::Read as _;
+    if !mixtape_core::release::CLIENT_TARGETS.contains(&target) {
+        return Err(format!("no mixtaped build is made for {target}"));
+    }
+    let client = builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(30))
+        .timeout(Duration::from_mins(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get(format!("{hub}/install/mixtaped-{target}"))
+        .send()
+        .map_err(|e| e.to_string())?;
+    if resp.status() != StatusCode::OK {
+        return Err(refused(resp));
+    }
+    let too_large = || format!("the hub's mixtaped build is larger than {limit} bytes");
+    if resp.content_length().is_some_and(|n| n > limit) {
+        return Err(too_large());
+    }
+    let copied = std::io::copy(&mut resp.take(limit + 1), out).map_err(|e| e.to_string())?;
+    if copied > limit {
+        return Err(too_large());
+    }
+    Ok(())
+}
+
 /// Why the hub gave no gateway token.
 #[derive(Debug)]
 pub enum GatewayTokenError {

@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use mixtape_client::clock::{self, Clock};
 use mixtape_client::config::{self as client_config, CliConfig, Config, Paths, State};
 use mixtape_client::pass::{self, Fetched};
-use mixtape_client::{http, release, ssh};
+use mixtape_client::{http, release, self_update, ssh};
 use mixtape_core::distribution::{PairRequest, ProblemKind};
 use mixtape_core::release::OwnerKey;
 
@@ -25,7 +25,10 @@ usage:
                                                   the knowledge repo for memory links
   mixtaped run [--dry-run | --summary]              apply the latest signed update; --dry-run
                                                   shows what would change, --summary says
-                                                  what changed in two or three lines
+                                                  what changed in two or three lines. When the
+                                                  update names a newer mixtaped build your
+                                                  passkey signed, it swaps that in first
+  mixtaped --version                                print this build's version
   mixtaped status                                   show the pairing and the pending plan
   mixtaped sandbox-paths                            the ReadWritePaths= lines the Linux service
                                                   needs for folders outside the home
@@ -66,9 +69,16 @@ fn main() -> ExitCode {
                 }
                 pair(&paths, hub, code, machine, adopt, memory_store)
             }
-            ["run"] => run(&paths, Mode::Full),
-            ["run", "--dry-run"] => run(&paths, Mode::DryRun),
-            ["run", "--summary"] => run(&paths, Mode::Summary),
+            ["run"] => run(&paths, Mode::Full, false),
+            ["run", "--dry-run"] => run(&paths, Mode::DryRun, false),
+            ["run", "--summary"] => run(&paths, Mode::Summary, false),
+            // The first run of a build that just replaced the one running it (self_update).
+            ["run", "--after-self-update"] => after_self_update(&paths, Mode::Full),
+            ["run", "--summary", "--after-self-update"] => after_self_update(&paths, Mode::Summary),
+            ["--version" | "-V"] => {
+                println!("mixtaped {}", env!("CARGO_PKG_VERSION"));
+                Ok(ExitCode::SUCCESS)
+            }
             ["status"] => status(&paths),
             ["sandbox-paths"] => sandbox_paths(&paths),
             ["ui"] => ui(&paths, mixtape_client::ui::Open::Browser),
@@ -257,15 +267,60 @@ enum Mode {
     Summary,
 }
 
-fn run(paths: &Paths, mode: Mode) -> Result<ExitCode, String> {
+/// The new build's first pass after it replaced the one running it. It ends in success
+/// whenever the pass ran to the end, whatever the pass found (that is reported like any
+/// pass's problems); only a build that can't run a pass at all is rolled back.
+fn after_self_update(paths: &Paths, mode: Mode) -> Result<ExitCode, String> {
+    run(paths, mode, true).map(|_| ExitCode::SUCCESS)
+}
+
+/// Brings this machine's mixtaped to the build the owner signed for it, before the pass
+/// (`mixtape_client::self_update`). Writes nothing and asks the hub for nothing more when
+/// the running build already is that one.
+fn self_update(
+    paths: &Paths,
+    config: &Config,
+    state: &State,
+    signed: &mixtape_core::release::SignedRelease,
+    mode: Mode,
+) -> self_update::Outcome {
+    let mut child_args = vec!["run".to_owned()];
+    if mode == Mode::Summary {
+        child_args.push("--summary".to_owned());
+    }
+    child_args.push("--after-self-update".to_owned());
+    self_update::consider(
+        &self_update::Layout::new(&paths.home),
+        &config.hub,
+        state,
+        signed,
+        (&child_args, now()),
+        &self_update::FromHub { hub: &config.hub },
+    )
+}
+
+fn run(paths: &Paths, mode: Mode, after_self_update: bool) -> Result<ExitCode, String> {
     let dry_run = mode == Mode::DryRun;
     let config = Config::load(&paths.config)?;
     let mut state = State::load(&paths.state)?;
     let mut first = true;
     let mut gateway = None;
+    let mut swap_problem = None;
     loop {
         let (fetched, answer) = fetch(&config, &state);
         let reachable = !matches!(fetched, Fetched::Unreachable(_) | Fetched::Unpaired);
+        if first
+            && !dry_run
+            && !after_self_update
+            && let Fetched::Release(signed) = &fetched
+        {
+            match self_update(paths, &config, &state, signed, mode) {
+                // The new build ran this pass and sent its report.
+                self_update::Outcome::Updated => return Ok(ExitCode::SUCCESS),
+                self_update::Outcome::Problem(p) => swap_problem = Some(p),
+                self_update::Outcome::Idle => {}
+            }
+        }
         if first && !dry_run && reachable {
             gateway = gateway_token(paths, &config, answer.gateway.as_deref());
         }
@@ -278,6 +333,14 @@ fn run(paths: &Paths, mode: Mode) -> Result<ExitCode, String> {
             dry_run,
             clock(),
         );
+        // A swap that failed or stands refused is a fault on this machine.
+        if let Some(p) = &swap_problem {
+            if first {
+                pass.add_problem(ProblemKind::Other, p.clone());
+            } else {
+                pass.report_problem(ProblemKind::Other, p.clone());
+            }
+        }
         // Said once, and in whichever pass's report goes to the hub.
         if let Some(p) = &gateway {
             let kind = if p == mixtape_client::gateway::REVOKED {

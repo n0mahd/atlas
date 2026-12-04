@@ -235,6 +235,7 @@ impl World {
             owner_keys: keys.iter().map(|k| k.owner()).collect(),
             projects: Vec::new(),
             delegations_not_before: None,
+            client_builds: std::collections::BTreeMap::new(),
         }
     }
 

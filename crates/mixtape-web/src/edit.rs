@@ -732,6 +732,8 @@ struct SettingsPage {
     send_on_save: bool,
     /// "3 changes aren't on your machines yet", when some are waiting.
     waiting: Option<String>,
+    /// New mixtaped builds waiting for the next passkey-signed update.
+    builds_waiting: Option<String>,
     updates: Vec<crate::distribute::UpdateRow>,
     flash: String,
     /// The newest uses of the MCP gateway.
@@ -917,6 +919,7 @@ async fn render_settings(
         .collect();
     let settings = w.settings();
     let waiting = crate::distribute::waiting(s).await.and_then(|w| w.text());
+    let builds_waiting = crate::distribute::builds_waiting(s).await;
     let sync = crate::delegation::SyncView::of(s, page.signed_in);
     Ok(Html(
         SettingsPage {
@@ -928,6 +931,7 @@ async fn render_settings(
             push_after_save: settings.push_after_save,
             send_on_save: settings.send_on_save,
             waiting,
+            builds_waiting,
             updates: crate::distribute::history(w),
             flash: flash.to_owned(),
             gateway_log: crate::gateway::log_rows(s, GATEWAY_LOG_ROWS),

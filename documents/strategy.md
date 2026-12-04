@@ -91,15 +91,14 @@ app, replacing `~/Knowledge/bin/sync` and `link-agents`, (4) MCP list, gateway a
 keystore. Each phase must work on its own. The hub is not tied to one machine.
 
 Roadmap after that, in order:
-- **Signed self-updating `mixtaped`.** The hub serves `mixtaped` builds whose digests sit
-  in an update the owner's passkey signs (or a manifest those keys vouch for), so paired
-  machines upgrade their own client from the hub with no manual `curl`: each verifies the
-  build against its trusted owner keys before swapping it in atomically, keeps the
-  previous binary, and rolls back if the new one fails its first pass. It matters more now
-  that wire changes (such as a delegation with no expiry, decision "Configurable background
-  sync key lifetime") help only machines running the newer client. The hub now knows which
-  build and protocol each machine runs (`clients.json`, `PROTOCOL_VERSION`) and names the
-  older ones; the self-update would act on that.
+- **Signed self-updating `mixtaped`: built** (decision "Signed self-updating mixtaped").
+  An update the owner's passkey signs names each target's build by SHA-256
+  (`Manifest::client_builds`, hashed from `<state>/dist/`); background sync carries them
+  forward and machines refuse a delegated update that changes them. mixtaped checks the
+  digest before anything runs, swaps the build in under `~/.local/lib/mixtape/versions/`,
+  keeps the previous one and rolls back on its own when the new one fails its first pass.
+  Next: signing builds with a separate key, so the install script's first download needs
+  no trust in the hub either.
 
 ## Debt register
 Structure first, ranked by what it costs the next change (measured 2026-11-27 on the
@@ -123,7 +122,8 @@ skills work about to land):
 5. `mixtape-hub`'s tests cover where its state folder is, the keystore commands and its
    systemd unit; configuration, the socket and first run have none, and the passkey
    ceremonies are tested only through the hub's pages.
-6. Planned protections the architecture page lists as not built: signed binaries. (Tailscale WhoIs is no longer planned: it can't tie a request to a
+6. Planned protections the architecture page lists as not built: builds signed with a
+   separate key (machines already take a new mixtaped only by a passkey-signed digest). (Tailscale WhoIs is no longer planned: it can't tie a request to a
    peer over a Unix socket. The hub checks the socket peer's user id instead.)
 
 Then the standing items:
@@ -160,6 +160,13 @@ Then the standing items:
   file (not a folder) inside the same repo or checkout, with no hidden part in its path
   (`mixtape_fs::library::installable_folder`). Stricter would be "only files git tracks";
   revisit when edits commit through Mixtape.
+- Self-update (decision "Signed self-updating mixtaped") replaces only what
+  `~/.local/bin/mixtaped` leads to; a machine installed some other way (a package, a build
+  folder) is upgraded by hand. A machine upgraded by hand from a build without
+  `last_client_builds` waits for one owner-signed update before it takes delegated ones.
+  The hub can't show a build's version, only its digest. `update-state.json` remembers one
+  swap, so a build rolled back and then a different broken one re-tries the first if an
+  update names it again.
 - A delegated update is accepted until its delegation expires by this machine's wall clock.
   On Linux a pass refuses a new delegated update while the kernel says the clock isn't
   synchronized (`mixtape_client::clock`, via `timedatectl`), and still takes owner-signed
@@ -185,8 +192,9 @@ Then the standing items:
   `SHA256SUMS` from that release (catching corrupted or mismatched files; the trust root
   is the repository's release and `deploy/get.sh` on `main`). Builds aren't signed with a
   separate owner signing key yet, and the installers don't check attestations
-  automatically. macOS clients run from a launchd agent instead of a systemd timer
-  (decision 0033).
+  automatically. Once paired, a machine takes a newer mixtaped only from an update the
+  owner's passkey signed, by digest (decision "Signed self-updating mixtaped"). macOS
+  clients run from a launchd agent instead of a systemd timer (decision 0033).
 - The hub's systemd unit has no file-system sandbox (no PrivateTmp or ProtectSystem): in a
   user service each such setting maps only the hub's user into a user namespace, so
   `/usr/bin/bwrap` looks owned by nobody and the gateway's "root's alone" check refuses it
