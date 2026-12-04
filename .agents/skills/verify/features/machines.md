@@ -81,16 +81,25 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
   genuine build
 - `e2e/journeys/distribute/ssh.spec.mjs`: Install over SSH from the Machines page (Add a
   machine → Other ways) · A failed SSH install explains itself and offers the command to
-  run by hand · mixtape-hub add-machine installs over SSH from the hub's terminal
+  run by hand · A download that fails on the machine is never called installed (curl's exit
+  code comes back; no `curl | sh` on the far side) · An install that exits cleanly without
+  pairing is never called installed (the hub checks its code was used and a client paired)
+  · mixtape-hub add-machine installs over SSH from the hub's terminal
+- `e2e/journeys/distribute/same-name.spec.mjs`: two machines pairing as `ubuntu`/`verify`
+  both stay paired (the second as `ubuntu-2`) and both report; pairing one again replaces
+  only its own entry and keeps its applied update
+- `e2e/journeys/distribute/catch-up.spec.mjs`: a machine paired while background sync signs
+  the newest update is handed the owner-signed one first and one `mixtaped run` applies it
+  and the delegated one on top, with no tap; pairing it again keeps what it applied
 - `e2e/journeys/distribute/cli.spec.mjs`: a CLI token from Settings drives mixtaped machines
   and pair-code · mixtaped machines add installs over the workstation's own ssh · the admin
   API refuses calls without a CLI token
 - Status and drift: `mixtaped.spec.mjs` (laptop one update behind, then up to date).
 - `e2e/journeys/day-in-the-life/multi-machine-day.spec.mjs`: two machines' agents and
   "Update N, up to date"; laptop "Update 1, 4 behind" while off; "Kept 1 local edit" (its
-  title names `~/.local/state/mixtape-client/replaced`) after it catches up; a machine that
-  refused a delegated update reads "Needs an update signed with your passkey: Send now in
-  Settings" instead of "Applies at the next check".
+  title names `~/.local/state/mixtape-client/replaced`) after it catches up; machines that
+  missed an owner-signed hook change are handed it first and take it and the delegated
+  update after it in one run, with no tap.
 - `e2e/journeys/day-in-the-life/hooks-and-machines-day.spec.mjs`: "hook guard skipped
   here: ~/.claude/hooks/guard.py is not on this machine" as a warning; laptop's Claude Code
   memory notes Mixtape lacks as a quiet notice (`muted`, not `warn`) with **Bring in on

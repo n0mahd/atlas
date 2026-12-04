@@ -153,6 +153,28 @@ fn pin(
     ))
 }
 
+/// What a machine says it last applied, asking for an update (`/api/release?applied=`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Applied {
+    /// An older mixtaped, which doesn't say: it gets the newest, as before.
+    NotSaid,
+    /// Nothing yet (`applied=none`).
+    Nothing,
+    Number(u64),
+}
+
+impl Applied {
+    /// Reads the query value; anything unreadable counts as not said.
+    #[must_use]
+    pub fn parse(value: Option<&str>) -> Self {
+        match value {
+            None => Self::NotSaid,
+            Some("none") => Self::Nothing,
+            Some(n) => n.parse().map_or(Self::NotSaid, Self::Number),
+        }
+    }
+}
+
 /// Signed releases, one file each, in the hub's state folder.
 #[derive(Clone, Debug)]
 pub struct Store {
@@ -184,9 +206,55 @@ impl Store {
         out
     }
 
+    /// The newest release that reads back whole. A file that doesn't parse (a torn write
+    /// from before saves were atomic, or a damaged disk) is named in the log and passed
+    /// over, so machines still get the newest good update rather than nothing.
     #[must_use]
     pub fn latest(&self) -> Option<SignedRelease> {
-        self.numbers().last().and_then(|n| self.get(*n))
+        self.newest(|_| true)
+    }
+
+    /// The newest release the owner's passkey signed (not background sync's delegation),
+    /// passing over unreadable files as [`Store::latest`] does. A machine with nothing
+    /// applied, or one behind it, starts from this one (decision "Bootstrap from the
+    /// newest owner-signed update").
+    #[must_use]
+    pub fn latest_owner(&self) -> Option<SignedRelease> {
+        self.newest(|r| r.signature.is_some())
+    }
+
+    /// The update to hand a machine that says it last applied `applied`. The newest,
+    /// unless only background sync's delegation signed it and the machine has nothing
+    /// applied or is behind the newest owner-signed update: a delegated update can't be a
+    /// machine's first, nor vouch for owner-signed changes it never saw, so it would refuse
+    /// it and wait. That machine gets the newest owner-signed update first, and the newest
+    /// once that is applied (decision "Bootstrap from the newest owner-signed update").
+    /// Nothing is trusted from the machine's word but which update to send; it checks the
+    /// signature and its number as always.
+    #[must_use]
+    pub fn for_machine(&self, applied: Applied) -> Option<SignedRelease> {
+        let latest = self.latest()?;
+        if latest.signature.is_some() {
+            return Some(latest);
+        }
+        let behind = |owner: &SignedRelease| match applied {
+            Applied::NotSaid => false,
+            Applied::Nothing => true,
+            Applied::Number(n) => n < owner.number,
+        };
+        Some(self.latest_owner().filter(behind).unwrap_or(latest))
+    }
+
+    fn newest(&self, wanted: impl Fn(&SignedRelease) -> bool) -> Option<SignedRelease> {
+        self.numbers().into_iter().rev().find_map(|n| {
+            let Some(r) = self.get(n) else {
+                tracing::error!(
+                    "update {n} in the hub's releases folder can't be read; passing over it"
+                );
+                return None;
+            };
+            wanted(&r).then_some(r)
+        })
     }
 
     #[must_use]
@@ -231,14 +299,28 @@ impl Store {
             .create(&self.dir)
             .map_err(|e| e.to_string())?;
         let bytes = serde_json::to_vec_pretty(release).map_err(|e| e.to_string())?;
-        let mut f = std::fs::OpenOptions::new()
+        // Written whole to a file no reader looks at, then linked in under its number, so
+        // a crash leaves either nothing or the whole update there; a link never replaces
+        // a number already taken.
+        let tmp = self.dir.join(format!(
+            ".{:08}.json.{}.{}.tmp",
+            release.number,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let written = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(self.path(release.number))
-            .map_err(|e| format!("release {} can't be saved: {e}", release.number))?;
-        f.write_all(&bytes)
-            .and_then(|()| f.sync_all())
+            .open(&tmp)
+            .and_then(|mut f| f.write_all(&bytes).and_then(|()| f.sync_all()));
+        let linked = written.and_then(|()| std::fs::hard_link(&tmp, self.path(release.number)));
+        let _ = std::fs::remove_file(&tmp);
+        linked.map_err(|e| format!("release {} can't be saved: {e}", release.number))?;
+        std::fs::File::open(&self.dir)
+            .and_then(|d| d.sync_all())
             .map_err(|e| e.to_string())
     }
 }
@@ -272,6 +354,149 @@ mod tests {
         assert!(store.save(&release(2)).is_err());
         assert_eq!(store.numbers(), vec![1, 2]);
         assert_eq!(store.latest().unwrap().number, 2);
+    }
+
+    fn verified(passkey: &mut crate::test_passkey::Authenticator, n: u64) -> VerifiedRelease {
+        passkey.verified_release(&Manifest {
+            format: FORMAT,
+            number: n,
+            created: 0,
+            hub: "https://hub.example".to_owned(),
+            sources: Vec::new(),
+            owner_keys: Vec::new(),
+            projects: Vec::new(),
+            delegations_not_before: None,
+        })
+    }
+
+    fn passkey() -> crate::test_passkey::Authenticator {
+        crate::test_passkey::Authenticator::new(
+            7,
+            crate::test_passkey::Kind::Es256,
+            "https://hub.example",
+        )
+    }
+
+    #[test]
+    fn a_torn_newest_file_falls_back_to_the_newest_good_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(tmp.path());
+        let mut passkey = passkey();
+        store.save(&verified(&mut passkey, 1)).unwrap();
+        // Update 2 cut off half way, as an in-place write could leave it after a crash.
+        let whole = serde_json::to_vec_pretty(verified(&mut passkey, 2).signed()).unwrap();
+        std::fs::write(store.path(2), &whole[..whole.len() / 2]).unwrap();
+        // A leftover temporary file is never taken for an update.
+        std::fs::write(store.dir.join(".00000003.json.1.2.tmp"), &whole).unwrap();
+        assert_eq!(store.numbers(), vec![1, 2]);
+        assert_eq!(
+            store.latest().unwrap().number,
+            1,
+            "not None: machines still get 1"
+        );
+        assert_eq!(store.latest_owner().unwrap().number, 1);
+        // The torn number stays taken: a save never replaces a file under a used number.
+        assert!(store.save(&verified(&mut passkey, 2)).is_err());
+        store.save(&verified(&mut passkey, 3)).unwrap();
+        assert_eq!(store.latest().unwrap().number, 3);
+    }
+
+    #[test]
+    fn saving_leaves_no_temporary_file_and_keeps_the_file_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(tmp.path());
+        let mut passkey = passkey();
+        let one = verified(&mut passkey, 1);
+        store.save(&one).unwrap();
+        let names: Vec<String> = std::fs::read_dir(&store.dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["00000001.json"]);
+        let mode = std::fs::metadata(store.path(1))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let back: SignedRelease =
+            serde_json::from_slice(&std::fs::read(store.path(1)).unwrap()).unwrap();
+        assert_eq!(&back, one.signed());
+    }
+
+    #[test]
+    fn the_newest_owner_signed_update_is_found_below_delegated_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(tmp.path());
+        let mut passkey = passkey();
+        store.save(&verified(&mut passkey, 1)).unwrap();
+        store.save(&verified(&mut passkey, 2)).unwrap();
+        assert_eq!(store.latest_owner().unwrap().number, 2);
+        // Updates 3 and 4 signed by background sync's delegation (the store reads them
+        // back without checking; machines check).
+        let owner = verified(&mut passkey, 3).signed().clone();
+        for n in [3, 4] {
+            let delegated = SignedRelease::delegated(
+                n,
+                owner.manifest.clone(),
+                mixtape_core::release::DelegatedSignature {
+                    delegation: mixtape_core::release::SignedDelegation {
+                        bytes: Vec::new(),
+                        signature: owner.signature.clone().unwrap(),
+                    },
+                    signature: String::new(),
+                },
+            );
+            std::fs::write(store.path(n), serde_json::to_vec(&delegated).unwrap()).unwrap();
+        }
+        assert_eq!(store.latest().unwrap().number, 4);
+        assert_eq!(store.latest_owner().unwrap().number, 2);
+
+        // Who gets which: new or behind machines get 2 first, then 4.
+        let to = |applied| store.for_machine(applied).unwrap().number;
+        assert_eq!(
+            to(Applied::NotSaid),
+            4,
+            "an older mixtaped gets the newest, as before"
+        );
+        assert_eq!(
+            to(Applied::Nothing),
+            2,
+            "a new machine starts from the owner's"
+        );
+        assert_eq!(
+            to(Applied::Number(1)),
+            2,
+            "one behind the owner's catches up first"
+        );
+        assert_eq!(
+            to(Applied::Number(2)),
+            4,
+            "then takes the delegated ones on top"
+        );
+        assert_eq!(to(Applied::Number(3)), 4);
+        assert_eq!(to(Applied::Number(4)), 4);
+        assert_eq!(to(Applied::Number(9)), 4);
+        // Once the owner signs the newest, everyone gets it.
+        store.save(&verified(&mut passkey, 5)).unwrap();
+        assert_eq!(to(Applied::Nothing), 5);
+        assert_eq!(to(Applied::Number(1)), 5);
+    }
+
+    #[test]
+    fn the_applied_query_reads_plainly() {
+        assert_eq!(Applied::parse(None), Applied::NotSaid);
+        assert_eq!(Applied::parse(Some("none")), Applied::Nothing);
+        assert_eq!(Applied::parse(Some("7")), Applied::Number(7));
+        assert_eq!(Applied::parse(Some("-1")), Applied::NotSaid);
+        assert_eq!(Applied::parse(Some("x")), Applied::NotSaid);
+    }
+
+    #[test]
+    fn with_no_owner_signed_update_a_new_machine_still_gets_the_newest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(tmp.path());
+        assert!(store.for_machine(Applied::Nothing).is_none());
     }
 
     #[test]

@@ -70,6 +70,51 @@ pub fn store(home: &Path, token: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// What mixtaped says when the owner revoked this login's gateway token.
+pub const REVOKED: &str = "this machine's gateway token was revoked on the hub, so its agents can't reach hub and remote MCP servers until it is paired again";
+
+/// What to do about the token files, given what the hub says it holds for this login
+/// (`X-Mixtape-Gateway`: `sha256:<hex>`, `revoked` or `none`).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// The files hold the hub's live token, or the hub said nothing (an older hub).
+    Fine,
+    /// The hub doesn't hold the token in the files (its state was restored, or it issued
+    /// another): get a fresh one.
+    Replace,
+    /// The owner revoked it: keep the files, ask for nothing, and say so.
+    Revoked,
+}
+
+/// Compares the token in the files with what the hub holds. Only hashes are compared;
+/// the token never leaves the machine for this.
+#[must_use]
+pub fn verdict(home: &Path, held: Option<&str>) -> Verdict {
+    use sha2::{Digest as _, Sha256};
+    let Some(held) = held else {
+        return Verdict::Fine;
+    };
+    if held == "revoked" {
+        return Verdict::Revoked;
+    }
+    let Ok(token) = std::fs::read_to_string(home.join(DIR).join(TOKEN)) else {
+        return Verdict::Replace;
+    };
+    let ours = Sha256::digest(token.trim().as_bytes()).iter().fold(
+        String::with_capacity(64),
+        |mut out, b| {
+            use std::fmt::Write as _;
+            let _ = write!(out, "{b:02x}");
+            out
+        },
+    );
+    if held.strip_prefix("sha256:") == Some(ours.as_str()) {
+        Verdict::Fine
+    } else {
+        Verdict::Replace
+    }
+}
+
 /// The gateway's base address for `hub`.
 #[must_use]
 pub fn base(hub: &str) -> String {
@@ -112,6 +157,50 @@ mod tests {
         assert_eq!(
             a.reference("search").url,
             "https://hub.example/gateway/search"
+        );
+    }
+
+    #[test]
+    fn a_token_the_hub_no_longer_holds_is_replaced_but_a_revoked_one_is_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let token = format!("atg_{}", "a".repeat(64));
+        store(tmp.path(), &token).unwrap();
+        // sha256("atg_" + 64 × "a"), as the hub keeps it.
+        let ours = {
+            use sha2::{Digest as _, Sha256};
+            Sha256::digest(token.as_bytes())
+                .iter()
+                .fold(String::new(), |mut out, b| {
+                    use std::fmt::Write as _;
+                    let _ = write!(out, "{b:02x}");
+                    out
+                })
+        };
+        let home = tmp.path();
+        assert_eq!(
+            verdict(home, None),
+            Verdict::Fine,
+            "an older hub says nothing"
+        );
+        assert_eq!(
+            verdict(home, Some(&format!("sha256:{ours}"))),
+            Verdict::Fine
+        );
+        assert_eq!(
+            verdict(home, Some(&format!("sha256:{}", "0".repeat(64)))),
+            Verdict::Replace,
+            "the hub issued another"
+        );
+        assert_eq!(
+            verdict(home, Some("none")),
+            Verdict::Replace,
+            "hub state restored"
+        );
+        assert_eq!(verdict(home, Some("revoked")), Verdict::Revoked);
+        assert_eq!(
+            verdict(&home.join("elsewhere"), Some(&format!("sha256:{ours}"))),
+            Verdict::Replace,
+            "no files"
         );
     }
 }

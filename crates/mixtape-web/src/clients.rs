@@ -36,6 +36,43 @@ fn same_report(a: &Report, b: &Report) -> bool {
         && a.kept_edits == b.kept_edits
 }
 
+/// A client just paired: its id, its token (shown once, never stored) and the machine
+/// name the hub knows it by, which can differ from the one asked for (see
+/// [`Clients::pair`]).
+#[derive(Debug)]
+pub struct Paired {
+    pub id: String,
+    pub token: String,
+    pub machine: String,
+}
+
+/// Whether `token` could be a client token at all.
+fn plausible(token: &str) -> bool {
+    token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// `machine`, or `machine-2`, `machine-3`… when a client of `user` already has it (names
+/// compared ignoring ASCII case, as the Machines page groups them), kept within 64
+/// characters.
+fn free_name(list: &[Client], machine: &str, user: &str) -> String {
+    let taken = |name: &str| {
+        list.iter()
+            .any(|c| c.user == user && c.machine.eq_ignore_ascii_case(name))
+    };
+    if !taken(machine) {
+        return machine.to_owned();
+    }
+    // More clients than this under one name and account can't be told apart anyway.
+    (2..=10_000)
+        .map(|n: u32| {
+            let suffix = format!("-{n}");
+            let base: String = machine.chars().take(64 - suffix.len()).collect();
+            format!("{}{suffix}", base.trim_end_matches('-'))
+        })
+        .find(|name| !taken(name))
+        .unwrap_or_else(|| machine.to_owned())
+}
+
 #[derive(Debug)]
 pub struct Clients {
     path: PathBuf,
@@ -103,12 +140,24 @@ impl Clients {
         Ok(())
     }
 
-    /// Registers a machine and returns its id and token. Pairing again from the same
-    /// machine and account replaces the old entry (and its token).
+    /// Registers a machine and returns its id, token and the name it is known by.
+    ///
+    /// `replaces` is the token of the client this login was paired as before, sent by
+    /// `mixtaped pair` when it pairs again with the same hub: that client (and only that
+    /// one) is replaced, so a machine pairing again doesn't leave its old entry behind. No
+    /// other client is ever removed. A different machine and account that arrives under a
+    /// name already paired for that account (images and installers leave many machines
+    /// called `ubuntu`, `debian` or `raspberrypi`) is kept beside it as `ubuntu-2`,
+    /// `ubuntu-3` and so on, never in its place (decision "Machine identity on pairing").
     ///
     /// # Errors
     /// If the list can't be saved.
-    pub fn pair(&self, machine: &str, user: &str) -> Result<(String, String), String> {
+    pub fn pair(
+        &self,
+        machine: &str,
+        user: &str,
+        replaces: Option<&str>,
+    ) -> Result<Paired, String> {
         let machine = clean(machine, 64);
         let user = clean(user, 64);
         if machine.is_empty() || user.is_empty() {
@@ -117,10 +166,14 @@ impl Clients {
         let token = crate::auth::token();
         let id = crate::auth::token()[..16].to_owned();
         let mut list = self.lock();
-        list.retain(|c| !(c.machine == machine && c.user == user));
+        if let Some(old) = replaces.filter(|t| plausible(t)) {
+            let old = mixtape_fs::edit::content_hash(old);
+            list.retain(|c| !crate::auth::same_secret(&c.token_hash, &old));
+        }
+        let machine = free_name(&list, &machine, &user);
         list.push(Client {
             id: id.clone(),
-            machine,
+            machine: machine.clone(),
             user,
             token_hash: mixtape_fs::edit::content_hash(&token),
             paired: now(),
@@ -129,7 +182,7 @@ impl Clients {
             saved_seen: None,
         });
         self.save(&mut list)?;
-        Ok((id, token))
+        Ok(Paired { id, token, machine })
     }
 
     /// The client behind a request's `Authorization: Bearer` token.
@@ -141,7 +194,7 @@ impl Clients {
             .ok()?
             .strip_prefix("Bearer ")?
             .trim();
-        if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !plausible(token) {
             return None;
         }
         let hash = mixtape_fs::edit::content_hash(token);
@@ -372,7 +425,7 @@ mod tests {
     fn tokens_identify_clients_and_stay_hashed() {
         let tmp = tempfile::tempdir().unwrap();
         let clients = Clients::open(tmp.path());
-        let (id, token) = clients.pair("box", "me").unwrap();
+        let Paired { id, token, .. } = clients.pair("box", "me", None).unwrap();
         let on_disk = std::fs::read_to_string(tmp.path().join("clients.json")).unwrap();
         assert!(!on_disk.contains(&token));
         let mut h = HeaderMap::new();
@@ -386,8 +439,8 @@ mod tests {
             HeaderValue::from_static("Bearer nope"),
         );
         assert!(clients.authenticate(&h).is_none());
-        // Pairing again replaces the old token.
-        let (_, token2) = clients.pair("box", "me").unwrap();
+        // Pairing again, proven by the old token, replaces it.
+        let Paired { token: token2, .. } = clients.pair("box", "me", Some(&token)).unwrap();
         h.insert(
             header::AUTHORIZATION,
             HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
@@ -403,11 +456,87 @@ mod tests {
         assert!(clients.list().is_empty());
     }
 
+    fn bearer(token: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+        );
+        h
+    }
+
+    #[test]
+    fn two_machines_with_one_name_both_stay_paired() {
+        let tmp = tempfile::tempdir().unwrap();
+        let clients = Clients::open(tmp.path());
+        let first = clients.pair("ubuntu", "verify", None).unwrap();
+        assert_eq!(first.machine, "ubuntu");
+        // Another machine from the same image: kept beside the first, never in its place.
+        let second = clients.pair("ubuntu", "verify", None).unwrap();
+        assert_eq!(second.machine, "ubuntu-2");
+        let third = clients.pair("Ubuntu", "verify", None).unwrap();
+        assert_eq!(third.machine, "Ubuntu-3", "names compare ignoring case");
+        for p in [&first, &second, &third] {
+            assert_eq!(clients.authenticate(&bearer(&p.token)).unwrap().id, p.id);
+        }
+        // Another account on a machine of that name is that machine's second login.
+        assert_eq!(
+            clients.pair("ubuntu", "other", None).unwrap().machine,
+            "ubuntu"
+        );
+
+        // The second machine pairing again replaces only itself, and keeps its name.
+        let again = clients
+            .pair("ubuntu", "verify", Some(&second.token))
+            .unwrap();
+        assert_eq!(again.machine, "ubuntu-2");
+        assert!(clients.authenticate(&bearer(&second.token)).is_none());
+        assert!(clients.authenticate(&bearer(&first.token)).is_some());
+        assert!(clients.authenticate(&bearer(&third.token)).is_some());
+        let names: Vec<String> = Clients::open(tmp.path())
+            .list()
+            .into_iter()
+            .map(|c| format!("{}/{}", c.machine, c.user))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "ubuntu/verify",
+                "Ubuntu-3/verify",
+                "ubuntu/other",
+                "ubuntu-2/verify"
+            ]
+        );
+
+        // A token that matches no client replaces nothing; a malformed one is ignored.
+        let stranger = clients
+            .pair("ubuntu", "verify", Some(&"0".repeat(64)))
+            .unwrap();
+        assert_eq!(stranger.machine, "ubuntu-4");
+        clients
+            .pair("ubuntu", "verify", Some("not a token"))
+            .unwrap();
+        assert_eq!(clients.list().len(), 6);
+    }
+
+    #[test]
+    fn a_long_name_keeps_its_suffix_within_64_characters() {
+        let tmp = tempfile::tempdir().unwrap();
+        let clients = Clients::open(tmp.path());
+        let long = "a".repeat(70);
+        assert_eq!(
+            clients.pair(&long, "me", None).unwrap().machine,
+            "a".repeat(64)
+        );
+        let second = clients.pair(&long, "me", None).unwrap().machine;
+        assert_eq!(second, format!("{}-2", "a".repeat(62)));
+    }
+
     #[test]
     fn checking_in_with_nothing_new_writes_at_most_once_a_minute() {
         let tmp = tempfile::tempdir().unwrap();
         let clients = Clients::open(tmp.path());
-        let (id, _) = clients.pair("box", "me").unwrap();
+        let Paired { id, .. } = clients.pair("box", "me", None).unwrap();
         let on_disk = || Clients::open(tmp.path()).list()[0].clone();
         let report = |at, problems: &[&str]| Report {
             release: Some(1),

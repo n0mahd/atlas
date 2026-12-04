@@ -143,11 +143,12 @@ export function interceptRelease(world, forge) {
   const honest = server.listeners("request").slice();
   server.removeAllListeners("request");
   server.on("request", (req, res) => {
-    if (req.method !== "GET" || req.url !== "/api/release") {
+    // mixtaped says what it last applied (`?applied=`); the hub's own answer depends on it.
+    if (req.method !== "GET" || req.url.split("?")[0] !== "/api/release") {
       for (const l of honest) l.call(server, req, res);
       return;
     }
-    rawRequest(world, { path: "/api/release", headers: { authorization: req.headers.authorization ?? "", "tailscale-user-login": world.login } }).then(
+    rawRequest(world, { path: req.url, headers: { authorization: req.headers.authorization ?? "", "tailscale-user-login": world.login } }).then(
       (real) => {
         if (real.status !== 200 && real.status !== 204) return res.writeHead(real.status).end(real.body);
         const out = forge(real.status === 200 ? JSON.parse(real.body) : null);

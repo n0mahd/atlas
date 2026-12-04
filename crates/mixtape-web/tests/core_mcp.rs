@@ -130,7 +130,10 @@ async fn setup() -> McpHub {
 
     let state_dir = home.join("state");
     let writer = Writer::open(ORIGIN, &state_dir, std::time::Duration::ZERO).unwrap();
-    let (_client_id, client_token) = writer.clients.pair("laptop", "owner").unwrap();
+    let mixtape_web::clients::Paired {
+        token: client_token,
+        ..
+    } = writer.clients.pair("laptop", "owner", None).unwrap();
 
     let sources = Sources {
         home,

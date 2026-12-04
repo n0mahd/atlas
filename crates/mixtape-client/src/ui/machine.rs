@@ -286,12 +286,11 @@ fn next_part(ui: &Ui) -> NextPart {
             problems: Vec::new(),
         };
     };
-    let fetched = match http::release(&config.hub, &config.token) {
-        Ok(Some(r)) => Fetched::Release(Box::new(r)),
-        Ok(None) => Fetched::Nothing,
-        Err(http::ReleaseError::Unpaired) => Fetched::Unpaired,
-        Err(http::ReleaseError::Failed(e)) => Fetched::Unreachable(e),
-    };
+    let (fetched, _) = http::Answer::fetched(http::release(
+        &config.hub,
+        &config.token,
+        trust.last_applied,
+    ));
     if let Fetched::Release(signed) = &fetched
         && trust.last_applied != Some(signed.number)
     {

@@ -1238,7 +1238,10 @@ mod tests {
     }
 
     async fn mint_mcp_tokens(hub: &SendHub) -> (String, String) {
-        let (_cid, client_token) = hub.writer().clients.pair("laptop", "owner").unwrap();
+        let crate::clients::Paired {
+            token: client_token,
+            ..
+        } = hub.writer().clients.pair("laptop", "owner", None).unwrap();
         let mint_req = Request::post("/api/gateway/token")
             .header("tailscale-user-login", LOGIN)
             .header(header::AUTHORIZATION, format!("Bearer {client_token}"))

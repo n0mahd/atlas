@@ -103,7 +103,8 @@ skills work about to land):
    `distribute.rs` are over 1,500 each and hold four or more jobs apiece.
 3. Two commit pipelines (`edit.rs` and `change.rs`) each lock, check the branch, commit
    and restore on failure. One should remain.
-4. One concept, several homes: the SSH target check (`mixtape-web` and `mixtape-client`),
+4. One concept, several homes: the SSH target check and the command run on the far side
+   of an install over SSH (`mixtape-web::remote` and `mixtape-client::ssh`),
    eight temp-file-and-rename writers, and the
    session check (and, for sensitive actions, the grant check of decision 0038) that
    handlers call by hand instead of through an extractor.
@@ -246,9 +247,12 @@ Then the standing items:
   in mixtaped (`mixtaped mcp-proxy <server>`, reading the token file itself) would reach them.
 - Bring in with its key edits Pi's, Antigravity's and Codex's own files; `OpenCode`'s keep
   comments and Claude Code's `~/.claude.json` is never edited, so those move by hand.
-- mixtaped fetches its gateway token only when the files are missing, so it learns of a
-  revocation only through its agents failing; the hub refuses a new one until the machine
-  is paired again. The files stay when no gateway server is meant for the machine.
+- mixtaped learns what the hub holds for its gateway token from each `/api/release`
+  answer (a hash, decision "mixtaped replaces a gateway token the hub no longer holds") and
+  fetches a fresh one when the hub no longer holds its own; a revoked token is reported,
+  never replaced, until the machine is paired again. The files stay when no gateway server
+  is meant for the machine, and after a revocation, so agents get 401 rather than a
+  missing file.
 - `mixtape-web::gateway`'s tests reuse `distribute.rs`'s test hub (`SendHub`), which is now
   `pub(crate)`; a shared test hub belongs in `mixtape-testkit`.
 - A 2026-07-28-only client (no `initialize` fallback) can't use a hub-run server: the bridge

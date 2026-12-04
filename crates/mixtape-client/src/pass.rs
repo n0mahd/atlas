@@ -73,10 +73,9 @@ fn gateway_access(
                     out.problems.push(e);
                 }
             }
-            Err(crate::http::GatewayTokenError::Revoked) => out.problems.push(
-                "this machine's gateway token was revoked on the hub, so its agents can't reach hub and remote MCP servers until it is paired again"
-                    .to_owned(),
-            ),
+            Err(crate::http::GatewayTokenError::Revoked) => {
+                out.problems.push(crate::gateway::REVOKED.to_owned());
+            }
             Err(crate::http::GatewayTokenError::Failed(e)) => out
                 .problems
                 .push(format!("couldn't get a gateway token from the hub ({e})")),

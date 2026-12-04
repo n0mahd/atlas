@@ -66,6 +66,17 @@ fn shell_safe(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || ":/._-[]".contains(c))
 }
 
+/// What runs on the far side. Never `curl … | sh`: in a pipe, `sh` reads nothing when
+/// `curl` fails and exits 0, so a failed download would look like a finished install. The
+/// script is downloaded to a file and run only if `curl` succeeded, under `sh -c` whatever
+/// the login shell, with the origin and code as single-quoted arguments (both are
+/// [`shell_safe`]). The same command as the hub's (`mixtape-web::remote`).
+fn remote_command(origin: &str, code: &str) -> String {
+    format!(
+        r#"sh -c 't=$(mktemp) || exit 1; curl -fsSL "$1/install" -o "$t" && sh "$t" "$2"; s=$?; rm -f "$t"; exit $s' sh '{origin}' '{code}'"#
+    )
+}
+
 fn ssh_args(origin: &str, code: &str, target: &Target) -> Vec<String> {
     vec![
         "-o".to_owned(),
@@ -74,11 +85,12 @@ fn ssh_args(origin: &str, code: &str, target: &Target) -> Vec<String> {
         "StrictHostKeyChecking=accept-new".to_owned(),
         "--".to_owned(),
         target.as_str().to_owned(),
-        format!("curl -fsSL {origin}/install | sh -s -- {code}"),
+        remote_command(origin, code),
     ]
 }
 
-/// Runs `ssh` from this machine to install and pair `mixtaped` on `target`.
+/// Runs `ssh` from this machine to install and pair `mixtaped` on `target`. The caller
+/// still checks with the hub that a machine paired (`mixtaped machines add`).
 ///
 /// # Errors
 /// If the origin/code cannot be passed safely, `ssh` can't start, or the remote install fails.
@@ -110,6 +122,10 @@ fn run_with(program: &OsStr, origin: &str, code: &str, target: &Target) -> Resul
     } else if status.code() == Some(255) {
         Err(format!(
             "ssh to {target} failed (exit 255). Check that you can run `ssh {target}`."
+        ))
+    } else if status.code() == Some(127) {
+        Err(format!(
+            "the install on {target} failed: a command it needs (curl?) isn't installed there"
         ))
     } else {
         Err(format!("the install on {target} failed"))
@@ -170,8 +186,56 @@ mod tests {
                 "StrictHostKeyChecking=accept-new",
                 "--",
                 "me@laptop",
-                "curl -fsSL https://hub.example.ts.net:7443/install | sh -s -- abc123",
+                r#"sh -c 't=$(mktemp) || exit 1; curl -fsSL "$1/install" -o "$t" && sh "$t" "$2"; s=$?; rm -f "$t"; exit $s' sh 'https://hub.example.ts.net:7443' 'abc123'"#,
             ]
         );
+    }
+
+    /// The far side's command run by a local `sh` as ssh would, with a fake `curl`.
+    fn far_side(curl_body: &str) -> (Option<i32>, String) {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let curl = bin.join("curl");
+        std::fs::write(&curl, format!("#!/bin/sh\n{curl_body}\n")).unwrap();
+        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ran = tmp.path().join("ran");
+        let status = Command::new("sh")
+            .arg("-c")
+            .arg(remote_command("https://hub.example.ts.net:7443", "abc123"))
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("RAN", &ran)
+            .status()
+            .unwrap();
+        (
+            status.code(),
+            std::fs::read_to_string(&ran).unwrap_or_default(),
+        )
+    }
+
+    #[test]
+    fn a_failed_download_fails_the_install_and_runs_nothing() {
+        let (code, ran) = far_side("echo 'curl: (7) Failed to connect' >&2; exit 7");
+        assert_eq!(
+            code,
+            Some(7),
+            "curl's own exit code, not sh reading nothing"
+        );
+        assert_eq!(ran, "");
+        let (code, ran) = far_side(
+            r#"while [ "$1" != -o ]; do shift; done; printf '%s\n' 'printf "%s" "$*" > "$RAN"' > "$2""#,
+        );
+        assert_eq!((code, ran.as_str()), (Some(0), "abc123"));
+    }
+
+    #[test]
+    fn a_failing_remote_command_is_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fake = tmp.path().join("ssh");
+        std::fs::write(&fake, "#!/bin/sh\nexit 7\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let target = Target::parse("me@laptop").unwrap();
+        let e = run_with(fake.as_os_str(), "https://hub.example", "abc123", &target).unwrap_err();
+        assert_eq!(e, "the install on me@laptop failed");
     }
 }

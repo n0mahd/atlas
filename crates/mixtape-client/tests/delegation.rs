@@ -262,6 +262,45 @@ fn first_release_on_newly_paired_machine_refuses_delegation() {
     assert_eq!(w.state.last_applied, None);
 }
 
+/// What the hub's `/api/release?applied=` hands a machine that has nothing applied, or is
+/// behind the newest owner-signed update, while background sync signs the newest: the
+/// owner-signed one first, then the delegated one on top (decision "Bootstrap from the
+/// newest owner-signed update"). Both apply, with no new tap, and every check still holds.
+#[test]
+fn a_new_or_returning_machine_catches_up_through_the_owners_update_to_the_delegated_one() {
+    let owner = Key::new(1, "laptop");
+    let del_key = delegate_key(2);
+    let mut w = World::new(&owner);
+    let m1 = Manifest {
+        created: NOW,
+        ..w.manifest(1, &[&owner])
+    };
+    let r1 = signed(&m1, &owner);
+    let k = w.knowledge_remote();
+    commit_file(
+        &k,
+        "skills/tidy-notes/SKILL.md",
+        "---\nname: tidy-notes\ndescription: Organises markdown notes\n---\n# Tidy Notes\n",
+    );
+    refresh_knowledge_source(&mut w);
+    let m2 = Manifest {
+        created: NOW + 60,
+        ..w.manifest(2, &[&owner])
+    };
+    let r2 = sign_delegated(&m2, &owner, &del_key, NOW, NOW + MAX_DELEGATION_TTL);
+
+    // Handed the delegated one alone, a new machine refuses it and would wait.
+    assert_delegated_refused(&mut w, &r2, NOW + 120, "owner passkey", "first release");
+    // Handed the owner's first, then the delegated one: both apply.
+    let p1 = run_at(&mut w, &r1, NOW + 120);
+    assert!(!p1.failed, "{:?}", p1.problems);
+    assert_eq!(w.state.last_applied, Some(1));
+    let p2 = run_at(&mut w, &r2, NOW + 121);
+    assert!(!p2.failed, "{:?}", p2.problems);
+    assert_eq!(w.state.last_applied, Some(2));
+    assert!(w.home().join(".claude/skills/tidy-notes").exists());
+}
+
 #[test]
 fn expired_delegation_is_refused() {
     let (mut w, owner, del_key) = bootstrap_owner_v1();

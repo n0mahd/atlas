@@ -115,6 +115,11 @@ pub struct PairRequest {
     pub machine: String,
     /// The OS account the client runs as.
     pub user: String,
+    /// The token this login was paired with before, when it pairs again with the same
+    /// hub: proof that it is that client, so the hub replaces that one entry and no other.
+    /// Never sent to another hub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
 }
 
 /// The hub's answer: the client's own token, and the owner keys it should trust for
@@ -125,6 +130,14 @@ pub struct PairResponse {
     pub token: String,
     pub hub: String,
     pub owner_keys: Vec<crate::release::OwnerKey>,
+    /// The machine name the hub knows this client by: the one asked for, or `<name>-2`
+    /// and so on when another machine already has it. Absent from older hubs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// The hub's newest update number, so a machine pairing again can tell whether the
+    /// updates it applied are still the hub's (absent: none, or an older hub).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_release: Option<u64>,
 }
 
 /// How one harness looks on a client after it applied a release.

@@ -1065,6 +1065,98 @@ fn a_copy_without_a_remote_gets_one_added_later() {
     assert!(copy.set_origin("--upload-pack=x").is_err());
 }
 
+/// The tree a fixture commits after `build` makes its files.
+fn committed_tree(build: impl FnOnce(&Path)) -> (TempDir, String) {
+    let src = fixture();
+    build(src.path());
+    sh(src.path(), &["add", "-A"]);
+    sh(src.path(), &["commit", "-q", "-m", "case"]);
+    let tree = sh(src.path(), &["rev-parse", "HEAD^{tree}"])
+        .trim()
+        .to_owned();
+    (src, tree)
+}
+
+#[test]
+fn validate_tree_refuses_paths_that_collide_when_case_is_ignored() {
+    use mixtape_git::TreeLimits;
+    let refused = |build: &dyn Fn(&Path)| {
+        let (src, tree) = committed_tree(build);
+        let repo = Repo::open(src.path()).unwrap();
+        match repo.validate_tree(&tree, TreeLimits::DEFAULT) {
+            Err(GitError::UnsafeTree(why)) => why,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    };
+    // Two skill folders a Mac would check out as one.
+    let why = refused(&|root| {
+        for name in ["skills/Foo", "skills/foo"] {
+            fs::create_dir_all(root.join(name)).unwrap();
+            fs::write(root.join(name).join("SKILL.md"), name).unwrap();
+        }
+    });
+    assert!(why.contains("ignores case"), "{why}");
+    // Two files differing only in case.
+    refused(&|root| {
+        fs::write(root.join("README.md"), "a").unwrap();
+        fs::write(root.join("readme.md"), "b").unwrap();
+    });
+    // A file and a folder of the same name, either way round.
+    refused(&|root| {
+        fs::write(root.join("Docs"), "a").unwrap();
+        fs::create_dir_all(root.join("docs")).unwrap();
+        fs::write(root.join("docs/x.md"), "b").unwrap();
+    });
+    refused(&|root| {
+        fs::create_dir_all(root.join("Docs/deep")).unwrap();
+        fs::write(root.join("Docs/deep/x.md"), "a").unwrap();
+        fs::write(root.join("docs"), "b").unwrap();
+    });
+
+    // Names that merely share a prefix, or folders of different case at different
+    // depths, are fine.
+    let (src, tree) = committed_tree(|root| {
+        fs::create_dir_all(root.join("skills/foo")).unwrap();
+        fs::write(root.join("skills/foo/SKILL.md"), "a").unwrap();
+        fs::create_dir_all(root.join("skills/foo-bar")).unwrap();
+        fs::write(root.join("skills/foo-bar/SKILL.md"), "b").unwrap();
+        fs::create_dir_all(root.join("Notes/foo")).unwrap();
+        fs::write(root.join("Notes/foo/x.md"), "c").unwrap();
+    });
+    let repo = Repo::open(src.path()).unwrap();
+    repo.validate_tree(&tree, TreeLimits::DEFAULT).unwrap();
+}
+
+#[test]
+fn validate_tree_follows_chained_links_as_a_case_insensitive_filesystem_would() {
+    use mixtape_git::TreeLimits;
+    use std::os::unix::fs::symlink;
+    // On APFS `X` opens the link `x`, which climbs to the root; two more `..` leave it.
+    let (src, tree) = committed_tree(|root| {
+        fs::create_dir_all(root.join("sub")).unwrap();
+        symlink("..", root.join("sub/x")).unwrap();
+        symlink("X/../..", root.join("sub/s")).unwrap();
+    });
+    let repo = Repo::open(src.path()).unwrap();
+    assert!(
+        matches!(
+            repo.validate_tree(&tree, TreeLimits::DEFAULT),
+            Err(GitError::UnsafeTree(ref why)) if why.contains("escapes the tree")
+        ),
+        "a mixed-case chain out of the tree is refused"
+    );
+
+    // The same shape that stays inside is fine.
+    let (src, tree) = committed_tree(|root| {
+        fs::create_dir_all(root.join("sub/deeper")).unwrap();
+        fs::write(root.join("sub/deeper/keep.md"), "x").unwrap();
+        symlink("deeper", root.join("sub/x")).unwrap();
+        symlink("X/..", root.join("sub/s")).unwrap();
+    });
+    let repo = Repo::open(src.path()).unwrap();
+    repo.validate_tree(&tree, TreeLimits::DEFAULT).unwrap();
+}
+
 #[test]
 fn validate_tree_rejects_unsafe_symlinks_and_gitlinks() {
     use mixtape_git::TreeLimits;

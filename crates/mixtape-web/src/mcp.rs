@@ -1403,7 +1403,7 @@ mod tests {
         git(&hub.knowledge, &["add", "-A"]);
         git(&hub.knowledge, &["commit", "-q", "-m", "mcp"]);
         let clients = &hub.writer().clients;
-        let (id, _) = clients.pair("laptop", "me").unwrap();
+        let crate::clients::Paired { id, .. } = clients.pair("laptop", "me", None).unwrap();
         let harness = |kind: &str, servers: &[&str], by_hand: &[&str]| {
             serde_json::json!({
                 "kind": kind, "present": true, "skills_from_mixtape": 0, "skills_outside": 0,

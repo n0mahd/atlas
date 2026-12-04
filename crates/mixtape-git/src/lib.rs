@@ -1328,8 +1328,11 @@ impl Repo {
     ///   never a gitlink (`160000`) or special/unknown mode;
     /// - every path is relative, normalized, and contains no `..`, `.`, leading `/`, NUL or
     ///   `.git` component;
-    /// - every symlink target (including chained symlinks) stays inside the tree and never
-    ///   targets `.git`.
+    /// - no two paths are the same when ASCII case is ignored (`skills/Foo` and
+    ///   `skills/foo`, or a file `Docs` beside a folder `docs/`), since a case-insensitive
+    ///   filesystem (macOS, Windows) would check them out over each other;
+    /// - every symlink target (including chained symlinks, matched ignoring ASCII case as
+    ///   such a filesystem would) stays inside the tree and never targets `.git`.
     ///
     /// # Errors
     /// `InvalidPath`, `TooLarge`, `UnsafeTree`, or git failures.
@@ -1342,6 +1345,7 @@ impl Repo {
         let mut count: usize = 0;
         let mut total_bytes: u64 = 0;
         let mut symlinks: Vec<(Vec<Vec<u8>>, String)> = Vec::new();
+        let mut folded = CaseFolded::default();
         for entry in out.stdout.split(|&b| b == 0).filter(|e| !e.is_empty()) {
             count += 1;
             if count > limits.max_files {
@@ -1367,6 +1371,7 @@ impl Repo {
                 return Err(GitError::UnsafeTree("malformed tree metadata".to_owned()));
             };
             let components = validate_tree_path(path)?;
+            folded.insert(&components)?;
             if !matches!(mode, "100644" | "100755" | "120000") || kind != "blob" {
                 return Err(GitError::UnsafeTree(format!(
                     "disallowed entry mode {mode} ({kind}) at {}",
@@ -1399,7 +1404,7 @@ impl Repo {
             let targets = self.batch_blobs(&oids, limits.max_symlink_bytes)?;
             let mut map: BTreeMap<Vec<Vec<u8>>, Vec<u8>> = BTreeMap::new();
             for ((path, _), target) in symlinks.into_iter().zip(targets) {
-                map.insert(path, target);
+                map.insert(fold(&path), target);
             }
             validate_symlinks(&map)?;
         }
@@ -3027,8 +3032,47 @@ fn validate_tree_path(path: &[u8]) -> Result<Vec<Vec<u8>>, GitError> {
     Ok(parts)
 }
 
-/// Checks that every symlink in `symlinks` stays inside the tree (no absolute targets, no
-/// NUL, no `.git` component, no escaping via `..` even through chained symlinks, no loops).
+/// A path with ASCII letters lowered: how a case-insensitive filesystem (APFS, NTFS)
+/// looks a name up. Unicode case and normalisation aren't folded.
+fn fold(parts: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    parts.iter().map(|p| p.to_ascii_lowercase()).collect()
+}
+
+/// Every file path and every folder above one, ASCII case folded, to find two paths a
+/// case-insensitive filesystem would check out as one.
+#[derive(Default)]
+struct CaseFolded {
+    files: std::collections::HashSet<Vec<Vec<u8>>>,
+    dirs: std::collections::HashSet<Vec<Vec<u8>>>,
+}
+
+impl CaseFolded {
+    fn insert(&mut self, parts: &[Vec<u8>]) -> Result<(), GitError> {
+        let folded = fold(parts);
+        let clash = |what: &str| {
+            GitError::UnsafeTree(format!(
+                "{} {what} on a filesystem that ignores case",
+                join_path(parts)
+            ))
+        };
+        if self.files.contains(&folded) || self.dirs.contains(&folded) {
+            return Err(clash("collides with another path"));
+        }
+        for end in 1..folded.len() {
+            let dir = &folded[..end];
+            if self.files.contains(dir) {
+                return Err(clash("sits under a file of the same name"));
+            }
+            self.dirs.insert(dir.to_vec());
+        }
+        self.files.insert(folded);
+        Ok(())
+    }
+}
+
+/// Checks that every symlink in `symlinks` (keyed by its case-folded path) stays inside the
+/// tree (no absolute targets, no NUL, no `.git` component, no escaping via `..` even through
+/// chained symlinks, no loops).
 fn validate_symlinks(symlinks: &BTreeMap<Vec<Vec<u8>>, Vec<u8>>) -> Result<(), GitError> {
     const MAX_HOPS: usize = 40;
     for (link_path, initial_target) in symlinks {
@@ -3055,7 +3099,8 @@ fn validate_symlinks(symlinks: &BTreeMap<Vec<Vec<u8>>, Vec<u8>>) -> Result<(), G
                     join_path(link_path)
                 )));
             }
-            stack.push(seg);
+            // Looked up case folded, as macOS and Windows resolve `X` to a link named `x`.
+            stack.push(seg.to_ascii_lowercase());
             if let Some(chained) = symlinks.get(&stack) {
                 hops += 1;
                 if hops > MAX_HOPS {
