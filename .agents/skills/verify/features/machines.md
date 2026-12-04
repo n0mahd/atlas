@@ -34,12 +34,17 @@ watches what each machine reports, and manages machines from a workstation CLI
 - **Unpair** a client (labelled **Unpair**, with confirmation): its token stops working; its files stay.
 - **Status**: the title count pluralises ("1 machine" vs "N machines"); per machine "N paired",
   per client "Update N, up to date · seen just now" or "Update N, 1 behind", problems it
-  reported, one line "Kept N local edits" (its title says where mixtaped keeps them and to
+  reported that need fixing there (only faults, in problem red: a refused update, an
+  unsynced clock, a revoked gateway token, a file it can't write, a folder of the owner's
+  own in the way, a link out of the repository with "Its symlink points outside the
+  repository, so Mixtape won't follow it."; notes not in Mixtape yet go to Home's To
+  review and "hook <name> skipped here" shows nowhere, decision 00XX), one line "Kept N local edits" (its title says where mixtaped keeps them and to
   make the change in Mixtape) for a week after mixtaped last kept one, and one row per harness present
   (skills from Mixtape / outside, instructions linked or imported, hooks, subagents). Only
   agents are listed: T3 Code and Herdr, which host agents, never show as rows or under
-  "Not set up here". Before a machine has applied its first update,
-  agent rows show outside skills and separate/missing instructions in normal ink, not warn.
+  "Not set up here". Outside skills ("N outside") are always in normal ink; before a
+  machine has applied its first update, broken links and separate/missing instructions
+  are in normal ink too, not warn.
 - **Install script** `GET /install`: once pairing succeeded it stops an earlier install's
   timer or launchd agent (a failed download or pairing leaves it running); then it prints the first run's plan (`mixtaped run --dry-run`);
   when `/dev/tty` can be opened it asks "Apply this now, and keep this machine up
@@ -64,6 +69,11 @@ watches what each machine reports, and manages machines from a workstation CLI
 Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
 
 ## Journeys
+- `e2e/journeys/day-in-the-life/hooks-and-machines-day.spec.mjs`: a hook skipped where its
+  script isn't and Claude Code notes not in Mixtape yet never turn a card red (they show on
+  Home's To review); a skill linking out of its repository shows in problem red with "Its
+  symlink points outside the repository, so Mixtape won't follow it." (decision 00XX;
+  unit test `machines_page_shows_only_machine_faults_never_imports_or_skipped_hooks`).
 - `e2e/journeys/distribute/machines.spec.mjs`: `The open Machines page picks up a newly paired machine without a reload`.
 - `e2e/journeys/distribute/machines.spec.mjs`: Add a machine shows one install command
   that works once (Other ways closed until opened: the `ssh you@machine '…'` variant and

@@ -3752,6 +3752,7 @@ pub(crate) mod tests {
         );
 
         // Once the remote machine applies update 1, real differences show warn styling.
+        // Skills outside Mixtape are a count, never a fault (decision 00XX); a broken link is.
         let after_report = serde_json::json!({
             "release": 1,
             "at": 200,
@@ -3760,7 +3761,7 @@ pub(crate) mod tests {
                 "present": true,
                 "skills_from_mixtape": 2,
                 "skills_outside": 15,
-                "broken": 0,
+                "broken": 2,
                 "instructions": "separate",
                 "hooks_managed": 0
             }],
@@ -3773,8 +3774,10 @@ pub(crate) mod tests {
             StatusCode::NO_CONTENT
         );
         let (_, list) = call(&hub.app, hub.get("/machines/list")).await;
+        let ink = |n: &str| list.contains(n) && !list.contains(&format!(r#""warn">{n}<"#));
+        assert!(ink("15 outside"), "{list}");
         assert!(
-            list.contains(r#"<span class="warn">15 outside</span>"#),
+            list.contains(r#"<span class="warn">2 broken</span>"#),
             "{list}"
         );
         assert!(
@@ -3797,10 +3800,8 @@ pub(crate) mod tests {
             StatusCode::NO_CONTENT
         );
         let (_, list) = call(&hub.app, hub.get("/machines/list")).await;
-        assert!(
-            list.contains(r#"<span class="warn">1 outside</span>"#),
-            "{list}"
-        );
+        let ink = |n: &str| list.contains(n) && !list.contains(&format!(r#""warn">{n}<"#));
+        assert!(ink("1 outside"), "in ink on the hub too: {list}");
         let _ = remote_id;
     }
 

@@ -2,10 +2,11 @@
 // writes hooks in the hub's editor (New hook, Edit hook): one holding a key is refused in
 // place, a clean one is created, edited and sent with a passkey tap, and mixtaped writes
 // it into Claude Code, Codex and Gemini CLI. A hook that wraps a script only workstation
-// has goes in there, is skipped on laptop with a line on Machines, and comes out of
-// workstation's settings again once the script is gone. Last, laptop's Claude Code memory
-// notes that Mixtape doesn't hold yet read as a quiet notice with a link to Memory, and a
-// project skill linking outside its folder reads as a warning with the fix.
+// has goes in there, is skipped on laptop, and comes out of workstation's settings again
+// once the script is gone. Last, laptop's Claude Code memory notes that Mixtape doesn't
+// hold yet wait on Home's To review, and a project skill linking out of its repository is
+// a fault on laptop's card. Machines shows only faults to fix on that machine (decision
+// 00XX): neither the skipped hook nor the notes turn a card red.
 //
 // Seed: both machines run Claude Code, Codex and Gemini CLI. Only workstation has
 // ~/.claude/hooks/guard.py.
@@ -159,13 +160,15 @@ test("a hook wrapping workstation's own script: installed there, skipped on lapt
   expect(laptop.read(".codex/hooks.json")).not.toContain("mixtape:guard");
   expect(laptop.read(".gemini/settings.json")).not.toContain("mixtape:guard");
 
+  // A hook skipped where its script isn't is the owner's choice working, not a fault.
   await owner.goto("/machines");
-  const skipped = clientRow(owner, "laptop").locator(".row-desc", { hasText: SKIPPED });
-  await expect(skipped).toHaveClass(/\bwarn\b/);
   await expect(clientRow(owner, "laptop").locator(".row-desc.ok")).toHaveText(/^Update 4, up to date/);
-  await expect(clientRow(owner, "workstation")).not.toContainText("skipped here");
+  for (const name of ["laptop", "workstation"]) {
+    await expect(clientRow(owner, name)).not.toContainText("skipped here");
+    await expect(clientRow(owner, name).locator(".row-desc.warn"), `${name}'s card isn't red`).toHaveCount(0);
+  }
   await noSideScroll(owner);
-  await shot(owner, "machines: guard skipped on laptop");
+  await shot(owner, "machines: guard skipped on laptop, nothing red");
 
   // The script goes from workstation: the next run takes guard out of every agent there.
   fs.rmSync(path.join(workstation.home, ".claude/hooks/guard.py"));
@@ -175,11 +178,12 @@ test("a hook wrapping workstation's own script: installed there, skipped on lapt
   expect(workstation.read(".codex/hooks.json")).not.toContain("mixtape:guard");
   expect(workstation.read(".gemini/settings.json")).not.toContain("mixtape:guard");
   await owner.goto("/machines");
-  await expect(clientRow(owner, "workstation").locator(".row-desc", { hasText: SKIPPED })).toHaveClass(/\bwarn\b/);
-  await shot(owner, "machines: guard skipped on workstation too");
+  await expect(clientRow(owner, "workstation")).not.toContainText("skipped here");
+  await expect(clientRow(owner, "workstation").locator(".row-desc.warn")).toHaveCount(0);
+  await shot(owner, "machines: guard skipped on workstation too, nothing red");
 });
 
-test("laptop's memory notes Mixtape lacks read as a notice; a skill linking outside reads as a warning with the fix", async ({ owner, world }) => {
+test("laptop's memory notes Mixtape lacks wait on Home, not Machines; a skill linking out of its repository is a fault there", async ({ owner, world }) => {
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env: sandboxEnv(laptop.home), stdio: "pipe" });
   // The owner's own checkouts on laptop: Knowledge (where memory links go) and shop.
   git(laptop.home, "clone", "-q", path.join(world.remotes, "Knowledge.git"), "Knowledge");
@@ -191,33 +195,48 @@ test("laptop's memory notes Mixtape lacks read as a notice; a skill linking outs
   const mem = `.claude/projects/${memoryKey(shop)}/memory`;
   put(laptop, `${mem}/flaky-tests.md`, "---\nname: flaky-tests\ndescription: Retry the payment tests once\n---\nThey time out on CI.\n");
   put(laptop, `${mem}/staging.md`, "---\nname: staging\ndescription: Staging resets nightly\n---\nDon't keep data there.\n");
-  // A project skill whose SKILL.md links outside its folder.
-  put(laptop, "notes/scratch.md", "---\nname: scratch\ndescription: A scratchpad\n---\nScratch.\n");
-  fs.mkdirSync(path.join(shop, ".agents/skills/scratch"), { recursive: true });
-  fs.symlinkSync(path.join(laptop.home, "notes/scratch.md"), path.join(shop, ".agents/skills/scratch/SKILL.md"));
-
-  const out = await run(laptop);
+  let out = await run(laptop);
   expect(out).toContain("2 notes in ~/.claude/projects/");
-  expect(out).toContain("skill scratch skipped: SKILL.md (external symlink)");
   expect(fs.lstatSync(path.join(laptop.home, mem)).isDirectory(), "the notes' folder stays").toBe(true);
   expect(laptop.exists(`${mem}/staging.md`)).toBe(true);
 
+  // Notes to bring in aren't a fault: laptop's card stays calm.
   await owner.goto("/machines");
   const row = clientRow(owner, "laptop");
-  const notes = row.locator(".row-desc", { hasText: "aren't in Mixtape yet" });
-  await expect(notes).toContainText("2 notes in ~/.claude/projects/");
-  await expect(notes).toHaveClass(/\bmuted\b/);
-  await expect(notes).not.toHaveClass(/\bwarn\b/);
-  const link = notes.getByRole("link", { name: "Bring in on Memory" });
-  await expect(link).toHaveAttribute("href", "/memory");
-  const symlink = row.locator(".row-desc", { hasText: "skill scratch skipped: SKILL.md (external symlink)" });
-  await expect(symlink).toHaveClass(/\bwarn\b/);
-  await expect(symlink).toContainText("Replace the symlink with a regular file inside the skill folder so Mixtape can sync it.");
+  await expect(row.locator(".row-desc.ok")).toHaveText(/^Update 4, up to date/);
+  await expect(row).not.toContainText("in Mixtape yet");
+  await expect(row.locator(".row-desc.warn"), "laptop's card isn't red").toHaveCount(0);
+  await expect(row.getByRole("link")).toHaveCount(0);
   await noSideScroll(owner);
-  await shot(owner, "machines: laptop's notes and a linked skill");
+  await shot(owner, "machines: laptop's notes aren't a fault");
 
-  await link.click();
-  await expect(owner).toHaveURL(/\/memory$/);
+  // They wait on Home's To review instead, one line for the machine.
+  await owner.goto("/");
+  const notes = owner.locator("a.row", { hasText: "2 notes on laptop aren't in Mixtape yet" });
+  await expect(notes).toHaveAttribute("href", "/memory#outside");
+  await expect(notes.locator(".link-cap")).toHaveText("Bring in");
+  await noSideScroll(owner);
+  await shot(owner, "home: laptop's notes to bring in");
+  await notes.click();
+  await expect(owner).toHaveURL(/\/memory#outside$/);
   await expect(owner.locator("header.masthead h1")).toHaveText("Memory");
-  await shot(owner, "memory, from the machines notice");
+  await shot(owner, "memory, from Home's To review");
+
+  // A project skill whose SKILL.md links out of the shop repository is a fault on laptop.
+  put(laptop, "notes/scratch.md", "---\nname: scratch\ndescription: A scratchpad\n---\nScratch.\n");
+  fs.mkdirSync(path.join(shop, ".agents/skills/scratch"), { recursive: true });
+  fs.symlinkSync(path.join(laptop.home, "notes/scratch.md"), path.join(shop, ".agents/skills/scratch/SKILL.md"));
+  out = await run(laptop);
+  expect(out).toContain("skill scratch skipped: SKILL.md (external symlink)");
+
+  await owner.goto("/machines");
+  // The one red line is that fault, in words that don't ask for a committed file to change.
+  const red = row.locator(".row-desc.warn");
+  await expect(red).toHaveCount(1);
+  await expect(red).toHaveText(
+    "skill scratch skipped: SKILL.md (external symlink) Its symlink points outside the repository, so Mixtape won't follow it.",
+  );
+  await expect(row).not.toContainText("in Mixtape yet");
+  await noSideScroll(owner);
+  await shot(owner, "machines: laptop's skill linking out of its repository");
 });

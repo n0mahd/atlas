@@ -969,7 +969,18 @@ async fn overview(
     // Until the first update is sent, Get started's last step is where Send lives.
     let waiting = text.filter(|_| start.as_ref().is_none_or(|g| g.sent));
     let bringing_in = start.as_ref().is_some_and(|g| g.bringing_in);
-    let v = views::overview(&snap, &s.paired_machines(), &s.this_machine(), bringing_in);
+    let clients = s
+        .writer
+        .as_ref()
+        .map_or_else(Vec::new, |w| w.clients.list());
+    let v = views::overview(
+        &snap,
+        &s.paired_machines(),
+        &s.this_machine(),
+        bringing_in,
+        &s.hub,
+        &clients,
+    );
     let held = s.updates.review_items().await;
     // Until the first update is signed, Get started's Send is the step that matters.
     let sync = delegation::SyncView::of(&s, page.signed_in).filter(|v| !v.first);
