@@ -97,7 +97,7 @@ pub(crate) struct UpdateRow {
     pub passkey: String,
 }
 
-fn decode_manifest(release: &SignedRelease) -> Option<Manifest> {
+pub(crate) fn decode_manifest(release: &SignedRelease) -> Option<Manifest> {
     serde_json::from_slice(&decode_b64(&release.manifest)?).ok()
 }
 
@@ -468,7 +468,12 @@ async fn build_pending(
             "Add a passkey that can sign (ES256 or Ed25519) first.".into(),
         ));
     }
-    let previous = w.releases.latest().and_then(|r| decode_manifest(&r));
+    let latest = w.releases.latest();
+    let previous = latest.as_ref().and_then(decode_manifest);
+    // A machine takes an update signed by background sync's delegation only when it holds
+    // everything before it, so one that missed an owner-signed change (or was paired since)
+    // refuses it and waits for the passkey. Send then signs the same content again.
+    let latest_by_owner = latest.as_ref().is_some_and(|r| r.signature.is_some());
     let number = w.releases.numbers().last().map_or(1, |n| n + 1);
     let sources = Arc::clone(&s.sources);
     let origin = w.origin().to_owned();
@@ -490,12 +495,14 @@ async fn build_pending(
     }
     // The update also names each project and its remote (decision 0027), so a change
     // there alone is worth sending.
-    if previous.as_ref().is_some_and(|p| {
-        p.sources == manifest.sources
-            && p.owner_keys == manifest.owner_keys
-            && p.projects == manifest.projects
-            && p.delegations_not_before == manifest.delegations_not_before
-    }) {
+    if latest_by_owner
+        && previous.as_ref().is_some_and(|p| {
+            p.sources == manifest.sources
+                && p.owner_keys == manifest.owner_keys
+                && p.projects == manifest.projects
+                && p.delegations_not_before == manifest.delegations_not_before
+        })
+    {
         return Ok(Built::Nothing(note));
     }
     let bytes = serde_json::to_vec(&manifest).map_err(|_| AppError::Internal)?;
@@ -2120,7 +2127,7 @@ pub(crate) mod tests {
         }
 
         /// Starts a send; `pending` names an update already built.
-        async fn start(&self, pending: &str) -> serde_json::Value {
+        pub(crate) async fn start(&self, pending: &str) -> serde_json::Value {
             let body = format!(r#"{{"pending":"{pending}"}}"#);
             let (status, body) = call(&self.app, self.post("/send/start", &body, true)).await;
             assert_eq!(status, StatusCode::OK, "{body}");
@@ -2128,7 +2135,7 @@ pub(crate) mod tests {
         }
 
         /// Signs pending update `id` with the owner's passkey.
-        async fn sign(&self, id: &str) -> (StatusCode, String) {
+        pub(crate) async fn sign(&self, id: &str) -> (StatusCode, String) {
             let digest: [u8; 32] = Sha256::digest(self.pending_bytes(id)).into();
             call(
                 &self.app,

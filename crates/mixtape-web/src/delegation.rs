@@ -984,6 +984,40 @@ mod tests {
         assert_eq!(res.headers()[header::LOCATION], "/");
     }
 
+    /// A machine that missed an owner-signed update (or was paired since) refuses the
+    /// delegated one after it, so Send signs the same content again with the passkey
+    /// instead of answering that the machines already have everything.
+    #[tokio::test]
+    async fn send_after_a_delegated_update_signs_it_again_with_the_passkey() {
+        let hub = SendHub::new();
+        seed_owner_v1(&hub).await;
+        std::fs::write(hub.knowledge.join("AGENTS.md"), "# Routine\n").unwrap();
+        git(&hub.knowledge, &["add", "AGENTS.md"]);
+        git(
+            &hub.knowledge,
+            &["commit", "-q", "-m", "routine\n\nMixtape-Change: hub"],
+        );
+        assert_eq!(unlock(&hub).await["released"], 2);
+        assert!(hub.writer().releases.get(2).unwrap().delegated.is_some());
+
+        let opts = hub.start("").await;
+        assert_ne!(opts["nothing"], true, "{opts}");
+        let id = opts["pending"].as_str().unwrap().to_owned();
+        let (status, body) = hub.sign(&id).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(hub.writer().releases.numbers(), vec![1, 2, 3]);
+        let three = hub.writer().releases.get(3).unwrap();
+        assert!(three.signature.is_some() && three.delegated.is_none());
+        let manifest =
+            |n| crate::distribute::decode_manifest(&hub.writer().releases.get(n).unwrap()).unwrap();
+        assert_eq!(manifest(3).sources, manifest(2).sources, "the same content");
+
+        // Once the owner has signed the newest, there is nothing new again.
+        let opts = hub.start("").await;
+        assert_eq!(opts["nothing"], true, "{opts}");
+        assert_eq!(hub.writer().releases.numbers(), vec![1, 2, 3]);
+    }
+
     #[tokio::test]
     async fn delegation_auto_releases_routine_ui_saves() {
         let hub = SendHub::new();

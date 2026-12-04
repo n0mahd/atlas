@@ -381,6 +381,11 @@ Then the standing items:
   machine doesn't carry `.skill-lock.json` through git. Whether global lock records should
   also live inside `<knowledge>` (e.g. `mixtape/skill-sources.toml` or mirroring into
   Knowledge) is an open question.
+- A machine's report carries its problems as English sentences, and the Machines page
+  reads meaning back out of them by substring (`views::ClientNote::from_problem`, and
+  `views::paired` spotting a refused delegated update that needs the passkey). Rewording a
+  line in `mixtape-client` can silently change what Machines says. A small kind field on
+  each reported problem (`mixtape_core::distribution`) would end the matching.
 
 ## Open decisions (the owner's)
 - When the write logic moves out of `mixtape-web`, does it go into `mixtape-core` or a new

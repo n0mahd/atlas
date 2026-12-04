@@ -2100,10 +2100,20 @@ fn paired(c: &crate::clients::Client, latest: Option<u64>) -> PairedClient {
     let checking = c
         .last_seen
         .is_some_and(|t| crate::clients::now().saturating_sub(t) < 5 * 60);
-    let next = match (behind, checking) {
-        (false, _) => "",
-        (true, true) => "Applies at the next check, within a minute",
-        (true, false) => "Applies when this machine next checks in",
+    // mixtaped refuses an update signed by background sync's delegation when it carries
+    // more than routine changes for this machine (it missed an owner-signed update, or is
+    // newly paired) or the delegation has expired; it says so in its report and waits for
+    // one the passkey signs.
+    let needs_tap = c.report.as_ref().is_some_and(|r| {
+        r.problems.iter().any(|p| {
+            p.starts_with("refused update ") && (p.contains("passkey") || p.contains("delegat"))
+        })
+    });
+    let next = match (behind, needs_tap, checking) {
+        (false, ..) => "",
+        (true, true, _) => "Needs an update signed with your passkey: Send now in Settings",
+        (true, false, true) => "Applies at the next check, within a minute",
+        (true, false, false) => "Applies when this machine next checks in",
     };
     PairedClient {
         id: c.id.clone(),
@@ -2347,6 +2357,37 @@ mod tests {
         assert_eq!(
             paired(&client(None, None), Some(3)).next,
             "Applies when this machine next checks in"
+        );
+    }
+
+    #[test]
+    fn a_machine_that_refused_a_delegated_update_waits_for_the_passkey() {
+        let client = |problem: &str| {
+            let now = crate::clients::now();
+            serde_json::from_value::<crate::clients::Client>(serde_json::json!({
+                "id": "c1", "machine": "box", "user": "me", "token_hash": "x", "paired": 0,
+                "last_seen": now - 30,
+                "report": { "release": 7, "at": 0, "harnesses": [], "problems": [problem] },
+            }))
+            .unwrap()
+        };
+        let tap = "Needs an update signed with your passkey: Send now in Settings";
+        // What mixtaped says (crates/mixtape-client/src/pass.rs and scope.rs).
+        for refused in [
+            "refused update 9: this delegated update goes outside routine sync scope and needs an owner passkey tap: hooks/no-rm/check.sh changes hooks (requires a passkey tap)",
+            "refused update 9: the first update on this machine must be signed with an owner passkey, not a delegation",
+            "refused update 9: its signature was refused: the delegation has expired",
+        ] {
+            assert_eq!(paired(&client(refused), Some(9)).next, tap, "{refused}");
+        }
+        assert_eq!(
+            paired(&client("refused update 9: the hub didn't answer"), Some(9)).next,
+            "Applies at the next check, within a minute",
+            "a refusal a passkey tap doesn't fix"
+        );
+        assert_eq!(
+            paired(&client("hook guard skipped here: missing"), Some(9)).next,
+            "Applies at the next check, within a minute"
         );
     }
 

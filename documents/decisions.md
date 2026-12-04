@@ -1993,3 +1993,25 @@ compatibility with `skills` CLI v1.7.0 (`vercel-labs/skills`):
   `mixtape_core::scan` before adding, pins each discovered folder's `tree_sha` into the
   install form (refusing if upstream changed since discovery), and installs selected skills
   into Global or a registered Project in one atomic commit plus v1.7.0 lock record.
+
+## 00XX · 2026-12-04 · Send signs again after an update the delegation signed
+A machine takes an update signed by background sync's delegation (decision 0081) only when
+the change from the tree it last applied is routine. A machine that was off while the
+owner signed a hook, MCP or key change, one paired since the last owner-signed update, or
+one that comes back after the delegation expired refuses every delegated update after it,
+correctly, and waits for one the owner's passkey signs. Two things kept it waiting:
+- **Send answered "Your machines already have everything."** when the store matched the
+  newest update, even though only the delegation had signed it, so the owner had no way to
+  give the tap the machine asked for short of making another change.
+  `distribute::build_pending` now counts "nothing new" only when the newest update carries
+  the owner's signature; otherwise Send builds the next number with the same content for one
+  tap (through Check before sending when it adds hooks, MCP servers or keys relative to the
+  newest update, as always). Once the owner has signed the newest, Send says nothing is new
+  again.
+- **Machines said "Applies at the next check, within a minute"** for such a machine. A
+  client whose last report refuses an update for want of the passkey (or because the
+  delegation expired) now reads "Needs an update signed with your passkey: Send now in
+  Settings" (`views::paired`).
+The machine's refusal itself is unchanged: a delegated update can't vouch for an
+owner-signed change the machine never saw. Driven end to end in
+`e2e/journeys/day-in-the-life/multi-machine-day.spec.mjs`.
