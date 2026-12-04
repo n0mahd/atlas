@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mixtape: configure your AI agents once for every machine</title>
-<meta name="description" content="Mixtape keeps your agents' skills, instructions, memory, hooks and MCP servers in one git repo on your own hub, and carries them to every agent on every machine.">
+<title>Mixtape: one setup for every AI agent, on every machine</title>
+<meta name="description" content="Self-hosted git hub for your AI agents' skills, instructions, memory, hooks and MCP servers. Passkey-signed updates, written to each agent's own files.">
 <meta name="theme-color" content="#0A0A0C">
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -12,8 +12,8 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Mixtape">
 <meta property="og:url" content="https://mixtapeai.dev/">
-<meta property="og:title" content="Mixtape: configure your AI agents once for every machine">
-<meta property="og:description" content="Mixtape keeps your agents' skills, instructions, memory, hooks and MCP servers in one git repo on your own hub, and carries them to every agent on every machine.">
+<meta property="og:title" content="Mixtape: one setup for every AI agent, on every machine">
+<meta property="og:description" content="Self-hosted git hub for your AI agents' skills, instructions, memory, hooks and MCP servers. Passkey-signed updates, written to each agent's own files.">
 <meta property="og:image" content="https://mixtapeai.dev/logo-512.png">
 <meta property="og:image:width" content="512">
 <meta property="og:image:height" content="512">
@@ -21,263 +21,1277 @@
 <meta name="twitter:card" content="summary">
 <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/alfa-slab-one.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/ibm-plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
 <style>
 @font-face { font-family: "Inter"; src: url("/fonts/inter.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Alfa Slab One"; src: url("/fonts/alfa-slab-one.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "IBM Plex Mono"; src: url("/fonts/ibm-plex-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-
 :root {
-  --tape: #0A0A0C; --ground: #0F0E11; --surface: #18171B; --hair: #2A282E; --hair-strong: #45424C;
-  --ink: #EDEAE4; --soft: #CFCAD5; --muted: #A9A4B1; --cream: #FFF4DC;
+  --tape: #0A0A0C; --ground: #0F0E11; --surface: #18171B; --surface-2: #1D1C21; --hair: #2A282E; --hair-strong: #45424C;
+  --ink: #EDEAE4; --soft: #CFCAD5; --muted: #A9A4B1; --cream: #FFF4DC; --problem: #FF6B60;
   --red: #FF4436; --orange: #FF8A1F; --amber: #FFB800; --green: #3DBE7A; --cyan: #3EC6E0;
-  --problem: #FF6B60;
+  --stripes: linear-gradient(90deg, var(--red) 0 20%, var(--orange) 20% 40%, var(--amber) 40% 60%, var(--green) 60% 80%, var(--cyan) 80%);
+  --stripes-h: linear-gradient(180deg, var(--red) 0 20%, var(--orange) 20% 40%, var(--amber) 40% 60%, var(--green) 60% 80%, var(--cyan) 80%);
   --ui: "Inter", system-ui, sans-serif; --display: "Alfa Slab One", Georgia, serif; --mono: "IBM Plex Mono", ui-monospace, monospace;
+  --max: 1120px; --gl: 80px; --gr: 80px; --lane: 56px;
   color-scheme: dark;
 }
-
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
-body { margin: 0; background: var(--ground); color: var(--ink); font-family: var(--ui); font-size: 17px; line-height: 1.55; }
-a { color: var(--cyan); text-underline-offset: 3px; }
-a:focus-visible, .btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
-.wrap { max-width: 1040px; margin: 0 auto; padding: 0 32px; }
+body { position: relative; margin: 0; background: var(--ground); color: var(--ink); font-family: var(--ui); font-size: 16px; line-height: 1.5; overflow-x: clip; }
+a { color: inherit; }
+button { font: inherit; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; border-radius: 4px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.keep { white-space: nowrap; }
+.lg { width: 16px; height: 16px; flex: none; fill: currentColor; }
+.ic { width: 16px; height: 16px; flex: none; }
+.c1 { --c: var(--red); } .c2 { --c: var(--orange); } .c3 { --c: var(--amber); } .c4 { --c: var(--green); } .c5 { --c: var(--cyan); }
 
-/* hero: the logo board, and one sentence on what it does */
-.hero { position: relative; overflow: hidden; background: radial-gradient(ellipse at 50% 38%, #1A181D 0%, var(--tape) 62%); border-bottom: 1px solid var(--hair); }
-.hero::after { content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: repeating-linear-gradient(180deg, rgba(0, 0, 0, .3) 0 1px, transparent 1px 3px); }
-.hero .wrap { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; text-align: center; padding-top: 88px; padding-bottom: 96px; }
-.emblem { display: block; width: 300px; max-width: 72vw; height: auto;
-  filter: drop-shadow(0 0 6px rgba(255, 236, 200, .35)) drop-shadow(0 0 22px rgba(255, 170, 90, .18)); }
-h1 { margin: 34px 0 0; font-family: var(--display); font-weight: 400; font-size: clamp(52px, 10vw, 96px); line-height: 1; letter-spacing: 2px; color: var(--cream);
-  text-shadow: 0 0 12px rgba(255, 236, 200, .45); }
-.tagline { margin: 16px 0 0; font-weight: 700; font-size: 15px; letter-spacing: .28em; color: var(--red); text-shadow: 0 0 8px rgba(255, 68, 54, .45); }
-.lede { margin: 34px 0 0; max-width: 34em; font-size: 20px; line-height: 1.5; color: #DDD8E2; text-wrap: balance; }
-.actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 32px; }
-.btn { display: inline-flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 20px; border-radius: 6px; font-weight: 600; font-size: 16px; text-decoration: none; }
+/* the tape layer: one SVG the height of the document, under every card, over every background */
+.tape { position: absolute; top: 0; left: 0; width: 100%; height: 0; z-index: 1; pointer-events: none; display: block; overflow: hidden; }
+.wrap { position: relative; z-index: 2; max-width: calc(var(--max) + var(--gl) + var(--gr)); margin: 0 auto; padding: 0 var(--gr) 0 var(--gl); }
+/* sockets where the five tapes plug into a card's edge (placed by script, wide layouts only) */
+.slots { position: absolute; left: -1px; right: -1px; top: -1px; height: 0; z-index: 3; pointer-events: none; }
+.slots span { position: absolute; top: 0; height: 10px; border-radius: 0 0 2px 2px; box-shadow: 0 0 8px rgba(255, 244, 220, .18); }
+.slots-b { top: auto; bottom: -1px; }
+.slots-b span { top: auto; bottom: 0; border-radius: 2px 2px 0 0; }
+
+/* brand bar */
+.top { position: relative; z-index: 3; background: var(--tape); border-bottom: 1px solid var(--hair); }
+.bar { display: flex; align-items: center; gap: 28px; height: 56px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; color: var(--cream); }
+.brand svg { width: 30px; height: 30px; }
+.brand span { font-family: var(--display); font-size: 20px; letter-spacing: .5px; text-shadow: 0 0 10px rgba(255, 236, 200, .35); }
+.nav { display: flex; gap: 24px; margin-left: auto; }
+.nav a { font-size: 14px; color: var(--soft); text-decoration: none; }
+.nav a:hover { color: var(--cream); }
+.pill { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border: 1px solid var(--hair-strong); border-radius: 6px; font-size: 14px; font-weight: 600; color: var(--cream); text-decoration: none; }
+.pill:hover { border-color: var(--cream); }
+.pill svg { width: 16px; height: 16px; }
+
+/* buttons */
+.btn { display: inline-flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 20px; border-radius: 6px; font-weight: 600; font-size: 16px; text-decoration: none; cursor: pointer; }
 .btn svg { width: 18px; height: 18px; flex: none; }
-.btn-primary { background: var(--cream); color: var(--tape); }
-.btn-primary:hover { background: #FFFFFF; }
+.btn-primary { background: var(--cream); color: var(--tape); border: 0; }
+.btn-primary:hover { background: #fff; }
 .btn-primary .stars { display: inline-flex; align-items: center; gap: 5px; padding-left: 10px; border-left: 1px solid rgba(10, 10, 12, .25); font-variant-numeric: tabular-nums; }
 .btn-primary .stars[hidden] { display: none; }
 .btn-primary .stars svg { width: 14px; height: 14px; color: #B97E00; }
-.btn-ghost { border: 1px solid var(--hair-strong); color: var(--cream); }
+.btn-ghost { background: transparent; border: 1px solid var(--hair-strong); color: var(--cream); }
 .btn-ghost:hover { border-color: var(--cream); }
 
-/* sections */
-section { padding: 88px 0 0; }
-.kicker { margin: 0 0 10px; font-weight: 700; font-size: 13px; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); }
-h2 { margin: 0; font-size: clamp(28px, 4vw, 38px); line-height: 1.15; font-weight: 700; letter-spacing: -.01em; color: var(--cream); text-wrap: balance; scroll-margin-top: 32px; }
-.keep { white-space: nowrap; }
-.intro { margin: 12px 0 0; max-width: 36em; font-size: 18px; color: var(--muted); }
+/* act 1 · hero: brand band, the only place with scanlines */
+.hero { position: relative; overflow: hidden; background: radial-gradient(ellipse at 74% 26%, #1D1B21 0%, var(--tape) 60%); border-bottom: 1px solid var(--hair); }
+.hero::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(180deg, rgba(0, 0, 0, .28) 0 1px, transparent 1px 3px); }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 500px) minmax(0, 1fr); gap: 40px; align-items: center; padding-top: 44px; padding-bottom: 30px; }
+.tagline { margin: 0; font-weight: 700; font-size: 12.5px; letter-spacing: .26em; color: var(--red); text-shadow: 0 0 8px rgba(255, 68, 54, .45); }
+h1 { margin: 16px 0 0; font-size: 50px; line-height: 1.04; letter-spacing: -.028em; font-weight: 750; color: var(--cream); text-wrap: balance; }
+.sub { margin: 18px 0 0; font-size: 18px; line-height: 1.5; color: var(--soft); max-width: 25em; text-wrap: pretty; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
+.trust { list-style: none; margin: 24px 0 0; padding: 14px 0 0; border-top: 1px solid var(--hair); display: flex; flex-wrap: wrap; gap: 8px 22px; font-family: var(--mono); font-size: 12.5px; color: var(--soft); }
+.trust li { display: inline-flex; align-items: center; gap: 8px; }
+.trust li::before { content: ""; width: 7px; height: 7px; border: 1.5px solid var(--cream); border-radius: 2px; flex: none; }
+.deck { position: relative; margin: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr); align-items: start; }
+.cass { display: block; width: 250px; height: auto; margin-top: 52px; overflow: visible; filter: drop-shadow(0 0 6px rgba(255, 236, 200, .26)) drop-shadow(0 0 22px rgba(255, 170, 90, .14)); }
+.lanes { list-style: none; margin: 0; padding: 0 0 0 78px; }
+.lane { display: flex; align-items: center; gap: 8px; height: 48px; padding: 10px 0 16px; white-space: nowrap; }
+.lane b { font-size: 14.5px; font-weight: 650; color: var(--ink); }
+.lane i { font-style: normal; color: var(--hair-strong); }
+.lane code { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+/* dock sits cleanly over the ground without blocking the continuous right-gutter ribbons */
+.dock-band { position: relative; background: transparent; border-bottom: 1px solid var(--hair); }
+.dock { display: flex; align-items: baseline; gap: 20px; padding-top: 16px; padding-bottom: 20px; }
+.dock-label { flex: none; margin: 0; width: 64px; font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+.dock-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px 20px; }
+.dock-list li { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: var(--soft); white-space: nowrap; }
+.dock-list .lg { color: var(--ink); }
 
-/* the five stripes: one row for each thing on the tape */
-.tracks { list-style: none; margin: 40px 0 0; padding: 0; border-top: 1px solid var(--hair); }
-.track { display: grid; grid-template-columns: 44px 120px minmax(0, 220px) minmax(0, 1fr); align-items: center; gap: 0 24px; padding: 26px 0; border-bottom: 1px solid var(--hair); }
-.track .no { font-family: var(--mono); font-size: 14px; color: var(--muted); }
-.track .bar { height: 10px; border-radius: 2px; background: var(--c); box-shadow: 0 0 14px color-mix(in srgb, var(--c) 45%, transparent); }
-.track h3 { margin: 0; font-size: 22px; font-weight: 700; color: var(--cream); }
-.track p { margin: 0; font-size: 17px; color: var(--soft); }
-.s1 { --c: var(--red); } .s2 { --c: var(--orange); } .s3 { --c: var(--amber); } .s4 { --c: var(--green); } .s5 { --c: var(--cyan); }
+/* acts below the fold: calm working surfaces */
+.act { scroll-margin-top: 0; }
+.eyebrow { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+.eyebrow::before { content: ""; width: 28px; height: 4px; border-radius: 1px; background: var(--stripes); flex: none; }
+h2 { margin: 0; font-size: 30px; line-height: 1.15; font-weight: 700; letter-spacing: -.015em; color: var(--cream); text-wrap: balance; }
+.lede { margin: 12px 0 0; font-size: 17px; color: var(--soft); max-width: 30em; text-wrap: pretty; }
 
-/* before and after */
-.proof { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; margin-top: 40px; }
-figure { margin: 0; padding: 22px 22px 20px; border: 1px solid var(--hair); border-radius: 10px; background: var(--surface); }
+/* act 2 · how an update travels: D's braided hub. Five capabilities on the hub, three braids, three machines */
+.hub-grid { display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 1fr); gap: 48px; align-items: start; padding-top: 100px; }
+.steps { list-style: none; margin: 24px 0 0; padding: 0; }
+.steps li { position: relative; display: grid; grid-template-columns: 42px minmax(0, 1fr); padding-bottom: 13px; }
+.steps li:not(:last-child)::before { content: ""; position: absolute; left: 13px; top: 30px; bottom: 2px; width: 1px; background: var(--hair-strong); }
+.steps .no { display: grid; place-items: center; width: 28px; height: 28px; border: 1.5px solid var(--hair-strong); border-radius: 50%; font-family: var(--mono); font-size: 11.5px; color: var(--muted); transition: background-color .25s, border-color .25s, color .25s; }
+.steps li[aria-current] .no { border-color: var(--cream); background: var(--cream); color: var(--tape); }
+.steps h3 { margin: 2px 0 3px; font-size: 16.5px; font-weight: 700; color: var(--cream); }
+.steps p { margin: 0; color: var(--soft); font-size: 14.5px; line-height: 1.45; }
+.steps code { display: inline-block; margin-top: 5px; padding: 1px 8px; border: 1px solid var(--hair); border-radius: 4px; background: var(--tape); font-family: var(--mono); font-size: 12px; color: var(--muted); transition: color .25s, border-color .25s; }
+.steps li[aria-current] code { border-color: var(--hair-strong); color: var(--cream); }
+.sync-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; margin-top: 6px; }
+.sync-btn { min-height: 42px; font-size: 15px; }
+.sync-btn svg { transition: transform .6s cubic-bezier(.3, .9, .3, 1); }
+.sync-btn.spin svg { transform: rotate(360deg); }
+.sync-note { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+
+.stage { display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.hub { --lit: 0; position: relative; width: min(372px, 100%); padding: 15px 14px 12px; background: var(--surface); border: 1px solid var(--hair-strong); border-radius: 12px;
+  box-shadow: 0 0 0 1px rgba(255, 244, 220, calc(var(--lit) * .22)), 0 0 calc(var(--lit) * 40px) rgba(255, 184, 0, calc(var(--lit) * .16)); }
+.hub-top { display: flex; align-items: center; gap: 10px; padding: 0 2px; }
+.hub-top svg { width: 32px; height: 32px; flex: none; }
+.hub-top b { display: block; font-size: 16px; line-height: 1.2; color: var(--cream); }
+.hub-top small { display: block; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.hub-led { margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px rgba(61, 190, 122, .8); flex: none; }
+.hcaps { list-style: none; margin: 11px 0 0; padding: 0; }
+.hcaps li + li { border-top: 1px solid var(--hair); }
+.hcap { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 9px; width: 100%; height: 34px; margin: 0; padding: 0 6px; border: 0; border-radius: 5px; background: transparent; color: inherit; text-align: left; cursor: pointer; transition: background-color .3s, box-shadow .3s; }
+.hcap:hover { background: rgba(255, 244, 220, .04); }
+.hcap i { height: 4px; border-radius: 2px; background: var(--c); transition: box-shadow .3s; }
+.hcap .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.hcap b { font-weight: 600; color: var(--ink); }
+.hcap code { margin-left: 7px; font: 11px var(--mono); color: var(--muted); }
+.hcap .tg { padding: 1px 7px; border: 1px solid var(--hair); border-radius: 99px; font: 10.5px var(--mono); color: var(--muted); white-space: nowrap; transition: background-color .25s, border-color .25s, color .25s; }
+.hcap[data-s="edited"], .hcap[data-s="signed"] { background: rgba(255, 244, 220, .07); box-shadow: inset 0 0 0 1px var(--hair-strong); }
+.hcap[data-s="edited"] i, .hcap[data-s="signed"] i { box-shadow: 0 0 8px var(--c); }
+.hcap[data-s="edited"] .tg { border-color: var(--cream); color: var(--cream); }
+.hcap[data-s="signed"] .tg { border-color: var(--green); background: var(--green); color: var(--tape); font-weight: 600; }
+.hcap[data-s="synced"] .tg { border-color: var(--green); color: var(--cream); }
+.hcap.flash { animation: rowflash 1.1s ease-out; }
+@keyframes rowflash { from { background: rgba(255, 184, 0, .18); } to { background: transparent; } }
+.pk { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 9px; padding: 8px 10px; border: 1px dashed var(--hair-strong); border-radius: 8px; background: transparent; font-size: 13px; font-weight: 600; color: var(--soft); text-align: left; cursor: pointer; transition: border-color .3s, background .3s, box-shadow .3s, color .3s; }
+.pk svg { width: 18px; height: 18px; flex: none; color: var(--muted); transition: color .3s; }
+.pk .pk-n { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-weight: 400; font-size: 11.5px; color: var(--muted); }
+.pk[data-state="tap"] { border-color: var(--cream); color: var(--cream); animation: tapglow 1.4s ease-in-out infinite; }
+.pk[data-state="tap"] svg { color: var(--cream); }
+.pk[data-state="signed"] { border-style: solid; border-color: var(--green); background: rgba(61, 190, 122, .08); color: var(--cream); box-shadow: 0 0 20px rgba(61, 190, 122, .22); }
+.pk[data-state="signed"] svg { color: var(--green); }
+@keyframes tapglow { 50% { box-shadow: 0 0 16px rgba(255, 244, 220, .22); } }
+.hub-leg { display: flex; justify-content: space-between; gap: 8px; margin: 10px 0 0; font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: nowrap; }
+.hub-out { position: absolute; left: 50%; bottom: -5px; width: 20px; height: 5px; margin-left: -10px; border-radius: 0 0 2px 2px; background: var(--stripes); }
+
+.machines { list-style: none; margin: 148px 0 0; padding: 0; width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.machine { position: relative; min-width: 0; padding: 13px 14px 12px; background: var(--surface); border: 1px solid var(--hair); border-radius: 10px; transition: border-color .5s, box-shadow .5s; }
+.machine::before { content: ""; position: absolute; top: -5px; left: 50%; width: 20px; height: 5px; margin-left: -10px; border-radius: 2px 2px 0 0; background: var(--stripes); }
+.machine[data-state="sync"] { border-color: rgba(255, 184, 0, .55); }
+.machine.hit { border-color: var(--green); box-shadow: 0 0 24px rgba(61, 190, 122, .26); transition: none; }
+.m-head { display: flex; align-items: center; gap: 8px; margin: 0; min-width: 0; }
+.m-head svg { width: 18px; height: 18px; flex: none; color: var(--soft); }
+.m-head b { font-weight: 650; font-size: 14.5px; color: var(--cream); white-space: nowrap; }
+.led { margin-left: auto; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--green); box-shadow: 0 0 8px rgba(61, 190, 122, .8); transition: background .3s, box-shadow .3s; }
+.machine[data-state="sync"] .led { background: var(--amber); box-shadow: 0 0 8px rgba(255, 184, 0, .8); }
+.m-ag { display: flex; align-items: center; gap: 10px; margin-top: 10px; color: var(--ink); }
+.m-ag .lg { transition: color .3s; }
+.m-more { display: inline-flex; align-items: center; gap: .3em; height: 19px; padding: 0 6px; border: 1px dashed var(--hair-strong); border-radius: 5px; font: 500 11.5px var(--ui); color: var(--muted); white-space: nowrap; }
+.m-ag.go > * { animation: agpop .55s cubic-bezier(.2, .9, .3, 1.3) both; }
+.m-ag.go > :nth-child(2) { animation-delay: .09s; } .m-ag.go > :nth-child(3) { animation-delay: .18s; } .m-ag.go > :nth-child(4) { animation-delay: .27s; }
+@keyframes agpop { 0% { transform: scale(.55); color: var(--green); border-color: var(--green); } 55% { color: var(--green); border-color: var(--green); } 100% { transform: none; } }
+.m-st { margin: 9px 0 0; font-family: var(--mono); font-size: 11.5px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-c::before { content: ""; display: inline-block; width: 8px; height: 3px; margin-right: 6px; border-radius: 1px; background: var(--c, var(--hair-strong)); vertical-align: 3px; }
+.m-s { color: var(--green); }
+.m-s::before { content: " · "; color: var(--muted); }
+.machine[data-state="sync"] .m-s { color: var(--amber); }
+
+/* act 3 · drift: five capabilities, three machines, one five-stripe beam */
+.drift-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 560px); gap: 56px; align-items: start; padding-top: 104px; }
+.seg { display: inline-flex; margin-top: 22px; padding: 3px; border: 1px solid var(--hair-strong); border-radius: 8px; background: var(--tape); }
+.seg button { height: 32px; padding: 0 13px; border: 0; border-radius: 5px; background: none; font-weight: 500; font-size: 14px; color: var(--muted); cursor: pointer; }
+.seg button:hover { color: var(--ink); }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--cream); box-shadow: inset 0 0 0 1px var(--hair-strong); }
+.follow { display: block; margin-top: 12px; padding: 0; border: 0; background: none; font-family: var(--mono); font-size: 12px; color: var(--muted); cursor: pointer; text-align: left; }
+.follow:hover { color: var(--cream); }
+.follow[data-on="true"]::before { content: "● "; color: var(--green); }
+.matrix-card { --pad: 16px; position: relative; margin: 0; padding: var(--pad) 18px 14px; border: 1px solid var(--hair); border-radius: 10px; background: var(--surface); }
+.rail { position: absolute; top: -1px; left: 0; width: 0; height: 7px; border-radius: 0 0 2px 0; background: var(--stripes-h); box-shadow: 0 0 10px rgba(255, 244, 220, .16); pointer-events: none; }
+.matrix { position: relative; }
 .ledger { width: calc(100% + 10px); margin: 0 -5px; border-collapse: separate; border-spacing: 5px; table-layout: fixed; }
-.ledger col.agent { width: 32%; }
-caption { text-align: left; padding: 0 5px 10px; font-weight: 700; font-size: 17px; color: var(--cream); }
-caption .tag { margin-left: 8px; font-family: var(--mono); font-weight: 400; font-size: 13px; color: var(--muted); }
-thead th { padding: 0 0 2px; font-weight: 500; font-size: 13px; color: var(--muted); text-align: center; }
-tbody th { padding: 0 6px 0 0; text-align: left; font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-td { padding: 0; }
-.t { display: flex; align-items: center; justify-content: center; height: 34px; border: 1px solid; border-radius: 4px; font-family: var(--mono); font-size: 13px;
-  transform: translate(var(--x, 0), var(--y, 0)) rotate(var(--r, 0deg)); }
-.cur { background: var(--green); border-color: var(--green); color: var(--tape); }
-.old { border-color: var(--problem); color: var(--problem); }
+.ledger col.cap-col { width: 37%; }
+.ledger thead th { padding: 0 0 1px; font-weight: 500; font-size: 12.5px; color: var(--muted); text-align: center; }
+.ledger tbody th { padding: 0 6px 0 0; text-align: left; font-weight: 400; }
+.rowh { display: flex; align-items: center; gap: 9px; min-width: 0; white-space: nowrap; }
+.rowh i { width: 14px; height: 4px; border-radius: 1px; background: var(--c); flex: none; }
+.rowh b { font-size: 14.5px; font-weight: 600; color: var(--ink); }
+.rowh code { min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 11.5px var(--mono); color: var(--muted); }
+.ledger td { padding: 0; }
+.t { display: flex; align-items: center; justify-content: center; height: 30px; padding: 0 3px; border: 1px solid; border-radius: 4px; font-family: var(--mono); font-size: 12.5px; white-space: nowrap; overflow: hidden; transform: rotate(var(--r, 0deg)) translate(var(--x, 0), var(--y, 0));
+  transition: transform .45s cubic-bezier(.2, .9, .3, 1.35), background-color .3s, border-color .3s, color .3s; }
+.cur { background: var(--green); border-color: var(--green); color: var(--tape); font-weight: 600; }
+.old { border-color: var(--problem); color: var(--problem); background: rgba(255, 107, 96, .06); }
 .old.ed { border-style: dashed; }
-.gap { border: 1px dashed var(--hair-strong); color: var(--muted); font-size: 12px; }
-.d1 { --r: -3deg; --x: 2px; --y: -1px; }
-.d2 { --r: 2.5deg; --x: -2px; --y: 2px; }
-.d3 { --r: -1.5deg; --x: -2px; --y: 2px; }
-.d4 { --r: 3deg; --x: 2px; }
-.d5 { --r: 1.5deg; --x: 1px; --y: -2px; }
-.d6 { --r: -2deg; --x: -1px; --y: 1px; }
-figcaption { margin-top: 12px; font-size: 16px; font-weight: 500; }
-.before figcaption { color: var(--problem); }
-.after figcaption { color: var(--green); }
+.gap { border: 1px dashed var(--hair-strong); color: var(--muted); }
+.d1 { --r: -4deg; --x: 2px; } .d2 { --r: 3deg; --y: 2px; } .d3 { --r: -2deg; --x: -2px; } .d4 { --r: 4deg; } .d5 { --r: 2deg; --y: -2px; } .d6 { --r: -3deg; --x: -1px; }
+.t.snap { animation: snap .42s cubic-bezier(.2, .9, .3, 1.4); }
+@keyframes snap { 0% { transform: scale(.55); box-shadow: 0 0 0 0 rgba(61, 190, 122, .7); } 60% { box-shadow: 0 0 18px 2px rgba(61, 190, 122, .45); } 100% { transform: none; box-shadow: none; } }
+.beam { --bx: 0px; --bo: 0; position: absolute; top: calc(-1 * var(--pad) - 1px); bottom: -8px; left: 0; width: 24px; display: flex; gap: 1px; pointer-events: none; transform: translateX(var(--bx)); opacity: var(--bo); }
+.beam i { flex: 1; border-radius: 0 0 2px 2px; opacity: .9; }
+.beam i:nth-child(1) { background: var(--red); box-shadow: 0 0 12px var(--red); }
+.beam i:nth-child(2) { background: var(--orange); box-shadow: 0 0 12px var(--orange); }
+.beam i:nth-child(3) { background: var(--amber); box-shadow: 0 0 12px var(--amber); }
+.beam i:nth-child(4) { background: var(--green); box-shadow: 0 0 12px var(--green); }
+.beam i:nth-child(5) { background: var(--cyan); box-shadow: 0 0 12px var(--cyan); }
+.beam::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; background: var(--cream); box-shadow: 0 0 14px 3px rgba(255, 244, 220, .55); }
+.cap { display: flex; align-items: center; gap: 10px; margin: 10px 0 0; font-size: 15px; font-weight: 600; color: var(--problem); }
+.cap i { width: 10px; height: 10px; border-radius: 2px; flex: none; border: 1.5px solid var(--problem); }
+.matrix-card[data-state="part"] .cap { color: var(--cream); }
+.matrix-card[data-state="part"] .cap i { border-color: var(--amber); background: linear-gradient(90deg, var(--green) 50%, transparent 50%); }
+.matrix-card[data-state="with"] .cap { color: var(--cream); }
+.matrix-card[data-state="with"] .cap i { background: var(--green); border-color: var(--green); }
 
-/* how it works */
-.steps { list-style: none; margin: 40px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
-.steps li { padding: 22px; border: 1px solid var(--hair); border-radius: 10px; background: var(--surface); }
-.steps .no { display: block; font-family: var(--mono); font-size: 14px; color: var(--muted); }
-.steps h3 { margin: 6px 0 6px; font-size: 22px; font-weight: 700; color: var(--cream); }
-.steps p { margin: 0; color: var(--soft); }
+/* act 4 · what is a hub: a five-channel console. Each tape drops through a ferrule in the top rail,
+   runs down its channel as the channel's spine, and leaves through a port in the bottom rail for the hub core.
+   Narrow layouts read it as a ruled tracklist, each track's leader wired across to its own tape in the gutter. */
+.hubx { padding-top: 104px; }
+.hub-head .lede { max-width: 31em; }
+.cols { --spine: 12px; position: relative; list-style: none; margin: 112px 0 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-top: 1px solid var(--hair-strong); border-bottom: 1px solid var(--hair-strong); }
+/* registration ticks at the rail ends */
+.cols::before, .cols::after { content: ""; position: absolute; left: 0; right: 0; height: 7px; border: solid var(--hair-strong); border-width: 0 1px; pointer-events: none; }
+.cols::before { top: 0; }
+.cols::after { bottom: 0; }
+.ch { position: relative; min-width: 0; display: grid; grid-template-rows: auto auto 1fr; padding: 0 20px 34px calc(var(--spine) + 22px); }
+/* the five channels share one row grid, so titles end on one line and every description starts on one line */
+@supports (grid-template-rows: subgrid) { .ch { grid-row: span 3; grid-template-rows: subgrid; row-gap: 0; } .ch-h { align-self: end; } }
+.ch-fr { position: absolute; left: calc(var(--spine) - 5.5px); top: -7px; width: 11px; height: 13px; border: 1px solid var(--hair-strong); border-radius: 1.5px; background: var(--ground); transition: border-color .5s, box-shadow .5s; }
+.ch-fr::after { content: ""; position: absolute; left: 50%; top: -1px; bottom: -1px; width: 5px; margin-left: -2.5px; background: var(--c); }
+.ch-fr-b { top: auto; bottom: -7px; }
+.ch.lit .ch-fr { border-color: color-mix(in srgb, var(--c) 55%, var(--hair-strong)); box-shadow: 0 0 10px color-mix(in srgb, var(--c) 35%, transparent); }
+.ch-id { display: flex; align-items: center; gap: 9px; height: 54px; margin: 0 0 20px; border-bottom: 1px solid var(--hair); }
+.ch-led { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--hair-strong); transition: background-color .5s, box-shadow .5s; }
+.ch-n { font: 500 12px/1 var(--mono); letter-spacing: .1em; color: var(--muted); transition: color .5s; }
+.ch-ic { width: 18px; height: 18px; flex: none; margin-left: auto; color: var(--muted); transition: color .5s, filter .5s; }
+.ch-h { margin: 0; font-size: 17px; line-height: 1.25; font-weight: 700; letter-spacing: -.012em; color: var(--cream); text-wrap: balance; }
+.ch-p { margin: 11px 0 0; font-size: 14px; line-height: 1.55; color: var(--soft); text-wrap: pretty; }
+.ch.lit .ch-led { background: var(--c); box-shadow: 0 0 6px var(--c), 0 0 14px color-mix(in srgb, var(--c) 45%, transparent); }
+.ch.lit .ch-n { color: var(--cream); }
+.ch.lit .ch-ic { color: var(--c); filter: drop-shadow(0 0 5px color-mix(in srgb, var(--c) 55%, transparent)); }
+/* narrow layouts: each track's leader, drawn in the tape layer from its title to its own tape */
+.tap line { stroke: var(--hair-strong); stroke-width: 1; stroke-dasharray: 2 3; transition: stroke .5s; }
+.tap circle { transition: fill .5s, fill-opacity .5s; }
+.tap .tn { fill: var(--hair-strong); }
+.tap .th { fill-opacity: 0; }
+.tap.on line { stroke: currentColor; stroke-opacity: .7; stroke-dasharray: none; }
+.tap.on .tn { fill: var(--cream); }
+.tap.on .th { fill: currentColor; fill-opacity: .4; }
 
-/* guarantees */
-.vows { list-style: none; margin: 40px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px; }
-.vows h3 { margin: 0 0 6px; font-size: 17px; font-weight: 700; color: var(--cream); }
-.vows p { margin: 0; font-size: 16px; color: var(--soft); }
+/* footer: the hub core */
+.foot { position: relative; margin-top: 150px; border-top: 1px solid var(--hair); }
+.foot-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 28px 44px; align-items: center; padding-top: 40px; padding-bottom: 96px; }
+.foot .brand svg { width: 36px; height: 36px; }
+.foot .brand span { font-size: 26px; }
+.foot-tag { margin: 12px 0 0; font-weight: 700; font-size: 11.5px; letter-spacing: .24em; color: var(--red); text-shadow: 0 0 8px rgba(255, 68, 54, .45); }
+.foot-sign { margin: 12px 0 0; max-width: 24em; font-size: 15.5px; color: var(--soft); text-wrap: pretty; }
+.core { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.core-reel { display: block; width: 220px; height: 220px; overflow: visible; }
+.core-reel .ring-t { font: 10px var(--mono); letter-spacing: .06em; fill: var(--muted); }
+.core-reel .ring-t .on { fill: var(--cream); }
+.core-stage { margin: 0; min-height: 1.5em; font: 12px var(--mono); color: var(--muted); white-space: nowrap; }
+.core-stage b { font-weight: 600; color: var(--cream); }
+.status { margin: 0; padding: 12px 16px; border: 1px solid var(--hair); border-left: 4px solid var(--amber); border-radius: 6px; font-size: 14.5px; color: var(--soft); }
+.status b { display: block; margin-bottom: 2px; font-family: var(--mono); font-weight: 400; font-size: 12.5px; color: var(--cream); }
+.foot-links { margin: 16px 0 0; font-size: 14.5px; color: var(--muted); }
+.foot-links a { color: var(--soft); text-underline-offset: 3px; }
 
-/* works with */
-.with { margin: 28px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 14px 28px; }
-.with li { display: inline-flex; align-items: center; gap: 9px; font-size: 16px; font-weight: 500; white-space: nowrap; }
-.with .logo { width: 20px; height: 20px; flex: none; fill: currentColor; color: var(--ink); }
-.with .more { color: var(--muted); font-weight: 400; }
+/* tape transport: counter + tour */
+.transport { position: fixed; right: 16px; bottom: 16px; z-index: 30; display: flex; align-items: center; gap: 10px; padding: 6px 6px 8px 14px; overflow: hidden; background: rgba(10, 10, 12, .88); border: 1px solid var(--hair-strong); border-radius: 999px; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); font-family: var(--mono); font-size: 12px; color: var(--soft); }
+.t-led { width: 7px; height: 7px; border-radius: 50%; background: var(--hair-strong); flex: none; }
+.transport[data-playing="true"] .t-led { background: var(--problem); box-shadow: 0 0 8px var(--problem); animation: blink 1.2s steps(2, jump-none) infinite; }
+@keyframes blink { 50% { opacity: .25; } }
+.t-count { color: var(--cream); font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+.t-act { color: var(--muted); white-space: nowrap; }
+.t-play { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--cream); color: var(--tape); font-family: var(--ui); font-weight: 600; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.t-play:hover { background: #fff; }
+.t-play svg { width: 11px; height: 11px; fill: currentColor; }
+.t-bar { position: absolute; left: 14px; right: 14px; bottom: 3px; height: 2px; border-radius: 1px; background: var(--hair); overflow: hidden; }
+.t-bar i { display: block; height: 100%; width: 100%; transform-origin: 0 50%; transform: scaleX(var(--tp, 0)); background: linear-gradient(90deg, var(--red), var(--orange), var(--amber), var(--green), var(--cyan)); }
 
-.status { margin: 88px 0 0; padding: 16px 20px; border: 1px solid var(--hair); border-left: 4px solid var(--amber); border-radius: 6px; font-size: 16px; color: var(--soft); }
-.status b { margin-right: 8px; color: var(--cream); }
-
-footer { margin-top: 72px; padding: 32px 0 48px; border-top: 1px solid var(--hair); }
-footer .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
-.foot-brand { display: inline-flex; align-items: center; gap: 10px; color: var(--cream); text-decoration: none; }
-.foot-brand img { width: 30px; height: 30px; }
-.foot-brand span { font-family: var(--display); font-size: 18px; letter-spacing: .5px; }
-footer p { margin: 0 0 0 auto; font-size: 15px; color: var(--muted); }
-
-@media (max-width: 900px) {
-  .track { grid-template-columns: 36px 72px minmax(0, 1fr); gap: 4px 18px; padding: 22px 0; }
-  .track p { grid-column: 3; }
-  .proof { grid-template-columns: 1fr; }
-  .vows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* medium: hero copy over its deck, machine status on two lines */
+@media (max-width: 1100px) {
+  .hero-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .copy { max-width: 620px; }
+  .deck { max-width: 620px; }
+  .drift-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 480px); gap: 40px; }
+  .hub-grid { grid-template-columns: minmax(0, 340px) minmax(0, 1fr); }
+  .m-s { display: block; }
+  .m-s::before { content: none; }
+  .ch { padding: 0 14px 30px calc(var(--spine) + 18px); }
+  .ch-h { font-size: 15.5px; }
+  .ch-p { font-size: 13.5px; }
 }
-@media (max-width: 640px) {
-  body { font-size: 16px; }
-  .wrap { padding: 0 16px; }
-  .hero .wrap { padding-top: 56px; padding-bottom: 64px; }
-  .emblem { width: 220px; }
-  h1 { margin-top: 26px; }
-  .tagline { font-size: 12.5px; letter-spacing: .22em; }
-  .lede { font-size: 18px; margin-top: 26px; }
-  .actions { flex-direction: column; align-self: stretch; }
+/* narrow: one tape gutter on the right, every act stacks, the tapes stay in the gutter */
+@media (max-width: 900px) {
+  :root { --gl: 32px; --gr: 48px; }
+  .hub-grid { grid-template-columns: minmax(0, 1fr); gap: 30px; }
+  .stage { padding-top: 40px; }
+  .drift-grid { grid-template-columns: minmax(0, 1fr); gap: 26px; padding-top: 92px; }
+  .matrix-card { max-width: 620px; }
+  .hubx { padding-top: 92px; }
+  .cols { margin: 40px 0 0; grid-template-columns: minmax(0, 1fr); border-top: 0; border-bottom-color: var(--hair); }
+  .cols::before, .cols::after, .ch-fr { display: none; }
+  .ch { grid-row: auto; grid-template-columns: 64px minmax(0, 1fr); grid-template-rows: auto auto; grid-template-areas: "id h" "id p"; padding: 24px 8px 26px 0; border-top: 1px solid var(--hair); }
+  .ch-id { grid-area: id; align-self: start; display: grid; grid-template-columns: auto auto; justify-content: start; align-items: center; gap: 15px 8px; height: auto; margin: 0; padding-top: 5px; border: 0; }
+  .ch-led { width: 14px; height: 3px; border-radius: 1px; background: color-mix(in srgb, var(--c) 45%, var(--hair-strong)); }
+  .ch-ic { grid-column: 1 / -1; margin: 0; }
+  .ch-h { grid-area: h; align-self: auto; font-size: 17px; }
+  .ch-p { grid-area: p; margin-top: 7px; font-size: 15px; max-width: 34em; }
+  .foot { margin-top: 120px; }
+  .foot-grid { grid-template-columns: minmax(0, 1fr) auto; gap: 22px 28px; padding-top: 34px; }
+  .core { grid-column: 2; grid-row: 1 / span 2; justify-self: end; }
+  .foot-l, .foot-r { grid-column: 1; }
+  .foot-sign { max-width: 30em; }
+  .status { max-width: 520px; }
+}
+/* phone */
+@media (max-width: 560px) {
+  :root { --gl: 16px; --gr: 30px; }
+  body { font-size: 15.5px; }
+  .nav { display: none; }
+  .pill { margin-left: auto; }
+  .hero-grid { padding-top: 34px; padding-bottom: 24px; }
+  .tagline { font-size: 11px; letter-spacing: .2em; }
+  h1 { font-size: 35px; margin-top: 12px; }
+  .sub { font-size: 16.5px; margin-top: 12px; }
+  .actions { flex-direction: column; margin-top: 20px; }
   .btn { justify-content: center; }
-  section { padding-top: 64px; }
-  .track { grid-template-columns: 56px minmax(0, 1fr); gap: 6px 16px; }
-  .track .no { display: none; }
-  .track p { grid-column: 2; font-size: 16px; }
-  .track h3 { font-size: 20px; }
-  figure { padding: 16px 12px 14px; }
-  .ledger col.agent { width: 34%; }
-  tbody th { font-size: 14px; }
-  .t { height: 32px; font-size: 12px; transform: rotate(calc(var(--r, 0deg) / 2)); }
-  .steps { grid-template-columns: 1fr; gap: 14px; }
-  .vows { grid-template-columns: 1fr; gap: 22px; }
-  .status { margin-top: 64px; }
-  footer p { margin-left: 0; }
+  .trust { display: grid; grid-template-columns: repeat(2, max-content); margin-top: 18px; font-size: 12px; }
+  .deck { grid-template-columns: 136px minmax(0, 1fr); }
+  .cass { width: 136px; margin-top: 44px; }
+  .lanes { padding-left: 38px; }
+  .lane { height: 38px; padding: 8px 0 12px; gap: 6px; }
+  .lane b { font-size: 13px; }
+  .lane i { display: none; }
+  .lane code { font-size: 11px; }
+  .dock { display: block; }
+  .dock-label { margin-bottom: 10px; }
+  .dock-list { gap: 9px 14px; }
+  .dock-list li { font-size: 13px; gap: 6px; }
+  h2 { font-size: 25px; }
+  .lede { font-size: 16px; }
+  .hub-grid { padding-top: 88px; }
+  .hub { padding: 13px 11px 11px; }
+  .hcap { gap: 7px; height: 33px; padding: 0 5px; grid-template-columns: 12px minmax(0, 1fr) auto; }
+  .hcap .nm { font-size: 12.5px; }
+  .hcap code { margin-left: 6px; font-size: 10px; }
+  .hcap .tg { padding: 1px 6px; font-size: 10px; }
+  .hub-leg { font-size: 10.5px; }
+  .machines { gap: 8px; margin-top: 118px; }
+  .machine { padding: 10px 9px 9px; }
+  .m-head { gap: 6px; }
+  .m-head b { font-size: 13px; }
+  .m-head svg { display: none; }
+  .m-ag { gap: 6px; margin-top: 8px; }
+  .m-ag .lg { width: 14px; height: 14px; }
+  .m-more { height: 17px; padding: 0 4px; font-size: 10.5px; }
+  .mw { display: none; }
+  .m-st { font-size: 10.5px; margin-top: 7px; }
+  .m-c { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .m-c::before { width: 6px; margin-right: 4px; }
+  .drift-grid, .hubx { padding-top: 88px; }
+  .seg { display: flex; width: 100%; }
+  .seg button { flex: 1; padding: 0 8px; font-size: 13.5px; }
+  .matrix-card { --pad: 12px; padding: var(--pad) 10px 12px; }
+  .ledger col.cap-col { width: 32%; }
+  .rowh { display: grid; grid-template-columns: 12px minmax(0, 1fr); column-gap: 6px; }
+  .rowh i { grid-row: 1 / 3; width: 12px; }
+  .rowh b { font-size: 12.5px; line-height: 1.2; }
+  .rowh code { font-size: 10px; line-height: 1.2; }
+  .t { height: 32px; padding: 0 1px; font-size: 10.5px; letter-spacing: -.02em; }
+  .cap { font-size: 14px; min-height: 2.9em; }
+  .cols { margin-top: 34px; }
+  .ch { grid-template-columns: 52px minmax(0, 1fr); padding: 21px 8px 23px 0; }
+  .ch-h { font-size: 16.5px; }
+  .ch-p { font-size: 14.5px; margin-top: 6px; }
+  .foot-grid { grid-template-columns: minmax(0, 1fr); }
+  .core { grid-column: 1; grid-row: auto; order: -1; }
+  .core-reel { width: 170px; height: 170px; }
+  .foot-grid { padding-bottom: 92px; }
+  .t-act { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .t, .ch-fr, .ch-led, .ch-n, .ch-ic, .tap line, .tap circle, .machine, .hcap, .hcap i, .hcap .tg, .pk, .sync-btn svg, .steps .no, .steps code { transition: none; }
+  .t.snap, .pk[data-state="tap"], .hcap.flash, .m-ag.go > * { animation: none; }
+  .t-play { display: none; }
 }
 </style>
 </head>
 <body>
+<!-- Marks, each in one colour: Claude, Codex, OpenCode from T3 Code (MIT, apps/web/src/components/Icons.tsx); Pi, Antigravity, Amp, Muse, Grok Build from the Agent Client Protocol registry (cdn.agentclientprotocol.com/registry/v1/latest/); Cursor, Gemini CLI, Copilot CLI from Simple Icons 16.38.1 (CC0); Kiro from Lobe Icons 1.106.0 (MIT); T3 Code from t3code (MIT, apps/mobile/assets/widget/T3Mark.svg); Conductor redrawn from conductor.build/icon.png; Herdr from herdrdev/herdr assets/logo.svg, background removed. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+<symbol id="ag-claude" viewBox="0 0 256 257"><path fill="currentColor" d="m50.228 170.321 50.357-28.257.843-2.463-.843-1.361h-2.462l-8.426-.518-28.775-.778-24.952-1.037-24.175-1.296-6.092-1.297L0 125.796l.583-3.759 5.12-3.434 7.324.648 16.202 1.101 24.304 1.685 17.629 1.037 26.118 2.722h4.148l.583-1.685-1.426-1.037-1.101-1.037-25.147-17.045-27.22-18.017-14.258-10.37-7.713-5.25-3.888-4.925-1.685-10.758 7-7.713 9.397.649 2.398.648 9.527 7.323 20.35 15.75L94.817 91.9l3.889 3.24 1.555-1.102.195-.777-1.75-2.917-14.453-26.118-15.425-26.572-6.87-11.018-1.814-6.61c-.648-2.723-1.102-4.991-1.102-7.778l7.972-10.823L71.42 0 82.05 1.426l4.472 3.888 6.61 15.101 10.694 23.786 16.591 32.34 4.861 9.592 2.592 8.879.973 2.722h1.685v-1.556l1.36-18.211 2.528-22.36 2.463-28.776.843-8.1 4.018-9.722 7.971-5.25 6.222 2.981 5.12 7.324-.713 4.73-3.046 19.768-5.962 30.98-3.889 20.739h2.268l2.593-2.593 10.499-13.934 17.628-22.036 7.778-8.749 9.073-9.657 5.833-4.601h11.018l8.1 12.055-3.628 12.443-11.342 14.388-9.398 12.184-13.48 18.147-8.426 14.518.778 1.166 2.01-.194 30.46-6.481 16.462-2.982 19.637-3.37 8.88 4.148.971 4.213-3.5 8.62-20.998 5.184-24.628 4.926-36.682 8.685-.454.324.519.648 16.526 1.555 7.065.389h17.304l32.21 2.398 8.426 5.574 5.055 6.805-.843 5.184-12.962 6.611-17.498-4.148-40.83-9.721-14-3.5h-1.944v1.167l11.666 11.406 21.387 19.314 26.767 24.887 1.36 6.157-3.434 4.86-3.63-.518-23.526-17.693-9.073-7.972-20.545-17.304h-1.36v1.814l4.73 6.935 25.017 37.59 1.296 11.536-1.814 3.76-6.481 2.268-7.13-1.297-14.647-20.544-15.1-23.138-12.185-20.739-1.49.843-7.194 77.448-3.37 3.953-7.778 2.981-6.48-4.925-3.436-7.972 3.435-15.749 4.148-20.544 3.37-16.333 3.046-20.285 1.815-6.74-.13-.454-1.49.194-15.295 20.999-23.267 31.433-18.406 19.702-4.407 1.75-7.648-3.954.713-7.064 4.277-6.286 25.47-32.405 15.36-20.092 9.917-11.6-.065-1.686h-.583L44.07 198.125l-12.055 1.555-5.185-4.86.648-7.972 2.463-2.593 20.35-13.999-.064.065Z"/></symbol>
+<symbol id="ag-codex" viewBox="100 100 411 411"><path fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" d="M252.794 108.802C289.191 99.0484 326.265 110.305 351.148 135.135C385.113 126.072 422.85 134.862 449.492 161.505C476.136 188.149 484.925 225.888 475.862 259.85V259.854C500.696 284.735 511.95 321.81 502.198 358.207C492.447 394.602 464.161 421.084 430.215 430.217C421.083 464.162 394.603 492.448 358.206 502.199C321.812 511.951 284.734 500.693 259.852 475.864C225.887 484.927 188.15 476.137 161.507 449.495C134.864 422.851 126.073 385.111 135.136 351.149C110.304 326.266 99.0496 289.192 108.801 252.795C118.552 216.4 146.84 189.918 180.784 180.785C189.917 146.841 216.396 118.553 252.794 108.802ZM374.292 407.145C374.292 411.271 372.092 415.086 368.517 417.148L283.723 466.102C302.487 480.585 327.555 486.459 352.217 479.852C386.997 470.532 410.068 439.312 410.555 405.006V317.717C410.555 315.08 409.125 312.621 406.843 311.303L374.292 292.509V407.145ZM251.868 415.897C248.296 417.959 243.893 417.959 240.317 415.897L155.526 366.942C152.366 390.436 159.811 415.08 177.866 433.136H177.863C203.325 458.594 241.896 462.962 271.85 446.232L347.449 402.586C349.735 401.268 351.148 398.8 351.148 396.163V358.579L251.868 415.897ZM368.602 220.628C366.319 219.309 363.474 219.318 361.191 220.637L328.641 239.431L427.921 296.749C431.496 298.811 433.697 302.627 433.697 306.752V404.661C455.622 395.654 473.244 376.881 479.851 352.218C489.169 317.442 473.668 281.85 444.201 264.274L368.602 220.628ZM177.303 206.34C155.377 215.348 137.756 234.122 131.148 258.783C121.832 293.561 137.331 329.153 166.799 346.727L242.398 390.373C244.68 391.692 247.525 391.684 249.807 390.366L282.357 371.572L183.078 314.253C179.504 312.189 177.303 308.375 177.303 304.251V206.34ZM259.849 279.145V331.858L305.5 358.213L351.15 331.858V279.145L305.5 252.789L259.849 279.145ZM327.276 144.9C308.512 130.418 283.445 124.543 258.782 131.15C224.002 140.471 200.931 171.691 200.445 205.995V293.286C200.445 295.923 201.875 298.381 204.158 299.7L236.707 318.493V203.856C236.707 199.731 238.909 195.916 242.483 193.853L327.276 144.9ZM433.137 177.867C407.675 152.407 369.103 148.038 339.149 164.769L263.55 208.415C261.265 209.734 259.852 212.202 259.852 214.838V252.423L359.132 195.105C362.703 193.041 367.108 193.041 370.682 195.105L455.473 244.06C458.635 220.567 451.189 195.922 433.135 177.867H433.137Z"/></symbol>
+<symbol id="ag-opencode" viewBox="0 0 240 300"><path fill="currentColor" fill-rule="evenodd" d="M240 0H0V300H240ZM180 60H60V240H180Z"/><path fill="currentColor" opacity="0.45" d="M180 120H60V240H180Z"/></symbol>
+<symbol id="ag-pi" viewBox="0 0 16 16"><path d="M1 1H11.7692V7.9999H8.17942V11.4999H4.58982V15H1V1ZM4.58982 4.50005V7.9999H8.17942V4.50005H4.58982Z" fill="currentColor"/><path d="M11.7692 7.46154H15V15H11.7692V7.46154Z" fill="currentColor"/></symbol>
+<symbol id="ag-antigravity" viewBox="0 0 16 16"><path d="M14.1452 14.6818C14.9937 15.3182 16.2664 14.894 15.0997 13.7273C11.5998 10.3333 12.3421 1 7.99366 1C3.64518 1 4.3876 10.3333 0.887603 13.7273C-0.385123 15 0.993664 15.3182 1.84215 14.6818C5.13002 12.4545 4.9179 8.5303 7.99366 8.5303C11.0694 8.5303 10.8573 12.4545 14.1452 14.6818Z" fill="currentColor"/></symbol>
+<symbol id="ag-t3" viewBox="7 29 111 74"><path d="M33.4509 93V47.56H15.5309V37H64.3309V47.56H46.4109V93H33.4509ZM86.7253 93.96C82.832 93.96 78.9653 93.4533 75.1253 92.44C71.2853 91.3733 68.032 89.88 65.3653 87.96L70.4053 78.04C72.5386 79.5867 75.0186 80.8133 77.8453 81.72C80.672 82.6267 83.5253 83.08 86.4053 83.08C89.6586 83.08 92.2186 82.44 94.0853 81.16C95.952 79.88 96.8853 78.12 96.8853 75.88C96.8853 73.7467 96.0586 72.0667 94.4053 70.84C92.752 69.6133 90.0853 69 86.4053 69H80.4853V60.44L96.0853 42.76L97.5253 47.4H68.1653V37H107.365V45.4L91.8453 63.08L85.2853 59.32H89.0453C95.9253 59.32 101.125 60.8667 104.645 63.96C108.165 67.0533 109.925 71.0267 109.925 75.88C109.925 79.0267 109.099 81.9867 107.445 84.76C105.792 87.48 103.259 89.6933 99.8453 91.4C96.432 93.1067 92.0586 93.96 86.7253 93.96Z" fill="currentColor"/></symbol>
+<symbol id="ag-conductor" viewBox="153 93 206 326"><rect x="187" y="93" width="172" height="51" rx="4"/><rect x="153" y="162" width="69" height="51" rx="4"/><rect x="291" y="162" width="68" height="51" rx="4"/><rect x="153" y="230" width="69" height="52" rx="4"/><rect x="153" y="299" width="69" height="52" rx="4"/><rect x="291" y="299" width="68" height="52" rx="4"/><rect x="187" y="368" width="138" height="51" rx="4"/></symbol>
+<symbol id="ag-grok" viewBox="0 0 16 16"><path fill="currentColor" d="M0.58392448,14.9254204 L0.8326,14.66295 C2.004465,13.42985 3.1678,12.2082 2.45814,10.48105 C1.50813,8.1701 2.061355,5.4619 3.820575,3.70057 C5.6495,1.8709 8.3431,1.40957 10.59295,2.336505 C11.0907,2.52161 11.5245,2.785025 11.86295,3.02993 L9.98425,3.89849 C8.235,3.163775 6.23115,3.66355 5.0081,4.88809 C3.354105,6.5426 3.019895,9.4117 4.95835,11.2656 L-0.335,15.99995 C-0.066496,15.62975 0.2538896,15.275934 0.58392448,14.9254204 Z M14.0391,2.288155 L16.33165,2.57749377e-12 L16.20795,0.172288 C14.4658,2.574355 13.6153,3.749045 14.29795,6.6879 C14.76445,8.68415 14.261,10.90255 12.63545,12.53005 C10.5861,14.58325 7.3066,15.0403 4.6059,13.19215 L6.48885,12.3193 C8.2125,12.99705 10.0983,12.69945 11.4536,11.34255 C12.80895,9.9856 13.1133,8.00925 12.4321,6.3647 C12.30265,6.05285 11.9144,5.97455 11.64275,6.1753 L6.102,10.27035 L14.0391,2.288155 Z"/></symbol>
+<symbol id="ag-amp" viewBox="0 0 28 28"><path fill="currentColor" d="M13.9197 13.61L17.3816 26.566L14.242 27.4049L11.2645 16.2643L0.119926 13.2906L0.957817 10.15L13.9197 13.61Z"/><path fill="currentColor" d="M13.7391 16.0892L4.88169 24.9056L2.58872 22.6019L11.4461 13.7865L13.7391 16.0892Z"/><path fill="currentColor" d="M18.9386 8.58315L22.4005 21.5392L19.2609 22.3781L16.2833 11.2374L5.13879 8.26381L5.97668 5.12318L18.9386 8.58315Z"/><path fill="currentColor" d="M23.9803 3.55632L27.4422 16.5124L24.3025 17.3512L21.325 6.21062L10.1805 3.23698L11.0183 0.0963593L23.9803 3.55632Z"/></symbol>
+<symbol id="ag-muse" viewBox="0 0 24 24"><path fill="currentColor" d="M9.12 5.39C9.87 5.39 10.39 5.85 10.39 6.72C10.39 7.59 10.23 8.77 10.02 10.34C9.88 11.54 9.65 13.08 9.54 13.76C9.77 13.32 10.3 12.31 10.39 12.11C11.5 9.87 12.67 7.87 13.01 7.33C13.45 6.6 13.9 6.32 14.47 6.32C15.21 6.32 15.62 6.91 15.62 7.87C15.62 8.62 15.51 9.95 15.36 11.34C15.29 11.95 15.18 13.21 15.1 14.05C15.82 12.77 17.15 10.41 17.69 9.59C18.15 8.87 18.62 8.41 19.29 8.41C19.88 8.41 20.46 8.78 20.43 9.8C20.36 11.31 20.15 14.53 20.05 16.01C20.85 14.83 21.55 13.7 21.9 13.12C22.23 12.57 22.55 12.11 23.15 12.11C23.66 12.11 24 12.45 24 13.02C24 13.59 23.59 14.29 23.23 14.92C22.87 15.55 22.16 16.59 21.73 17.13C21.32 17.65 21.03 17.97 20.75 18.18C20.41 18.46 20.06 18.61 19.54 18.61C19.08 18.61 18.7 18.46 18.44 18.18C18.16 17.89 18.03 17.46 18.01 16.94C18 16.41 18.06 15.44 18.15 14.58C18.23 13.57 18.33 12.61 18.4 11.96C17.68 13.28 16.17 16 15.49 17.07C14.83 18.12 14.52 18.48 13.82 18.48C13.11 18.48 12.82 17.99 12.8 17.23C12.79 16.41 13.39 11.58 13.61 9.88C13.24 10.64 12.43 12.34 11.93 13.36C11.42 14.41 10.55 16.17 9.94 17.2C9.5 17.94 8.98 18.48 8.24 18.48C7.5 18.48 7.16 17.9 7.16 17.08C7.16 16.26 7.3 15.05 7.57 13.39C7.66 12.79 8.17 9.58 8.4 8.16C8.08 8.66 7.6 9.42 7.27 9.87C6.9 10.37 6.6 10.57 6.18 10.57C5.93 10.57 5.72 10.45 5.57 10.31C5.39 10.14 5.28 9.9 5.28 9.64C5.28 9.27 5.38 8.95 5.87 8.29C6.37 7.58 6.95 6.82 7.45 6.3C8.02 5.71 8.51 5.39 9.12 5.39Z"/><path fill="currentColor" d="M0.98 6.3C1.54 6.3 1.85 6.63 2.31 7.32C2.76 8.01 4.16 10.1 4.62 10.82C5.04 11.49 5.22 11.81 5.22 12.29C5.22 12.76 4.97 13.23 4.51 14.03C4.05 14.74 2.76 16.77 2.31 17.46C1.85 18.15 1.53 18.48 0.97 18.48C0.35 18.48 0 18.01 0 17.54C0 17.08 0.27 16.76 0.59 16.28C1.22 15.35 2.71 13.06 3.18 12.39C2.69 11.66 1.08 9.29 0.61 8.58C0.29 8.1 0 7.72 0 7.24C0 6.76 0.35 6.3 0.98 6.3Z"/></symbol>
+<symbol id="ag-cursor" viewBox="0 0 24 24"><path fill="currentColor" d="M11.503.131 1.891 5.678a.84.84 0 0 0-.42.726v11.188c0 .3.162.575.42.724l9.609 5.55a1 1 0 0 0 .998 0l9.61-5.55a.84.84 0 0 0 .42-.724V6.404a.84.84 0 0 0-.42-.726L12.497.131a1.01 1.01 0 0 0-.996 0M2.657 6.338h18.55c.263 0 .43.287.297.515L12.23 22.918c-.062.107-.229.064-.229-.06V12.335a.59.59 0 0 0-.295-.51l-9.11-5.257c-.109-.063-.064-.23.061-.23"/></symbol>
+<symbol id="ag-gemini" viewBox="0 0 24 24"><path fill="currentColor" d="M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81"/></symbol>
+<symbol id="ag-copilot" viewBox="0 0 24 24"><path fill="currentColor" d="M23.922 16.997C23.061 18.492 18.063 22.02 12 22.02 5.937 22.02.939 18.492.078 16.997A.641.641 0 0 1 0 16.741v-2.869a.883.883 0 0 1 .053-.22c.372-.935 1.347-2.292 2.605-2.656.167-.429.414-1.055.644-1.517a10.098 10.098 0 0 1-.052-1.086c0-1.331.282-2.499 1.132-3.368.397-.406.89-.717 1.474-.952C7.255 2.937 9.248 1.98 11.978 1.98c2.731 0 4.767.957 6.166 2.093.584.235 1.077.546 1.474.952.85.869 1.132 2.037 1.132 3.368 0 .368-.014.733-.052 1.086.23.462.477 1.088.644 1.517 1.258.364 2.233 1.721 2.605 2.656a.841.841 0 0 1 .053.22v2.869a.641.641 0 0 1-.078.256Zm-11.75-5.992h-.344a4.359 4.359 0 0 1-.355.508c-.77.947-1.918 1.492-3.508 1.492-1.725 0-2.989-.359-3.782-1.259a2.137 2.137 0 0 1-.085-.104L4 11.746v6.585c1.435.779 4.514 2.179 8 2.179 3.486 0 6.565-1.4 8-2.179v-6.585l-.098-.104s-.033.045-.085.104c-.793.9-2.057 1.259-3.782 1.259-1.59 0-2.738-.545-3.508-1.492a4.359 4.359 0 0 1-.355-.508Zm2.328 3.25c.549 0 1 .451 1 1v2c0 .549-.451 1-1 1-.549 0-1-.451-1-1v-2c0-.549.451-1 1-1Zm-5 0c.549 0 1 .451 1 1v2c0 .549-.451 1-1 1-.549 0-1-.451-1-1v-2c0-.549.451-1 1-1Zm3.313-6.185c.136 1.057.403 1.913.878 2.497.442.544 1.134.938 2.344.938 1.573 0 2.292-.337 2.657-.751.384-.435.558-1.15.558-2.361 0-1.14-.243-1.847-.705-2.319-.477-.488-1.319-.862-2.824-1.025-1.487-.161-2.192.138-2.533.529-.269.307-.437.808-.438 1.578v.021c0 .265.021.562.063.893Zm-1.626 0c.042-.331.063-.628.063-.894v-.02c-.001-.77-.169-1.271-.438-1.578-.341-.391-1.046-.69-2.533-.529-1.505.163-2.347.537-2.824 1.025-.462.472-.705 1.179-.705 2.319 0 1.211.175 1.926.558 2.361.365.414 1.084.751 2.657.751 1.21 0 1.902-.394 2.344-.938.475-.584.742-1.44.878-2.497Z"/></symbol>
+<symbol id="ag-kiro" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M4.594 6.677C6.67-2.226 18.746-2.211 21.16 6.632c.353 1.297 1.725 7.582-1.673 13.747-1.545 2.797-5.841 5.49-6.99 1.883C8.6 25.477 3.315 24.1 5.789 18.609l-.318.143c-3.57 1.305-3.863-1.208-3.173-2.513.45-.84.727-1.335.937-1.897.353-.975.458-1.568.593-2.498.27-1.837.277-3.607.765-5.167zm8.37.01a.92.92 0 00-.81.428c-.217.323-.33.825-.33 1.462 0 .705.15 1.89 1.14 1.89h.008c.757 0 1.214-.705 1.214-1.89 0-.622-.127-1.125-.367-1.455a1.014 1.014 0 00-.855-.435zm4.08 0a.92.92 0 00-.81.428c-.217.323-.33.825-.33 1.462 0 .705.15 1.89 1.14 1.89h.008c.757 0 1.215-.705 1.215-1.89 0-.622-.128-1.125-.368-1.455a1.014 1.014 0 00-.855-.435z"/></symbol>
+<symbol id="ag-herdr" viewBox="100 134 414 382"><g fill="currentColor" transform="translate(0 512) scale(.1 -.1)" stroke="none"><path d="M2794 3710 c-129 -33 -299 -135 -359 -214 -21 -28 -26 -42 -21 -63 9 -38 154 -178 199 -192 32 -11 41 -9 104 23 171 86 354 70 475 -43 150 -138 150 -379 0 -511 -107 -95 -278 -94 -386 2 l-46 40 -11 -29 c-16 -40 -14 -122 4 -164 60 -144 264 -222 452 -174 360 92 559 494 430 868 -36 103 -81 173 -175 267 -71 72 -100 93 -180 132 -52 26 -127 54 -167 62 -96 21 -230 20 -319 -4z M2183 3695 c-116 -32 -221 -108 -273 -199 -17 -28 -30 -54 -30 -58 0 -4 20 1 45 12 66 28 220 68 294 76 64 7 65 7 137 83 40 41 71 77 69 79 -2 2 -21 8 -42 13 -55 12 -140 10 -200 -6z M2212 3388 c-159 -22 -390 -122 -559 -241 -299 -210 -585 -600 -609 -828 -12 -118 40 -251 125 -318 96 -76 178 -98 426 -116 110 -8 224 -21 254 -29 125 -34 230 -115 272 -211 11 -24 24 -81 30 -127 20 -170 65 -271 166 -374 34 -35 63 -65 63 -67 0 -1 -10 -27 -22 -57 -29 -76 -37 -259 -14 -350 42 -170 158 -318 311 -397 44 -23 98 -46 120 -52 22 -6 45 -14 51 -18 5 -5 15 -48 22 -96 6 -48 14 -92 17 -97 4 -6 415 -10 1131 -10 l1124 0 0 1584 0 1585 -55 -19 c-84 -29 -143 -68 -232 -154 l-83 -78 -54 49 c-111 102 -233 151 -391 160 -113 6 -199 -10 -298 -54 l-60 -27 -26 34 c-37 51 -120 134 -127 128 -3 -4 0 -34 7 -67 17 -89 7 -268 -21 -356 -103 -328 -377 -545 -688 -545 -161 0 -273 41 -373 137 -37 35 -66 75 -85 116 -79 173 -8 407 124 407 44 0 68 -14 117 -66 74 -78 167 -82 238 -9 60 62 72 147 33 231 -42 90 -120 130 -238 122 -50 -4 -85 -14 -131 -37 -89 -45 -122 -52 -176 -40 -92 20 -262 163 -302 253 -11 25 -21 45 -22 45 -1 -1 -30 -6 -65 -11z m-256 -505 c115 -88 129 -102 132 -131 2 -18 -2 -40 -9 -49 -7 -8 -69 -55 -138 -105 -103 -73 -130 -88 -151 -83 -35 8 -51 34 -48 74 3 31 12 42 83 92 44 31 80 61 82 66 1 4 -30 31 -69 58 -39 28 -77 56 -85 63 -18 19 -16 72 4 94 32 35 63 23 199 -79z m528 -88 c23 -24 28 -52 14 -82 l-13 -28 -141 -3 c-130 -2 -142 -1 -158 17 -23 26 -24 66 -1 91 16 18 32 20 151 20 105 0 136 -3 148 -15z"/></g></symbol>
+<symbol id="mark" viewBox="0 0 64 64"><rect x="5" y="13" width="54" height="38" rx="5" fill="#FFF4DC"/><rect x="5" y="16" width="54" height="2.6" fill="#FF4436"/><rect x="5" y="19.3" width="54" height="2.6" fill="#FF8A1F"/><rect x="5" y="22.6" width="54" height="2.6" fill="#FFB800"/><rect x="5" y="25.9" width="54" height="2.6" fill="#3DBE7A"/><rect x="5" y="29.2" width="54" height="2.6" fill="#3EC6E0"/><rect x="17" y="35" width="30" height="10" rx="5" fill="#0A0A0C"/><circle cx="24.5" cy="40" r="3.2" fill="#FFF4DC"/><circle cx="39.5" cy="40" r="3.2" fill="#FFF4DC"/></symbol>
+<symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></symbol>
+<symbol id="ic-laptop" viewBox="0 0 24 24"><path d="M4.5 16V6.5A1.5 1.5 0 0 1 6 5h12a1.5 1.5 0 0 1 1.5 1.5V16M2.5 16h19l-1 3h-17z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+<symbol id="ic-desktop" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 16v4"/></g></symbol>
+<symbol id="ic-server" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.5" width="16" height="7" rx="1.5"/><rect x="4" y="13.5" width="16" height="7" rx="1.5"/><path d="M8 7h.01M8 17h.01"/></g></symbol>
+<symbol id="ic-key" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="12" r="4.2"/><path d="M12.2 12H21M18 12v3.2M21 12v2.4"/></g></symbol>
+<symbol id="ic-sync" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 12a7.5 7.5 0 0 1-13.4 4.6M4.5 12A7.5 7.5 0 0 1 17.9 7.4"/><path d="M18.4 3.6v4h-4M5.6 20.4v-4h4"/></g></symbol>
+<symbol id="hx-host" viewBox="0 0 18 18"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.7" y="2.7" width="12.6" height="5.1" rx="1.1"/><rect x="2.7" y="10.2" width="12.6" height="5.1" rx="1.1"/><path d="M5.4 5.25h.01M5.4 12.75h.01M9.3 5.25h3.3M9.3 12.75h3.3"/></g></symbol>
+<symbol id="hx-commit" viewBox="0 0 18 18"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="2.9"/><path d="M1.7 9h4.4M11.9 9h4.4"/></g></symbol>
+<symbol id="hx-passkey" viewBox="0 0 18 18"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.9" cy="9" r="3.3"/><path d="M9.2 9h7.1M13.6 9v2.6M16.3 9v2"/></g></symbol>
+<symbol id="hx-sync" viewBox="0 0 18 18"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14.6 9a5.6 5.6 0 0 1-10 3.5M3.4 9a5.6 5.6 0 0 1 10-3.5"/><path d="M13.7 2.4v3.2h-3.2M4.3 15.6v-3.2h3.2"/></g></symbol>
+<symbol id="hx-lock" viewBox="0 0 18 18"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="7.9" width="11.6" height="7.9" rx="1.4"/><path d="M5.8 7.9V5.6a3.2 3.2 0 0 1 6.4 0v2.3M9 11.1v1.6"/></g></symbol>
+</defs></svg>
 
-<header class="hero" id="top">
-  <div class="wrap">
-    <img class="emblem" src="/emblem.svg" width="200" height="130" alt="">
-    <h1>MIXTAPE</h1>
-    <p class="tagline">RECORD ONCE · PLAY EVERYWHERE</p>
-    <p class="lede">Mixtape keeps your AI agents' skills, instructions, memory, hooks and MCP servers in one git repo on your own hub, and carries them to every agent on every machine.</p>
-    <div class="actions">
-      <a class="btn btn-primary gh" href="https://github.com/n0mahd/mixtape"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>View on GitHub<span class="stars" hidden><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.75.75 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/></svg><b></b></span></a>
-      <a class="btn btn-ghost" href="#how">How it works</a>
-    </div>
+<svg class="tape" id="tape" aria-hidden="true" focusable="false"></svg>
+
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="#top" aria-label="Mixtape home"><svg aria-hidden="true"><use href="#mark"/></svg><span>MIXTAPE</span></a>
+    <nav class="nav" aria-label="Page"><a href="#how">How it works</a><a href="#drift">Drift</a><a href="#the-hub">The Hub</a></nav>
+    <a class="pill" href="https://github.com/n0mahd/mixtape"><svg aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
   </div>
 </header>
 
-<main class="wrap">
+<section class="hero act" id="top" aria-labelledby="h1" data-act="Act 1 · Record">
+  <div class="wrap">
+    <div class="hero-grid">
+      <div class="copy">
+        <p class="tagline">RECORD ONCE · PLAY EVERYWHERE</p>
+        <h1 id="h1">One setup for every AI agent, on every machine.</h1>
+        <p class="sub">One git repo on your own hub, written into each agent's own files.</p>
+        <div class="actions">
+          <a class="btn btn-primary gh" href="https://github.com/n0mahd/mixtape"><svg aria-hidden="true"><use href="#gh"/></svg>View on GitHub<span class="stars" hidden><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.75.75 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/></svg><b></b></span></a>
+          <a class="btn btn-ghost" href="#how">How it works</a>
+        </div>
+        <ul class="trust" aria-label="At a glance"><li>Self-hosted</li><li>Git-backed</li><li>Passkey-signed</li><li>Works offline</li></ul>
+      </div>
 
-<section aria-labelledby="tape">
-  <p class="kicker">On the tape</p>
-  <h2 id="tape">Five things every agent needs</h2>
-  <p class="intro">Each has its own stripe on the cassette. Mixtape keeps one copy of each and writes it into every agent's own files.</p>
-  <ol class="tracks">
-    <li class="track s1"><span class="no">01</span><span class="bar" aria-hidden="true"></span><h3>Skills</h3><p>The playbooks an agent loads for a task, such as reviewing a pull request.</p></li>
-    <li class="track s2"><span class="no">02</span><span class="bar" aria-hidden="true"></span><h3>Instructions</h3><p>The standing rules each agent reads first, such as AGENTS.md and CLAUDE.md.</p></li>
-    <li class="track s3"><span class="no">03</span><span class="bar" aria-hidden="true"></span><h3>Memory</h3><p>What your agents have learned about you and your projects, kept between sessions.</p></li>
-    <li class="track s4"><span class="no">04</span><span class="bar" aria-hidden="true"></span><h3>Hooks</h3><p>Commands that run at set moments, such as a session starting, with the scripts they call.</p></li>
-    <li class="track s5"><span class="no">05</span><span class="bar" aria-hidden="true"></span><h3>MCP servers</h3><p>The tools your agents connect to. Their keys stay in the hub's keystore, never in git.</p></li>
-  </ol>
-</section>
+      <figure class="deck" aria-labelledby="deck-t">
+        <svg class="cass" id="cass" viewBox="0 0 200 130" role="img" aria-labelledby="deck-t">
+          <title id="deck-t">The Mixtape cassette. Its five stripes run out as five tapes: skills, instructions, memory, hooks and MCP servers.</title>
+          <defs><clipPath id="win"><rect x="52" y="62" width="96" height="30" rx="15"/></clipPath></defs>
+          <rect x="3" y="3" width="194" height="124" rx="16" fill="none" stroke="#3EC6E0" stroke-width="4"/>
+          <rect x="11" y="11" width="178" height="108" rx="11" fill="none" stroke="#FFD12E" stroke-width="4"/>
+          <rect x="19" y="19" width="162" height="92" rx="7" fill="#FFF4DC"/>
+          <rect class="st" x="19" y="26" width="162" height="4.5" fill="#FF4436"/>
+          <rect class="st" x="19" y="32" width="162" height="4.5" fill="#FF8A1F"/>
+          <rect class="st" x="19" y="38" width="162" height="4.5" fill="#FFB800"/>
+          <rect class="st" x="19" y="44" width="162" height="4.5" fill="#3DBE7A"/>
+          <rect class="st" x="19" y="50" width="162" height="4.5" fill="#3EC6E0"/>
+          <rect x="52" y="62" width="96" height="30" rx="15" fill="#0A0A0C"/>
+          <g clip-path="url(#win)">
+            <circle class="pack-l" cx="75" cy="77" r="14" fill="#2E2320"/>
+            <circle class="pack-r" cx="125" cy="77" r="10.4" fill="#2E2320"/>
+          </g>
+          <g class="reel" data-cx="75" data-cy="77"><circle cx="75" cy="77" r="10" fill="#FFF4DC"/><circle cx="75" cy="77" r="3.5" fill="#0A0A0C"/><circle cx="75" cy="70.4" r="1.6" fill="#0A0A0C"/><circle cx="80.7" cy="80.3" r="1.6" fill="#0A0A0C"/><circle cx="69.3" cy="80.3" r="1.6" fill="#0A0A0C"/></g>
+          <g class="reel" data-cx="125" data-cy="77"><circle cx="125" cy="77" r="10" fill="#FFF4DC"/><circle cx="125" cy="77" r="3.5" fill="#0A0A0C"/><circle cx="125" cy="70.4" r="1.6" fill="#0A0A0C"/><circle cx="130.7" cy="80.3" r="1.6" fill="#0A0A0C"/><circle cx="119.3" cy="80.3" r="1.6" fill="#0A0A0C"/></g>
+          <path d="M58 111l7-11h70l7 11z" fill="#0A0A0C"/>
+        </svg>
+        <ol class="lanes" aria-label="On the tape">
+          <li class="lane"><b>Skills</b><i>·</i><code>SKILL.md</code></li>
+          <li class="lane"><b>Instructions</b><i>·</i><code>AGENTS.md</code></li>
+          <li class="lane"><b>Memory</b><i>·</i><code>memory/</code></li>
+          <li class="lane"><b>Hooks</b><i>·</i><code>hooks/</code></li>
+          <li class="lane"><b>MCP servers</b><i>·</i><code>mcp.toml</code></li>
+        </ol>
+      </figure>
+    </div>
+  </div>
 
-<section aria-labelledby="diff">
-  <p class="kicker">The difference</p>
-  <h2 id="diff">Copies drift. <span class="keep">One source doesn't.</span></h2>
-  <div class="proof">
-    <figure class="before">
-      <table class="ledger">
-        <caption>Without Mixtape <span class="tag">skill: review-pr</span></caption>
-        <colgroup><col class="agent"><col><col><col></colgroup>
-        <thead><tr><th scope="col"><span class="sr">Agent</span></th><th scope="col">Laptop</th><th scope="col">Desktop</th><th scope="col">Server</th></tr></thead>
-        <tbody>
-          <tr><th scope="row">Claude Code</th><td><span class="t cur">v4</span></td><td><span class="t old d1">v2</span></td><td><span class="t old d2">v3</span></td></tr>
-          <tr><th scope="row">Codex</th><td><span class="t old d4">v1</span></td><td><span class="t gap">none</span></td><td><span class="t gap">none</span></td></tr>
-          <tr><th scope="row">OpenCode</th><td><span class="t gap">none</span></td><td><span class="t old d3">v2</span></td><td><span class="t gap">none</span></td></tr>
-          <tr><th scope="row">Pi</th><td><span class="t old ed d6">edited</span></td><td><span class="t gap">none</span></td><td><span class="t old d5">v3</span></td></tr>
-          <tr><th scope="row">Antigravity</th><td><span class="t gap">none</span></td><td><span class="t gap">none</span></td><td><span class="t gap">none</span></td></tr>
-        </tbody>
-      </table>
-      <figcaption>Seven copies, five versions, eight gaps.</figcaption>
-    </figure>
-    <figure class="after">
-      <table class="ledger">
-        <caption>With Mixtape <span class="tag">skill: review-pr</span></caption>
-        <colgroup><col class="agent"><col><col><col></colgroup>
-        <thead><tr><th scope="col"><span class="sr">Agent</span></th><th scope="col">Laptop</th><th scope="col">Desktop</th><th scope="col">Server</th></tr></thead>
-        <tbody>
-          <tr><th scope="row">Claude Code</th><td><span class="t cur">v4</span></td><td><span class="t cur">v4</span></td><td><span class="t cur">v4</span></td></tr>
-          <tr><th scope="row">Codex</th><td><span class="t cur">v4</span></td><td><span class="t cur">v4</span></td><td><span class="t cur">v4</span></td></tr>
-          <tr><th scope="row">OpenCode</th><td><span class="t cur">v4</span></td><td><span class="t cur">v4</span></td><td><span class="t cur">v4</span></td></tr>
-          <tr><th scope="row">Pi</th><td><span class="t cur">v4</span></td><td><span class="t cur">v4</span></td><td><span class="t cur">v4</span></td></tr>
-          <tr><th scope="row">Antigravity</th><td><span class="t cur">v4</span></td><td><span class="t cur">v4</span></td><td><span class="t cur">v4</span></td></tr>
-        </tbody>
-      </table>
-      <figcaption>One source, current everywhere.</figcaption>
-    </figure>
+  <div class="dock-band">
+    <div class="wrap dock">
+      <p class="dock-label">Plays on</p>
+      <ul class="dock-list">
+        <li><svg class="lg" aria-hidden="true"><use href="#ag-claude"/></svg>Claude Code</li>
+        <li><svg class="lg" aria-hidden="true"><use href="#ag-codex"/></svg>Codex</li>
+        <li><svg class="lg" aria-hidden="true"><use href="#ag-cursor"/></svg>Cursor</li>
+        <li><svg class="lg" aria-hidden="true"><use href="#ag-opencode"/></svg>OpenCode</li>
+        <li><svg class="lg" aria-hidden="true"><use href="#ag-gemini"/></svg>Gemini CLI</li>
+        <li><svg class="lg" aria-hidden="true"><use href="#ag-copilot"/></svg>Copilot CLI</li>
+        <li><svg class="lg" aria-hidden="true"><use href="#ag-antigravity"/></svg>Antigravity</li>
+        <li><svg class="lg" aria-hidden="true"><use href="#ag-pi"/></svg>Pi</li>
+        <li><svg class="lg" aria-hidden="true"><use href="#ag-t3"/></svg>T3 Code</li>
+        <li><svg class="lg" aria-hidden="true"><use href="#ag-conductor"/></svg>Conductor</li>
+        <li><svg class="lg" aria-hidden="true"><use href="#ag-grok"/></svg>Grok Build</li>
+        <li><svg class="lg" aria-hidden="true"><use href="#ag-amp"/></svg>Amp</li>
+        <li><svg class="lg" aria-hidden="true"><use href="#ag-muse"/></svg>Muse</li>
+        <li><svg class="lg" aria-hidden="true"><use href="#ag-kiro"/></svg>Kiro</li>
+        <li><svg class="lg" aria-hidden="true"><use href="#ag-herdr"/></svg>Herdr</li>
+      </ul>
+    </div>
   </div>
 </section>
 
-<section aria-labelledby="how">
-  <p class="kicker">How it works</p>
-  <h2 id="how">Record once, play everywhere</h2>
-  <ol class="steps">
-    <li><span class="no">01</span><h3>Edit</h3><p>Change anything in one web app on your own hub. Every save is a git commit.</p></li>
-    <li><span class="no">02</span><h3>Sign</h3><p>One passkey tap approves each update before it leaves the hub.</p></li>
-    <li><span class="no">03</span><h3>Play</h3><p>Each machine pulls the update and writes it into its agents' own files.</p></li>
-  </ol>
-</section>
+<main>
+  <section class="act" id="how" aria-labelledby="how-h" data-act="Act 2 · Sync">
+    <div class="wrap hub-grid">
+      <div class="hub-copy">
+        <p class="eyebrow">how an update travels</p>
+        <h2 id="how-h">Record once, play everywhere</h2>
+        <p class="lede">Edit on your hub, sign once, and sync every installed agent on every machine.</p>
+        <ol class="steps" id="steps">
+          <li><span class="no">01</span><div><h3>Edit</h3><p>Pick a capability on your hub. Every save is a git commit.</p><code>git commit · staged on hub</code></div></li>
+          <li><span class="no">02</span><div><h3>Sign</h3><p>One passkey tap approves the update before it leaves.</p><code>passkey signed · update #<span class="u-n">12</span></code></div></li>
+          <li><span class="no">03</span><div><h3>Sync</h3><p>Each machine pulls it and writes every installed agent's own files.</p><code>Tailscale pull → native paths</code></div></li>
+          <li><span class="no">04</span><div><h3>Report</h3><p>Machines report back and send new memory home.</p><code>3/3 in step · 0 faults</code></div></li>
+        </ol>
+        <div class="sync-row">
+          <button class="btn btn-ghost sync-btn" type="button" id="sync-btn"><svg aria-hidden="true"><use href="#ic-sync"/></svg>Trigger sync pulse</button>
+          <span class="sync-note" id="sync-note" aria-live="polite">next: update #12 · skills</span>
+        </div>
+      </div>
 
-<section aria-labelledby="vows">
-  <p class="kicker">Guarantees</p>
-  <h2 id="vows">Safe to leave running</h2>
-  <ul class="vows">
-    <li><h3>Works offline</h3><p>Agents read local copies. If the hub is down, nothing stops.</p></li>
-    <li><h3>Only its own entries</h3><p>Mixtape changes the entries it manages. Your hand edits stay.</p></li>
-    <li><h3>No secrets in git</h3><p>MCP keys live in the hub's keystore.</p></li>
-    <li><h3>Plain files</h3><p>Markdown and TOML in git. Every change can be undone.</p></li>
-  </ul>
-</section>
+      <div class="stage">
+        <div class="hub" id="hub">
+          <div class="slots" id="hub-in" aria-hidden="true"></div>
+          <div class="hub-top"><svg aria-hidden="true"><use href="#mark"/></svg><div><b>Your hub</b><small>self-hosted · one git repo</small></div><i class="hub-led" aria-hidden="true"></i></div>
+          <ul class="hcaps" aria-label="Capabilities on the hub. Pick one to sign and sync it">
+            <li><button type="button" class="hcap c1" data-s="rest"><i aria-hidden="true"></i><span class="nm"><b>Skills</b><code>SKILL.md</code></span><span class="tg">in step</span></button></li>
+            <li><button type="button" class="hcap c2" data-s="rest"><i aria-hidden="true"></i><span class="nm"><b>Instructions</b><code>AGENTS.md</code></span><span class="tg">in step</span></button></li>
+            <li><button type="button" class="hcap c3" data-s="rest"><i aria-hidden="true"></i><span class="nm"><b>Memory</b><code>sent back by machines</code></span><span class="tg">in step</span></button></li>
+            <li><button type="button" class="hcap c4" data-s="rest"><i aria-hidden="true"></i><span class="nm"><b>Hooks</b><code>event scripts</code></span><span class="tg">in step</span></button></li>
+            <li><button type="button" class="hcap c5" data-s="rest"><i aria-hidden="true"></i><span class="nm"><b>MCP servers</b><code>keys in hub keystore</code></span><span class="tg">in step</span></button></li>
+          </ul>
+          <button class="pk" type="button" id="pk" data-state="tap"><svg aria-hidden="true"><use href="#ic-key"/></svg><span class="pk-t">Tap to sign</span><span class="pk-n">update #12 · skills</span></button>
+          <p class="hub-leg" aria-hidden="true"><span>↓ update · signed</span><span>↑ status · memory</span></p>
+          <i class="hub-out" aria-hidden="true"></i>
+        </div>
+        <ul class="machines" aria-label="Machines">
+          <li class="machine" data-state="ok">
+            <p class="m-head"><svg aria-hidden="true"><use href="#ic-laptop"/></svg><b>Laptop</b><i class="led" aria-hidden="true"></i></p>
+            <div class="m-ag" role="img" aria-label="8 agents: Claude Code, Codex, Cursor and 5 more"><svg class="lg" aria-hidden="true"><use href="#ag-claude"/></svg><svg class="lg" aria-hidden="true"><use href="#ag-codex"/></svg><svg class="lg" aria-hidden="true"><use href="#ag-cursor"/></svg><span class="m-more" aria-hidden="true">+5<span class="mw">more</span></span></div>
+            <p class="m-st"><span class="m-c">update #11</span><span class="m-s">in step</span></p>
+          </li>
+          <li class="machine" data-state="ok">
+            <div class="slots slots-b" id="desk-out" aria-hidden="true"></div>
+            <p class="m-head"><svg aria-hidden="true"><use href="#ic-desktop"/></svg><b>Desktop</b><i class="led" aria-hidden="true"></i></p>
+            <div class="m-ag" role="img" aria-label="7 agents: OpenCode, Gemini CLI, Pi and 4 more"><svg class="lg" aria-hidden="true"><use href="#ag-opencode"/></svg><svg class="lg" aria-hidden="true"><use href="#ag-gemini"/></svg><svg class="lg" aria-hidden="true"><use href="#ag-pi"/></svg><span class="m-more" aria-hidden="true">+4<span class="mw">more</span></span></div>
+            <p class="m-st"><span class="m-c">update #11</span><span class="m-s">in step</span></p>
+          </li>
+          <li class="machine" data-state="ok">
+            <p class="m-head"><svg aria-hidden="true"><use href="#ic-server"/></svg><b>Server</b><i class="led" aria-hidden="true"></i></p>
+            <div class="m-ag" role="img" aria-label="5 agents: Claude Code, Copilot CLI, Amp and 2 more"><svg class="lg" aria-hidden="true"><use href="#ag-claude"/></svg><svg class="lg" aria-hidden="true"><use href="#ag-copilot"/></svg><svg class="lg" aria-hidden="true"><use href="#ag-amp"/></svg><span class="m-more" aria-hidden="true">+2<span class="mw">more</span></span></div>
+            <p class="m-st"><span class="m-c">update #11</span><span class="m-s">in step</span></p>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
 
-<section aria-labelledby="with">
-  <p class="kicker">Works with</p>
-  <h2 id="with">One mix, every agent</h2>
-  <!-- Marks, each in one colour: Claude, Codex, OpenCode from T3 Code (MIT, apps/web/src/components/Icons.tsx); Pi, Antigravity, Amp, Muse, Grok Build from the Agent Client Protocol registry (cdn.agentclientprotocol.com/registry/v1/latest/); Cursor, Gemini CLI, Copilot CLI from Simple Icons 16.38.1 (CC0); Kiro from Lobe Icons 1.106.0 (MIT); T3 Code from t3code (MIT, apps/mobile/assets/widget/T3Mark.svg); Conductor redrawn from conductor.build/icon.png; Herdr from herdrdev/herdr assets/logo.svg, background removed. -->
-  <ul class="with">
-    <li><svg class="logo" viewBox="0 0 256 257" aria-hidden="true" focusable="false"><path fill="currentColor" d="m50.228 170.321 50.357-28.257.843-2.463-.843-1.361h-2.462l-8.426-.518-28.775-.778-24.952-1.037-24.175-1.296-6.092-1.297L0 125.796l.583-3.759 5.12-3.434 7.324.648 16.202 1.101 24.304 1.685 17.629 1.037 26.118 2.722h4.148l.583-1.685-1.426-1.037-1.101-1.037-25.147-17.045-27.22-18.017-14.258-10.37-7.713-5.25-3.888-4.925-1.685-10.758 7-7.713 9.397.649 2.398.648 9.527 7.323 20.35 15.75L94.817 91.9l3.889 3.24 1.555-1.102.195-.777-1.75-2.917-14.453-26.118-15.425-26.572-6.87-11.018-1.814-6.61c-.648-2.723-1.102-4.991-1.102-7.778l7.972-10.823L71.42 0 82.05 1.426l4.472 3.888 6.61 15.101 10.694 23.786 16.591 32.34 4.861 9.592 2.592 8.879.973 2.722h1.685v-1.556l1.36-18.211 2.528-22.36 2.463-28.776.843-8.1 4.018-9.722 7.971-5.25 6.222 2.981 5.12 7.324-.713 4.73-3.046 19.768-5.962 30.98-3.889 20.739h2.268l2.593-2.593 10.499-13.934 17.628-22.036 7.778-8.749 9.073-9.657 5.833-4.601h11.018l8.1 12.055-3.628 12.443-11.342 14.388-9.398 12.184-13.48 18.147-8.426 14.518.778 1.166 2.01-.194 30.46-6.481 16.462-2.982 19.637-3.37 8.88 4.148.971 4.213-3.5 8.62-20.998 5.184-24.628 4.926-36.682 8.685-.454.324.519.648 16.526 1.555 7.065.389h17.304l32.21 2.398 8.426 5.574 5.055 6.805-.843 5.184-12.962 6.611-17.498-4.148-40.83-9.721-14-3.5h-1.944v1.167l11.666 11.406 21.387 19.314 26.767 24.887 1.36 6.157-3.434 4.86-3.63-.518-23.526-17.693-9.073-7.972-20.545-17.304h-1.36v1.814l4.73 6.935 25.017 37.59 1.296 11.536-1.814 3.76-6.481 2.268-7.13-1.297-14.647-20.544-15.1-23.138-12.185-20.739-1.49.843-7.194 77.448-3.37 3.953-7.778 2.981-6.48-4.925-3.436-7.972 3.435-15.749 4.148-20.544 3.37-16.333 3.046-20.285 1.815-6.74-.13-.454-1.49.194-15.295 20.999-23.267 31.433-18.406 19.702-4.407 1.75-7.648-3.954.713-7.064 4.277-6.286 25.47-32.405 15.36-20.092 9.917-11.6-.065-1.686h-.583L44.07 198.125l-12.055 1.555-5.185-4.86.648-7.972 2.463-2.593 20.35-13.999-.064.065Z"/></svg><span>Claude Code</span></li><li><svg class="logo" viewBox="100 100 411 411" aria-hidden="true" focusable="false"><path fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" d="M252.794 108.802C289.191 99.0484 326.265 110.305 351.148 135.135C385.113 126.072 422.85 134.862 449.492 161.505C476.136 188.149 484.925 225.888 475.862 259.85V259.854C500.696 284.735 511.95 321.81 502.198 358.207C492.447 394.602 464.161 421.084 430.215 430.217C421.083 464.162 394.603 492.448 358.206 502.199C321.812 511.951 284.734 500.693 259.852 475.864C225.887 484.927 188.15 476.137 161.507 449.495C134.864 422.851 126.073 385.111 135.136 351.149C110.304 326.266 99.0496 289.192 108.801 252.795C118.552 216.4 146.84 189.918 180.784 180.785C189.917 146.841 216.396 118.553 252.794 108.802ZM374.292 407.145C374.292 411.271 372.092 415.086 368.517 417.148L283.723 466.102C302.487 480.585 327.555 486.459 352.217 479.852C386.997 470.532 410.068 439.312 410.555 405.006V317.717C410.555 315.08 409.125 312.621 406.843 311.303L374.292 292.509V407.145ZM251.868 415.897C248.296 417.959 243.893 417.959 240.317 415.897L155.526 366.942C152.366 390.436 159.811 415.08 177.866 433.136H177.863C203.325 458.594 241.896 462.962 271.85 446.232L347.449 402.586C349.735 401.268 351.148 398.8 351.148 396.163V358.579L251.868 415.897ZM368.602 220.628C366.319 219.309 363.474 219.318 361.191 220.637L328.641 239.431L427.921 296.749C431.496 298.811 433.697 302.627 433.697 306.752V404.661C455.622 395.654 473.244 376.881 479.851 352.218C489.169 317.442 473.668 281.85 444.201 264.274L368.602 220.628ZM177.303 206.34C155.377 215.348 137.756 234.122 131.148 258.783C121.832 293.561 137.331 329.153 166.799 346.727L242.398 390.373C244.68 391.692 247.525 391.684 249.807 390.366L282.357 371.572L183.078 314.253C179.504 312.189 177.303 308.375 177.303 304.251V206.34ZM259.849 279.145V331.858L305.5 358.213L351.15 331.858V279.145L305.5 252.789L259.849 279.145ZM327.276 144.9C308.512 130.418 283.445 124.543 258.782 131.15C224.002 140.471 200.931 171.691 200.445 205.995V293.286C200.445 295.923 201.875 298.381 204.158 299.7L236.707 318.493V203.856C236.707 199.731 238.909 195.916 242.483 193.853L327.276 144.9ZM433.137 177.867C407.675 152.407 369.103 148.038 339.149 164.769L263.55 208.415C261.265 209.734 259.852 212.202 259.852 214.838V252.423L359.132 195.105C362.703 193.041 367.108 193.041 370.682 195.105L455.473 244.06C458.635 220.567 451.189 195.922 433.135 177.867H433.137Z"/></svg><span>Codex</span></li><li><svg class="logo" viewBox="0 0 240 300" aria-hidden="true" focusable="false"><path fill="currentColor" fill-rule="evenodd" d="M240 0H0V300H240ZM180 60H60V240H180Z"/><path fill="currentColor" opacity="0.45" d="M180 120H60V240H180Z"/></svg><span>OpenCode</span></li><li><svg class="logo" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M1 1H11.7692V7.9999H8.17942V11.4999H4.58982V15H1V1ZM4.58982 4.50005V7.9999H8.17942V4.50005H4.58982Z" fill="currentColor"/><path d="M11.7692 7.46154H15V15H11.7692V7.46154Z" fill="currentColor"/></svg><span>Pi</span></li><li><svg class="logo" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M14.1452 14.6818C14.9937 15.3182 16.2664 14.894 15.0997 13.7273C11.5998 10.3333 12.3421 1 7.99366 1C3.64518 1 4.3876 10.3333 0.887603 13.7273C-0.385123 15 0.993664 15.3182 1.84215 14.6818C5.13002 12.4545 4.9179 8.5303 7.99366 8.5303C11.0694 8.5303 10.8573 12.4545 14.1452 14.6818Z" fill="currentColor"/></svg><span>Antigravity</span></li><li><svg class="logo" viewBox="7 29 111 74" aria-hidden="true" focusable="false"><path d="M33.4509 93V47.56H15.5309V37H64.3309V47.56H46.4109V93H33.4509ZM86.7253 93.96C82.832 93.96 78.9653 93.4533 75.1253 92.44C71.2853 91.3733 68.032 89.88 65.3653 87.96L70.4053 78.04C72.5386 79.5867 75.0186 80.8133 77.8453 81.72C80.672 82.6267 83.5253 83.08 86.4053 83.08C89.6586 83.08 92.2186 82.44 94.0853 81.16C95.952 79.88 96.8853 78.12 96.8853 75.88C96.8853 73.7467 96.0586 72.0667 94.4053 70.84C92.752 69.6133 90.0853 69 86.4053 69H80.4853V60.44L96.0853 42.76L97.5253 47.4H68.1653V37H107.365V45.4L91.8453 63.08L85.2853 59.32H89.0453C95.9253 59.32 101.125 60.8667 104.645 63.96C108.165 67.0533 109.925 71.0267 109.925 75.88C109.925 79.0267 109.099 81.9867 107.445 84.76C105.792 87.48 103.259 89.6933 99.8453 91.4C96.432 93.1067 92.0586 93.96 86.7253 93.96Z" fill="currentColor"/></svg><span>T3 Code</span></li><li><svg class="logo" viewBox="153 93 206 326" aria-hidden="true" focusable="false"><rect x="187" y="93" width="172" height="51" rx="4"/><rect x="153" y="162" width="69" height="51" rx="4"/><rect x="291" y="162" width="68" height="51" rx="4"/><rect x="153" y="230" width="69" height="52" rx="4"/><rect x="153" y="299" width="69" height="52" rx="4"/><rect x="291" y="299" width="68" height="52" rx="4"/><rect x="187" y="368" width="138" height="51" rx="4"/></svg><span>Conductor</span></li><li><svg class="logo" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M0.58392448,14.9254204 L0.8326,14.66295 C2.004465,13.42985 3.1678,12.2082 2.45814,10.48105 C1.50813,8.1701 2.061355,5.4619 3.820575,3.70057 C5.6495,1.8709 8.3431,1.40957 10.59295,2.336505 C11.0907,2.52161 11.5245,2.785025 11.86295,3.02993 L9.98425,3.89849 C8.235,3.163775 6.23115,3.66355 5.0081,4.88809 C3.354105,6.5426 3.019895,9.4117 4.95835,11.2656 L-0.335,15.99995 C-0.066496,15.62975 0.2538896,15.275934 0.58392448,14.9254204 Z M14.0391,2.288155 L16.33165,2.57749377e-12 L16.20795,0.172288 C14.4658,2.574355 13.6153,3.749045 14.29795,6.6879 C14.76445,8.68415 14.261,10.90255 12.63545,12.53005 C10.5861,14.58325 7.3066,15.0403 4.6059,13.19215 L6.48885,12.3193 C8.2125,12.99705 10.0983,12.69945 11.4536,11.34255 C12.80895,9.9856 13.1133,8.00925 12.4321,6.3647 C12.30265,6.05285 11.9144,5.97455 11.64275,6.1753 L6.102,10.27035 L14.0391,2.288155 Z"/></svg><span>Grok Build</span></li><li><svg class="logo" viewBox="0 0 28 28" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13.9197 13.61L17.3816 26.566L14.242 27.4049L11.2645 16.2643L0.119926 13.2906L0.957817 10.15L13.9197 13.61Z"/><path fill="currentColor" d="M13.7391 16.0892L4.88169 24.9056L2.58872 22.6019L11.4461 13.7865L13.7391 16.0892Z"/><path fill="currentColor" d="M18.9386 8.58315L22.4005 21.5392L19.2609 22.3781L16.2833 11.2374L5.13879 8.26381L5.97668 5.12318L18.9386 8.58315Z"/><path fill="currentColor" d="M23.9803 3.55632L27.4422 16.5124L24.3025 17.3512L21.325 6.21062L10.1805 3.23698L11.0183 0.0963593L23.9803 3.55632Z"/></svg><span>Amp</span></li><li><svg class="logo" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M9.12 5.39C9.87 5.39 10.39 5.85 10.39 6.72C10.39 7.59 10.23 8.77 10.02 10.34C9.88 11.54 9.65 13.08 9.54 13.76C9.77 13.32 10.3 12.31 10.39 12.11C11.5 9.87 12.67 7.87 13.01 7.33C13.45 6.6 13.9 6.32 14.47 6.32C15.21 6.32 15.62 6.91 15.62 7.87C15.62 8.62 15.51 9.95 15.36 11.34C15.29 11.95 15.18 13.21 15.1 14.05C15.82 12.77 17.15 10.41 17.69 9.59C18.15 8.87 18.62 8.41 19.29 8.41C19.88 8.41 20.46 8.78 20.43 9.8C20.36 11.31 20.15 14.53 20.05 16.01C20.85 14.83 21.55 13.7 21.9 13.12C22.23 12.57 22.55 12.11 23.15 12.11C23.66 12.11 24 12.45 24 13.02C24 13.59 23.59 14.29 23.23 14.92C22.87 15.55 22.16 16.59 21.73 17.13C21.32 17.65 21.03 17.97 20.75 18.18C20.41 18.46 20.06 18.61 19.54 18.61C19.08 18.61 18.7 18.46 18.44 18.18C18.16 17.89 18.03 17.46 18.01 16.94C18 16.41 18.06 15.44 18.15 14.58C18.23 13.57 18.33 12.61 18.4 11.96C17.68 13.28 16.17 16 15.49 17.07C14.83 18.12 14.52 18.48 13.82 18.48C13.11 18.48 12.82 17.99 12.8 17.23C12.79 16.41 13.39 11.58 13.61 9.88C13.24 10.64 12.43 12.34 11.93 13.36C11.42 14.41 10.55 16.17 9.94 17.2C9.5 17.94 8.98 18.48 8.24 18.48C7.5 18.48 7.16 17.9 7.16 17.08C7.16 16.26 7.3 15.05 7.57 13.39C7.66 12.79 8.17 9.58 8.4 8.16C8.08 8.66 7.6 9.42 7.27 9.87C6.9 10.37 6.6 10.57 6.18 10.57C5.93 10.57 5.72 10.45 5.57 10.31C5.39 10.14 5.28 9.9 5.28 9.64C5.28 9.27 5.38 8.95 5.87 8.29C6.37 7.58 6.95 6.82 7.45 6.3C8.02 5.71 8.51 5.39 9.12 5.39Z"/><path fill="currentColor" d="M0.98 6.3C1.54 6.3 1.85 6.63 2.31 7.32C2.76 8.01 4.16 10.1 4.62 10.82C5.04 11.49 5.22 11.81 5.22 12.29C5.22 12.76 4.97 13.23 4.51 14.03C4.05 14.74 2.76 16.77 2.31 17.46C1.85 18.15 1.53 18.48 0.97 18.48C0.35 18.48 0 18.01 0 17.54C0 17.08 0.27 16.76 0.59 16.28C1.22 15.35 2.71 13.06 3.18 12.39C2.69 11.66 1.08 9.29 0.61 8.58C0.29 8.1 0 7.72 0 7.24C0 6.76 0.35 6.3 0.98 6.3Z"/></svg><span>Muse</span></li>
-    <li><svg class="logo" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11.503.131 1.891 5.678a.84.84 0 0 0-.42.726v11.188c0 .3.162.575.42.724l9.609 5.55a1 1 0 0 0 .998 0l9.61-5.55a.84.84 0 0 0 .42-.724V6.404a.84.84 0 0 0-.42-.726L12.497.131a1.01 1.01 0 0 0-.996 0M2.657 6.338h18.55c.263 0 .43.287.297.515L12.23 22.918c-.062.107-.229.064-.229-.06V12.335a.59.59 0 0 0-.295-.51l-9.11-5.257c-.109-.063-.064-.23.061-.23"/></svg><span>Cursor</span></li>
-    <li><svg class="logo" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81"/></svg><span>Gemini CLI</span></li>
-    <li><svg class="logo" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M23.922 16.997C23.061 18.492 18.063 22.02 12 22.02 5.937 22.02.939 18.492.078 16.997A.641.641 0 0 1 0 16.741v-2.869a.883.883 0 0 1 .053-.22c.372-.935 1.347-2.292 2.605-2.656.167-.429.414-1.055.644-1.517a10.098 10.098 0 0 1-.052-1.086c0-1.331.282-2.499 1.132-3.368.397-.406.89-.717 1.474-.952C7.255 2.937 9.248 1.98 11.978 1.98c2.731 0 4.767.957 6.166 2.093.584.235 1.077.546 1.474.952.85.869 1.132 2.037 1.132 3.368 0 .368-.014.733-.052 1.086.23.462.477 1.088.644 1.517 1.258.364 2.233 1.721 2.605 2.656a.841.841 0 0 1 .053.22v2.869a.641.641 0 0 1-.078.256Zm-11.75-5.992h-.344a4.359 4.359 0 0 1-.355.508c-.77.947-1.918 1.492-3.508 1.492-1.725 0-2.989-.359-3.782-1.259a2.137 2.137 0 0 1-.085-.104L4 11.746v6.585c1.435.779 4.514 2.179 8 2.179 3.486 0 6.565-1.4 8-2.179v-6.585l-.098-.104s-.033.045-.085.104c-.793.9-2.057 1.259-3.782 1.259-1.59 0-2.738-.545-3.508-1.492a4.359 4.359 0 0 1-.355-.508Zm2.328 3.25c.549 0 1 .451 1 1v2c0 .549-.451 1-1 1-.549 0-1-.451-1-1v-2c0-.549.451-1 1-1Zm-5 0c.549 0 1 .451 1 1v2c0 .549-.451 1-1 1-.549 0-1-.451-1-1v-2c0-.549.451-1 1-1Zm3.313-6.185c.136 1.057.403 1.913.878 2.497.442.544 1.134.938 2.344.938 1.573 0 2.292-.337 2.657-.751.384-.435.558-1.15.558-2.361 0-1.14-.243-1.847-.705-2.319-.477-.488-1.319-.862-2.824-1.025-1.487-.161-2.192.138-2.533.529-.269.307-.437.808-.438 1.578v.021c0 .265.021.562.063.893Zm-1.626 0c.042-.331.063-.628.063-.894v-.02c-.001-.77-.169-1.271-.438-1.578-.341-.391-1.046-.69-2.533-.529-1.505.163-2.347.537-2.824 1.025-.462.472-.705 1.179-.705 2.319 0 1.211.175 1.926.558 2.361.365.414 1.084.751 2.657.751 1.21 0 1.902-.394 2.344-.938.475-.584.742-1.44.878-2.497Z"/></svg><span>Copilot CLI</span></li>
-    <li><svg class="logo" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" fill-rule="evenodd" d="M4.594 6.677C6.67-2.226 18.746-2.211 21.16 6.632c.353 1.297 1.725 7.582-1.673 13.747-1.545 2.797-5.841 5.49-6.99 1.883C8.6 25.477 3.315 24.1 5.789 18.609l-.318.143c-3.57 1.305-3.863-1.208-3.173-2.513.45-.84.727-1.335.937-1.897.353-.975.458-1.568.593-2.498.27-1.837.277-3.607.765-5.167zm8.37.01a.92.92 0 00-.81.428c-.217.323-.33.825-.33 1.462 0 .705.15 1.89 1.14 1.89h.008c.757 0 1.214-.705 1.214-1.89 0-.622-.127-1.125-.367-1.455a1.014 1.014 0 00-.855-.435zm4.08 0a.92.92 0 00-.81.428c-.217.323-.33.825-.33 1.462 0 .705.15 1.89 1.14 1.89h.008c.757 0 1.215-.705 1.215-1.89 0-.622-.128-1.125-.368-1.455a1.014 1.014 0 00-.855-.435z"/></svg><span>Kiro</span></li><li><svg class="logo" viewBox="100 134 414 382" aria-hidden="true" focusable="false"><g fill="currentColor" transform="translate(0 512) scale(.1 -.1)" stroke="none"><path d="M2794 3710 c-129 -33 -299 -135 -359 -214 -21 -28 -26 -42 -21 -63 9 -38 154 -178 199 -192 32 -11 41 -9 104 23 171 86 354 70 475 -43 150 -138 150 -379 0 -511 -107 -95 -278 -94 -386 2 l-46 40 -11 -29 c-16 -40 -14 -122 4 -164 60 -144 264 -222 452 -174 360 92 559 494 430 868 -36 103 -81 173 -175 267 -71 72 -100 93 -180 132 -52 26 -127 54 -167 62 -96 21 -230 20 -319 -4z M2183 3695 c-116 -32 -221 -108 -273 -199 -17 -28 -30 -54 -30 -58 0 -4 20 1 45 12 66 28 220 68 294 76 64 7 65 7 137 83 40 41 71 77 69 79 -2 2 -21 8 -42 13 -55 12 -140 10 -200 -6z M2212 3388 c-159 -22 -390 -122 -559 -241 -299 -210 -585 -600 -609 -828 -12 -118 40 -251 125 -318 96 -76 178 -98 426 -116 110 -8 224 -21 254 -29 125 -34 230 -115 272 -211 11 -24 24 -81 30 -127 20 -170 65 -271 166 -374 34 -35 63 -65 63 -67 0 -1 -10 -27 -22 -57 -29 -76 -37 -259 -14 -350 42 -170 158 -318 311 -397 44 -23 98 -46 120 -52 22 -6 45 -14 51 -18 5 -5 15 -48 22 -96 6 -48 14 -92 17 -97 4 -6 415 -10 1131 -10 l1124 0 0 1584 0 1585 -55 -19 c-84 -29 -143 -68 -232 -154 l-83 -78 -54 49 c-111 102 -233 151 -391 160 -113 6 -199 -10 -298 -54 l-60 -27 -26 34 c-37 51 -120 134 -127 128 -3 -4 0 -34 7 -67 17 -89 7 -268 -21 -356 -103 -328 -377 -545 -688 -545 -161 0 -273 41 -373 137 -37 35 -66 75 -85 116 -79 173 -8 407 124 407 44 0 68 -14 117 -66 74 -78 167 -82 238 -9 60 62 72 147 33 231 -42 90 -120 130 -238 122 -50 -4 -85 -14 -131 -37 -89 -45 -122 -52 -176 -40 -92 20 -262 163 -302 253 -11 25 -21 45 -22 45 -1 -1 -30 -6 -65 -11z m-256 -505 c115 -88 129 -102 132 -131 2 -18 -2 -40 -9 -49 -7 -8 -69 -55 -138 -105 -103 -73 -130 -88 -151 -83 -35 8 -51 34 -48 74 3 31 12 42 83 92 44 31 80 61 82 66 1 4 -30 31 -69 58 -39 28 -77 56 -85 63 -18 19 -16 72 4 94 32 35 63 23 199 -79z m528 -88 c23 -24 28 -52 14 -82 l-13 -28 -141 -3 c-130 -2 -142 -1 -158 17 -23 26 -24 66 -1 91 16 18 32 20 151 20 105 0 136 -3 148 -15z"/></g></svg><span>Herdr</span></li><li class="more">and more</li>
-  </ul>
-</section>
+  <section class="act" id="drift" aria-labelledby="drift-h" data-act="Act 3 · Drift">
+    <div class="wrap drift-grid">
+      <div class="drift-copy">
+        <p class="eyebrow">five capabilities · three machines</p>
+        <h2 id="drift-h">Copies drift. <span class="keep">One source doesn't.</span></h2>
+        <p class="lede">Skills, instructions, memory, hooks and MCP servers across three machines.</p>
+        <div class="seg" role="group" aria-label="Compare">
+          <button type="button" aria-pressed="false" data-v="without">Without Mixtape</button>
+          <button type="button" aria-pressed="false" data-v="with">With Mixtape</button>
+        </div>
+        <button class="follow" type="button" id="follow" data-on="true">following your scroll</button>
+      </div>
+      <figure class="matrix-card" id="matrix-card" data-state="without">
+        <div class="slots" id="mx-in" aria-hidden="true"></div>
+        <div class="slots slots-b" id="mx-out" aria-hidden="true"></div>
+        <i class="rail" id="rail" aria-hidden="true"></i>
+        <div class="matrix" id="matrix">
+          <table class="ledger">
+            <caption class="sr">Each Mixtape capability on three machines, without and with Mixtape</caption>
+            <colgroup><col class="cap-col"><col><col><col></colgroup>
+            <thead><tr><th scope="col"><span class="sr">Capability</span></th><th scope="col">Laptop</th><th scope="col">Desktop</th><th scope="col">Server</th></tr></thead>
+            <tbody>
+              <tr class="c1"><th scope="row"><span class="rowh"><i aria-hidden="true"></i><b>Skills</b><code>SKILL.md</code></span></th><td><span class="t cur" data-w="v4">v4</span></td><td><span class="t old d1" data-w="v4">v2</span></td><td><span class="t gap" data-w="v4">missing</span></td></tr>
+              <tr class="c2"><th scope="row"><span class="rowh"><i aria-hidden="true"></i><b>Instructions</b><code>AGENTS.md</code></span></th><td><span class="t old ed d6" data-w="v4">edited</span></td><td><span class="t old d2" data-w="v4">stale</span></td><td><span class="t old d4" data-w="v4">v1</span></td></tr>
+              <tr class="c3"><th scope="row"><span class="rowh"><i aria-hidden="true"></i><b>Memory</b><code>memory/</code></span></th><td><span class="t old d3" data-w="synced">local only</span></td><td><span class="t old d5" data-w="synced">split</span></td><td><span class="t gap" data-w="synced">empty</span></td></tr>
+              <tr class="c4"><th scope="row"><span class="rowh"><i aria-hidden="true"></i><b>Hooks</b><code>hooks/</code></span></th><td><span class="t cur" data-w="active">active</span></td><td><span class="t gap" data-w="active">no script</span></td><td><span class="t gap" data-w="active">missing</span></td></tr>
+              <tr class="c5"><th scope="row"><span class="rowh"><i aria-hidden="true"></i><b>MCP servers</b><code>mcp.toml</code></span></th><td><span class="t old d1" data-w="gateway">raw key</span></td><td><span class="t old d4" data-w="gateway">raw key</span></td><td><span class="t gap" data-w="gateway">no key</span></td></tr>
+            </tbody>
+          </table>
+          <div class="beam" id="beam" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+        <figcaption class="cap" aria-live="polite"><i aria-hidden="true"></i><span id="cap-t">Drifting copies, missing scripts and raw keys on disk.</span></figcaption>
+      </figure>
+    </div>
+  </section>
 
-<p class="status"><b>Status</b>Early software by one developer. It works day to day; expect changes between versions.</p>
+  <section class="act hubx" id="the-hub" aria-labelledby="hub-h" data-act="Act 4 · Hub">
+    <div class="wrap">
+      <div class="hub-head">
+        <p class="eyebrow">the hub</p>
+        <h2 id="hub-h">What is a Hub?</h2>
+        <p class="lede">Whichever machine you pick to hold your source of truth and run your shared MCP servers. No cloud account — every other machine syncs with it.</p>
+      </div>
+      <ol class="cols" id="cols">
+        <li class="ch c1">
+          <i class="ch-fr" aria-hidden="true"></i><i class="ch-fr ch-fr-b" aria-hidden="true"></i>
+          <div class="ch-id" aria-hidden="true"><i class="ch-led"></i><span class="ch-n">01</span><svg class="ch-ic"><use href="#hx-host"/></svg></div>
+          <h3 class="ch-h">Any machine you pick</h3>
+          <p class="ch-p">Run it on a home box, desktop, or small VPS. Always private on your own network.</p>
+        </li>
+        <li class="ch c2">
+          <i class="ch-fr" aria-hidden="true"></i><i class="ch-fr ch-fr-b" aria-hidden="true"></i>
+          <div class="ch-id" aria-hidden="true"><i class="ch-led"></i><span class="ch-n">02</span><svg class="ch-ic"><use href="#hx-commit"/></svg></div>
+          <h3 class="ch-h">One source of truth</h3>
+          <p class="ch-p">Keeps your skills, rules, memory, and hooks in one git repo you can edit or undo anytime.</p>
+        </li>
+        <li class="ch c3">
+          <i class="ch-fr" aria-hidden="true"></i><i class="ch-fr ch-fr-b" aria-hidden="true"></i>
+          <div class="ch-id" aria-hidden="true"><i class="ch-led"></i><span class="ch-n">03</span><svg class="ch-ic"><use href="#hx-passkey"/></svg></div>
+          <h3 class="ch-h">Approved by you</h3>
+          <p class="ch-p">Every update waits for a quick passkey tap before leaving the hub.</p>
+        </li>
+        <li class="ch c4">
+          <i class="ch-fr" aria-hidden="true"></i><i class="ch-fr ch-fr-b" aria-hidden="true"></i>
+          <div class="ch-id" aria-hidden="true"><i class="ch-led"></i><span class="ch-n">04</span><svg class="ch-ic"><use href="#hx-sync"/></svg></div>
+          <h3 class="ch-h">Syncs every machine</h3>
+          <p class="ch-p">Laptops, desktops, and servers pull updates automatically — and keep working offline.</p>
+        </li>
+        <li class="ch c5">
+          <i class="ch-fr" aria-hidden="true"></i><i class="ch-fr ch-fr-b" aria-hidden="true"></i>
+          <div class="ch-id" aria-hidden="true"><i class="ch-led"></i><span class="ch-n">05</span><svg class="ch-ic"><use href="#hx-lock"/></svg></div>
+          <h3 class="ch-h">Holds your MCPs</h3>
+          <p class="ch-p">Runs shared MCP servers on the hub and keeps their API keys locked away, never in git.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
 </main>
 
-<footer>
-  <div class="wrap">
-    <a class="foot-brand" href="#top" aria-label="Mixtape, back to top"><img src="/mark.svg" width="30" height="30" alt=""><span>MIXTAPE</span></a>
-    <p>Open source under the MIT licence. <a href="https://github.com/n0mahd/mixtape">Source on GitHub</a></p>
+<footer class="foot" id="end">
+  <div class="wrap foot-grid">
+    <div class="foot-l">
+      <a class="brand" href="#top" aria-label="Mixtape, back to top"><svg aria-hidden="true"><use href="#mark"/></svg><span>MIXTAPE</span></a>
+      <p class="foot-tag">RECORD ONCE · PLAY EVERYWHERE</p>
+      <p class="foot-sign">One tape loop keeps every machine current while keys never leave the hub.</p>
+    </div>
+    <figure class="core">
+      <svg class="core-reel" id="core" viewBox="-110 -110 220 220" role="img" aria-labelledby="core-t">
+        <title id="core-t">The hub core: all five tapes wind onto one reel that commits, signs and syncs.</title>
+        <defs><path id="ring-arc" d="M-95 0A95 95 0 0 0 95 0"/></defs>
+        <circle r="106" fill="none" stroke="#45424C" stroke-width="1.2"/>
+        <circle r="106" fill="none" stroke="#2A282E" stroke-width="1" stroke-dasharray="2 6"/>
+        <g class="core-dir"><g class="core-ticks" fill="#A9A4B1"></g></g>
+        <text class="ring-t" text-anchor="middle" dy="7"><textPath href="#ring-arc" startOffset="50%"><tspan class="rs on">commit</tspan> · <tspan class="rs">sign</tspan> · <tspan class="rs">sync</tspan></textPath></text>
+        <g class="core-hub">
+          <circle r="40" fill="#FFF4DC"/>
+          <circle cy="-23" r="8.5" fill="#0A0A0C"/><circle cx="19.9" cy="11.5" r="8.5" fill="#0A0A0C"/><circle cx="-19.9" cy="11.5" r="8.5" fill="#0A0A0C"/>
+          <path d="M0-40v6M34.6-20l-5.2 3M34.6 20l-5.2-3M0 40v-6M-34.6 20l5.2-3M-34.6-20l5.2 3" stroke="#0A0A0C" stroke-width="2.4" stroke-linecap="round"/>
+        </g>
+        <rect x="-42" y="-9.5" width="84" height="19" rx="4" fill="#0A0A0C" stroke="#45424C"/>
+        <text y="3.2" text-anchor="middle" fill="#FFF4DC" font-family="'IBM Plex Mono', ui-monospace, monospace" font-size="9.5">mixtape-hub</text>
+      </svg>
+      <figcaption class="core-stage" id="core-stage"><b>commit</b> · git tree pinned</figcaption>
+    </figure>
+    <div class="foot-r">
+      <p class="status"><b>Status</b>Early software by one developer. It works day to day; expect changes between versions.</p>
+      <p class="foot-links">Open source under the MIT licence · <a href="https://github.com/n0mahd/mixtape">Source on GitHub</a></p>
+    </div>
   </div>
 </footer>
+
+<div class="transport" id="transport" role="group" aria-label="Tape counter and tour" data-playing="false">
+  <span class="t-led" aria-hidden="true"></span>
+  <span class="t-count" id="t-count">00:00</span>
+  <span class="t-act" id="t-act">Act 1 · Record</span>
+  <button class="t-play" type="button" id="t-play" aria-pressed="false"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1l9 5-9 5z"/></svg><span>Play tour</span></button>
+  <span class="t-bar" aria-hidden="true"><i id="t-bar"></i></span>
+</div>
+
+<script>
+/* the tape engine: five continuous tapes measured against #tape, spring-damped scroll, reels, drift sweep, tour */
+(function () {
+  "use strict";
+  var d = document, root = d.documentElement;
+  var reduce = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  var NS = "http://www.w3.org/2000/svg";
+  var COL = ["#FF4436", "#FF8A1F", "#FFB800", "#3DBE7A", "#3EC6E0"];
+  var CREAM = "#FFF4DC";
+  function $(s, c) { return (c || d).querySelector(s); }
+  function $$(s, c) { return Array.prototype.slice.call((c || d).querySelectorAll(s)); }
+  function mk(tag, attrs, parent) { var e = d.createElementNS(NS, tag); for (var k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function sstep(a, b, x) { var t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+  function ease(t) { t = clamp(t, 0, 1); return t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+  function r1(n) { return Math.round(n * 10) / 10; }
+  var layer = $("#tape");
+  /* every measurement is relative to the tape layer itself, so page or iframe padding never shifts a tape */
+  function box(e) {
+    var r = e.getBoundingClientRect(), o = layer.getBoundingClientRect();
+    var x = r.left - o.left, y = r.top - o.top;
+    return { x: x, y: y, w: r.width, h: r.height, r: x + r.width, b: y + r.height, cx: x + r.width / 2, cy: y + r.height / 2 };
+  }
+
+  /* ---------- path builder: straight runs with filleted corners, cubic S-curves, arcs ----------
+     It writes the SVG "d" and, alongside, the exact geometry it drew, so arc-length tables cost nothing. */
+  function Path() { this.d = ""; this.c = []; this.pts = []; }
+  Path.prototype.pt = function (x, y, brk) { this.pts.push(x, y, brk ? 1 : 0); };
+  Path.prototype.M = function (x, y) { this.flush(); this.d += "M" + r1(x) + " " + r1(y); this.pt(x, y, 1); this.c = [{ x: x, y: y, r: 0 }]; return this; };
+  Path.prototype.L = function (x, y, r) { this.c.push({ x: x, y: y, r: r || 0 }); return this; };
+  Path.prototype.C = function (a, b, c, e, x, y) {
+    this.flush(); this.d += "C" + [a, b, c, e, x, y].map(r1).join(" ");
+    var x0 = this.c[0].x, y0 = this.c[0].y;
+    for (var k = 1; k <= 32; k++) { var t = k / 32, m = 1 - t; this.pt(m * m * m * x0 + 3 * m * m * t * a + 3 * m * t * t * c + t * t * t * x, m * m * m * y0 + 3 * m * m * t * b + 3 * m * t * t * e + t * t * t * y); }
+    this.c = [{ x: x, y: y, r: 0 }]; return this;
+  };
+  Path.prototype.arcPts = function (cx, cy, R, a0, da) { var n = Math.max(2, Math.ceil(Math.abs(da) / .06)); for (var k = 1; k <= n; k++) { var a = a0 + da * k / n; this.pt(cx + R * Math.cos(a), cy + R * Math.sin(a)); } };
+  Path.prototype.arc = function (cx, cy, R, a0, a1) {
+    this.flush();
+    var da = a1 - a0, n = Math.ceil(Math.abs(da) / (Math.PI * .99)), ex = 0, ey = 0;
+    for (var k = 1; k <= n; k++) { var a = a0 + da * k / n; ex = cx + R * Math.cos(a); ey = cy + R * Math.sin(a); this.d += "A" + r1(R) + " " + r1(R) + " 0 0 " + (da > 0 ? 1 : 0) + " " + r1(ex) + " " + r1(ey); }
+    this.arcPts(cx, cy, R, a0, da);
+    this.c = [{ x: ex, y: ey, r: 0 }]; return this;
+  };
+  Path.prototype.flush = function () {
+    var c = this.c, n = c.length;
+    for (var i = 1; i < n; i++) {
+      var p = c[i];
+      if (i < n - 1 && p.r > 0) {
+        var a = c[i - 1], q = c[i + 1];
+        var ux = p.x - a.x, uy = p.y - a.y, lu = Math.hypot(ux, uy);
+        var vx = q.x - p.x, vy = q.y - p.y, lv = Math.hypot(vx, vy);
+        if (lu > 1e-3 && lv > 1e-3) {
+          ux /= lu; uy /= lu; vx /= lv; vy /= lv;
+          var cr = ux * vy - uy * vx, th = Math.acos(clamp(ux * vx + uy * vy, -1, 1));
+          if (Math.abs(cr) > 1e-4 && th > 1e-3) {
+            var tn = Math.tan(th / 2), t = p.r * tn;
+            var lim = Math.min(i - 1 === 0 ? lu : lu / 2, i + 1 === n - 1 ? lv : lv / 2);
+            if (t > lim) t = lim;
+            var rr = t / tn, sg = cr > 0 ? 1 : -1;
+            var x1 = p.x - ux * t, y1 = p.y - uy * t, x2 = p.x + vx * t, y2 = p.y + vy * t;
+            this.d += "L" + r1(x1) + " " + r1(y1) + "A" + r1(rr) + " " + r1(rr) + " 0 0 " + (cr > 0 ? 1 : 0) + " " + r1(x2) + " " + r1(y2);
+            this.pt(x1, y1);
+            var ccx = x1 - uy * rr * sg, ccy = y1 + ux * rr * sg, a0 = Math.atan2(y1 - ccy, x1 - ccx), da = Math.atan2(y2 - ccy, x2 - ccx) - a0;
+            if (sg > 0) { while (da <= 0) da += 2 * Math.PI; } else { while (da >= 0) da -= 2 * Math.PI; }
+            this.arcPts(ccx, ccy, rr, a0, da);
+            continue;
+          }
+        }
+      }
+      this.d += "L" + r1(p.x) + " " + r1(p.y);
+      this.pt(p.x, p.y);
+    }
+    if (n) this.c = [c[n - 1]];
+  };
+  Path.prototype.end = function () { this.flush(); return this.d; };
+
+  /* a bundle route: offset the centre line by dd (miter), and keep every corner concentric */
+  function nrm(a, b) { var dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy) || 1; return [-dy / l, dx / l]; }
+  function offsetRoute(pts, dd) {
+    var out = [];
+    for (var i = 0; i < pts.length; i++) {
+      var p = pts[i], n1 = i > 0 ? nrm(pts[i - 1], p) : null, n2 = i < pts.length - 1 ? nrm(p, pts[i + 1]) : null, nx, ny, turn = 0;
+      if (n1 && n2) {
+        var k = 1 / (1 + n1[0] * n2[0] + n1[1] * n2[1]);
+        nx = (n1[0] + n2[0]) * k; ny = (n1[1] + n2[1]) * k;
+        turn = Math.sign(n1[1] * -n2[0] - -n1[0] * n2[1]);
+      } else { var nn = n1 || n2; nx = nn[0]; ny = nn[1]; }
+      out.push({ x: p.x + nx * dd, y: p.y + ny * dd, r: p.R ? Math.max(6, p.R - turn * dd) : 0 });
+    }
+    return out;
+  }
+  /* uniform arc-length table from the builder's points (moves add no length, like SVG dashes) */
+  function lutPts(a, step) {
+    var n = a.length / 3, cum = new Float64Array(n), L = 0;
+    for (var i = 1; i < n; i++) { if (!a[i * 3 + 2]) L += Math.hypot(a[i * 3] - a[i * 3 - 3], a[i * 3 + 1] - a[i * 3 - 2]); cum[i] = L; }
+    var m = Math.max(2, Math.ceil(L / step)), st = L / m, xs = new Float32Array(m + 1), ys = new Float32Array(m + 1), gap = new Uint8Array(m + 1), j = 1;
+    for (var k = 0; k <= m; k++) {
+      var sk = k * st;
+      while (j < n - 1 && (cum[j] < sk || a[j * 3 + 2])) j++;
+      var s0 = cum[j - 1], s1 = cum[j], t = s1 > s0 ? clamp((sk - s0) / (s1 - s0), 0, 1) : 1;
+      xs[k] = a[j * 3 - 3] + (a[j * 3] - a[j * 3 - 3]) * t; ys[k] = a[j * 3 - 2] + (a[j * 3 + 1] - a[j * 3 - 2]) * t;
+      if (k && Math.hypot(xs[k] - xs[k - 1], ys[k] - ys[k - 1]) > st * 2.5) gap[k] = 1;
+    }
+    return { L: L, n: m, step: st, xs: xs, ys: ys, gap: gap };
+  }
+  /* arc-length table for short curves (the braids) sampled with getPointAtLength; pulses read it every frame */
+  function lutOf(path, step) {
+    var L = path.getTotalLength(), n = Math.max(2, Math.ceil(L / step)), xs = new Float32Array(n + 1), ys = new Float32Array(n + 1), gap = new Uint8Array(n + 1);
+    for (var i = 0; i <= n; i++) { var pt = path.getPointAtLength(L * i / n); xs[i] = pt.x; ys[i] = pt.y; }
+    return { L: L, n: n, step: L / n, xs: xs, ys: ys, gap: gap };
+  }
+  var PT = { x: 0, y: 0, gap: false };
+  function at(t, s) {
+    s = clamp(s, 0, t.L); var f = s / t.step, i = Math.min(t.n - 1, Math.floor(f)), k = f - i;
+    PT.x = t.xs[i] + (t.xs[i + 1] - t.xs[i]) * k; PT.y = t.ys[i] + (t.ys[i + 1] - t.ys[i]) * k; PT.gap = !!t.gap[i + 1];
+    return PT;
+  }
+
+  /* ---------- the tape layer ---------- */
+  var gBase = mk("g", { fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" }, layer);
+  var gBraid = mk("g", { fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" }, layer);
+  var gAcc = mk("g", { fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" }, layer);
+  var gFx = mk("g", {}, layer);
+  var gPk = mk("g", { "font-family": "\"IBM Plex Mono\", ui-monospace, monospace", "font-size": "10.5" }, layer);
+  var strands = COL.map(function (c) {
+    return {
+      halo: mk("path", { stroke: c, "stroke-opacity": ".11" }, gBase),
+      base: mk("path", { stroke: c, "stroke-opacity": ".46" }, gBase),
+      glow: mk("path", { stroke: c, "stroke-opacity": ".24" }, gAcc),
+      acc: mk("path", { stroke: c }, gAcc),
+      core: mk("path", { stroke: CREAM, "stroke-opacity": ".55" }, gAcc),
+      head: (function () { var g = mk("g", { visibility: "hidden" }, gFx); mk("circle", { r: 9, fill: c, "fill-opacity": ".28" }, g); mk("circle", { r: 4.6, fill: c, "fill-opacity": ".6" }, g); mk("circle", { r: 2.2, fill: CREAM }, g); return g; })(),
+      comets: [], lut: null, drawn: -1, ds: -1
+    };
+  });
+  /* act 4, narrow layouts: each track's leader runs from its title, under the nearer tapes, to a node on its own tape */
+  var gTap = mk("g", { fill: "none" }), gNode = mk("g", {});
+  layer.insertBefore(gTap, gBase); layer.insertBefore(gNode, gFx);
+  var taps = COL.map(function (c) {
+    var a = mk("g", { "class": "tap", style: "color:" + c }, gTap), b = mk("g", { "class": "tap", style: "color:" + c }, gNode);
+    return { a: a, b: b, y: 0, ln: mk("line", {}, a), th: mk("circle", { "class": "th", r: 6 }, b), tn: mk("circle", { "class": "tn", r: 2.2, stroke: "#0F0E11", "stroke-width": 1.2 }, b) };
+  });
+  /* act 2: three braided branches, hub to each machine, and the packets that ride them */
+  var braids = [0, 1, 2].map(function () {
+    var g = mk("g", {}, gBraid);
+    return { g: g, glow: mk("path", { stroke: CREAM, "stroke-opacity": ".05" }, g), s: COL.map(function (c) { return mk("path", { stroke: c, "stroke-opacity": ".95" }, g); }), lut: null, amp: 5 };
+  });
+  function packet(label) {
+    var g = mk("g", { visibility: "hidden" }, gPk);
+    var o = { g: g, on: false };
+    mk("circle", { r: 10, fill: CREAM, "fill-opacity": ".16" }, g);
+    mk("circle", { r: 3.6, fill: CREAM }, g);
+    if (label) {
+      o.tag = mk("g", { transform: "translate(14 -10)" }, g);
+      mk("rect", { width: r1(label.length * 6.3 + 18), height: 20, rx: 10, fill: "#0A0A0C", stroke: CREAM, "stroke-opacity": ".55" }, o.tag);
+      o.text = mk("text", { x: 9, y: 13.6, fill: CREAM }, o.tag); o.text.textContent = label;
+    }
+    o.fit = function () { if (o.text) o.tag.firstChild.setAttribute("width", r1((o.text.getComputedTextLength() || o.text.textContent.length * 6.3) + 18)); };
+    return o;
+  }
+  var outPk = [packet(null), packet("update #12 · skills"), packet(null)];
+  var backPk = [packet("status · memory"), packet(null), packet(null)];
+  function slots(el, xs, sw) {
+    el.textContent = "";
+    xs.forEach(function (x, i) { var s = d.createElement("span"); s.style.cssText = "left:" + r1(x - sw / 2) + "px;width:" + sw + "px;background:" + COL[i]; el.appendChild(s); });
+  }
+
+  var G = null;
+  var S = { y: window.scrollY, v: 0, last: 0, t: 0, comet: 0, ra: 0 };
+
+  function layout() {
+    var W = root.clientWidth;
+    layer.style.height = "0px";
+    var H = Math.max(root.scrollHeight, d.body.scrollHeight);
+    layer.setAttribute("viewBox", "0 0 " + W + " " + H);
+    layer.setAttribute("width", W); layer.setAttribute("height", H);
+    layer.style.height = H + "px";
+
+    var narrow = W <= 900, phone = W <= 560;
+    var p = phone ? 4.5 : narrow ? 6 : 8, sw = phone ? 3 : narrow ? 4 : 5;
+    var wrapB = box($(".hero > .wrap")), grid = box($(".hero-grid"));
+    var gR = grid.r + (wrapB.r - grid.r) / 2;
+    var st = $$("#cass .st").map(box), lanes = $$(".lane").map(box);
+    var hub = box(hubEl), mach = mEls.map(box), desk = mach[1];
+    var card = box($("#matrix-card")), mx = box($("#matrix")), cols = box($("#cols")), reel = box($("#core"));
+    var chEls = $$("#cols .ch"), colB = chEls.map(box), heads = $$("#matrix thead th");
+    // wide: each tape runs down its channel's spine, through the ferrules the stylesheet places
+    var frX = $$("#cols .ch-fr:not(.ch-fr-b)").map(function (e) { return box(e).cx; }), tapX = [];
+    var rs = reel.w / 220, Rm = 46 * rs + sw / 2 + 2 * p, R0 = Rm - 2 * p;
+    var colBottom = 0; colB.forEach(function (c) { colBottom = Math.max(colBottom, c.b); });
+    var machB = 0; mach.forEach(function (m) { machB = Math.max(machB, m.b); });
+    var yA = colBottom + (narrow ? 22 : 26), yB = reel.cy - (Rm + 2 * p) - 16;
+    var runY = hub.y - (phone ? 36 : 46), plugX = hub.cx;
+    var mPlugX = box(heads[1]).x + 2 * p + 4, mExitX = card.r - 2 * p - 18, fanY = cols.y - 50;
+    // the tapes leave through the desktop's floor: straight down into the matrix when it sits below, else one jog
+    var drop = !narrow && mPlugX > desk.x + 3 * p + 14 && mPlugX < desk.r - 3 * p - 14;
+    var exX = drop ? mPlugX : desk.cx, jogY = narrow ? machB + (phone ? 34 : 40) : (machB + card.y) / 2;
+    var inX = [], outX = [], mInX = [], mOutX = [];
+
+    G = { W: W, H: H, heroY: lanes[4].b + 24, p: p, sw: sw, narrow: narrow, phone: phone, hub: hub, mach: mach, chips: [], acts: [], focus: [] };
+
+    strands.forEach(function (S5, i) {
+      /* pre: red rides on the reader's right going down (as it leaves the cassette);
+         post: after the hub, red rides on the left, so every horizontal run reads red on top
+         and the five columns read red to cyan, left to right */
+      var pre = (i - 2) * p, post = (2 - i) * p, P = new Path(), j;
+      var sx = st[i].r, sy = st[i].cy, lx = lanes[i].x - 10, ly = lanes[i].b - 4;
+      P.M(sx - 4, sy).L(sx + 12, sy);
+      var k = (lx - sx - 12) * .55;
+      P.C(sx + 12 + k, sy, lx - k, ly, lx, ly);
+      var R = Rm + post;
+      // act 1 -> act 2: one unbroken run down the right gutter past Plays on, over and into the top of Your hub
+      var o2 = offsetRoute([{ x: gR, y: ly }, { x: gR, y: runY, R: 54 }, { x: plugX, y: runY, R: 46 }, { x: plugX, y: hub.y + 8 }], pre);
+      P.L(o2[0].x, ly, 26);
+      for (j = 1; j < o2.length; j++) P.L(o2[j].x, o2[j].y, o2[j].r);
+      inX.push(o2[3].x - hub.x);
+      // the braids carry the update to the machines; the tapes come back out of the desktop's floor
+      if (!narrow) {
+        // act 3: down into the drift matrix's socket
+        var o3 = offsetRoute(drop ? [{ x: exX, y: desk.b - 8 }, { x: exX, y: card.y + 8 }]
+          : [{ x: exX, y: desk.b - 8 }, { x: exX, y: jogY, R: 36 }, { x: mPlugX, y: jogY, R: 36 }, { x: mPlugX, y: card.y + 8 }], post);
+        P.M(o3[0].x, o3[0].y);
+        for (j = 1; j < o3.length; j++) P.L(o3[j].x, o3[j].y, o3[j].r);
+        outX.push(o3[0].x - desk.x); mInX.push(o3[o3.length - 1].x - card.x);
+        // act 4: out of the matrix, down and west, each tape dropping through its ferrule into its channel's spine
+        var o4 = offsetRoute([{ x: mExitX, y: card.b - 8 }, { x: mExitX, y: fanY, R: 46 }, { x: cols.x - 60, y: fanY }], post);
+        P.M(o4[0].x, o4[0].y).L(o4[1].x, o4[1].y, o4[1].r);
+        mOutX.push(o4[0].x - card.x);
+        var colX = frX[i];
+        P.L(colX, o4[2].y, 24).L(colX, yA);
+        // converge onto the hub core and wind round it; outer wraps stop short of the inner feeds
+        var lx2 = reel.cx - R, k2 = (yB - yA) * .55;
+        P.C(colX, yA + k2, lx2, yB - k2, lx2, yB).L(lx2, reel.cy);
+        P.arc(reel.cx, reel.cy, R, Math.PI, i === 4 ? -Math.PI : -(Math.PI - Math.acos(R0 / R)) + .2);
+      } else {
+        // narrow: out under the desktop, across to the right gutter, down past drift and the hub cards, onto the core
+        var o3n = offsetRoute([{ x: exX, y: desk.b - 8 }, { x: exX, y: jogY, R: 30 }, { x: gR, y: jogY, R: 36 }, { x: gR, y: yA }], pre);
+        P.M(o3n[0].x, o3n[0].y);
+        for (j = 1; j < o3n.length; j++) P.L(o3n[j].x, o3n[j].y, o3n[j].r);
+        outX.push(o3n[0].x - desk.x); tapX.push(o3n[3].x);
+        var xn = o3n[3].x, rx = reel.cx + R, k3 = (yB - yA) * .55;
+        P.C(xn, yA + k3, rx, yB - k3, rx, yB).L(rx, reel.cy);
+        P.arc(reel.cx, reel.cy, R, 0, i === 4 ? 2 * Math.PI : 2 * Math.PI - Math.acos(R0 / R) - .2);
+      }
+      var dstr = P.end();
+      [S5.halo, S5.base, S5.glow, S5.acc, S5.core].forEach(function (e) { e.setAttribute("d", dstr); });
+      S5.halo.setAttribute("stroke-width", sw * 3.4); S5.base.setAttribute("stroke-width", sw);
+      S5.glow.setAttribute("stroke-width", sw * 2.6); S5.acc.setAttribute("stroke-width", sw); S5.core.setAttribute("stroke-width", Math.max(1, sw * .26));
+      S5.lut = lutPts(P.pts, 4); S5.drawn = -1; S5.ds = -1;
+      S5.comets.forEach(function (c) { gFx.removeChild(c.g); });
+      S5.comets = [];
+      if (!reduce) {
+        var nC = Math.max(2, Math.round(S5.lut.L / 620));
+        for (var c = 0; c < nC; c++) {
+          var g = mk("g", { visibility: "hidden" }, gFx);
+          S5.comets.push({ g: g, off: c * S5.lut.L / nC + i * 41,
+            tr: mk("path", { fill: "none", stroke: COL[i], "stroke-width": sw * 1.1, "stroke-opacity": ".55", "stroke-linecap": "round" }, g),
+            tr2: mk("path", { fill: "none", stroke: CREAM, "stroke-width": Math.max(1.2, sw * .42), "stroke-opacity": ".85", "stroke-linecap": "round" }, g),
+            h: mk("circle", { r: sw * 1.9, fill: COL[i], "fill-opacity": ".38" }, g),
+            k: mk("circle", { r: sw * .62, fill: CREAM }, g), on: false });
+        }
+      }
+      gFx.appendChild(S5.head);
+    });
+
+    // act 2: three twisting five-colour braids fan from the hub's floor to each machine's top
+    braids.forEach(function (B, b) {
+      var m = mach[b], bx0 = hub.cx, by0 = hub.b + 4, ex = m.cx, ey = m.y - 4, h = ey - by0;
+      B.glow.setAttribute("d", "M" + r1(bx0) + " " + r1(by0) + "C" + [bx0, by0 + h * .55, ex, ey - h * .55, ex, ey].map(r1).join(" "));
+      B.glow.setAttribute("stroke-width", phone ? 10 : 16);
+      B.lut = lutOf(B.glow, 3); B.amp = phone ? 3 : 5;
+      B.s.forEach(function (e) { e.setAttribute("stroke-width", phone ? 1.5 : 2.2); });
+    });
+    outPk.concat(backPk).forEach(function (o) { o.fit(); });
+
+    // sockets where the tapes plug into the hub, leave the desktop and plug into the matrix
+    slots($("#hub-in"), inX, sw); slots($("#desk-out"), outX, sw);
+    slots($("#mx-in"), mInX, sw); slots($("#mx-out"), mOutX, sw);
+
+    // act 4, narrow: each track's leader, from the end of its title across to its own tape in the gutter
+    var lo = layer.getBoundingClientRect();
+    taps.forEach(function (T5, i) {
+      var vis = narrow ? "visible" : "hidden";
+      T5.a.setAttribute("visibility", vis); T5.b.setAttribute("visibility", vis);
+      if (!narrow) return;
+      var rg = d.createRange(); rg.selectNodeContents($(".ch-h", chEls[i]));
+      var rs = rg.getClientRects(), lr = rs[rs.length - 1];
+      var y = Math.round(lr.top - lo.top + lr.height / 2) + .5, x0 = lr.right - lo.left + 12, x1 = tapX[i];
+      T5.y = y;
+      T5.ln.setAttribute("x1", r1(x0)); T5.ln.setAttribute("x2", r1(x1)); T5.ln.setAttribute("y1", y); T5.ln.setAttribute("y2", y);
+      [T5.th, T5.tn].forEach(function (e) { e.setAttribute("cx", r1(x1)); e.setAttribute("cy", y); });
+      T5.tn.setAttribute("r", phone ? 1.9 : 2.3); T5.th.setAttribute("r", phone ? 5 : 6.5);
+    });
+    // channels light as the tape reaches them; the wide console sweeps left to right as it scrolls past
+    G.chips = chEls.map(function (el, i) { var b = colB[i]; return { el: el, tap: taps[i], y: narrow ? taps[i].y : b.y + b.h * (.16 + .13 * i), lit: null }; });
+    G.acts = $$("section.act").map(function (el) { return { name: el.getAttribute("data-act"), y: box(el).y }; });
+    G.focus = [hub.cy + 120, card.cy, cols.cy, reel.cy];
+    G.card = card;
+    // drift matrix: which machine column each cell sits in, and where the rail starts
+    G.mx = mx;
+    $$("#matrix .t").forEach(function (el, i) { DR.cells[i].cx = box(el).cx - mx.x; });
+    G.colStart = box(heads[1]).x - mx.x - 12; G.colEnd = box(heads[3]).r - mx.x - 12;
+    G.mxOff = mx.x - card.x - 1;
+    G.railL = narrow ? null : mInX[0] - sw / 2 - 1;
+    rail.style.display = narrow ? "none" : "";
+    if (!narrow) rail.style.left = r1(G.railL) + "px";
+    // hub core: wide layouts wind counter-clockwise from the left, narrow ones clockwise from the right
+    G.wind = narrow ? 1 : -1;
+    coreDir.setAttribute("transform", narrow ? "" : "scale(-1 1)");
+    render(0, true);
+  }
+
+  /* ---------- act 2: pick a capability, sign it, braid it down to every machine, report back ---------- */
+  var hubEl = $("#hub"), pk = $("#pk"), pkT = $(".pk-t", pk), pkN = $(".pk-n", pk), syncNote = $("#sync-note"), syncBtn = $("#sync-btn");
+  var capEls = $$(".hcap"), capTg = capEls.map(function (c) { return $(".tg", c); }), stepEls = $$("#steps li"), uN = $("#steps .u-n");
+  var mEls = $$(".machine"), mSt = mEls.map(function (m) { return $(".m-st", m); }), mC = mEls.map(function (m) { return $(".m-c", m); }),
+    mS = mEls.map(function (m) { return $(".m-s", m); }), mAg = mEls.map(function (m) { return $(".m-ag", m); });
+  var CAPS = [{ k: "skills", m: "skills" }, { k: "instructions", m: "instructions" }, { k: "memory", m: "memory" }, { k: "hooks", m: "hooks" }, { k: "MCP servers", m: "MCPs" }];
+  var ORDER = [0, 1, 3, 4, 2];          /* the auto cycle: skills, instructions, hooks, MCP servers, memory */
+  var TG = { rest: "in step", edited: "edited", signed: "signed", synced: "in step" };
+  var HB = { state: "wait", n: 12, cap: 0, pos: 0, u: 0, ed: 0, idle: 0, left: 5, auto: !reduce, arrived: [true, true, true], back: 0, burst: 0 };
+  function setCap(i, s) { capEls[i].setAttribute("data-s", s); capTg[i].textContent = TG[s]; }
+  function setPk(state, n, ci) { pk.setAttribute("data-state", state); pkT.textContent = state === "signed" ? "Signed" : "Tap to sign"; pkN.textContent = "update #" + n + " · " + CAPS[ci].k; }
+  function setStep(k) { stepEls.forEach(function (li, i) { if (i === k - 1) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current"); }); }
+  function setM(i, ci, s) { mSt[i].className = "m-st c" + (ci + 1); mC[i].textContent = CAPS[ci].m; mS[i].textContent = s; }
+  /* edit: the row lights on the hub and waits a beat for the passkey tap */
+  function fire(ci, user) {
+    if (user) HB.auto = false;
+    if (HB.state !== "wait") HB.n++;
+    HB.cap = ci; HB.pos = (ORDER.indexOf(ci) + 1) % 5; HB.state = "edit"; HB.ed = 0;
+    capEls.forEach(function (c, i) { setCap(i, i === ci ? "edited" : "rest"); });
+    setPk("tap", HB.n, ci); setStep(1); uN.textContent = HB.n;
+    syncNote.textContent = "edited " + CAPS[ci].k + " · update #" + HB.n;
+    if (reduce) sign();
+  }
+  /* sign: one tap, then the packet rides all three braids at once */
+  function sign() {
+    HB.state = "run"; HB.u = 0; HB.arrived = [false, false, false]; HB.burst = 1;
+    setCap(HB.cap, "signed"); setPk("signed", HB.n, HB.cap); setStep(2);
+    syncNote.textContent = "sending update #" + HB.n + " · " + CAPS[HB.cap].k;
+    mEls.forEach(function (m, i) { m.setAttribute("data-state", "sync"); setM(i, HB.cap, "syncing"); });
+    if (reduce) { mEls.forEach(function (m, i) { arrive(i); }); finish(); }
+  }
+  function arrive(i) {
+    HB.arrived[i] = true;
+    var m = mEls[i]; m.setAttribute("data-state", "ok"); setM(i, HB.cap, "in step");
+    if (!reduce) {
+      m.classList.add("hit"); setTimeout(function () { m.classList.remove("hit"); }, 700);
+      mAg[i].classList.remove("go"); void mAg[i].offsetWidth; mAg[i].classList.add("go");
+    }
+  }
+  function finish() {
+    HB.state = "idle"; HB.idle = 0;
+    setCap(HB.cap, "synced"); setStep(4);
+    var nx = ORDER[HB.pos];
+    setPk("tap", HB.n + 1, nx);
+    syncNote.textContent = "3/3 in step · next: update #" + (HB.n + 1) + " · " + CAPS[nx].k;
+  }
+  function memFlash() { var r = capEls[2]; r.classList.remove("flash"); void r.offsetWidth; r.classList.add("flash"); }
+  function next() { fire(ORDER[HB.pos], true); }
+  syncBtn.addEventListener("click", function () { syncBtn.classList.add("spin"); setTimeout(function () { syncBtn.classList.remove("spin"); }, 650); next(); });
+  pk.addEventListener("click", function () { next(); });
+  capEls.forEach(function (c, i) { c.addEventListener("click", function () { fire(i, true); }); });
+
+  /* ---------- act 3: the sweep ---------- */
+  var DR = { mode: "auto", key: "", bx: 0, cells: $$("#matrix .t").map(function (el) { return { el: el, cls: el.className, txt: el.textContent, w: el.getAttribute("data-w"), ok: /\bcur\b/.test(el.className), on: null, cx: 0 }; }) };
+  var mcard = $("#matrix-card"), beam = $("#beam"), rail = $("#rail"), capT = $("#cap-t"), follow = $("#follow"), segs = $$(".seg button");
+  var CAP = { without: "Drifting copies, missing scripts and raw keys on disk.", part: "Verifying signed update and writing native files.", "with": "One source, current everywhere. Keys stay in the hub keystore." };
+  function setCell(c, on, anim) {
+    if (c.on === on) return; c.on = on;
+    if (on) { c.el.className = "t cur" + (anim && !c.ok && !reduce ? " snap" : ""); c.el.textContent = c.w; }
+    else { c.el.className = c.cls; c.el.textContent = c.txt; }
+  }
+  function caption() {
+    var k = 0, base = 0; DR.cells.forEach(function (c) { if (c.on) k++; if (c.ok) base++; });
+    var state = k === DR.cells.length ? "with" : k <= base ? "without" : "part";
+    if (state !== DR.key) { DR.key = state; capT.textContent = CAP[state]; mcard.setAttribute("data-state", state); }
+  }
+  function setRail(bx) { DR.bx = bx; if (G && G.railL !== null) rail.style.width = r1(Math.max(0, G.mxOff + bx + 12 - G.railL)) + "px"; }
+  function setMode(m) {
+    DR.mode = m;
+    segs.forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-v") === m)); });
+    follow.setAttribute("data-on", String(m === "auto"));
+    follow.textContent = m === "auto" ? "following your scroll" : "↺ follow scroll again";
+    if (m !== "auto") {
+      beam.style.setProperty("--bo", 0);
+      DR.cells.forEach(function (c) { setCell(c, m === "with" || c.ok, true); });
+      if (G) setRail(m === "with" ? G.colEnd : G.colStart);
+      caption();
+    } else render(0, true);
+  }
+  segs.forEach(function (b) { b.addEventListener("click", function () { setMode(b.getAttribute("data-v")); }); });
+  follow.addEventListener("click", function () { setMode("auto"); });
+
+  /* ---------- reels: the cassette's two, and the hub core ---------- */
+  var heroReels = $$("#cass .reel"), packL = $("#cass .pack-l"), packR = $("#cass .pack-r");
+  var coreHub = $("#core .core-hub"), coreDir = $("#core .core-dir"), coreTicks = $("#core .core-ticks"), ringT = $$("#core .rs"), coreStage = $("#core-stage");
+  for (var q = 0; q < 12; q++) mk("path", { d: "M103.3 -2.2L108.7 -2.2L106 2.6Z", transform: "rotate(" + (q * 30 + 15) + ")" }, coreTicks);
+  var STAGES = [["commit", "git tree pinned"], ["sign", "passkey verified"], ["sync", "machines updated"]], stage = -1;
+  function setStage(n) {
+    if (n === stage) return; stage = n;
+    ringT.forEach(function (t, i) { t.setAttribute("class", "rs" + (i === n ? " on" : "")); });
+    coreStage.innerHTML = "<b>" + STAGES[n][0] + "</b> · " + STAGES[n][1];
+  }
+  if (reduce) { ringT.forEach(function (t) { t.setAttribute("class", "rs on"); }); coreStage.textContent = "commit · sign · sync"; }
+
+  /* ---------- transport: tape counter + tour ---------- */
+  var tp = $("#transport"), tCount = $("#t-count"), tAct = $("#t-act"), tBar = $("#t-bar"), tPlay = $("#t-play");
+  var T = { on: false, rew: false, y: 0, hold: 0 };
+  var PLAY = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1l9 5-9 5z"/></svg><span>Play tour</span>';
+  var PAUSE = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1h3v10H2zM7 1h3v10H7z"/></svg><span>Pause</span>';
+  function setPlay(on) { T.on = on; tp.setAttribute("data-playing", String(on)); tPlay.setAttribute("aria-pressed", String(on)); tPlay.innerHTML = on ? PAUSE : PLAY; }
+  function stopTour() { if (T.on) setPlay(false); }
+  tPlay.addEventListener("click", function () {
+    if (T.on) { stopTour(); return; }
+    var max = Math.max(0, G.H - window.innerHeight);
+    T.y = window.scrollY; T.rew = T.y >= max - 4; T.hold = 0; setPlay(true);
+  });
+  window.addEventListener("wheel", stopTour, { passive: true });
+  window.addEventListener("touchstart", stopTour, { passive: true });
+  window.addEventListener("keydown", function (e) { if (e.target !== tPlay && /^(ArrowDown|ArrowUp|PageDown|PageUp|Home|End| |Spacebar)$/.test(e.key)) stopTour(); });
+  window.addEventListener("pointerdown", function (e) { if (!tp.contains(e.target)) stopTour(); });
+  function stepTour(dt) {
+    var vh = window.innerHeight, max = Math.max(0, G.H - vh);
+    if (T.rew) { T.y -= Math.max(1600, T.y * 2.6) * dt; if (T.y <= 0) { T.y = 0; T.rew = false; T.hold = .6; } }
+    else if (T.hold > 0) T.hold -= dt;
+    else {
+      var mid = T.y + vh * .5, slow = 1;
+      G.focus.forEach(function (f) { slow = Math.min(slow, .34 + .66 * sstep(40, 340, Math.abs(mid - f))); });
+      T.y += 105 * slow * dt;
+      if (T.y >= max) { T.y = max; window.scrollTo({ top: T.y, behavior: "instant" }); stopTour(); return; }
+    }
+    window.scrollTo({ top: T.y, behavior: "instant" });
+  }
+
+  /* ---------- one frame ---------- */
+  var lastCount = "", lastAct = "";
+  function render(dt, force) {
+    if (!G) return;
+    var vh = window.innerHeight, sy = S.y, max = Math.max(1, G.H - vh), prog = clamp(sy / max, 0, 1), vel = clamp(S.v, -3200, 3200);
+    var top = window.scrollY - 60, bot = window.scrollY + vh + 60;
+    S.comet += (130 + vel * .9) * dt;
+    S.ra += (64 + vel * .5) * dt;
+
+    // tapes: vivid where the record head has passed, a calm baseline ahead of it
+    var thr = reduce ? 1e9 : Math.max(G.heroY, sy + vh * .72 + Math.pow(prog, 4) * vh * .7);
+    strands.forEach(function (S5, i) {
+      var t = S5.lut, n = t.n, idx = n;
+      for (var j = 0; j <= n; j++) { if (t.ys[j] > thr) { idx = j; break; } }
+      var goal = idx >= n ? t.L : idx * t.step;
+      // ease toward the goal so a long horizontal run sweeps in rather than popping
+      S5.ds = (S5.ds < 0 || force || reduce) ? goal : S5.ds + (goal - S5.ds) * Math.min(1, dt * 7);
+      var drawn = Math.abs(goal - S5.ds) < .5 ? goal : S5.ds;
+      if (force || Math.abs(drawn - S5.drawn) > .5) {
+        S5.drawn = drawn;
+        var da = drawn < 1 ? "0 " + r1(t.L + 50) : r1(drawn) + " " + r1(t.L + 50), vis = drawn < 1 ? "hidden" : "visible";
+        [S5.glow, S5.acc, S5.core].forEach(function (e) { e.setAttribute("stroke-dasharray", da); e.setAttribute("visibility", vis); });
+      }
+      var hp = at(t, drawn), showHead = !reduce && drawn < t.L - 2 && !hp.gap && hp.y > top && hp.y < bot;
+      S5.head.setAttribute("visibility", showHead ? "visible" : "hidden");
+      if (showHead) { var pul = 1 + Math.sin(S.t * 6 + i) * .18; S5.head.setAttribute("transform", "translate(" + r1(hp.x) + " " + r1(hp.y) + ") scale(" + pul.toFixed(2) + ")"); }
+      S5.comets.forEach(function (c) {
+        var s = ((c.off + S.comet) % t.L + t.L) % t.L, q = at(t, s), on = s < drawn - 6 && !q.gap && q.y > top && q.y < bot;
+        if (on !== c.on) { c.on = on; c.g.setAttribute("visibility", on ? "visible" : "hidden"); }
+        if (!on) return;
+        var tl = G.sw * 15, d1 = "", d2 = "", brk = false;
+        for (var u = tl; u >= 0; u -= 7) {
+          var ss = s - (vel < -200 ? -u : u); if (ss < 0 || ss > t.L) continue;
+          var w = at(t, ss); if (w.gap) { brk = true; continue; }
+          d1 += (d1 === "" || brk ? "M" : "L") + r1(w.x) + " " + r1(w.y); brk = false;
+          if (u <= tl * .45) d2 += (d2 === "" ? "M" : "L") + r1(w.x) + " " + r1(w.y);
+        }
+        var hq = at(t, s);
+        c.tr.setAttribute("d", d1 || "M0 0"); c.tr2.setAttribute("d", d2 || "M0 0");
+        c.h.setAttribute("cx", r1(hq.x)); c.h.setAttribute("cy", r1(hq.y)); c.k.setAttribute("cx", r1(hq.x)); c.k.setAttribute("cy", r1(hq.y));
+      });
+    });
+
+    // reels: spin with scroll velocity; scroll up rewinds. The hub core takes the tape up.
+    if (!reduce) {
+      heroReels.forEach(function (g) { g.setAttribute("transform", "rotate(" + (S.ra % 360).toFixed(1) + " " + g.getAttribute("data-cx") + " " + g.getAttribute("data-cy") + ")"); });
+      coreHub.setAttribute("transform", "rotate(" + ((S.ra * G.wind) % 360).toFixed(1) + ")");
+      var tk = ((S.ra * .3) % 360 + 360) % 360;
+      coreTicks.setAttribute("transform", "rotate(" + tk.toFixed(1) + ")");
+      setStage(Math.floor(tk / 120) % 3);
+    }
+    packL.setAttribute("r", (14 - 3.6 * prog).toFixed(2)); packR.setAttribute("r", (10.4 + 3.6 * prog).toFixed(2));
+
+    // act 2: hub glow, one pulse at a time down the braids, status and memory riding back up
+    var hubOn = G.hub.y < bot + 200 && G.mach[0].b > top - 200;
+    var lit = 1 - clamp(Math.abs(G.hub.cy - (sy + vh * .5)) / (vh * .7), 0, 1);
+    hubEl.style.setProperty("--lit", lit.toFixed(2));
+    if (HB.state === "wait" && G.hub.cy < sy + vh * .62) { HB.left--; fire(ORDER[0], false); }
+    if (!reduce) {
+      if (HB.state === "edit") { HB.ed += dt; if (HB.ed > .6) sign(); }
+      if (HB.state === "run") {
+        HB.u += dt / 2.6;
+        if (HB.u > .14) setStep(3);
+        for (var b = 0; b < 3; b++) if (!HB.arrived[b] && HB.u - b * .07 >= .9) arrive(b);
+        if (HB.u > 1.3) finish();
+      }
+      // on arrival the hub cycles once through all five capabilities, then waits for a tap
+      if (HB.state === "idle" && HB.auto && HB.left > 0 && hubOn) { HB.idle += dt; if (HB.idle > 1.5) { HB.left--; fire(ORDER[HB.pos], false); } }
+    }
+    if (hubOn || force) {
+      var prevBack = HB.back;
+      if (!reduce) HB.back = (HB.back + dt / 3.4) % 1;
+      if (!reduce && HB.back < prevBack) memFlash();
+      HB.burst = Math.max(0, HB.burst - dt * .8);
+      var tw = reduce ? 0 : S.t * (1.4 + HB.burst * 5), cap = CAPS[HB.cap].k;
+      var lbl = (G.phone ? "#" : "update #") + HB.n + " · " + cap;
+      braids.forEach(function (B, b) {
+        var t = B.lut, N = 40, ds = ["", "", "", "", ""];
+        for (var j = 0; j <= N; j++) {
+          var s = t.L * j / N, q0 = at(t, Math.max(0, s - 2)), x0 = q0.x, y0 = q0.y, q1 = at(t, Math.min(t.L, s + 2)), tx = q1.x - x0, ty = q1.y - y0, tl = Math.hypot(tx, ty) || 1;
+          var nx = -ty / tl, ny = tx / tl, c = at(t, s), f = j / N, w = Math.pow(Math.sin(Math.PI * f), .85);
+          for (var k = 0; k < 5; k++) {
+            var off = (k - 2) * 1.5 * (1 - w) + B.amp * Math.sin(Math.PI * 2 * 1.5 * f + k * 1.2566 + tw + b * .9) * w;
+            ds[k] += (j ? "L" : "M") + r1(c.x + nx * off) + " " + r1(c.y + ny * off);
+          }
+        }
+        B.s.forEach(function (e, k) { e.setAttribute("d", ds[k]); });
+        B.g.setAttribute("opacity", (.55 + .45 * lit).toFixed(2));
+        // outbound: the signed update rides down, named for the capability it carries; it waits at the hub until signed
+        var so;
+        if (reduce) so = .3;
+        else if (HB.state === "run") so = ease(clamp((HB.u - b * .07) / .9, 0, 1));
+        else so = HB.state === "wait" || HB.state === "edit" ? .1 : -1;
+        var showO = so >= 0 && so < .995 && (HB.state === "run" || b === 1);
+        place(outPk[b], t, so * t.L, showO, HB.state === "run" || reduce ? lbl : lbl + " · tap");
+        // return: status and memory ride back up
+        var sb = reduce ? .72 : 1 - ((HB.back + b * .27) % 1);
+        place(backPk[b], t, sb * t.L, sb > .04 && sb < .96, null);
+      });
+    }
+
+    // act 3: the five-stripe beam, fed by the tapes along its rail, sweeps the matrix as you scroll
+    if (DR.mode === "auto") {
+      var pr = reduce ? (G.card.cy < sy + vh * .6 ? 1 : 0) : clamp((sy + vh * .64 - G.card.y) / (vh * .48), 0, 1);
+      var bx = G.colStart + (G.colEnd - G.colStart) * pr;
+      beam.style.setProperty("--bx", r1(bx) + "px");
+      beam.style.setProperty("--bo", reduce ? 0 : (sstep(0, .04, pr) * (1 - sstep(.96, 1, pr))).toFixed(2));
+      setRail(reduce ? (pr ? G.colEnd : G.colStart) : bx);
+      DR.cells.forEach(function (c) { setCell(c, c.ok || (pr > 0 && c.cx < bx + 12), !force); });
+      caption();
+    }
+
+    // act 4: channels and their leaders light as the tape reaches them
+    G.chips.forEach(function (c) {
+      var on = c.y < thr; if (on === c.lit) return;
+      c.lit = on; c.el.classList.toggle("lit", on);
+      var k = on ? "tap on" : "tap"; c.tap.a.setAttribute("class", k); c.tap.b.setAttribute("class", k);
+    });
+
+    // counter: 00:00 to 01:30 across the page, and the act in view
+    var secs = Math.round(prog * 90), txt = ("0" + Math.floor(secs / 60)).slice(-2) + ":" + ("0" + secs % 60).slice(-2);
+    if (txt !== lastCount) { lastCount = txt; tCount.textContent = txt; }
+    var act = G.acts[0].name; G.acts.forEach(function (a) { if (a.y <= sy + vh * .45) act = a.name; });
+    if (act !== lastAct) { lastAct = act; tAct.textContent = act; }
+    tBar.style.setProperty("--tp", prog.toFixed(3));
+  }
+
+  function place(o, t, s, show, label) {
+    if (show !== o.on) { o.on = show; o.g.setAttribute("visibility", show ? "visible" : "hidden"); }
+    if (!show) return;
+    var q = at(t, s);
+    o.g.setAttribute("transform", "translate(" + r1(q.x) + " " + r1(q.y) + ")");
+    if (o.text && label && o.text.textContent !== label) {
+      o.text.textContent = label; o.fit();
+    }
+  }
+
+  /* ---------- loop: spring-damped scroll, 60fps ---------- */
+  function frame(now) {
+    var dt = S.last ? Math.min(.05, (now - S.last) / 1000) : .016; S.last = now; S.t += dt;
+    if (T.on) stepTour(dt);
+    var target = window.scrollY, k = 150, c = 2 * Math.sqrt(k);
+    S.v += (k * (target - S.y) - c * S.v) * dt; S.y += S.v * dt;
+    if (Math.abs(target - S.y) < .05 && Math.abs(S.v) < .5) { S.y = target; S.v = 0; }
+    render(dt, false);
+    requestAnimationFrame(frame);
+  }
+
+  var queued = false;
+  function relayout() { if (queued) return; queued = true; requestAnimationFrame(function () { queued = false; layout(); }); }
+  layout();
+  if (reduce) {
+    window.addEventListener("scroll", function () { if (queued) return; queued = true; requestAnimationFrame(function () { queued = false; S.y = window.scrollY; render(0, false); }); }, { passive: true });
+  } else requestAnimationFrame(frame);
+  window.addEventListener("resize", relayout);
+  if (window.ResizeObserver) new ResizeObserver(relayout).observe(d.body);
+  window.addEventListener("load", layout);
+  if (d.fonts && d.fonts.ready) d.fonts.ready.then(layout);
+})();
+</script>
 
 <script>
 (function () {

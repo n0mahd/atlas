@@ -9,70 +9,82 @@ domain). Brand spec: `documents/design.md`.
 Plain, short and confident. Say what Mixtape does in ordinary words a non-technical owner
 would use: changes reach machines as "updates", never "releases". No hype words (*seamless,
 supercharge, unlock, effortless, magic*), no exclamation marks. A light music nod is welcome
-("on the tape", "one mix", "record once, play everywhere") but at most one per section, and
-never in place of saying what something does.
+("on the tape", "record once, play everywhere") but at most one per section, and never in place
+of saying what something does.
 
 The retro style lives in the hero (emblem, `MIXTAPE` wordmark in Alfa Slab One, the red
-tagline, faint scanlines) and in the five stripes. Everything else is calm Inter on a dark
-ground. All caps only for the wordmark and the tagline.
+tagline, faint scanlines), the five scroll-linked cassette ribbons, and the rotating `mixtape-hub`
+core in the footer. Everything else is calm Inter and IBM Plex Mono on a dark ground. All caps
+only for the wordmark and the tagline.
 
 ---
 
 ## Metadata
 
-- **Title tag:** `Mixtape: configure your AI agents once for every machine`
-- **Meta description:** `Mixtape keeps your agents' skills, instructions, memory, hooks and MCP servers in one git repo on your own hub, and carries them to every agent on every machine.`
+- **Title tag:** `Mixtape: one setup for every AI agent, on every machine`
+- **Meta description:** `Self-hosted git hub for your AI agents' skills, instructions, memory, hooks and MCP servers. Passkey-signed updates, written to each agent's own files.`
 - **Sharing:** canonical and `og:url` `https://mixtapeai.dev/`; `og:image` `https://mixtapeai.dev/logo-512.png`
   (the emblem, 512×512) with a `summary` Twitter card.
 
-## 1. Hero
+## 1. Hero (Act 1 · Record)
 
-- **Wordmark:** `MIXTAPE`
+- **Header:** cassette mark + `MIXTAPE` wordmark · links `How it works`, `Drift`, `The Hub`, `GitHub`
 - **Tagline:** `RECORD ONCE · PLAY EVERYWHERE`
-- **Lede:** `Mixtape keeps your AI agents' skills, instructions, memory, hooks and MCP servers in one git repo on your own hub, and carries them to every agent on every machine.`
-- **Buttons:** `View on GitHub` (with the live star count), `How it works` (jumps to the section)
+- **Heading:** `One setup for every AI agent, on every machine.`
+- **Subhead:** `One git repo on your own hub, written into each agent's own files.`
+- **Buttons:** `View on GitHub` (with the live star count), `How it works` (jumps to Act 2)
+- **Trust strip:** `Self-hosted` · `Git-backed` · `Passkey-signed` · `Works offline`
+- **Cassette & five ribbon lanes** (colours from `documents/design.md`, fixed top-to-bottom order):
+  1. **Skills** (red) · `SKILL.md`
+  2. **Instructions** (orange) · `AGENTS.md`
+  3. **Memory** (amber) · `memory/`
+  4. **Hooks** (green) · `hooks/`
+  5. **MCP servers** (cyan) · `mcp.toml`
+- **Plays on dock (above the fold):** Claude Code, Codex, Cursor, OpenCode, Gemini CLI, Copilot CLI,
+  Antigravity, Pi, T3 Code, Conductor, Grok Build, Amp, Muse, Kiro, Herdr.
 
-## 2. On the tape (the five stripes)
+## 2. How an update travels (Act 2 · Hub sync)
 
-- **Heading:** `Five things every agent needs`
-- **Intro:** `Each has its own stripe on the cassette. Mixtape keeps one copy of each and writes it into every agent's own files.`
-- Rows, in stripe order (colours from `documents/design.md`):
-  1. **Skills** (red): `The playbooks an agent loads for a task, such as reviewing a pull request.`
-  2. **Instructions** (orange): `The standing rules each agent reads first, such as AGENTS.md and CLAUDE.md.`
-  3. **Memory** (amber): `What your agents have learned about you and your projects, kept between sessions.`
-  4. **Hooks** (green): `Commands that run at set moments, such as a session starting, with the scripts they call.`
-  5. **MCP servers** (cyan): `The tools your agents connect to. Their keys stay in the hub's keystore, never in git.`
-
-## 3. The difference
-
-- **Heading:** `Copies drift. One source doesn't.`
-- **Before:** `Without Mixtape` · `skill: review-pr` · caption `Seven copies, five versions, eight gaps.`
-- **After:** `With Mixtape` · `skill: review-pr` · caption `One source, current everywhere.`
-- Grid: columns Laptop, Desktop, Server; rows Claude Code, Codex, OpenCode, Pi, Antigravity.
-  Before has mixed versions (`v4`, `v3`, `v2`, `v1`, `edited`) and 8 gaps; after is `v4` in all 15 cells.
-
-## 4. How it works
-
+- **Eyebrow:** `how an update travels`
 - **Heading:** `Record once, play everywhere`
-- **01 Edit:** `Change anything in one web app on your own hub. Every save is a git commit.`
-- **02 Sign:** `One passkey tap approves each update before it leaves the hub.`
-- **03 Play:** `Each machine pulls the update and writes it into its agents' own files.`
+- **Lede:** `Edit on your hub, sign once, and sync every installed agent on every machine.`
+- **Four beats:**
+  - `01` **Edit:** `Pick a capability on your hub. Every save is a git commit.` (`git commit · staged on hub`)
+  - `02` **Sign:** `One passkey tap approves the update before it leaves.` (`passkey signed · update #12`)
+  - `03` **Sync:** `Each machine pulls it and writes every installed agent's own files.` (`Tailscale pull → native paths`)
+  - `04` **Report:** `Machines report back and send new memory home.` (`3/3 in step · 0 faults`)
+- **Interactive braided hub exhibit:** `Your hub` lists all five clickable capabilities (`Skills`,
+  `Instructions`, `Memory`, `Hooks`, `MCP servers`) plus `Tap to sign` and `Trigger sync pulse`.
+  Three twisting 5-colour braids carry signed capability packets out to `Laptop`, `Desktop`, and
+  `Server` (with agent marks and `+ more` counts) while `status · memory` packets return upward.
 
-## 5. Guarantees
+## 3. Five capabilities, three machines (Act 3 · Drift)
 
-- **Heading:** `Safe to leave running`
-- **Works offline:** `Agents read local copies. If the hub is down, nothing stops.`
-- **Only its own entries:** `Mixtape changes the entries it manages. Your hand edits stay.`
-- **No secrets in git:** `MCP keys live in the hub's keystore.`
-- **Plain files:** `Markdown and TOML in git. Every change can be undone.`
+- **Eyebrow:** `five capabilities · three machines`
+- **Heading:** `Copies drift. One source doesn't.`
+- **Lede:** `Skills, instructions, memory, hooks and MCP servers across three machines.`
+- **Toggle:** `Without Mixtape` / `With Mixtape` (plus scroll-linked scanner sweep)
+- **5×3 matrix** (rows: Skills `SKILL.md`, Instructions `AGENTS.md`, Memory `memory/`, Hooks `hooks/`,
+  MCP servers `mcp.toml`; columns: `Laptop`, `Desktop`, `Server`):
+  - **Without:** mixed versions, stale/edited files, split/empty memory, missing hooks, raw keys on disk · caption `Drifting copies, missing scripts and raw keys on disk.`
+  - **With:** `v4`, `synced`, `active`, `gateway` across all 15 cells · caption `One source, current everywhere. Keys stay in the hub keystore.`
 
-## 6. Works with
+## 4. What is a Hub? (Act 4 · Hub)
 
-- **Heading:** `One mix, every agent`
-- Claude Code, Codex, OpenCode, Pi, Antigravity, T3 Code, Conductor, Grok Build, Amp, Muse,
-  Herdr, and more.
+- **Eyebrow:** `the hub`
+- **Heading:** `What is a Hub?`
+- **Lede:** `Whichever machine you pick to hold your source of truth and run your shared MCP servers. No cloud account — every other machine syncs with it.`
+- **Five ribbon-wired channels:**
+  1. `01` **Any machine you pick:** `Run it on a home box, desktop, or small VPS. Always private on your own network.`
+  2. `02` **One source of truth:** `Keeps your skills, rules, memory, and hooks in one git repo you can edit or undo anytime.`
+  3. `03` **Approved by you:** `Every update waits for a quick passkey tap before leaving the hub.`
+  4. `04` **Syncs every machine:** `Laptops, desktops, and servers pull updates automatically — and keep working offline.`
+  5. `05` **Holds your MCPs:** `Runs shared MCP servers on the hub and keeps their API keys locked away, never in git.`
 
-## 7. Status and footer
+## 5. Hub core, status and footer
 
+- **Brand sign-off:** cassette mark, `MIXTAPE`, `RECORD ONCE · PLAY EVERYWHERE`,
+  `One tape loop keeps every machine current while keys never leave the hub.`
+- **Rotating hub core:** `mixtape-hub` · `commit · sign · sync`
 - **Status:** `Early software by one developer. It works day to day; expect changes between versions.`
-- **Footer:** cassette mark, `MIXTAPE`, `Open source under the MIT licence. Source on GitHub`
+- **Footer:** `Open source under the MIT licence · Source on GitHub`
