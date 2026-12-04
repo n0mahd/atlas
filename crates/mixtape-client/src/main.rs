@@ -321,7 +321,7 @@ fn run(paths: &Paths, mode: Mode) -> Result<ExitCode, String> {
             state = pass.state;
             continue;
         }
-        if !dry_run && reachable && report(&config, &paths.outbox, &pass) {
+        if !dry_run && reachable && report(paths, &config, &pass) {
             reported(paths, &mut pass.state)?;
         }
         return Ok(if pass.failed {
@@ -370,9 +370,10 @@ fn reported(paths: &Paths, state: &mut State) -> Result<(), String> {
     state.save(&paths.state)
 }
 
-/// Sends the pass's report, then proposals made in Local Mixtape while the hub couldn't
-/// be reached.
-fn report(config: &Config, outbox: &std::path::Path, pass: &pass::Pass) -> bool {
+/// Sends the pass's report, then the proposals waiting in the outbox: those made in Local
+/// Mixtape while the hub couldn't be reached, and Claude Code's notes this machine holds
+/// that Mixtape doesn't yet (`memory_return`, queued here once per note and content).
+fn report(paths: &Paths, config: &Config, pass: &pass::Pass) -> bool {
     let sent = match http::report(&config.hub, &config.token, &pass.report) {
         Ok(()) => true,
         Err(e) => {
@@ -380,7 +381,11 @@ fn report(config: &Config, outbox: &std::path::Path, pass: &pass::Pass) -> bool 
             false
         }
     };
-    let flushed = mixtape_client::outbox::flush(outbox, config);
+    let returned = mixtape_client::memory_return::queue_new(paths, config, &pass.state, now());
+    for line in &returned.held {
+        eprintln!("problem: {line}");
+    }
+    let flushed = mixtape_client::outbox::flush(&paths.outbox, config);
     for s in &flushed.sent {
         println!("Sent the proposal {} {} to the hub.", s.kind.word(), s.name);
     }

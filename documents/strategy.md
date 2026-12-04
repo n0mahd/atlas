@@ -407,13 +407,19 @@ Then the standing items:
   `a_dry_run_shows_subagent_links` are flaky under load: git refreshes the public-skills
   copy's index while the test compares it.
 - Machines fetch each pinned tree from the hub (decision 00XX), so a new owner needs no
-  remote. Memory written on other machines still comes back only through the knowledge
-  repo's remote, so those machines still need it and credentials for it; a hub endpoint
-  that takes memory commits would remove that. Each tree the hub sends a copy is a full
+  remote. Claude Code's notes written on other machines now come back as proposals
+  (decision "Hub proposals storage and cross-machine memory return"); notes an agent
+  writes straight into Knowledge's `memory/` on another machine still need its remote. Each tree the hub sends a copy is a full
   pack, and nothing prunes old ones yet: a copy grows by about one tree per update;
   `git gc --prune` in a copy every so many updates would bound it. mixtaped builds from
   before decision 00XX can't read a manifest whose source has no remote, so update those
   machines before sending from a repo without one.
+- Proposals live in one JSON file, rewritten whole on each change; the caps (20 open per
+  machine, 200 on the hub, 100 decided) keep it small, but a store per machine would be
+  needed for more. Home stops saying "N notes on <machine> aren't in Mixtape yet" for a
+  machine once it has sent any note, so a note it held back (a key, over 1 MB) shows only
+  in that machine's log. Skill, subagent, hook and edit proposals have a review page
+  (`/proposals`) but nothing on a machine sends them yet, so no journey drives them.
 - Global skill lock records (`.skill-lock.json`, v3 for `npx skills`) still live outside
   git on the hub machine only (`$XDG_STATE_HOME/skills/.skill-lock.json` or
   `~/.agents/.skill-lock.json`). The hub updates that file atomically on add/update so the

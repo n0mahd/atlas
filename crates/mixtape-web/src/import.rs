@@ -58,6 +58,8 @@ pub(crate) fn done_text(code: &str) -> Option<String> {
             "machine" => "From the next update it runs on this machine only.",
             "notes" => "Once every note there is in Mixtape, mixtaped links Claude Code's folder to Mixtape's.",
             "theirs" => "Mixtape now holds this machine's copy.",
+            "proposal" => "It's in Mixtape now, and reaches your machines with the next update.",
+            "declined" => "Declined. That machine won't offer it again unless it changes.",
             _ => return None,
         }
         .to_owned(),
@@ -465,6 +467,12 @@ pub(crate) enum Write {
         rel: String,
         bytes: Vec<u8>,
     },
+    /// A file whose execute bit is set as given (an edit of a hook's script keeps it).
+    FileMode {
+        rel: String,
+        bytes: Vec<u8>,
+        executable: bool,
+    },
     Remove {
         rel: String,
     },
@@ -484,6 +492,7 @@ impl Write {
         match self {
             Self::Tree { rel, .. }
             | Self::File { rel, .. }
+            | Self::FileMode { rel, .. }
             | Self::Remove { rel }
             | Self::Delete { rel } => rel,
             Self::Placements(_) => mixtape_core::catalog::PLACEMENTS_FILE,
@@ -500,6 +509,11 @@ impl Write {
                 library::write_tree(root, rel, tree).map_err(fail)
             }
             Self::File { rel, bytes } => library::write_file(root, rel, bytes).map_err(fail),
+            Self::FileMode {
+                rel,
+                bytes,
+                executable,
+            } => library::write_file_mode(root, rel, bytes, *executable).map_err(fail),
             Self::Remove { rel } => library::remove_tree(root, rel).map_err(fail),
             Self::Delete { rel } => {
                 let repo = mixtape_git::Repo::open(root).map_err(|e| format!("{e}."))?;

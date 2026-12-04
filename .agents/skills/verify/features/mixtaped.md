@@ -12,9 +12,23 @@ the hub can't serve it and the update names one (decision 00XX).
 - `GET /api/release`
 - `GET /api/source/{key}/{commit}`
 - `POST /api/report`
+- `POST /api/proposals`
+- `GET /api/proposals`
 - `GET /machines`
 
 ## Sub-features
+- Claude Code's notes go back to the hub (decision "Hub proposals storage and
+  cross-machine memory return"): after a run that reached the hub, every `.md` note in Claude Code's memory
+  folder of a project checked out here that is a real folder (not Mixtape's link), that
+  Mixtape's copy doesn't hold byte for byte and that `[keep]` doesn't leave outside is queued
+  in the outbox as a note proposal (key from project, file and bytes) and sent with
+  `POST /api/proposals` ("Sent the proposal note staging to the hub."). The keys handled are
+  in `~/.local/state/mixtape-client/memory-returned.json` (0600), written only when they
+  change: an idle run writes nothing and sends nothing; an edited note is a new proposal. A
+  note holding a key, over 1 MB or not text stays on the machine, said once ("… looks like
+  it holds a key (line 2) …", never the key). The hub refuses a key, a bad path or an
+  oversized body (400/413), keeps one key per machine once (200 the second time), and says
+  429 past 20 waiting per login or 200 in all.
 - `mixtaped pair <hub> <code> --machine NAME` (config mode 600), `mixtaped run --dry-run`
   (changes no agent's files; before the first run it fetches the knowledge and public
   skills copies, Mixtape's own, and shows the whole first plan, the same steps the run then

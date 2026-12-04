@@ -77,7 +77,15 @@ fn review_summary(s: &AppState, snap: &views::Snapshot) -> Value {
         .writer
         .as_ref()
         .map_or_else(Vec::new, |w| w.clients.list());
-    let overview = views::overview(snap, &paired, &this_machine, false, &s.hub, &clients);
+    let overview = views::overview(
+        snap,
+        &paired,
+        &this_machine,
+        false,
+        &s.hub,
+        &clients,
+        &crate::proposal_review::returning(s),
+    );
     let outside_skills = snap
         .outside
         .skills

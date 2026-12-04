@@ -426,7 +426,8 @@ pub struct Notice {
 /// Home's tiles and To review. `bringing_in`: Get started's second step is open and
 /// leads to what is outside Mixtape, so To review doesn't list it too. `hub` and `clients`
 /// are the hub machine's name and the paired clients, whose reports may hold notes to
-/// bring in (decision 0089).
+/// bring in (decision 0089); `returning` names the clients that send their notes as
+/// proposals, whose own lines say so instead.
 #[must_use]
 pub fn overview(
     snap: &Snapshot,
@@ -435,6 +436,7 @@ pub fn overview(
     bringing_in: bool,
     hub: &str,
     clients: &[crate::clients::Client],
+    returning: &[String],
 ) -> Overview {
     let c = &snap.catalog;
     // A machine limit that holds a paired machine is the owner's choice working (the Hooks
@@ -458,7 +460,7 @@ pub fn overview(
             })
             .chain(hook_problems)
             .collect(),
-        notices: notices(snap, bringing_in, hub, clients),
+        notices: notices(snap, bringing_in, hub, clients, returning),
         flagged: flagged_items(c),
     }
 }
@@ -533,6 +535,7 @@ fn notices(
     bringing_in: bool,
     hub: &str,
     clients: &[crate::clients::Client],
+    returning: &[String],
 ) -> Vec<Notice> {
     let mut notices = Vec::new();
     if !bringing_in {
@@ -564,7 +567,7 @@ fn notices(
             });
         }
     }
-    notices.extend(machine_notes(hub, clients));
+    notices.extend(machine_notes(hub, clients, returning));
     for p in &snap.projects {
         let n = claude_missing(snap, p);
         if n > 0 {
@@ -597,11 +600,17 @@ fn notes_notice(machine: &str, notes: usize, projects: usize) -> Option<Notice> 
 /// Claude Code notes other paired machines report Mixtape doesn't hold yet, one line per
 /// machine (every account on it together). These lines never show on Machines: they are
 /// not faults (decision 0089). The hub's own machine is left out; its notes are counted
-/// from the hub's own look ([`crate::home::Found`]).
-fn machine_notes(hub: &str, clients: &[crate::clients::Client]) -> Vec<Notice> {
+/// from the hub's own look ([`crate::home::Found`]). So is a client in `returning`: its
+/// mixtaped sends those notes as proposals, which have their own line
+/// (`proposal_review::home_notices`).
+fn machine_notes(
+    hub: &str,
+    clients: &[crate::clients::Client],
+    returning: &[String],
+) -> Vec<Notice> {
     let mut by_machine: Vec<(&str, usize, usize)> = Vec::new();
     for c in clients {
-        if c.machine.eq_ignore_ascii_case(hub) {
+        if c.machine.eq_ignore_ascii_case(hub) || returning.contains(&c.id) {
             continue;
         }
         let Some(r) = &c.report else { continue };
@@ -2734,7 +2743,7 @@ mod tests {
 
         // Laptop's notes wait on Home, one line for the machine, with Bring in.
         let clients = [laptop, broken, reporting("hub", NOT_FAULTS)];
-        let home = overview(&snap, &[], &Err(String::new()), false, "hub", &clients);
+        let home = overview(&snap, &[], &Err(String::new()), false, "hub", &clients, &[]);
         let notes: Vec<(&str, &str, &str)> = home
             .notices
             .iter()
@@ -2846,6 +2855,7 @@ mod tests {
             false,
             "hub",
             std::slice::from_ref(&laptop),
+            &[],
         );
         let notes: Vec<&str> = home.notices.iter().map(|n| n.text.as_str()).collect();
         assert_eq!(

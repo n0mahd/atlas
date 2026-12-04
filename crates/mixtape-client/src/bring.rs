@@ -180,6 +180,7 @@ pub fn proposal_for(paths: &Paths, item_key: &str) -> Result<NewProposal, String
         files,
         base: None,
         found,
+        project: None,
     };
     let sizes: Vec<usize> = p
         .files

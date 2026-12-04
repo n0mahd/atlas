@@ -1310,6 +1310,24 @@ fn wrapped(ctx: &Ctx, catalog: &Catalog, out: &mut Outside) {
 
 // ---------------------------------------------------------------- memory
 
+/// Claude Code's own notes on each of `sources.projects`, in folders that are still real
+/// folders (not Mixtape's link), compared with `sources.knowledge`, as [`scan`] finds
+/// them; `keep` is `[keep]` from `mixtape/placements.toml`. mixtaped uses it to return a
+/// machine's notes to the hub (`mixtape-client::memory_return`) without the rest of the scan.
+#[must_use]
+pub fn project_notes(sources: &Sources, keep: &Keep) -> Vec<ProjectNotes> {
+    let rules = Rules::default();
+    let ctx = Ctx {
+        sources,
+        rules: &rules,
+        home: fs::canonicalize(&sources.home).unwrap_or_else(|_| sources.home.clone()),
+        keep: keep.clone(),
+    };
+    let mut out = Outside::default();
+    memory(&ctx, &mut out);
+    out.memory
+}
+
 fn memory(ctx: &Ctx, out: &mut Outside) {
     let home = &ctx.sources.home;
     let mut registered = BTreeSet::new();
