@@ -1080,3 +1080,81 @@ fn m4_owner_release_revocation_epoch_rejects_earlier_delegations_on_client() {
     );
     assert_eq!(w.state.last_applied, Some(3));
 }
+
+fn run_on(
+    w: &mut World,
+    release: &SignedRelease,
+    clock: mixtape_client::clock::Clock,
+) -> pass::Pass {
+    let p = pass::run_with(
+        &w.paths,
+        &w.config,
+        &w.state,
+        Fetched::Release(Box::new(release.clone())),
+        &NoHub,
+        false,
+        clock,
+    );
+    w.state = p.state.clone();
+    p
+}
+
+/// A machine whose clock isn't synchronized yet (a Raspberry Pi with no real-time clock,
+/// just booted) can't judge a delegation's expiry, so it waits with delegated updates; an
+/// owner-signed update still applies, and once the clock is synchronized the delegated
+/// one does too.
+#[test]
+fn an_unsynchronized_clock_refuses_delegated_updates_but_not_owner_signed_ones() {
+    use mixtape_client::clock::Clock;
+    let (mut w, owner, del_key) = bootstrap_owner_v1();
+    let k = w.knowledge_remote();
+    commit_file(&k, "AGENTS.md", "# Updated while the clock was off\n");
+    refresh_knowledge_source(&mut w);
+    let m2 = Manifest {
+        created: NOW + 60,
+        ..w.manifest(2, &[&owner])
+    };
+    let delegated = sign_delegated(&m2, &owner, &del_key, NOW, NOW + 3600);
+    let off = Clock {
+        now: NOW + 60,
+        synchronized: || Some(false),
+    };
+
+    let before = machine_footprint(&w);
+    let p = run_on(&mut w, &delegated, off);
+    assert!(p.failed, "{:?}", p.lines);
+    assert!(
+        p.problems.contains(
+            &"refused update 2: this machine's clock is not synchronized yet, so it can't judge when the delegation expires; waiting for NTP or an owner-signed update"
+                .to_owned()
+        ),
+        "{:?}",
+        p.problems
+    );
+    assert_eq!(before, machine_footprint(&w), "nothing changed");
+    assert_eq!(w.state.last_applied, Some(1));
+
+    // The same update signed by the owner applies on the same clock.
+    let p = run_on(&mut w, &signed(&m2, &owner), off);
+    assert!(!p.failed, "{:?}", p.problems);
+    assert_eq!(w.state.last_applied, Some(2));
+
+    // With the clock synchronized, a delegated update applies again.
+    commit_file(&k, "AGENTS.md", "# Updated once the clock was right\n");
+    refresh_knowledge_source(&mut w);
+    let m3 = Manifest {
+        created: NOW + 120,
+        ..w.manifest(3, &[&owner])
+    };
+    let delegated = sign_delegated(&m3, &owner, &del_key, NOW, NOW + 3600);
+    let p = run_on(
+        &mut w,
+        &delegated,
+        Clock {
+            now: NOW + 120,
+            synchronized: || Some(true),
+        },
+    );
+    assert!(!p.failed, "{:?}", p.problems);
+    assert_eq!(w.state.last_applied, Some(3));
+}

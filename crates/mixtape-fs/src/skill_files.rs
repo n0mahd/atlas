@@ -232,7 +232,7 @@ pub fn read_text(root: &Path, folder: &str, file: &str) -> Result<Opened, FileEr
 /// Whether machines would install the skill now; `Ok(())` before a change means it must
 /// still be `Ok(())` after.
 fn installable(root: &Path, folder: &str) -> Result<(), String> {
-    library::installable_folder(&root.join(folder), SKILL_MD)
+    library::installable_folder(&root.join(folder), SKILL_MD, Some(root))
 }
 
 fn keep_installable(root: &Path, folder: &str, before: bool) -> Result<(), FileError> {

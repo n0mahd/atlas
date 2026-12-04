@@ -171,9 +171,13 @@ impl Desired {
     }
 }
 
-/// Folders under `dir` that hold a `SKILL.md`, by name. Names that aren't slugs are
-/// reported and skipped.
-pub(crate) fn skills_in(dir: &Path, problems: &mut Vec<String>) -> BTreeMap<String, PathBuf> {
+/// Folders under `dir` (in the repo or checkout at `repo`) that hold a `SKILL.md`, by
+/// name. Names that aren't slugs are reported and skipped.
+pub(crate) fn skills_in(
+    dir: &Path,
+    repo: &Path,
+    problems: &mut Vec<String>,
+) -> BTreeMap<String, PathBuf> {
     let mut out = BTreeMap::new();
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let Ok(name) = entry.file_name().into_string() else {
@@ -189,9 +193,9 @@ pub(crate) fn skills_in(dir: &Path, problems: &mut Vec<String>) -> BTreeMap<Stri
             // Not a skill at all (a stray file or a folder without SKILL.md).
             continue;
         }
-        // The installable rule (mixtape-fs): a real folder whose files and links all stay
-        // inside it.
-        if let Err(why) = mixtape_fs::library::installable_folder(&path, "SKILL.md") {
+        // The installable rule (mixtape-fs): a real folder whose links all stay inside it,
+        // or lead to a plain file elsewhere in the same repo.
+        if let Err(why) = mixtape_fs::library::installable_folder(&path, "SKILL.md", Some(repo)) {
             problems.push(format!("skill {name} skipped: {why}"));
             continue;
         }
@@ -552,10 +556,10 @@ fn mcp(knowledge: &Path, problems: &mut Vec<String>) -> Option<McpDesired> {
 pub fn read(knowledge: Option<&Path>, public_skills: Option<&Path>) -> Desired {
     let mut d = Desired::default();
     let private = knowledge.map_or_else(BTreeMap::new, |k| {
-        skills_in(&k.join("skills"), &mut d.problems)
+        skills_in(&k.join("skills"), k, &mut d.problems)
     });
     if let Some(public) = public_skills {
-        for (name, path) in skills_in(public, &mut d.problems) {
+        for (name, path) in skills_in(public, public, &mut d.problems) {
             if private.contains_key(&name) {
                 d.problems.push(format!(
                     "skill {name} is in both the knowledge repo and the public skills repo; using the knowledge repo's"

@@ -2377,6 +2377,7 @@ mod tests {
             "refused update 9: this delegated update goes outside routine sync scope and needs an owner passkey tap: hooks/no-rm/check.sh changes hooks (requires a passkey tap)",
             "refused update 9: the first update on this machine must be signed with an owner passkey, not a delegation",
             "refused update 9: its signature was refused: the delegation has expired",
+            "refused update 9: this machine's clock is not synchronized yet, so it can't judge when the delegation expires; waiting for NTP or an owner-signed update",
         ] {
             assert_eq!(paired(&client(refused), Some(9)).next, tap, "{refused}");
         }

@@ -321,8 +321,8 @@ fn accepts_what_harnesses_accept() {
         &k.join("memory/hosts/box/prefixed.md"),
         "---\nname: box-prefixed\ndescription: d\nmetadata:\n  type: project\n  host: box\n---\n",
     );
-    // A project skill linking to a file elsewhere in the same repo is read, but mixtaped
-    // links only what stays inside the skill's own folder, so the hub says so.
+    // A project skill linking to a plain file elsewhere in the same repo is read, and
+    // mixtaped links it too: links inside a repo are followed.
     let repo = &sources.projects[0].root;
     write(
         &repo.join("docs/skill.md"),
@@ -348,14 +348,7 @@ fn accepts_what_harnesses_accept() {
         .find(|s| s.name.as_str() == "linked")
         .unwrap();
     assert_eq!(linked.description, "From docs");
-    assert!(
-        linked
-            .skipped
-            .as_deref()
-            .is_some_and(|w| w.starts_with("Not linked:")),
-        "{:?}",
-        linked.skipped
-    );
+    assert_eq!(linked.skipped, None);
     assert!(catalog.memory.iter().any(|m| m.name == "box-prefixed"));
     let noisy: Vec<_> = catalog
         .problems
@@ -395,14 +388,14 @@ fn links_to_hidden_files_in_a_repo_are_refused() {
 fn a_skill_machines_would_skip_is_listed_with_their_reason() {
     let (_tmp, sources) = fixture();
     let k = &sources.knowledge;
-    // A SKILL.md linked to a plain file elsewhere in the repo: the hub can read it, but
-    // mixtaped installs only what stays inside the skill's own folder.
+    // A skill holding a link to a folder elsewhere in the repo: the hub can read the skill,
+    // but mixtaped follows links out of a skill's folder only to plain files.
+    write(&k.join("docs/kept.md"), "Kept\n");
     write(
-        &k.join("docs/kept.md"),
+        &k.join("skills/kept/SKILL.md"),
         "---\nname: kept\ndescription: Kept\n---\n",
     );
-    fs::create_dir_all(k.join("skills/kept")).unwrap();
-    symlink("../../docs/kept.md", k.join("skills/kept/SKILL.md")).unwrap();
+    symlink("../../docs", k.join("skills/kept/docs")).unwrap();
 
     let catalog = load_catalog(&sources);
     let kept = catalog
@@ -412,7 +405,7 @@ fn a_skill_machines_would_skip_is_listed_with_their_reason() {
         .unwrap();
     assert_eq!(
         kept.skipped.as_deref(),
-        Some("Skipped: SKILL.md (external symlink)")
+        Some("Skipped: docs (external symlink)")
     );
     assert!(
         catalog
@@ -849,4 +842,91 @@ fn a_skills_other_text_files_are_scanned_and_large_ones_flagged() {
         .find(|s| s.name.as_str() == "deploy")
         .unwrap();
     assert!(deploy.flags.is_empty(), "{:?}", deploy.flags);
+}
+
+/// Links inside a repo are followed (strategy): a project skill whose SKILL.md is a link to
+/// a plain file elsewhere in the same checkout installs. A link out of the repo, into
+/// `.git` or another hidden path, or to a folder elsewhere, is still refused.
+#[test]
+fn a_link_to_a_plain_file_elsewhere_in_the_same_repo_is_followed() {
+    let (_tmp, sources) = fixture();
+    let p = &sources.projects[0].root;
+    write(
+        &p.join("desktop/src/skill.md"),
+        "---\nname: screenshot\ndescription: Take a screenshot\n---\n",
+    );
+    fs::create_dir_all(p.join(".agents/skills/screenshot")).unwrap();
+    symlink(
+        "../../../desktop/src/skill.md",
+        p.join(".agents/skills/screenshot/SKILL.md"),
+    )
+    .unwrap();
+    // Out of the repo, above its root.
+    write(&p.parent().unwrap().join("loot.md"), "---\nname: x\n---\n");
+    fs::create_dir_all(p.join(".agents/skills/escape")).unwrap();
+    symlink(
+        "../../../../loot.md",
+        p.join(".agents/skills/escape/SKILL.md"),
+    )
+    .unwrap();
+    // Into .git.
+    write(&p.join(".git/config"), "[core]\n");
+    write(
+        &p.join(".agents/skills/gitlink/SKILL.md"),
+        "---\nname: gitlink\n---\n",
+    );
+    symlink(
+        "../../../.git/config",
+        p.join(".agents/skills/gitlink/notes.md"),
+    )
+    .unwrap();
+    // A folder elsewhere in the repo.
+    write(
+        &p.join(".agents/skills/dirlink/SKILL.md"),
+        "---\nname: dirlink\n---\n",
+    );
+    symlink("../../../desktop", p.join(".agents/skills/dirlink/desktop")).unwrap();
+
+    let catalog = load_catalog(&sources);
+    let skipped = |name: &str| {
+        catalog
+            .skills
+            .iter()
+            .find(|s| s.name.as_str() == name)
+            .unwrap_or_else(|| panic!("{name} listed: {:#?}", catalog.problems))
+            .skipped
+            .clone()
+    };
+    assert_eq!(
+        skipped("screenshot"),
+        None,
+        "a link inside the repo installs"
+    );
+    assert_eq!(
+        skipped("gitlink").as_deref(),
+        Some("Not linked: notes.md (external symlink)")
+    );
+    assert_eq!(
+        skipped("dirlink").as_deref(),
+        Some("Not linked: desktop (external symlink)")
+    );
+    // Out of the repo: the hub can't even read it (cap-std), and mixtaped refuses it.
+    assert!(
+        catalog.skills.iter().all(|s| s.name.as_str() != "escape") || skipped("escape").is_some()
+    );
+    let root = p.as_path();
+    let folder = |n: &str| p.join(".agents/skills").join(n);
+    assert_eq!(
+        mixtape_fs::library::installable_folder(&folder("screenshot"), "SKILL.md", Some(root)),
+        Ok(())
+    );
+    assert_eq!(
+        mixtape_fs::library::installable_folder(&folder("escape"), "SKILL.md", Some(root)),
+        Err("SKILL.md (external symlink)".to_owned())
+    );
+    // Without the repo, only links inside the folder are followed, as before.
+    assert_eq!(
+        mixtape_fs::library::installable_folder(&folder("screenshot"), "SKILL.md", None),
+        Err("SKILL.md (external symlink)".to_owned())
+    );
 }

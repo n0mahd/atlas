@@ -277,7 +277,7 @@ pub(super) async fn upsert_skill(s: &AppState, machine: &str, args: Value) -> To
             library::write_file_mode(&root, &full_rel, text.as_bytes(), keep_exec)
                 .map_err(|e| format!("{e}."))?;
         }
-        library::installable_folder(&root.join(&folder), SKILL_MD)
+        library::installable_folder(&root.join(&folder), SKILL_MD, Some(&root))
             .map_err(|why| format!("Machines wouldn't install this skill: {why}."))?;
         Ok(())
     });

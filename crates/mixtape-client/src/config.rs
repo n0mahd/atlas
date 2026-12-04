@@ -144,6 +144,38 @@ pub fn default_project_roots() -> Vec<String> {
     vec!["~/Projects".to_owned()]
 }
 
+/// The unit line that lets the service write to `path` (from
+/// [`Config::outside_home_writes`]). The `-` makes a folder that doesn't exist yet no
+/// reason for the service to fail.
+#[must_use]
+pub fn unit_line(path: &str) -> String {
+    format!("ReadWritePaths=-{path}")
+}
+
+/// `path` as systemd may be given it on a `ReadWritePaths=` line: absolute, not `/`, no
+/// `..`, and nothing systemd would read as a separator, quote, escape or specifier
+/// (whitespace, control characters, `"`, `'`, `\`, `%`), so a line can't be split or carry
+/// another setting.
+fn sandbox_path(path: &Path) -> Result<String, String> {
+    let shown = path.display();
+    let Some(text) = path.to_str() else {
+        return Err(format!("{shown} isn't UTF-8"));
+    };
+    let plain = path.is_absolute()
+        && text != "/"
+        && !path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir));
+    let bad = text
+        .chars()
+        .find(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '\\' | '%'));
+    match (plain, bad) {
+        (false, _) => Err(format!("{shown} isn't a plain absolute folder")),
+        (true, Some(c)) => Err(format!("{shown} holds {c:?}, which systemd would misread")),
+        (true, None) => Ok(text.trim_end_matches('/').to_owned()),
+    }
+}
+
 /// `~/` is the home; anything else must be absolute.
 fn expand(home: &Path, path: &str) -> Option<PathBuf> {
     let p = match path.strip_prefix("~/") {
@@ -182,6 +214,32 @@ impl Config {
             .iter()
             .filter_map(|a| expand(home, a))
             .collect()
+    }
+
+    /// Folders outside the home that mixtaped writes to (`project_roots` and
+    /// `memory_store`, links followed). On Linux the service's sandbox
+    /// (`ProtectSystem=strict` in `deploy/mixtaped.service`) leaves the whole system
+    /// read-only but the home, so the unit must name each of these in `ReadWritePaths=`
+    /// ([`unit_line`]). Each is its path, or why systemd can't safely be given it.
+    #[must_use]
+    pub fn outside_home_writes(&self, home: &Path) -> Vec<Result<String, String>> {
+        let real_home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+        let mut out: Vec<Result<String, String>> = Vec::new();
+        for path in self
+            .project_root_paths(home)
+            .into_iter()
+            .chain(self.memory_store_path(home))
+        {
+            let path = std::fs::canonicalize(&path).unwrap_or(path);
+            if path.starts_with(home) || path.starts_with(&real_home) {
+                continue;
+            }
+            let one = sandbox_path(&path);
+            if !out.contains(&one) {
+                out.push(one);
+            }
+        }
+        out
     }
 
     /// `memory_store` as an absolute path.
@@ -245,5 +303,83 @@ impl State {
         let mut bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
         bytes.push(b'\n');
         fsx::write_private(path, &bytes).map_err(|e| format!("can't write {}: {e}", path.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(project_roots: &[&str], memory_store: Option<&str>) -> Config {
+        Config {
+            hub: "https://hub.example.ts.net".into(),
+            client_id: "c".into(),
+            token: "t".into(),
+            machine: "box".into(),
+            adopt: Vec::new(),
+            project_roots: project_roots.iter().map(|s| (*s).to_owned()).collect(),
+            memory_store: memory_store.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn folders_inside_the_home_need_no_unit_line() {
+        let home = tempfile::tempdir().unwrap();
+        let c = config(&["~/Projects", "~/code"], Some("~/Knowledge"));
+        assert_eq!(c.outside_home_writes(home.path()), Vec::new());
+    }
+
+    #[test]
+    fn folders_outside_the_home_are_named_once() {
+        let home = tempfile::tempdir().unwrap();
+        let c = config(
+            &["~/Projects", "/srv/work", "/srv/work/", "/mnt/repos"],
+            Some("/data/notes"),
+        );
+        assert_eq!(
+            c.outside_home_writes(home.path()),
+            vec![
+                Ok("/srv/work".to_owned()),
+                Ok("/mnt/repos".to_owned()),
+                Ok("/data/notes".to_owned())
+            ]
+        );
+        assert_eq!(unit_line("/srv/work"), "ReadWritePaths=-/srv/work");
+    }
+
+    #[test]
+    fn a_link_in_the_home_to_a_folder_outside_counts_as_outside() {
+        let home = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), home.path().join("Projects")).unwrap();
+        let real = std::fs::canonicalize(elsewhere.path()).unwrap();
+        assert_eq!(
+            config(&["~/Projects"], None).outside_home_writes(home.path()),
+            vec![Ok(real.to_str().unwrap().to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_path_systemd_would_misread_is_refused_not_written() {
+        let home = tempfile::tempdir().unwrap();
+        for bad in [
+            "/srv/my work",
+            "/srv/work\nExecStart=/bin/evil",
+            "/srv/a\tb",
+            "/srv/%h",
+            "/srv/\"q\"",
+            "/srv/back\\slash",
+            "/no-such-root-for-mixtape/../etc",
+            "/",
+        ] {
+            let got = config(&[bad], None).outside_home_writes(home.path());
+            assert_eq!(got.len(), 1, "{bad:?}");
+            assert!(got[0].is_err(), "{bad:?} must be refused: {got:?}");
+        }
+        // Relative paths aren't project roots at all.
+        assert_eq!(
+            config(&["srv/work"], None).outside_home_writes(home.path()),
+            Vec::new()
+        );
     }
 }

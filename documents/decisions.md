@@ -2107,3 +2107,38 @@ tells the authenticated client what the hub holds for its gateway token in
 Machines says it. Revoking keeps its meaning (decision 0038's tap; the hub refuses a new
 token until the machine is paired again), checked in
 `e2e/journeys/distribute/gateway.spec.mjs`.
+
+## 0088 · 2026-12-04 · Platform and day-to-day fixes from the audit
+Seven gaps between what Mixtape promises and what a real machine does, each fixed where it
+lives and covered by a test:
+- **Folders outside the home under the service's sandbox.** `deploy/mixtaped.service` keeps
+  `ProtectSystem=strict`; the install script now asks the new binary
+  (`mixtaped sandbox-paths`) for one `ReadWritePaths=-<dir>` line per `project_roots` or
+  `memory_store` folder outside the home (links followed) and appends only lines that are a
+  single plain absolute path. mixtaped refuses to name a folder whose path systemd would
+  misread (whitespace, control characters, quotes, `\`, `%`, `..`). `mixtaped status` says
+  when the installed unit lacks a line a folder needs.
+- **git before pairing.** The install script checks for `git` next to the user-service
+  check, before downloading or pairing; on a Mac it also needs `xcode-select -p`, since
+  `/usr/bin/git` without the Command Line Tools opens an install dialog every run.
+- **Lingering that didn't take.** After `loginctl enable-linger` the script asks
+  `loginctl show-user -p Linger`; a failed enable or an explicit `Linger=no` is said, and
+  Done says mixtaped runs while you're logged in. No answer isn't taken as a no.
+- **A clock that isn't synchronized.** A new delegated update is refused while the kernel
+  reports the clock unsynchronized (`mixtape_client::clock`, `timedatectl`'s
+  `NTPSynchronized`, the kernel's flag whichever daemon keeps time); owner-signed updates
+  still apply. Unknown (macOS, no systemd) keeps the old behaviour; the check is lazy (only
+  when a new delegated update arrives) and `MIXTAPE_SKIP_CLOCK_SYNC_CHECK` turns it off. We
+  read the flag through `timedatectl` because `adjtimex` would need `unsafe`, which the
+  workspace forbids. The refusal reads "refused update N: …" like every other refusal, so
+  Machines shows that a passkey tap fixes it.
+- **Held auto-updates survive a restart.** `AutoReviewItem`s are kept in
+  `<state>/auto-review.json` (0600, written through the hub's one private-JSON writer,
+  `delegation::write_private_json`) and read back at start.
+- **Links inside a repo.** A skill whose `SKILL.md` (or another file) links to a plain file
+  elsewhere in the same repo or checkout installs (`installable_folder` takes the repo
+  root); links out of the repo, into a hidden path such as `.git`, or to a folder elsewhere
+  are still refused as `(external symlink)`. The hub's catalog applies the same rule.
+- **A standing problem printed once.** The minute timer prints problems only when the set
+  changes (and "Problems cleared." once when they go); reports carry them every pass, and
+  `--dry-run`, `--summary` and `status` print them all.

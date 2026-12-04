@@ -341,7 +341,7 @@ impl Reader<'_> {
             // fine a skill that no machine will get.
             // A project's own skill is read in place by agents that read `.agents/skills`;
             // only the links Mixtape makes for the others are skipped.
-            let skipped = crate::library::installable_folder(&shown, "SKILL.md")
+            let skipped = crate::library::installable_folder(&shown, "SKILL.md", Some(root))
                 .err()
                 .map(|why| match home {
                     SkillHome::Project(_) => format!("Not linked: {why}"),
