@@ -69,5 +69,9 @@ extra text behind an intentional expand or click.
   switches, solid primary buttons, bordered secondary ones and segmented controls for grouped
   filters.
 - Conflicts and problems use a red circle-exclamation icon (`!`) and terse copy.
+- Red means "needs your attention". On Machines, a card's red lines are only faults the
+  owner has to fix on that machine (decision 0089). Things to bring in, such as Claude Code
+  notes not in Mixtape yet, go to Home's To review; a choice working as meant (a hook
+  skipped where its script isn't, skills outside Mixtape) is never red.
 - Words for non-technical owners: changes reach machines as "updates", never "releases"; Save
   sends them with one passkey tap (decision 0022).

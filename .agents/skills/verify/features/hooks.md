@@ -82,7 +82,8 @@ Claude Code, Codex and Gemini CLI):
 - Edit hook changes its tools (`Bash|Edit`) and script; the next update rewrites every
   agent's entry on both machines
 - a hook wrapping `~/.claude/hooks/guard.py`, which only workstation has: installed there,
-  skipped on laptop with the line on Machines; once the script is deleted from workstation
+  skipped on laptop (a line in `mixtaped run`, never a red line on Machines: decision
+  0089); once the script is deleted from workstation
   the next run takes the managed entry out of every agent's settings there
 - (New hook while background sync is unlocked still asks for the passkey and shows Check
   before sending: `multi-machine-day.spec.mjs`)

@@ -73,7 +73,11 @@ fn hub_url(s: &AppState) -> String {
 fn review_summary(s: &AppState, snap: &views::Snapshot) -> Value {
     let paired = s.paired_machines();
     let this_machine = s.this_machine();
-    let overview = views::overview(snap, &paired, &this_machine, false);
+    let clients = s
+        .writer
+        .as_ref()
+        .map_or_else(Vec::new, |w| w.clients.list());
+    let overview = views::overview(snap, &paired, &this_machine, false, &s.hub, &clients);
     let outside_skills = snap
         .outside
         .skills

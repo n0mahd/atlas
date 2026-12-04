@@ -2142,3 +2142,40 @@ lives and covered by a test:
 - **A standing problem printed once.** The minute timer prints problems only when the set
   changes (and "Problems cleared." once when they go); reports carry them every pass, and
   `--dry-run`, `--summary` and `status` print them all.
+
+## 0089 · 2026-12-04 · Machines page shows only machine faults
+The owner's rule: the errors and warnings on Machines show only problems the person has to
+fix on that machine (it can't reach the hub, an update was refused or failed to apply, the
+clock isn't synchronized, a file can't be written, the gateway token was revoked, a folder
+of their own is in Mixtape's way, a link escapes the repository). Anything else there reads
+as an error, so a red line on a machine's card means "this machine needs your attention".
+
+- **One classifier.** `mixtape-web::views::classify_client_message` sorts each line a
+  machine reports: `Fault` (the Machines card, in problem red), `NotesToBringIn(n)` (Claude
+  Code notes in a project's memory folder that Mixtape doesn't hold yet) or `NotAFault`
+  (a hook skipped where the script it wraps isn't, "hook <name> skipped here: …", which
+  Home's hook repairs already offer to fix with **Bring its script in** or **This machine
+  only**). `PairedClient.problems` holds only faults, so the card has no quiet variant any
+  more.
+- **Unknown lines are faults.** Only the known wordings are moved off the card; a line the
+  classifier doesn't recognise still shows, since hiding a real fault is worse than a calm
+  line in red. "Outside Mixtape" alone isn't the boundary: "uncommitted changes made outside
+  Mixtape" and "is outside Mixtape's folders, so it wasn't linked" are faults.
+- **Notes go to Home.** To review gets one row per paired machine whose reports hold notes
+  to bring in ("2 notes on laptop aren't in Mixtape yet", "33 notes across 4 projects on
+  box …"), with **Bring in** to `/memory#outside`. The hub's own machine is left out: its
+  notes come from the hub's own look, now worded the same way ("3 notes on <hub> aren't in
+  Mixtape yet", **Bring in**) and still left to Get started while its second step is open.
+- **Outside skills are counts, not faults.** A harness row's "N outside" is in ink;
+  "N broken" (a dead link in the agent's folder) stays in problem red once the machine has
+  applied an update.
+- **The external-symlink hint is accurate.** "Its symlink points outside the repository, so
+  Mixtape won't follow it." It no longer tells the owner to replace a committed file.
+- The report format is unchanged (`Report.problems` stays English sentences), so older
+  mixtaped builds sort the same way. The admin API and the built-in MCP server still return
+  every line as reported.
+- Tests: `views::tests::machines_page_shows_only_machine_faults_never_imports_or_skipped_hooks`
+  fails if any non-fault wording reaches a Machines card or a fault is dropped;
+  `the_wording_the_classifier_reads_is_what_mixtaped_writes` fails if `mixtape-client`
+  rewords a line the classifier reads; `e2e/journeys/day-in-the-life/hooks-and-machines-day.spec.mjs`
+  drives both on real machines.

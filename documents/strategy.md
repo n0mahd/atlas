@@ -68,6 +68,12 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   Enforced by tests in `crates/mixtape-web`.
 - The `Tailscale-User-Login` header counts only on connections from tailscaled's user id.
   Enforced by `crates/mixtape-web/tests/peer.rs` and `e2e/journeys/security/socket.spec.mjs`.
+- A red line on a Machines card is a fault to fix on that machine, nothing else: notes to
+  bring in go to Home's To review, and hooks skipped where their script isn't go nowhere
+  (decision 0089). Enforced by
+  `machines_page_shows_only_machine_faults_never_imports_or_skipped_hooks` in
+  `crates/mixtape-web/src/views.rs` and
+  `e2e/journeys/day-in-the-life/hooks-and-machines-day.spec.mjs`.
 - `mixtape-core` stays pure. Enforced by
   `crates/mixtape-core/tests/dependency_allowlist.rs`.
 - The docs describe the code. `crates/mixtape-core/tests/architecture_map.rs` checks the
@@ -409,11 +415,13 @@ Then the standing items:
   machine doesn't carry `.skill-lock.json` through git. Whether global lock records should
   also live inside `<knowledge>` (e.g. `mixtape/skill-sources.toml` or mirroring into
   Knowledge) is an open question.
-- A machine's report carries its problems as English sentences, and the Machines page
-  reads meaning back out of them by substring (`views::ClientNote::from_problem`, and
-  `views::paired` spotting a refused delegated update that needs the passkey). Rewording a
-  line in `mixtape-client` can silently change what Machines says. A small kind field on
-  each reported problem (`mixtape_core::distribution`) would end the matching.
+- A machine's report carries its problems as English sentences, and the hub reads meaning
+  back out of them by substring (`views::classify_client_message`, which keeps everything
+  but machine faults off the Machines page, decision 0089; and `views::paired` spotting a
+  refused delegated update that needs the passkey). A test pins the wordings the classifier
+  reads to `mixtape-client`'s source, and an unknown line counts as a fault, so a rewording
+  shows too much rather than hiding a fault. A small kind field on each reported problem
+  (`mixtape_core::distribution`) would end the matching.
 
 ## Open decisions (the owner's)
 - When the write logic moves out of `mixtape-web`, does it go into `mixtape-core` or a new

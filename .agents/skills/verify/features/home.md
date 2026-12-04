@@ -26,8 +26,12 @@ Instructions, Memory, Hooks, MCP servers), and **To review** when something wait
   step 2 is open, To review leaves outside items to it.
 - To review lists what is waiting to send (with **Send**), items the content scanner
   flags (the red `!`, "Skill poisoned", a few words, **Show** to its page), hooks to repair, Tidy up's
-  offer, outside notes and the owner's own outside hooks not yet decided on (**Review**,
-  to that page's Outside Mixtape), project skills Claude can't use, and problems.
+  offer, the hub's outside notes ("3 notes on <hub> aren't in Mixtape yet", **Bring in**)
+  and the owner's own outside hooks (**Review**) not yet decided on, each to that page's
+  Outside Mixtape, one row per other paired machine whose notes aren't in Mixtape yet
+  ("2 notes on laptop aren't in Mixtape yet", or "N notes across P projects on <machine>
+  …", **Bring in** to `/memory#outside`; never on Machines, decision 0089), project skills
+  Claude can't use, and problems.
 - A read-only hub (no passkeys configured) shows no Get started.
 - Tiles: none while Mixtape holds and finds nothing. Five columns on desktop, three under
   1000 px, two on phones with the fifth across both.
@@ -42,6 +46,12 @@ Open the hub.
 `e2e/journeys/distribute/first-run.spec.mjs`:
 - Get started leads a new hub through its steps and is gone once it is set up (no
   passkey → Create passkey → Send → pair a machine with mixtaped → Home has no checklist)
+
+`e2e/journeys/day-in-the-life/hooks-and-machines-day.spec.mjs`: laptop's Claude Code notes
+not in Mixtape yet show in To review ("2 notes on laptop aren't in Mixtape yet", **Bring
+in** to Memory) and never on Machines. Unit tests: `views.rs`'s
+`machines_page_shows_only_machine_faults_never_imports_or_skipped_hooks` and
+`notes_to_bring_in_read_as_one_line_per_machine`.
 
 `e2e/journeys/distribute/send.spec.mjs` and `e2e/journeys/harnesses/harnesses.spec.mjs` send
 from Home. `e2e/journeys/visual/screens.spec.mjs` records `front` (Get started, 2 of 4) and

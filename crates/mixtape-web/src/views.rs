@@ -422,13 +422,17 @@ pub struct Notice {
 }
 
 /// Home's tiles and To review. `bringing_in`: Get started's second step is open and
-/// leads to what is outside Mixtape, so To review doesn't list it too.
+/// leads to what is outside Mixtape, so To review doesn't list it too. `hub` and `clients`
+/// are the hub machine's name and the paired clients, whose reports may hold notes to
+/// bring in (decision 0089).
 #[must_use]
 pub fn overview(
     snap: &Snapshot,
     paired: &[String],
     this_machine: &Result<String, String>,
     bringing_in: bool,
+    hub: &str,
+    clients: &[crate::clients::Client],
 ) -> Overview {
     let c = &snap.catalog;
     // A machine limit that holds a paired machine is the owner's choice working (the Hooks
@@ -452,7 +456,7 @@ pub fn overview(
             })
             .chain(hook_problems)
             .collect(),
-        notices: notices(snap, bringing_in),
+        notices: notices(snap, bringing_in, hub, clients),
         flagged: flagged_items(c),
     }
 }
@@ -520,9 +524,14 @@ fn tiles(snap: &Snapshot) -> Vec<Tile> {
     ]
 }
 
-/// To review's links: what waits outside Mixtape (unless Get started leads there) and
-/// project skills Claude can't use.
-fn notices(snap: &Snapshot, bringing_in: bool) -> Vec<Notice> {
+/// To review's links: what waits outside Mixtape (unless Get started leads there), notes
+/// other machines hold that Mixtape doesn't, and project skills Claude can't use.
+fn notices(
+    snap: &Snapshot,
+    bringing_in: bool,
+    hub: &str,
+    clients: &[crate::clients::Client],
+) -> Vec<Notice> {
     let mut notices = Vec::new();
     if !bringing_in {
         if let Some(text) = crate::tidy::offer(snap) {
@@ -534,30 +543,26 @@ fn notices(snap: &Snapshot, bringing_in: bool) -> Vec<Notice> {
         }
         // Outside notes and the owner's own hooks wait for a decision: bring in or leave.
         let found = crate::home::Found::of(snap);
-        let outside = [
-            (
-                found.notes,
-                "outside note",
-                "outside notes",
-                "/memory#outside",
-            ),
-            (
-                found.hooks,
-                "outside hook",
-                "outside hooks",
-                "/hooks#outside",
-            ),
-        ];
-        for (n, one, many, href) in outside {
-            if n > 0 {
-                notices.push(Notice {
-                    text: crate::import::plural(n, one, many),
-                    href: href.to_owned(),
-                    action: "Review",
-                });
-            }
+        let projects = snap
+            .outside
+            .memory
+            .iter()
+            .filter(|p| {
+                p.notes
+                    .iter()
+                    .any(|n| !n.kept && n.state == mixtape_fs::outside::NoteState::New)
+            })
+            .count();
+        notices.extend(notes_notice(hub, found.notes, projects));
+        if found.hooks > 0 {
+            notices.push(Notice {
+                text: crate::import::plural(found.hooks, "outside hook", "outside hooks"),
+                href: "/hooks#outside".to_owned(),
+                action: "Review",
+            });
         }
     }
+    notices.extend(machine_notes(hub, clients));
     for p in &snap.projects {
         let n = claude_missing(snap, p);
         if n > 0 {
@@ -569,6 +574,55 @@ fn notices(snap: &Snapshot, bringing_in: bool) -> Vec<Notice> {
         }
     }
     notices
+}
+
+/// "2 notes on laptop aren't in Mixtape yet", or "33 notes across 4 projects on box …",
+/// with Bring in; none for no notes.
+fn notes_notice(machine: &str, notes: usize, projects: usize) -> Option<Notice> {
+    let text = match (notes, projects) {
+        (0, _) => return None,
+        (1, _) => format!("1 note on {machine} isn't in Mixtape yet"),
+        (n, 0 | 1) => format!("{n} notes on {machine} aren't in Mixtape yet"),
+        (n, p) => format!("{n} notes across {p} projects on {machine} aren't in Mixtape yet"),
+    };
+    Some(Notice {
+        text,
+        href: "/memory#outside".to_owned(),
+        action: "Bring in",
+    })
+}
+
+/// Claude Code notes other paired machines report Mixtape doesn't hold yet, one line per
+/// machine (every account on it together). These lines never show on Machines: they are
+/// not faults (decision 0089). The hub's own machine is left out; its notes are counted
+/// from the hub's own look ([`crate::home::Found`]).
+fn machine_notes(hub: &str, clients: &[crate::clients::Client]) -> Vec<Notice> {
+    let mut by_machine: Vec<(&str, usize, usize)> = Vec::new();
+    for c in clients {
+        if c.machine.eq_ignore_ascii_case(hub) {
+            continue;
+        }
+        let Some(r) = &c.report else { continue };
+        for p in &r.problems {
+            let ClientMessage::NotesToBringIn(n) = classify_client_message(p) else {
+                continue;
+            };
+            match by_machine
+                .iter_mut()
+                .find(|(m, ..)| m.eq_ignore_ascii_case(&c.machine))
+            {
+                Some((_, notes, projects)) => {
+                    *notes += n;
+                    *projects += 1;
+                }
+                None => by_machine.push((&c.machine, n, 1)),
+            }
+        }
+    }
+    by_machine
+        .into_iter()
+        .filter_map(|(m, notes, projects)| notes_notice(m, notes, projects))
+        .collect()
 }
 
 // ---------------------------------------------------------------- skills
@@ -1822,14 +1876,25 @@ pub struct HarnessLine {
     pub name: &'static str,
     /// Skills from Mixtape, in ink.
     pub skills: String,
-    /// Outside or broken skills; empty when there are none.
-    pub skills_extra: String,
+    /// Skills outside Mixtape, in ink: not a fault (decision 0089); empty when none.
+    pub skills_outside: String,
+    /// Broken skill links; empty when none.
+    pub skills_broken: String,
     /// `"warn"` once the machine has applied an update; normal ink before.
-    pub skills_extra_class: &'static str,
+    pub skills_broken_class: &'static str,
     pub instructions: String,
     pub instructions_class: &'static str,
     pub hooks: String,
     pub dirs: Vec<String>,
+}
+
+/// "2 outside" or "1 broken"; empty for none.
+fn extra_count<N: std::fmt::Display + Default + PartialEq + Copy>(n: N, what: &str) -> String {
+    if n == N::default() {
+        String::new()
+    } else {
+        format!("{n} {what}")
+    }
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -1851,46 +1916,69 @@ pub struct Machine {
     pub clients: Vec<PairedClient>,
 }
 
-/// One notice or warning reported by a paired client on the Machines page.
+/// Where one line a paired machine reports belongs (decision 0089). The Machines page's
+/// problem list, in problem red, means "this machine needs your attention": only what the
+/// owner has to fix on that machine goes there. Every other line is either something to
+/// bring in, which Home's To review lists, or a choice working as meant, which nothing does.
+///
+/// A line not recognised here counts as a fault: hiding a real fault is worse than showing
+/// a calm line in red, and the test `machines_page_shows_only_machine_faults` names every
+/// wording that isn't one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientMessage {
+    /// Something to fix on that machine: a refused update, an unsynced clock, a revoked
+    /// gateway token, a file it can't write, a folder of the owner's own in Mixtape's way.
+    Fault,
+    /// This many of Claude Code's notes in one project's memory folder there aren't in
+    /// Mixtape yet (`mixtape-client` `project::adopt_notes`): To review offers Bring in.
+    NotesToBringIn(usize),
+    /// Not a fault and nothing to do on Machines: a hook left out where the script it wraps
+    /// isn't (`desired::keep_what_runs_here`; To review's hook repairs offer the fix).
+    NotAFault,
+}
+
+/// What one reported line is; see [`ClientMessage`].
+#[must_use]
+pub fn classify_client_message(text: &str) -> ClientMessage {
+    if let Some(n) = pending_notes(text) {
+        return ClientMessage::NotesToBringIn(n);
+    }
+    let skipped_here = text.starts_with("hook ") && text.contains(" skipped here: ");
+    let not_yet = text.contains("isn't in Mixtape yet") || text.contains("aren't in Mixtape yet");
+    if skipped_here || not_yet {
+        return ClientMessage::NotAFault;
+    }
+    ClientMessage::Fault
+}
+
+/// The count in "1 note in <folder> isn't in Mixtape yet, …" or "5 notes in <folder> aren't
+/// in Mixtape yet, …".
+fn pending_notes(text: &str) -> Option<usize> {
+    let (n, rest) = text.split_once(' ')?;
+    let n: usize = n.parse().ok()?;
+    let known = rest.starts_with("note in ") && rest.contains(" isn't in Mixtape yet")
+        || rest.starts_with("notes in ") && rest.contains(" aren't in Mixtape yet");
+    known.then_some(n)
+}
+
+/// One fault a paired machine reported, on the Machines page in problem red.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientNote {
     pub text: String,
-    /// `"muted"` for actionable notices (such as unimported memory notes); `"warn"` for problems.
-    pub class: &'static str,
-    /// Optional action link (e.g. `"/memory"`).
-    pub href: &'static str,
-    pub link_label: &'static str,
-    /// Optional fix guidance appended after `text`.
+    /// How to fix it, after `text`; empty when the line says it already.
     pub hint: &'static str,
 }
 
 impl ClientNote {
-    fn from_problem(text: String) -> Self {
-        if text.contains("aren't in Mixtape yet") {
-            return Self {
-                text,
-                class: "muted",
-                href: "/memory",
-                link_label: "Bring in on Memory",
-                hint: "",
-            };
-        }
-        if text.contains("(external symlink)") {
-            return Self {
-                text,
-                class: "warn",
-                href: "",
-                link_label: "",
-                hint: "Replace the symlink with a regular file inside the skill folder so Mixtape can sync it.",
-            };
-        }
-        Self {
-            text,
-            class: "warn",
-            href: "",
-            link_label: "",
-            hint: "",
-        }
+    fn fault(text: String) -> Self {
+        // `mixtape_fs::library::installable_folder` never follows a link out of the
+        // repository, so the skill isn't linked on that machine.
+        let hint = if text.contains("(external symlink)") {
+            "Its symlink points outside the repository, so Mixtape won't follow it."
+        } else {
+            ""
+        };
+        Self { text, hint }
     }
 }
 
@@ -1902,6 +1990,7 @@ pub struct PairedClient {
     /// When a machine that's behind will catch up; empty when it's up to date.
     pub next: &'static str,
     pub class: &'static str,
+    /// What it reported that needs fixing there; only faults ([`ClientMessage::Fault`]).
     pub problems: Vec<ClientNote>,
     /// One line saying mixtaped kept files edited on this machine in its copies; empty when
     /// it holds none.
@@ -1940,15 +2029,6 @@ fn hub_machine(snap: &Snapshot, hub: &str, applied: bool) -> Machine {
             .iter()
             .filter(|e| matches!(e, InstalledSkill::Broken { .. }))
             .count();
-        let mut parts = Vec::new();
-        if !outside.is_empty() {
-            parts.push(format!("{} outside", outside.len()));
-        }
-        if broken > 0 {
-            parts.push(format!("{broken} broken"));
-        }
-        let skills_extra = parts.join(", ");
-        let skills_extra_class = if applied { "warn" } else { "" };
         let (instructions, instructions_class) = match h.instructions.first().map(|i| &i.link) {
             Some(InstructionLink::Linked) => ("Global AGENTS.md linked".to_owned(), "ok"),
             Some(InstructionLink::Imports) => ("Global AGENTS.md imported".to_owned(), "ok"),
@@ -1966,8 +2046,9 @@ fn hub_machine(snap: &Snapshot, hub: &str, applied: bool) -> Machine {
             icon: icons::icon(k),
             name: short(k),
             skills: plural(from.len(), "skill from Mixtape", "skills from Mixtape"),
-            skills_extra,
-            skills_extra_class,
+            skills_outside: extra_count(outside.len(), "outside"),
+            skills_broken: extra_count(broken, "broken"),
+            skills_broken_class: if applied { "warn" } else { "" },
             instructions,
             instructions_class,
             hooks: match h.hooks.len() {
@@ -2124,8 +2205,9 @@ fn paired(c: &crate::clients::Client, latest: Option<u64>) -> PairedClient {
         problems: c.report.as_ref().map_or_else(Vec::new, |r| {
             r.problems
                 .iter()
+                .filter(|p| classify_client_message(p) == ClientMessage::Fault)
                 .cloned()
-                .map(ClientNote::from_problem)
+                .map(ClientNote::fault)
                 .collect()
         }),
         kept_edits: c
@@ -2157,13 +2239,6 @@ fn kept_edits_line(kept: &[mixtape_core::distribution::KeptCopy]) -> String {
 }
 
 fn report_line(h: &mixtape_core::distribution::HarnessReport, applied: bool) -> HarnessLine {
-    let mut parts = Vec::new();
-    if h.skills_outside > 0 {
-        parts.push(format!("{} outside", h.skills_outside));
-    }
-    if h.broken > 0 {
-        parts.push(format!("{} broken", h.broken));
-    }
     let has_home_instructions = mixtape_harness::layouts()
         .iter()
         .find(|l| l.kind == h.kind)
@@ -2189,8 +2264,9 @@ fn report_line(h: &mixtape_core::distribution::HarnessReport, applied: bool) -> 
             1 => "1 skill from Mixtape".to_owned(),
             n => format!("{n} skills from Mixtape"),
         },
-        skills_extra: parts.join(", "),
-        skills_extra_class: if applied { "warn" } else { "" },
+        skills_outside: extra_count(h.skills_outside, "outside"),
+        skills_broken: extra_count(h.broken, "broken"),
+        skills_broken_class: if applied { "warn" } else { "" },
         instructions,
         instructions_class,
         hooks: [
@@ -2457,28 +2533,159 @@ mod tests {
         );
     }
 
+    fn empty_snapshot() -> super::Snapshot {
+        super::Snapshot {
+            delivered: false,
+            catalog: mixtape_core::catalog::Catalog::default(),
+            harnesses: Vec::new(),
+            projects: Vec::new(),
+            library: crate::library::Index::default(),
+            outside: mixtape_fs::outside::Outside::default(),
+        }
+    }
+
+    /// A paired client on `machine` whose last report holds `problems`.
+    fn reporting(machine: &str, problems: &[&str]) -> crate::clients::Client {
+        serde_json::from_value(serde_json::json!({
+            "id": format!("c-{machine}"), "machine": machine, "user": "me", "token_hash": "x",
+            "paired": 0, "last_seen": crate::clients::now(),
+            "report": { "release": 4, "at": 0, "harnesses": [], "problems": problems },
+        }))
+        .unwrap()
+    }
+
+    /// Lines mixtaped reports that are not faults on that machine, in the words
+    /// `mixtape-client` writes them (`project::adopt_notes`, `desired::keep_what_runs_here`).
+    const NOT_FAULTS: &[&str] = &[
+        "1 note in ~/.claude/projects/-home-u-Projects-app/memory isn't in Mixtape yet, so the folder stays; bring it in from the hub's Memory page",
+        "2 notes in ~/.claude/projects/-home-u-Projects-shop/memory aren't in Mixtape yet, so the folder stays; bring them in from the hub's Memory page",
+        "hook guard skipped here: ~/.claude/hooks/guard.py is not on this machine",
+        "hook legacy skipped here: ~/.claude/hooks/legacy.sh can't run here",
+    ];
+
+    /// Faults to fix on that machine, in the words `mixtape-client` writes them.
+    const FAULTS: &[&str] = &[
+        "refused update 9: its signature was refused: the delegation has expired",
+        "refused update 9: this machine's clock is not synchronized yet, so it can't judge when the delegation expires; waiting for NTP or an owner-signed update",
+        "this machine's gateway token was revoked on the hub, so its agents can't reach hub and remote MCP servers until it is paired again",
+        "can't write /home/u/.config/mixtape/client.toml: Read-only file system (os error 30)",
+        "~/.claude/skills/deploy is your own folder or file, so Mixtape didn't link its skill deploy there",
+        "~/.codex/AGENTS.md links to ~/old/AGENTS.md, which Mixtape doesn't manage, so it was left alone",
+        "couldn't fetch knowledge: the hub didn't answer",
+        "skill scratch skipped: SKILL.md (external symlink)",
+        "hook broken skipped: hook.toml can't be read",
+    ];
+
+    /// The owner's rule (decision 0089): a Machines card's problem list, in problem red,
+    /// holds only what has to be fixed on that machine. Notes to bring in and hooks skipped
+    /// where their script isn't must never reach it; notes go to Home's To review instead.
     #[test]
-    fn machine_client_notes_distinguish_memory_notices_external_symlinks_and_warnings() {
-        use super::ClientNote;
+    fn machines_page_shows_only_machine_faults_never_imports_or_skipped_hooks() {
+        use super::{ClientMessage, classify_client_message, machines, overview};
 
-        let mem = ClientNote::from_problem(
-            "5 notes in ~/.claude/projects/-home-u-Projects-app/memory aren't in Mixtape yet, so the folder stays; bring them in from the hub's Memory page".to_owned(),
-        );
-        assert_eq!(mem.class, "muted");
-        assert_eq!(mem.href, "/memory");
-        assert_eq!(mem.link_label, "Bring in on Memory");
-
-        let link =
-            ClientNote::from_problem("skill demo skipped: SKILL.md (external symlink)".to_owned());
-        assert_eq!(link.class, "warn");
+        let laptop = reporting("laptop", NOT_FAULTS);
+        let snap = empty_snapshot();
+        let shown = machines(&snap, "hub", &[], std::slice::from_ref(&laptop), Some(4));
+        let card = shown.iter().find(|m| m.name == "laptop").unwrap();
         assert!(
-            link.hint
-                .contains("Replace the symlink with a regular file")
+            card.clients[0].problems.is_empty(),
+            "not faults on Machines: {:?}",
+            card.clients[0].problems
         );
+        assert_eq!(card.clients[0].class, "ok", "and the card isn't red");
 
-        let err = ClientNote::from_problem("hook guard skipped here: missing".to_owned());
-        assert_eq!(err.class, "warn");
-        assert_eq!(err.href, "");
-        assert_eq!(err.hint, "");
+        let broken = reporting("box", FAULTS);
+        let shown = machines(&snap, "hub", &[], std::slice::from_ref(&broken), Some(4));
+        let card = shown.iter().find(|m| m.name == "box").unwrap();
+        let texts: Vec<&str> = card.clients[0]
+            .problems
+            .iter()
+            .map(|p| p.text.as_str())
+            .collect();
+        assert_eq!(texts, FAULTS, "every fault shows");
+        let symlink = &card.clients[0].problems[7];
+        assert_eq!(
+            symlink.hint,
+            "Its symlink points outside the repository, so Mixtape won't follow it."
+        );
+        for f in FAULTS {
+            assert_eq!(classify_client_message(f), ClientMessage::Fault, "{f}");
+        }
+
+        // Laptop's notes wait on Home, one line for the machine, with Bring in.
+        let clients = [laptop, broken, reporting("hub", NOT_FAULTS)];
+        let home = overview(&snap, &[], &Err(String::new()), false, "hub", &clients);
+        let notes: Vec<(&str, &str, &str)> = home
+            .notices
+            .iter()
+            .map(|n| (n.text.as_str(), n.href.as_str(), n.action))
+            .collect();
+        assert_eq!(
+            notes,
+            [(
+                "3 notes across 2 projects on laptop aren't in Mixtape yet",
+                "/memory#outside",
+                "Bring in"
+            )],
+            "the hub's own notes come from its own look, not its report"
+        );
+    }
+
+    /// The classifier reads meaning out of mixtaped's sentences, so a reworded line in
+    /// `mixtape-client` would silently land on the Machines page in red. Its wording is
+    /// pinned here, at the source.
+    #[test]
+    fn the_wording_the_classifier_reads_is_what_mixtaped_writes() {
+        let project = include_str!("../../mixtape-client/src/project.rs");
+        let desired = include_str!("../../mixtape-client/src/desired.rs");
+        let gateway = include_str!("../../mixtape-client/src/gateway.rs");
+        for (file, text, wording) in [
+            (
+                "project.rs",
+                project,
+                "\"1 note in {shown} isn't in Mixtape yet,",
+            ),
+            (
+                "project.rs",
+                project,
+                "\"{n} notes in {shown} aren't in Mixtape yet,",
+            ),
+            ("desired.rs", desired, "\"hook {} skipped here: {why}\""),
+            ("gateway.rs", gateway, FAULTS[2]),
+        ] {
+            assert!(text.contains(wording), "{file} no longer says {wording}");
+        }
+    }
+
+    #[test]
+    fn notes_to_bring_in_read_as_one_line_per_machine() {
+        use super::{ClientMessage, classify_client_message, notes_notice};
+
+        assert_eq!(
+            classify_client_message(NOT_FAULTS[1]),
+            ClientMessage::NotesToBringIn(2)
+        );
+        assert_eq!(
+            classify_client_message(NOT_FAULTS[0]),
+            ClientMessage::NotesToBringIn(1)
+        );
+        assert_eq!(
+            classify_client_message(NOT_FAULTS[2]),
+            ClientMessage::NotAFault
+        );
+        let text = |n, p| notes_notice("laptop", n, p).map(|n| n.text);
+        assert_eq!(text(0, 0), None);
+        assert_eq!(
+            text(1, 1).as_deref(),
+            Some("1 note on laptop isn't in Mixtape yet")
+        );
+        assert_eq!(
+            text(2, 1).as_deref(),
+            Some("2 notes on laptop aren't in Mixtape yet")
+        );
+        assert_eq!(
+            text(33, 4).as_deref(),
+            Some("33 notes across 4 projects on laptop aren't in Mixtape yet")
+        );
     }
 }

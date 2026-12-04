@@ -70,6 +70,12 @@ Visual baselines for Memory with Select on and the confirm page.
   `import.md`; bringing one in while background sync is unlocked sends it with no tap in
   `day-in-the-life/multi-machine-day.spec.mjs`.
 
+- Claude Code notes another paired machine reports as not in Mixtape yet show only on
+  Home's To review ("2 notes on laptop aren't in Mixtape yet", **Bring in** to
+  `/memory#outside`), never on Machines (decision 0089). This page's Outside Mixtape lists
+  only the hub's own notes, so a note that exists only on that other machine isn't listed
+  there to bring in yet.
+
 ## Gotchas
 - `memory/index.md` has no frontmatter and isn't listed as a note.
 - The Kind tabs are radio inputs inside labels: click `label.tab`.
