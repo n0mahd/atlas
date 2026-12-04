@@ -2015,3 +2015,55 @@ correctly, and waits for one the owner's passkey signs. Two things kept it waiti
 The machine's refusal itself is unchanged: a delegated update can't vouch for an
 owner-signed change the machine never saw. Driven end to end in
 `e2e/journeys/day-in-the-life/multi-machine-day.spec.mjs`.
+
+## 00XX · 2026-12-04 · Machine identity on pairing
+Machines made from one image or installer share a hostname (`ubuntu`, `debian`,
+`raspberrypi`, a Mac moved with Migration Assistant) and often an account name, and pairing
+replaced any client with the same machine and account. The second such machine silently
+unpaired the first and dropped its gateway token. Now:
+- **A client proves it is pairing again.** `mixtaped pair`, when `client.toml` already names
+  the same hub, sends its current client token as `replaces` on `POST /api/pair`. The hub
+  removes the client holding that token, and only that one. The token, not the client id,
+  is the proof: ids are shown on Machines and by `mixtaped machines`, so an id alone would
+  let anyone with a pairing code evict any machine.
+- **Nothing else is ever removed by pairing.** A machine and account that arrive under a
+  name already paired for that account, with no matching `replaces`, are kept beside it as
+  `<name>-2`, `<name>-3` (names compared ignoring ASCII case, as Machines groups them,
+  within 64 characters). The hub returns the name it assigned (`PairResponse::machine`) and
+  mixtaped saves it in `client.toml`, so per-machine MCP servers and hooks use the name the
+  hub shows. A reinstalled machine whose `client.toml` was lost therefore appears as
+  `<name>-2` and its old entry stays until the owner removes it: a stale row is visible
+  and harmless, where a silent eviction was neither.
+- **Pairing again keeps what was applied.** With the same hub, mixtaped keeps
+  `last_applied`, `last_digest`, `last_sources`, `last_projects` and
+  `delegations_not_before` and trusts the hub's owner keys as any pairing does, so a
+  re-paired machine neither starts over nor accepts an update older than it had. It starts
+  afresh when the hub's newest update (`PairResponse::latest_release`) is older than the
+  one applied, as after the hub's state was reset, since nothing it serves could apply.
+Driven end to end in `e2e/journeys/distribute/same-name.spec.mjs` and `catch-up.spec.mjs`.
+
+## 00XX · 2026-12-04 · Bootstrap from the newest owner-signed update
+A delegated update can't be a machine's first, nor vouch for owner-signed changes the
+machine never saw (decisions 0081, 0083), so while background sync signed the newest update,
+a newly paired machine, a re-paired one, or one off since before the newest owner-signed
+update refused every update it was handed and waited for a tap. Now `GET /api/release`
+takes `?applied=<n|none>` (mixtaped sends it; an older mixtaped that leaves it out gets the
+newest, as before). When the newest update is delegated and the machine has nothing applied
+or is behind the newest owner-signed one, the hub serves that owner-signed update
+(`release::Store::for_machine`); once applied, the delegated ones are a routine change on
+top. The answer carries the newest number in `X-Mixtape-Latest`, and `mixtaped run` makes a
+second pass when its first applied an update older than that, so one run ends on the
+newest. Nothing is trusted from the machine's word but which stored update to send: it
+verifies the signature, number, scope and trees as always. The Send-again path of decision
+0083 stays for a machine whose delegation expired.
+
+## 00XX · 2026-12-04 · mixtaped replaces a gateway token the hub no longer holds
+mixtaped fetched its gateway token only when the token files were missing, so after the hub
+issued another one or lost its state, agents got 401 for good. `GET /api/release` now
+tells the authenticated client what the hub holds for its gateway token in
+`X-Mixtape-Gateway`: `sha256:<hex>` (the hash the hub already keeps, never the token),
+`revoked` or `none`. mixtaped compares the hash of the token in its files: on a mismatch or
+`none` it fetches a fresh one; on `revoked` it fetches nothing and reports the revocation, so
+Machines says it. Revoking keeps its meaning (decision 0038's tap; the hub refuses a new
+token until the machine is paired again), checked in
+`e2e/journeys/distribute/gateway.spec.mjs`.

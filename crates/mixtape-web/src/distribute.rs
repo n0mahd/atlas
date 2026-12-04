@@ -913,12 +913,7 @@ fn push_knowledge_for_release(
 /// The hub holds at least one update signed with the owner's passkey. Until then nothing
 /// can sync on its own: machines learn the owner's keys from that first signed update.
 pub(crate) fn has_owner_release(writer: &Writer) -> bool {
-    writer.releases.numbers().iter().any(|n| {
-        writer
-            .releases
-            .get(*n)
-            .is_some_and(|r| r.signature.is_some())
-    })
+    writer.releases.latest_owner().is_some()
 }
 
 /// Pure blocking core of [`try_auto_release`]: checks scope, signs with the active
@@ -1355,8 +1350,13 @@ pub(crate) async fn pair_ssh(
     };
     let code = issue_pairing_code(w)?;
     tracing::info!("installing mixtaped on {target} over ssh");
-    let (result, command, pair_target) = match remote::install_over_ssh(w.origin(), &code, &target)
-        .await
+    let (result, command, pair_target) = match remote::install_over_ssh(
+        w.origin(),
+        &code,
+        &target,
+        &w.state_dir,
+    )
+    .await
     {
         Ok(_) => (
             SshResult {
@@ -1380,7 +1380,8 @@ pub(crate) async fn pair_ssh(
                     target: target.to_string(),
                 },
                 // The code may still be unused, so offer the command to run by hand.
-                Some(remote::install_command(w.origin(), &code)),
+                mixtape_signer::setup::pairing_live(&w.state_dir, &code)
+                    .then(|| remote::install_command(w.origin(), &code)),
                 Some(target.to_string()),
             )
         }
@@ -1596,34 +1597,64 @@ pub(crate) async fn api_pair(
                 .into_response());
         }
     }
-    let (client_id, token) = w
+    let paired = w
         .clients
-        .pair(&req.machine, &req.user)
+        .pair(&req.machine, &req.user, req.replaces.as_deref())
         .map_err(AppError::Bad)?;
-    tracing::warn!("paired {} ({})", req.machine, req.user);
+    tracing::warn!("paired {} ({})", paired.machine, req.user);
     crate::gateway::forget_unpaired(&s);
     Ok(Json(PairResponse {
-        client_id,
-        token,
+        client_id: paired.id,
+        token: paired.token,
         hub: w.origin().to_owned(),
         owner_keys: w.signer.owner_keys(),
+        machine: Some(paired.machine),
+        latest_release: w.releases.latest().map(|r| r.number),
     })
     .into_response())
 }
 
+#[derive(Deserialize)]
+pub(crate) struct ReleaseQuery {
+    /// The update the machine last applied, or `none`. Older mixtaped leave it out.
+    #[serde(default)]
+    applied: Option<String>,
+}
+
+/// The newest update's number, so mixtaped that was handed an older owner-signed one to
+/// start from knows to ask again at once.
+pub(crate) const LATEST_HEADER: &str = "x-mixtape-latest";
+/// What the hub holds for this client's gateway token (`sha256:<hex>`, `revoked` or
+/// `none`), so mixtaped can replace a token the hub no longer knows. Never the token.
+pub(crate) const GATEWAY_HEADER: &str = "x-mixtape-gateway";
+
+/// `GET /api/release`: the update for this machine (see [`release::Store::for_machine`]),
+/// with the newest number and the gateway token's state in headers.
 pub(crate) async fn api_release(
     State(s): State<AppState>,
     headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<ReleaseQuery>,
 ) -> Result<Response, AppError> {
     let w = writer(&s)?;
     let Some(client) = w.clients.authenticate(&headers) else {
         return Ok((StatusCode::UNAUTHORIZED, "Unknown client token.\n").into_response());
     };
     let _ = w.clients.record(&client.id, None);
-    Ok(match w.releases.latest() {
+    let applied = release::Applied::parse(q.applied.as_deref());
+    let mut resp = match w.releases.for_machine(applied) {
         Some(r) => Json(r).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
-    })
+    };
+    let answer = resp.headers_mut();
+    if let Some(latest) = w.releases.latest() {
+        answer.insert(LATEST_HEADER, latest.number.into());
+    }
+    if let Some(held) = s.gateway.as_ref().and_then(|gw| gw.tokens.held(&client.id))
+        && let Ok(value) = held.header().parse()
+    {
+        answer.insert(GATEWAY_HEADER, value);
+    }
+    Ok(resp)
 }
 
 pub(crate) async fn api_report(
@@ -3678,7 +3709,11 @@ pub(crate) mod tests {
 
         // Pair a remote machine and report before any update has been applied (release: null).
         let writer = hub.state.writer.as_ref().unwrap();
-        let (remote_id, remote_token) = writer.clients.pair("laptop", "me").unwrap();
+        let crate::clients::Paired {
+            id: remote_id,
+            token: remote_token,
+            ..
+        } = writer.clients.pair("laptop", "me", None).unwrap();
         let before_report = serde_json::json!({
             "release": null,
             "at": 100,
@@ -3748,7 +3783,9 @@ pub(crate) mod tests {
         );
 
         // And once the hub machine itself has a client that applied an update, its rows warn too.
-        let (_, hub_token) = writer.clients.pair("hub", "me").unwrap();
+        let crate::clients::Paired {
+            token: hub_token, ..
+        } = writer.clients.pair("hub", "me", None).unwrap();
         let hub_report = serde_json::json!({
             "release": 1,
             "at": 200,
@@ -4080,7 +4117,8 @@ pub(crate) mod tests {
             &["commit", "-q", "-m", "a skill and a link"],
         );
         hub.send_all().await;
-        let (_, token) = hub.writer().clients.pair("box", "me").unwrap();
+        let crate::clients::Paired { token, .. } =
+            hub.writer().clients.pair("box", "me", None).unwrap();
         (hub, token, older)
     }
 
@@ -4479,7 +4517,8 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_machine_reads_the_update_waiting_for_the_tap_and_nothing_more() {
         let hub = SendHub::new();
-        let (_, token) = hub.writer().clients.pair("laptop", "me").unwrap();
+        let crate::clients::Paired { token, .. } =
+            hub.writer().clients.pair("laptop", "me", None).unwrap();
         let as_machine = |t: &str| {
             Request::get("/api/pending")
                 .header("tailscale-user-login", LOGIN)

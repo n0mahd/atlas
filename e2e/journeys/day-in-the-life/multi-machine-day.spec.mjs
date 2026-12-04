@@ -8,9 +8,10 @@
 // back with a hand edit in one of Mixtape's copies: it catches up to the newest update in
 // one run, keeps the edit in ~/.local/state/mixtape-client/replaced, and Machines says so.
 // Then a fringe case: with background sync unlocked again, an owner-signed hook change
-// followed by a delegated routine update while both machines are off. The machines refuse
-// the delegated update (it can't vouch for the hook change they never saw); Machines says
-// they need the passkey, and Send now signs the same content again so they catch up.
+// followed by a delegated routine update while both machines are off. A delegated update
+// can't vouch for a hook change a machine never saw, so the hub hands each machine the
+// owner-signed update first, and one run takes it and then the delegated one on top, with
+// no further tap (decision "Bootstrap from the newest owner-signed update").
 //
 // Everything runs for real: the hub and mixtaped binaries, the passkey ceremonies (a
 // virtual authenticator, whose signature counter is the tap count), git pushes to the
@@ -299,7 +300,7 @@ test("laptop comes back, catches up in one run and keeps its own edit", async ({
   expect(atHead(world, world.knowledge, "skills/deploy/SKILL.md"), "the hand edit never reached the hub").not.toContain(LAPTOP_EDIT);
 });
 
-test("a machine that missed an owner-signed hook change refuses the delegated update after it; Send now catches it up", async ({ owner, world, auth }) => {
+test("a machine that missed an owner-signed hook change takes it, then the delegated update after it, in one run", async ({ owner, world, auth }) => {
   await owner.goto("/");
   const band = owner.locator("section[data-sync]");
   await band.getByRole("button", { name: "Unlock for 24 hours" }).click();
@@ -311,6 +312,7 @@ test("a machine that missed an owner-signed hook change refuses the delegated up
   await owner.getByLabel("Script text").fill("#!/bin/sh\n# Tightened today.\nexit 0\n");
   await press(owner, owner.getByRole("button", { name: "Save" }), /\/hooks\?.*sent=1/);
   expect(await taps(auth), "a hook change takes a tap even while unlocked").toBe(before + 1);
+  const hookUpdate = await updateCount(owner);
   // ...then a routine save, which the delegation signs.
   before = await taps(auth);
   await owner.goto("/memory/user-tz");
@@ -318,43 +320,35 @@ test("a machine that missed an owner-signed hook change refuses the delegated up
   await saveText(owner, "---\nname: user-tz\ndescription: The owner's time zone\nmetadata:\n  type: user\n  host: all\n---\nEastern. See [[verify-outcomes]].\n");
   await expect(owner).toHaveURL(/sent=1/);
   expect(await taps(auth)).toBe(before);
-  const delegated = await served(world, workstation);
-  expect(delegated.by).toBe("delegation");
+  const newest = hookUpdate + 1;
+  expect(await updateCount(owner)).toBe(newest);
 
-  // workstation would take the hook change on the delegation's word alone: it refuses.
-  const r = await mixtaped(workstation, ["run"]);
-  test.info().attach("mixtaped on workstation", { body: r.out });
-  expect(r.code, r.out).not.toBe(0);
-  expect(r.out).toContain(`refused update ${delegated.number}: this delegated update goes outside routine sync scope`);
-  expect(r.out).toContain("hooks/no-rm/check.sh changes hooks");
-  expect(fs.readFileSync(copy(workstation, "knowledge/hooks/no-rm/check.sh"), "utf8"), "nothing applied").not.toContain("Tightened today.");
+  // The hub hands each machine the owner-signed hook change first, never the delegated
+  // update on its own word.
+  const first = await served(world, workstation);
+  expect([first.number, first.by]).toEqual([hookUpdate, "passkey"]);
 
-  await owner.goto("/machines");
-  const row = clientRow(owner, "workstation");
-  await expect(row.locator(".row-desc.warn").first()).toHaveText(new RegExp(`^Update ${applied.workstation}, 2 behind`));
-  await expect(row).toContainText("Needs an update signed with your passkey: Send now in Settings");
-  await expect(row).not.toContainText("Applies at the next check");
-  await expect(row).toContainText(`refused update ${delegated.number}`);
-  await noSideScroll(owner);
-  await shot(owner, "machines: workstation waits for the passkey");
-
-  // Send now signs the same content with the passkey (it used to say there was nothing new).
-  before = await taps(auth);
-  await sendNow(owner);
-  await expect(owner).toHaveURL(/flash=sent/);
-  expect(await taps(auth), "one tap").toBe(before + 1);
-  const resigned = await served(world, workstation);
-  expect(resigned.number).toBe(delegated.number + 1);
-  expect(resigned.by).toBe("passkey");
-  expect(resigned.manifest.sources).toEqual(delegated.manifest.sources);
+  // One run takes both: the hook change, then the routine update on top.
   for (const m of [workstation, laptop]) {
-    await runOn(m, resigned.number);
+    const r = await mixtaped(m, ["run"]);
+    test.info().attach(`mixtaped on ${m.name}`, { body: r.out });
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain(`Update ${hookUpdate} is applied.`);
+    expect(r.out).toContain(`Update ${newest} is applied.`);
+    expect(r.out).not.toContain("refused");
     expect(fs.readFileSync(copy(m, "knowledge/hooks/no-rm/check.sh"), "utf8")).toContain("Tightened today.");
+    applied[m.name] = newest;
   }
+  expect(await taps(auth), "no tap to catch up").toBe(before);
+
   await owner.goto("/machines");
-  for (const name of ["workstation", "laptop"])
-    await expect(clientRow(owner, name).locator(".row-desc.ok")).toHaveText(new RegExp(`^Update ${resigned.number}, up to date`));
-  await shot(owner, "machines: both caught up after Send now");
+  for (const name of ["workstation", "laptop"]) {
+    const row = clientRow(owner, name);
+    await expect(row.locator(".row-desc.ok")).toHaveText(new RegExp(`^Update ${newest}, up to date`));
+    await expect(row).not.toContainText("Needs an update signed with your passkey");
+  }
+  await noSideScroll(owner);
+  await shot(owner, "machines: both caught up through the hook change in one run");
 
   // And background sync carries on for both: the next routine save applies everywhere.
   await owner.goto("/memory/verify-outcomes");

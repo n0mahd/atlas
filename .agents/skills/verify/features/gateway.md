@@ -16,8 +16,13 @@ signed update's `mcp.toml`.
 
 ## Sub-features
 - **Tokens**: mixtaped asks `POST /api/gateway/token` with its client token and gets an
-  `atg_…` token (rotated on each call, stored as a hash). A revoked client gets 403 until
-  it is paired again. Unpairing or removing the machine drops its token.
+  `atg_…` token (rotated on each call, stored as a hash), when pairing and whenever the
+  token files are missing. A revoked client gets 403 until it is paired again. Unpairing or
+  removing the machine drops its token.
+- **Self-healing**: each `GET /api/release` answer says what the hub holds for the
+  client's token (`X-Mixtape-Gateway`: `sha256:<hex>`, `revoked` or `none`); mixtaped
+  fetches a fresh token when the hash of its own doesn't match or the hub has none, and on
+  `revoked` fetches nothing and reports it (Machines shows the problem).
 - **Methods**: POST is checked in full and forwarded as read; GET and DELETE pass only without a body; anything else gets 405. With a `tools` list only the handshake, discovery, ping, notifications and allowed tools pass (others get -32601).
 - **Scope and allowlist**: `machines` limits who may use a server (403), `tools` filters
   `tools/list` and refuses `tools/call` with JSON-RPC -32602; `Mcp-Method`/`Mcp-Name`
@@ -41,7 +46,7 @@ signed update's `mcp.toml`.
 Machines → a paired client's "Gateway:" line; Settings → MCP gateway use.
 
 ## Journeys
-`e2e/journeys/distribute/gateway.spec.mjs`: a key set with the CLI, a remote server sent in an update, an agent calling it with its gateway token, the use log in Settings and revoking with a tap, at 1280, 390 and 320 wide.
+`e2e/journeys/distribute/gateway.spec.mjs`: a key set with the CLI, a remote server sent in an update, an agent calling it with its gateway token, the use log in Settings and revoking with a tap, at 1280, 390 and 320 wide · mixtaped replaces a token the hub no longer holds on its next run, and after a revoke fetches none and reports it.
 `e2e/journeys/security/hub-sandbox.spec.mjs` and `hub-sandbox-refused.spec.mjs`: a real
 hub-run server walled off, and a hub that can't wall one off.
 Rust: `crates/mixtape-gateway/tests/` (remote.rs, hub_run.rs, sandbox.rs, sdk.rs against rmcp at both
@@ -54,7 +59,6 @@ Screenshots of Machines with a gateway line and the revoke tap, and of Settings'
 
 ## Gaps
 - The MCP page doesn't yet list gateway servers or set keys (phase 2 of the slice).
-- mixtaped doesn't yet fetch the token or write it into agent configs.
 
 ## Gotchas
 - The gateway serves nothing until an update is signed after `mcp.toml` gains a hub or

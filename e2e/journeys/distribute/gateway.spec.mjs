@@ -243,3 +243,54 @@ test("Keys are set on the MCP page behind a tap, and a keyed server is brought i
   expect(Object.keys(left.mcpServers)).toEqual(["notes"]);
   for (const k of [FAKE, "test-key-not-real-0003", "test-key-not-real-0004"]) expect(holding(world.root, k)).toEqual([]);
 });
+
+test("mixtaped replaces a gateway token the hub no longer holds, but never a revoked one", async ({ owner, world }, info) => {
+  test.skip(info.project.name !== "desktop", "nothing here depends on the width");
+  await sendNow(owner);
+  publishDebugBuild(world);
+  const code = await hubCommand(world, "pair-code");
+  expect(code.code, code.out).toBe(0);
+  const desk = machine(world, "desk");
+  const paired = await mixtaped(desk, ["pair", world.url, pairCodeFrom(code.out), "--machine", "desk"]);
+  expect(paired.code, paired.out).toBe(0);
+  const clientToken = desk.read(".config/mixtape/client.toml").match(/token = "([0-9a-f]{64})"/)[1];
+  const tokenFile = ".local/state/mixtape-client/gateway/token";
+  const live = async (token) =>
+    (await fetch(`${world.url}/gateway/mixtape`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: rpc(1, "tools/list"),
+    })).status !== 401;
+  const first = desk.read(tokenFile).trim();
+  expect(await live(first), "pairing fetched a working token").toBe(true);
+
+  // The hub issues another (as after its state was restored, or a second fetch): the one
+  // in the files stops working, and the next run replaces it on its own.
+  const other = await fetch(`${world.url}/api/gateway/token`, { method: "POST", headers: { authorization: `Bearer ${clientToken}` } });
+  expect(other.status).toBe(200);
+  expect(await live(first), "the token in the files is dead now").toBe(false);
+  let run = await mixtaped(desk, ["run"]);
+  expect(run.code, run.out).toBe(0);
+  const healed = desk.read(tokenFile).trim();
+  expect(healed).not.toBe(first);
+  expect(await live(healed), "agents reach the gateway again").toBe(true);
+  // A run with a token the hub holds leaves it alone.
+  run = await mixtaped(desk, ["run"]);
+  expect(desk.read(tokenFile).trim()).toBe(healed);
+
+  // The owner revokes it on Machines (a tap): mixtaped never gets another, and says why.
+  await owner.goto("/machines");
+  const row = owner.locator(".gateway-row", { hasText: "Gateway token · " });
+  await row.locator("summary", { hasText: "Revoke" }).click();
+  await row.locator("form button", { hasText: "Revoke" }).click();
+  await owner.waitForURL(/flash=revoked/);
+  run = await mixtaped(desk, ["run"]);
+  expect(run.out).toContain("problem: this machine's gateway token was revoked on the hub");
+  expect(desk.read(tokenFile).trim(), "nothing was fetched").toBe(healed);
+  expect(await live(healed)).toBe(false);
+  const again = await fetch(`${world.url}/api/gateway/token`, { method: "POST", headers: { authorization: `Bearer ${clientToken}` } });
+  expect(again.status, "and the hub still refuses one").toBe(403);
+  await owner.goto("/machines");
+  await expect(owner.locator(".client-row", { hasText: "gateway token was revoked" })).toBeVisible();
+  await shot(owner, "machines: a revoked gateway token, said by the machine");
+});

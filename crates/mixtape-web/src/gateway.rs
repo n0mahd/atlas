@@ -63,14 +63,7 @@ pub(crate) fn signed_servers(
     let release = if latest.signature.is_some() {
         latest
     } else if latest.delegated.is_some() {
-        let Some(owner_rel) = w
-            .releases
-            .numbers()
-            .into_iter()
-            .rev()
-            .filter_map(|n| w.releases.get(n))
-            .find(|r| r.signature.is_some())
-        else {
+        let Some(owner_rel) = w.releases.latest_owner() else {
             return (
                 Vec::new(),
                 vec![format!(
@@ -568,7 +561,8 @@ mod tests {
     async fn a_machine_gets_a_gateway_token_and_revoking_it_needs_a_fresh_tap() {
         let hub = SendHub::new();
         let w = hub.writer();
-        let (client, client_token) = w.clients.pair("laptop", "me").unwrap();
+        let paired = w.clients.pair("laptop", "me", None).unwrap();
+        let (client, client_token) = (paired.id, paired.token);
 
         // mixtaped asks with its own token; the gateway token is a different one.
         let (status, body) = call(&hub.app, bearer("/api/gateway/token", &client_token, "")).await;
@@ -648,8 +642,10 @@ mod tests {
         let (_, page) = call(&hub.app, hub.get("/machines")).await;
         assert!(page.contains("token revoked"));
 
-        // Pairing again (a new client) gets a token; removing the machine drops it.
-        let (client2, client_token2) = w.clients.pair("laptop", "me").unwrap();
+        // Pairing again (a new client, replacing the old) gets a token; removing the
+        // machine drops it.
+        let paired = w.clients.pair("laptop", "me", Some(&client_token)).unwrap();
+        let (client2, client_token2) = (paired.id, paired.token);
         crate::gateway::forget_unpaired(&hub.state);
         let (status, body) = call(&hub.app, bearer("/api/gateway/token", &client_token2, "")).await;
         assert_eq!(status, StatusCode::OK, "{body}");

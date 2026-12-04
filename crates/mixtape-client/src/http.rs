@@ -55,26 +55,73 @@ pub enum ReleaseError {
     Failed(String),
 }
 
-/// The hub's latest signed release; None when it has none yet.
+/// What `/api/release` answered.
+#[derive(Debug, Default)]
+pub struct Answer {
+    /// The update for this machine; None when the hub has none yet.
+    pub release: Option<SignedRelease>,
+    /// The hub's newest update number (`X-Mixtape-Latest`); absent from older hubs.
+    pub latest: Option<u64>,
+    /// What the hub holds for this login's gateway token (`X-Mixtape-Gateway`):
+    /// `sha256:<hex>`, `revoked` or `none`; absent from older hubs or without a gateway.
+    pub gateway: Option<String>,
+}
+
+impl Answer {
+    /// The answer as a pass takes it.
+    #[must_use]
+    pub fn fetched(asked: Result<Self, ReleaseError>) -> (crate::pass::Fetched, Self) {
+        use crate::pass::Fetched;
+        match asked {
+            Ok(mut a) => {
+                let fetched = a
+                    .release
+                    .take()
+                    .map_or(Fetched::Nothing, |r| Fetched::Release(Box::new(r)));
+                (fetched, a)
+            }
+            Err(ReleaseError::Unpaired) => (Fetched::Unpaired, Self::default()),
+            Err(ReleaseError::Failed(e)) => (Fetched::Unreachable(e), Self::default()),
+        }
+    }
+}
+
+/// The update the hub has for this login, which last applied `applied`: its newest, or
+/// the newest the owner's passkey signed when this login has nothing applied or is behind
+/// that one (a delegated update can't be a machine's first).
 ///
 /// # Errors
 /// The hub is unreachable, refused the token, or answered something else.
-pub fn release(hub: &str, token: &str) -> Result<Option<SignedRelease>, ReleaseError> {
+pub fn release(hub: &str, token: &str, applied: Option<u64>) -> Result<Answer, ReleaseError> {
+    let applied = applied.map_or_else(|| "none".to_owned(), |n| n.to_string());
     let resp = client()
         .map_err(ReleaseError::Failed)?
-        .get(format!("{hub}/api/release"))
+        .get(format!("{hub}/api/release?applied={applied}"))
         .bearer_auth(token)
         .send()
         .map_err(|e| ReleaseError::Failed(e.to_string()))?;
-    match resp.status() {
-        StatusCode::NO_CONTENT => Ok(None),
-        StatusCode::UNAUTHORIZED => Err(ReleaseError::Unpaired),
-        s if s.is_success() => resp
-            .json()
-            .map(Some)
-            .map_err(|e| ReleaseError::Failed(format!("the hub's update isn't valid: {e}"))),
-        _ => Err(ReleaseError::Failed(refused(resp))),
-    }
+    let header = |name: &str| {
+        resp.headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    let latest = header("x-mixtape-latest").and_then(|v| v.parse().ok());
+    let gateway = header("x-mixtape-gateway");
+    let release = match resp.status() {
+        StatusCode::NO_CONTENT => None,
+        StatusCode::UNAUTHORIZED => return Err(ReleaseError::Unpaired),
+        s if s.is_success() => Some(
+            resp.json()
+                .map_err(|e| ReleaseError::Failed(format!("the hub's update isn't valid: {e}")))?,
+        ),
+        _ => return Err(ReleaseError::Failed(refused(resp))),
+    };
+    Ok(Answer {
+        release,
+        latest,
+        gateway,
+    })
 }
 
 /// The hub's `/api/source/{key}/{commit}`: the pinned trees a copy lacks, as git packs.

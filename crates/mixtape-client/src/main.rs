@@ -12,6 +12,7 @@ use mixtape_client::config::{CliConfig, Config, Paths, State};
 use mixtape_client::pass::{self, Fetched};
 use mixtape_client::{http, release, ssh};
 use mixtape_core::distribution::PairRequest;
+use mixtape_core::release::OwnerKey;
 
 const USAGE: &str = "\
 usage:
@@ -132,11 +133,21 @@ fn pair(
     memory_store: Option<String>,
 ) -> Result<ExitCode, String> {
     let (origin, _) = release::origin_and_rp(hub)?;
+    // Paired before: with the same hub, this login proves it is that client (so the hub
+    // replaces its entry and no other machine's) and keeps what it has applied.
+    let earlier = Config::load(&paths.config).ok();
+    let same_hub = earlier
+        .as_ref()
+        .is_some_and(|c| release::origin_and_rp(&c.hub).is_ok_and(|(o, _)| o == origin));
     let request = PairRequest {
         code: code.to_owned(),
         hub: origin.clone(),
         machine: machine.map_or_else(hostname, str::to_owned),
         user: std::env::var("USER").unwrap_or_else(|_| "unknown".to_owned()),
+        replaces: earlier
+            .as_ref()
+            .filter(|_| same_hub)
+            .map(|c| c.token.clone()),
     };
     let resp = http::pair(&origin, &request)?;
     if release::origin_and_rp(&resp.hub)?.0 != origin {
@@ -150,19 +161,24 @@ fn pair(
     }
     // Folders to take over: those given now, plus any from an earlier pairing, whose
     // project roots and memory store are kept too.
-    let earlier = Config::load(&paths.config).ok();
     let mut adopt = earlier.as_ref().map_or_else(Vec::new, |c| c.adopt.clone());
     for dir in adopt_dirs {
         if !adopt.contains(&dir) {
             adopt.push(dir);
         }
     }
+    let state = paired_state(
+        same_hub.then(|| State::load(&paths.state).ok()).flatten(),
+        resp.owner_keys,
+        resp.latest_release,
+    );
     let client_token = resp.token.clone();
+    let name = resp.machine.unwrap_or(request.machine);
     Config {
         hub: resp.hub,
         client_id: resp.client_id,
         token: resp.token,
-        machine: request.machine.clone(),
+        machine: name.clone(),
         adopt,
         project_roots: earlier
             .as_ref()
@@ -172,11 +188,7 @@ fn pair(
         memory_store: memory_store.or_else(|| earlier.and_then(|c| c.memory_store)),
     }
     .save(&paths.config)?;
-    State {
-        owner_keys: resp.owner_keys,
-        ..State::default()
-    }
-    .save(&paths.state)?;
+    state.save(&paths.state)?;
     // Mint this machine's gateway token while the hub is reachable so the built-in
     // `mixtape` MCP server is wired automatically on the first pass.
     if let Ok(gw_token) = http::gateway_token(&origin, &client_token)
@@ -184,11 +196,26 @@ fn pair(
     {
         eprintln!("note: {e}");
     }
-    println!(
-        "Paired {} ({}) with {origin}.",
-        request.machine, request.user
-    );
+    println!("Paired {name} ({}) with {origin}.", request.user);
     Ok(ExitCode::SUCCESS)
+}
+
+/// The state a login starts from once paired, trusting the hub's owner keys as any
+/// pairing does. Pairing again with the same hub keeps what was applied (the last
+/// update, its sources and projects, and the delegation cutoff, which only moves
+/// forward), so a re-paired machine neither starts over nor accepts an older update
+/// than it had. It starts afresh when the hub's newest update is older than the last one
+/// applied here, as after the hub's state was reset, since nothing it serves could
+/// otherwise apply.
+fn paired_state(earlier: Option<State>, owner_keys: Vec<OwnerKey>, latest: Option<u64>) -> State {
+    let kept = earlier.filter(|s| {
+        s.last_applied
+            .is_none_or(|applied| latest.is_some_and(|l| l >= applied))
+    });
+    State {
+        owner_keys,
+        ..kept.unwrap_or_default()
+    }
 }
 
 fn trees(config: &Config) -> http::HubTrees {
@@ -198,13 +225,12 @@ fn trees(config: &Config) -> http::HubTrees {
     }
 }
 
-fn fetch(config: &Config) -> Fetched {
-    match http::release(&config.hub, &config.token) {
-        Ok(Some(r)) => Fetched::Release(Box::new(r)),
-        Ok(None) => Fetched::Nothing,
-        Err(http::ReleaseError::Unpaired) => Fetched::Unpaired,
-        Err(http::ReleaseError::Failed(e)) => Fetched::Unreachable(e),
-    }
+fn fetch(config: &Config, state: &State) -> (Fetched, http::Answer) {
+    http::Answer::fetched(http::release(
+        &config.hub,
+        &config.token,
+        state.last_applied,
+    ))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -219,25 +245,73 @@ enum Mode {
 fn run(paths: &Paths, mode: Mode) -> Result<ExitCode, String> {
     let dry_run = mode == Mode::DryRun;
     let config = Config::load(&paths.config)?;
-    let state = State::load(&paths.state)?;
-    let fetched = fetch(&config);
-    let reachable = !matches!(fetched, Fetched::Unreachable(_) | Fetched::Unpaired);
-    if !dry_run
-        && reachable
-        && !mixtape_client::gateway::present(&paths.home)
-        && let Ok(gw_token) = http::gateway_token(&config.hub, &config.token)
-    {
-        let _ = mixtape_client::gateway::store(&paths.home, &gw_token);
+    let mut state = State::load(&paths.state)?;
+    let mut first = true;
+    let mut gateway = None;
+    loop {
+        let (fetched, answer) = fetch(&config, &state);
+        let reachable = !matches!(fetched, Fetched::Unreachable(_) | Fetched::Unpaired);
+        if first && !dry_run && reachable {
+            gateway = gateway_token(paths, &config, answer.gateway.as_deref());
+        }
+        let mut pass = pass::run(
+            paths,
+            &config,
+            &state,
+            fetched,
+            &trees(&config),
+            dry_run,
+            now(),
+        );
+        // Said once, and in whichever pass's report goes to the hub.
+        if let Some(p) = &gateway {
+            if first {
+                pass.problems.push(p.clone());
+            }
+            pass.report.problems.push(p.clone());
+        }
+        print(&pass, mode);
+        let applied = pass.state.last_applied != state.last_applied;
+        if !dry_run {
+            if pass.state != state {
+                pass.state.save(&paths.state)?;
+            }
+            if let Some(number) = pass.changed {
+                let last = mixtape_client::last::LastUpdate {
+                    number,
+                    at: now(),
+                    summary: pass.summary.clone(),
+                    lines: pass.lines.clone(),
+                    problems: pass.problems.clone(),
+                };
+                if let Err(e) = last.save(&paths.last_update) {
+                    eprintln!("problem: {e}");
+                }
+            }
+        }
+        let behind = answer
+            .latest
+            .is_some_and(|l| pass.state.last_applied.is_some_and(|a| a < l));
+        // A machine handed the newest owner-signed update to start from (new, paired
+        // again, or back after a while) takes the delegated ones on top of it in a second
+        // pass, so one run ends on the newest. Never more than two.
+        if first && !dry_run && !pass.failed && applied && behind {
+            first = false;
+            state = pass.state;
+            continue;
+        }
+        if !dry_run && reachable {
+            report(&config, &paths.outbox, &pass);
+        }
+        return Ok(if pass.failed {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        });
     }
-    let pass = pass::run(
-        paths,
-        &config,
-        &state,
-        fetched,
-        &trees(&config),
-        dry_run,
-        now(),
-    );
+}
+
+fn print(pass: &pass::Pass, mode: Mode) {
     let summary = mode == Mode::Summary;
     let lines = if summary { &pass.summary } else { &pass.lines };
     for line in lines {
@@ -248,41 +322,47 @@ fn run(paths: &Paths, mode: Mode) -> Result<ExitCode, String> {
             eprintln!("problem: {p}");
         }
     }
-    if !dry_run {
-        if pass.state != state {
-            pass.state.save(&paths.state)?;
-        }
-        if let Some(number) = pass.changed {
-            let last = mixtape_client::last::LastUpdate {
-                number,
-                at: now(),
-                summary: pass.summary.clone(),
-                lines: pass.lines.clone(),
-                problems: pass.problems.clone(),
-            };
-            if let Err(e) = last.save(&paths.last_update) {
-                eprintln!("problem: {e}");
-            }
-        }
-        if reachable && let Err(e) = http::report(&config.hub, &config.token, &pass.report) {
-            eprintln!("problem: couldn't send the report: {e}");
-        }
-        // Proposals made in Local Mixtape while the hub couldn't be reached go now.
-        if reachable {
-            let flushed = mixtape_client::outbox::flush(&paths.outbox, &config);
-            for s in &flushed.sent {
-                println!("Sent the proposal {} {} to the hub.", s.kind.word(), s.name);
-            }
-            for (name, why) in &flushed.refused {
-                eprintln!("problem: the hub refused the proposal {name}: {why}");
-            }
-        }
+}
+
+/// Sends the pass's report, then proposals made in Local Mixtape while the hub couldn't
+/// be reached.
+fn report(config: &Config, outbox: &std::path::Path, pass: &pass::Pass) {
+    if let Err(e) = http::report(&config.hub, &config.token, &pass.report) {
+        eprintln!("problem: couldn't send the report: {e}");
     }
-    Ok(if pass.failed {
-        ExitCode::FAILURE
+    let flushed = mixtape_client::outbox::flush(outbox, config);
+    for s in &flushed.sent {
+        println!("Sent the proposal {} {} to the hub.", s.kind.word(), s.name);
+    }
+    for (name, why) in &flushed.refused {
+        eprintln!("problem: the hub refused the proposal {name}: {why}");
+    }
+}
+
+/// Keeps this login's gateway token one the hub holds: gets one when the files are
+/// missing, or when the hub no longer holds the one in them (its state was restored, or
+/// it issued another). A token the owner revoked is never replaced: that waits for the
+/// machine to be paired again, and the problem returned says so on the Machines page.
+fn gateway_token(paths: &Paths, config: &Config, held: Option<&str>) -> Option<String> {
+    use mixtape_client::gateway::{self, Verdict};
+    let replace = if gateway::present(&paths.home) {
+        match gateway::verdict(&paths.home, held) {
+            Verdict::Fine => return None,
+            Verdict::Revoked => return Some(gateway::REVOKED.to_owned()),
+            Verdict::Replace => true,
+        }
     } else {
-        ExitCode::SUCCESS
-    })
+        false
+    };
+    match http::gateway_token(&config.hub, &config.token) {
+        Ok(token) => gateway::store(&paths.home, &token).err(),
+        Err(http::GatewayTokenError::Revoked) if replace => Some(gateway::REVOKED.to_owned()),
+        Err(http::GatewayTokenError::Failed(e)) if replace => Some(format!(
+            "the hub no longer holds this machine's gateway token, and a new one couldn't be had ({e})"
+        )),
+        // Missing files with no token to be had: the pass says why if a server needs one.
+        Err(_) => None,
+    }
 }
 
 fn status(paths: &Paths) -> Result<ExitCode, String> {
@@ -303,7 +383,7 @@ fn status(paths: &Paths) -> Result<ExitCode, String> {
         paths,
         &config,
         &state,
-        fetch(&config),
+        fetch(&config, &state).0,
         &trees(&config),
         true,
         now(),
@@ -393,8 +473,24 @@ fn machines_add(paths: &Paths, target: &str) -> Result<ExitCode, String> {
             cli.hub
         ));
     }
+    let before: std::collections::BTreeSet<String> = http::admin_machines(&cli.hub, &cli.token)?
+        .machines
+        .into_iter()
+        .flat_map(|m| m.clients.into_iter().map(|c| c.id))
+        .collect();
     eprintln!("Installing mixtaped on {target} over SSH…");
     ssh::install_over_ssh(&cli.hub, &resp.code, &target)?;
+    // ssh exiting 0 isn't an install: the hub must have a client it didn't have before.
+    let paired = http::admin_machines(&cli.hub, &cli.token)?
+        .machines
+        .iter()
+        .flat_map(|m| &m.clients)
+        .any(|c| !before.contains(&c.id));
+    if !paired {
+        return Err(format!(
+            "the install on {target} finished without pairing with the hub, so nothing is set up there"
+        ));
+    }
     println!(
         "\nInstalled and paired on {target}. Run `mixtaped machines` to check its status once it reports."
     );
@@ -425,4 +521,54 @@ fn machines_remove(paths: &Paths, target: &str) -> Result<ExitCode, String> {
         );
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(name: &str) -> OwnerKey {
+        serde_json::from_value(serde_json::json!({
+            "name": name, "credential_id": "AA", "alg": "es256", "public_key": "AA"
+        }))
+        .unwrap()
+    }
+
+    fn applied(n: u64) -> State {
+        State {
+            owner_keys: vec![key("old")],
+            last_applied: Some(n),
+            last_digest: Some("d".to_owned()),
+            delegations_not_before: Some(500),
+            ..State::default()
+        }
+    }
+
+    #[test]
+    fn pairing_again_keeps_what_was_applied_unless_the_hub_went_back() {
+        // Paired again with the same hub: kept, trusting the hub's keys now.
+        let s = paired_state(Some(applied(4)), vec![key("new")], Some(6));
+        assert_eq!(s.last_applied, Some(4));
+        assert_eq!(s.last_digest.as_deref(), Some("d"));
+        assert_eq!(
+            s.delegations_not_before,
+            Some(500),
+            "the cutoff never goes back"
+        );
+        assert_eq!(s.owner_keys, vec![key("new")]);
+        assert_eq!(
+            paired_state(Some(applied(4)), vec![key("new")], Some(4)).last_applied,
+            Some(4)
+        );
+        // The hub's newest is older than what was applied (its state was reset), or it
+        // has none: start afresh, or nothing it has could apply.
+        for latest in [Some(3), None] {
+            let s = paired_state(Some(applied(4)), vec![key("new")], latest);
+            assert_eq!(s.last_applied, None);
+            assert_eq!(s.delegations_not_before, None);
+        }
+        // First pairing, or another hub.
+        let s = paired_state(None, vec![key("new")], Some(6));
+        assert_eq!((s.last_applied, s.owner_keys), (None, vec![key("new")]));
+    }
 }

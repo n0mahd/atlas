@@ -112,9 +112,11 @@ mixtaped, sign counts checked at every step):
   `delegations_not_before`, which workstation and later laptop keep
 - laptop comes back six updates behind, catches up in one run and keeps its hand edit to
   Mixtape's copy in `~/.local/state/mixtape-client/replaced` ("Kept 1 local edit")
-- a machine that missed an owner-signed hook change refuses the delegated update after it
-  ("Needs an update signed with your passkey: Send now in Settings" on Machines); Send now
-  signs the same content again and both machines catch up, then background sync carries on
+- machines that missed an owner-signed hook change are handed it first (never the
+  delegated update after it on its own word) and one run takes both, with no tap; then
+  background sync carries on. The "Needs an update signed with your passkey" note and Send
+  signing the same content again (decision 0083) remain for an expired delegation, covered
+  by `views::paired` and `distribute` tests, not a journey
 
 ## Gaps
 - The note a send carries (`SignOptions.note`, e.g. the public-skills note or a source

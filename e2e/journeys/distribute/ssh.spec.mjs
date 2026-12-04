@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, expect, shot } from "../../lib/owner.mjs";
 import { machine } from "../../lib/world.mjs";
-import { addMachineSection, mixtaped, hubCommand, pairCode, publishBuild, writeFakeBin } from "../../lib/distribute.mjs";
+import { addMachineSection, mixtaped, hubCommand, pairCode, publishBuild, writeExecutable, writeFakeBin } from "../../lib/distribute.mjs";
 
 test.use({
   worldOptions: {
@@ -40,9 +40,13 @@ test("Install over SSH from the Machines page", async ({ owner, world }) => {
   );
   await shot(owner, "installed over ssh");
 
+  // The far side downloads the script to a file and runs it only if curl succeeded: never
+  // `curl | sh`, where a failed download still exits 0.
   const line = sshLog(world).at(-1);
   expect(line).toMatch(
-    new RegExp(`^-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -- verify@box curl -fsSL ${world.url}/install \\| sh -s -- \\S+$`),
+    new RegExp(
+      `^-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -- verify@box sh -c 't=\\$\\(mktemp\\) \\|\\| exit 1; curl -fsSL "\\$1/install" -o "\\$t" && sh "\\$t" "\\$2"; s=\\$\\?; rm -f "\\$t"; exit \\$s' sh '${world.url}' '\\S+'$`,
+    ),
   );
   expect(m.read(".config/mixtape/client.toml")).toContain('machine = "box"');
   expect(m.exists(".local/bin/mixtaped")).toBe(true);
@@ -77,6 +81,59 @@ test("A failed SSH install explains itself and offers the command to run by hand
   await expect(owner.getByRole("status")).toContainText("isn't an SSH address");
   expect(sshLog(world).length, "a bad address never reaches ssh").toBe(before);
   await shot(owner, "bad ssh address refused");
+});
+
+/** Puts a fake `curl` on every fake machine's PATH while `body` runs. */
+async function withCurl(world, script, body) {
+  const fake = path.join(world.root, "fakebin/machine/curl");
+  writeExecutable(fake, script);
+  try {
+    await body();
+  } finally {
+    fs.rmSync(fake, { force: true });
+  }
+}
+
+test("A download that fails on the machine is never called installed", async ({ owner, world }) => {
+  publishBuild(world);
+  const m = machine(world, "offline");
+  await withCurl(world, `#!/bin/sh\necho "curl: (7) Failed to connect to the hub: Connection refused" >&2\nexit 7\n`, async () => {
+    const form = await sshForm(owner);
+    await form.getByLabel("The machine's SSH address").fill("verify@offline");
+    await form.getByRole("button", { name: "Install" }).click();
+    const status = owner.getByRole("status");
+    await expect(status).toHaveText(
+      "verify@offline couldn't download from the hub (curl: (7) Failed to connect to the hub: Connection refused). Check that it can reach the hub's address, then try again.",
+      { timeout: 60000 },
+    );
+    await expect(status).not.toContainText("Installed");
+  });
+  expect(m.exists(".config/mixtape/client.toml"), "nothing was paired").toBe(false);
+  expect(m.exists(".local/bin/mixtaped")).toBe(false);
+  // The code is still unused, so the command to run by hand is offered.
+  await expect(addMachineSection(owner).locator("pre.ink-block")).toHaveText(new RegExp(`^curl -fsSL ${world.url}/install \\| sh -s -- \\S+$`));
+  await shot(owner, "ssh install: download failed");
+  await owner.goto("/machines");
+  await expect(ledgerOf(owner, "offline")).toHaveCount(0);
+});
+
+test("An install that exits cleanly without pairing is never called installed", async ({ owner, world }) => {
+  publishBuild(world);
+  machine(world, "hollow");
+  // curl "downloads" an empty script: sh runs nothing and exits 0, and nothing pairs.
+  await withCurl(world, `#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\n: > "$2"\n`, async () => {
+    const form = await sshForm(owner);
+    await form.getByLabel("The machine's SSH address").fill("verify@hollow");
+    await form.getByRole("button", { name: "Install" }).click();
+    const status = owner.getByRole("status");
+    await expect(status).toHaveText(
+      "The install on verify@hollow finished without pairing with the hub, so nothing is set up there. Run the command below on the machine to see why.",
+      { timeout: 60000 },
+    );
+    await expect(status).not.toContainText("Installed and paired");
+  });
+  await expect(addMachineSection(owner).locator("pre.ink-block")).toHaveText(new RegExp(`^curl -fsSL ${world.url}/install \\| sh -s -- \\S+$`));
+  await shot(owner, "ssh install: finished without pairing");
 });
 
 test("mixtape-hub add-machine installs over SSH from the hub's terminal", async ({ owner, world }) => {

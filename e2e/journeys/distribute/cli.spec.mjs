@@ -86,7 +86,10 @@ test("mixtaped machines add installs over the workstation's own ssh", async ({ w
   test.info().attach("mixtaped machines add", { body: add.out });
   expect(add.code, add.out).toBe(0);
   expect(add.out).toContain("Installed and paired on verify@workbench.");
-  expect(fs.readFileSync(fake.log, "utf8")).toContain(`-o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -- verify@workbench curl -fsSL ${world.url}/install | sh -s -- `);
+  // Never `curl | sh` on the far side: a failed download must fail the install.
+  expect(fs.readFileSync(fake.log, "utf8")).toContain(
+    `-o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -- verify@workbench sh -c 't=$(mktemp) || exit 1; curl -fsSL "$1/install" -o "$t" && sh "$t" "$2"; s=$?; rm -f "$t"; exit $s' sh '${world.url}' '`,
+  );
   expect(target.read(".config/mixtape/client.toml")).toContain('machine = "workbench"');
   const list = await mixtaped(ws, ["machines", "list"]);
   expect(list.out).toContain("workbench  (1 paired)");

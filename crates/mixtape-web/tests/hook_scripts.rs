@@ -143,7 +143,7 @@ fn hub_paired(commands: &[&str], store: &[(&str, &str)], paired: &[&str]) -> Hub
     );
     let csrf = writer.auth.session(&h).unwrap().csrf;
     for m in paired {
-        writer.clients.pair(m, "me").unwrap();
+        writer.clients.pair(m, "me", None).unwrap();
     }
     let state = AppState::new(sources, MACHINE, Vec::new(), Some(writer));
     Hub {

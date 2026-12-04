@@ -30,6 +30,18 @@ pub fn install_command(origin: &str, code: &str) -> String {
     format!("curl -fsSL {origin}/install | sh -s -- {code}")
 }
 
+/// What runs on the far side of an install over SSH. Not [`install_command`]: in a pipe,
+/// `sh` reads nothing when `curl` fails and exits 0, so a failed download would read as a
+/// finished install. The script is downloaded to a file first and run only if `curl`
+/// succeeded, and the command exits with whichever failed. It runs under `sh -c` whatever
+/// the account's login shell (fish included), with the origin and code passed as
+/// arguments, single quoted (both are [`shell_safe`], so they hold no quote).
+fn remote_command(origin: &str, code: &str) -> String {
+    format!(
+        r#"sh -c 't=$(mktemp) || exit 1; curl -fsSL "$1/install" -o "$t" && sh "$t" "$2"; s=$?; rm -f "$t"; exit $s' sh '{origin}' '{code}'"#
+    )
+}
+
 /// An SSH address checked to be safe as an `ssh` argument: `host` or `user@host`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target(String);
@@ -96,7 +108,9 @@ pub struct Failure {
     pub output: String,
 }
 
-/// Installs and pairs mixtaped on `target` with a fresh pairing `code`.
+/// Installs and pairs mixtaped on `target` with a fresh pairing `code`, issued from the
+/// hub whose state folder is `state_dir`. Succeeds only once the hub has seen a machine
+/// pair with that code: ssh exiting 0 alone isn't taken for an install.
 ///
 /// # Errors
 /// A [`Failure`] saying what went wrong, for the owner to read.
@@ -104,8 +118,36 @@ pub async fn install_over_ssh(
     origin: &str,
     code: &str,
     target: &Target,
+    state_dir: &std::path::Path,
 ) -> Result<Outcome, Failure> {
-    run(OsStr::new("ssh"), origin, code, target, TIMEOUT).await
+    let since = crate::clients::now();
+    let outcome = run(OsStr::new("ssh"), origin, code, target, TIMEOUT).await?;
+    paired_with(outcome, state_dir, code, since, target)
+}
+
+/// A finished install, checked against the hub: its code was used up and a client paired
+/// since the install began.
+fn paired_with(
+    outcome: Outcome,
+    state_dir: &std::path::Path,
+    code: &str,
+    since: u64,
+    target: &Target,
+) -> Result<Outcome, Failure> {
+    let used = !mixtape_signer::setup::pairing_live(state_dir, code);
+    let paired = crate::clients::Clients::open(state_dir)
+        .list()
+        .iter()
+        .any(|c| c.paired >= since);
+    if used && paired {
+        return Ok(outcome);
+    }
+    Err(Failure {
+        message: format!(
+            "The install on {target} finished without pairing with the hub, so nothing is set up there. Run the command below on the machine to see why."
+        ),
+        output: tail(&outcome.output),
+    })
 }
 
 /// The arguments given to `ssh`.
@@ -122,7 +164,7 @@ fn ssh_args(origin: &str, code: &str, target: &Target) -> Vec<String> {
     ]
     .iter()
     .map(|s| (*s).to_owned())
-    .chain(std::iter::once(install_command(origin, code)))
+    .chain(std::iter::once(remote_command(origin, code)))
     .collect()
 }
 
@@ -307,6 +349,24 @@ fn explain(code: Option<i32>, output: &str, target: &Target) -> String {
     }) {
         return format!("The install on {target} stopped: {line}");
     }
+    if has(&[
+        "curl: not found",
+        "curl: command not found",
+        "Unknown command: curl",
+    ]) {
+        return format!(
+            "{target} has no curl, which the install needs. Install curl there, then try again."
+        );
+    }
+    if let Some(line) = output
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with("curl: ("))
+    {
+        return format!(
+            "{target} couldn't download from the hub ({line}). Check that it can reach the hub's address, then try again."
+        );
+    }
     format!("The install on {target} failed.")
 }
 
@@ -396,9 +456,47 @@ mod tests {
             "StrictHostKeyChecking=accept-new",
             "--",
             "you@laptop",
-            "curl -fsSL https://hub.example.ts.net:7443/install | sh -s -- <code>",
+            r#"sh -c 't=$(mktemp) || exit 1; curl -fsSL "$1/install" -o "$t" && sh "$t" "$2"; s=$?; rm -f "$t"; exit $s' sh 'https://hub.example.ts.net:7443' '<code>'"#,
         ];
         assert_eq!(out.output.lines().collect::<Vec<_>>(), expected);
+    }
+
+    /// Runs the far side's command in a local `sh` the way ssh would, with `curl` and the
+    /// install script replaced: `curl_body` is the fake curl's script.
+    fn far_side(curl_body: &str) -> (std::process::Output, String) {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let curl = fake_ssh(&bin, curl_body);
+        std::fs::rename(curl, bin.join("curl")).unwrap();
+        let ran = tmp.path().join("ran");
+        let path = format!("{}:/usr/bin:/bin", bin.display());
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(remote_command(ORIGIN, CODE))
+            .env("PATH", path)
+            .env("RAN", &ran)
+            .output()
+            .unwrap();
+        (out, std::fs::read_to_string(&ran).unwrap_or_default())
+    }
+
+    #[test]
+    fn a_failed_download_fails_the_command_and_runs_nothing() {
+        // curl can't reach the hub: its own exit code, and no script runs.
+        let (out, ran) = far_side("echo 'curl: (7) Failed to connect' >&2; exit 7");
+        assert_eq!(out.status.code(), Some(7), "{out:?}");
+        assert_eq!(ran, "");
+        // curl downloads the script (writing it where -o says), which runs with the code.
+        let (out, ran) = far_side(
+            r#"while [ "$1" != -o ]; do shift; done; printf '%s\n' 'printf "%s" "$*" > "$RAN"; exit 3' > "$2""#,
+        );
+        assert_eq!(ran, CODE, "{out:?}");
+        assert_eq!(
+            out.status.code(),
+            Some(3),
+            "the script's own failure comes back"
+        );
     }
 
     #[tokio::test]
@@ -435,10 +533,30 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(e.message, "The install on you@laptop failed.");
+
         let lines: Vec<&str> = e.output.lines().collect();
         assert_eq!(lines.len(), TAIL_LINES);
         assert_eq!(lines.last(), Some(&"line 40"));
         assert!(!e.output.contains(CODE));
+
+        let curl = run_fake(
+            "echo 'curl: (6) Could not resolve host: hub.example.ts.net' >&2; exit 6",
+            TIMEOUT,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            curl.message,
+            "you@laptop couldn't download from the hub (curl: (6) Could not resolve host: hub.example.ts.net). Check that it can reach the hub's address, then try again."
+        );
+        let curl = run_fake("echo 'sh: 1: curl: not found' >&2; exit 127", TIMEOUT)
+            .await
+            .unwrap_err();
+        assert!(
+            curl.message.starts_with("you@laptop has no curl"),
+            "{}",
+            curl.message
+        );
     }
 
     #[tokio::test]
@@ -492,6 +610,38 @@ mod tests {
             e.message,
             "The install on you@laptop stopped: mixtaped isn't available for riscv64 yet."
         );
+    }
+
+    #[tokio::test]
+    async fn ssh_exiting_cleanly_without_a_pairing_is_no_install() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path();
+        let target = Target::parse("you@laptop").unwrap();
+        let code = mixtape_signer::setup::issue_pairing(state, PAIRING_TTL).unwrap();
+        let since = crate::clients::now();
+        let done = || Outcome {
+            output: "Downloading mixtaped…\n".to_owned(),
+        };
+        // ssh said 0, but the code is unused and no machine paired.
+        let e = paired_with(done(), state, &code, since, &target).unwrap_err();
+        assert!(
+            e.message
+                .starts_with("The install on you@laptop finished without pairing with the hub"),
+            "{}",
+            e.message
+        );
+        assert!(e.output.contains("Downloading"));
+        // The code used up by some other pairing, with no client since: still no.
+        assert_eq!(
+            mixtape_signer::setup::redeem_pairing(state, &code).unwrap(),
+            mixtape_signer::setup::Pairing::Paired
+        );
+        assert!(paired_with(done(), state, &code, since, &target).is_err());
+        // Used up, and a machine paired: installed.
+        crate::clients::Clients::open(state)
+            .pair("laptop", "you", None)
+            .unwrap();
+        assert!(paired_with(done(), state, &code, since, &target).is_ok());
     }
 
     #[tokio::test]

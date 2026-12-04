@@ -35,6 +35,36 @@ impl Record {
     }
 }
 
+/// What the hub holds for one client's gateway token, as mixtaped is told it (the hash
+/// only, which is all the hub keeps and opens nothing).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// A live token whose SHA-256 (hex) is this.
+    Active(String),
+    /// The owner revoked it; the client gets no other until it is paired again.
+    Revoked,
+    /// No record: never issued, or lost with the hub's state.
+    Nothing,
+}
+
+impl Held {
+    /// The `X-Mixtape-Gateway` header's value.
+    #[must_use]
+    pub fn header(&self) -> String {
+        match self {
+            Self::Active(hash) => format!("sha256:{hash}"),
+            Self::Revoked => "revoked".to_owned(),
+            Self::Nothing => "none".to_owned(),
+        }
+    }
+}
+
+/// SHA-256 (hex) of a gateway token, as the hub keeps it.
+#[must_use]
+pub fn token_hash(token: &str) -> String {
+    hash(token)
+}
+
 /// Why a token wasn't issued.
 #[derive(Debug, PartialEq, Eq)]
 pub enum IssueError {
@@ -236,6 +266,21 @@ impl GatewayTokens {
     pub fn list(&self) -> Vec<Record> {
         self.lock().clone()
     }
+
+    /// What the hub holds for `client`'s token; None when the file can't be read, so
+    /// nothing is said rather than something wrong.
+    #[must_use]
+    pub fn held(&self, client: &str) -> Option<Held> {
+        if self.unreadable {
+            return None;
+        }
+        let list = self.lock();
+        Some(match list.iter().find(|r| r.client == client) {
+            None => Held::Nothing,
+            Some(r) if r.revoked.is_some() => Held::Revoked,
+            Some(r) => r.token_hash.clone().map_or(Held::Nothing, Held::Active),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -267,6 +312,34 @@ mod tests {
         assert_eq!(again.keep_only(&["c2".to_owned()]).unwrap(), 1);
         assert!(again.issue("c2", "laptop", "me").is_ok());
         assert!(again.authenticate("atg_nope").is_none());
+    }
+
+    #[test]
+    fn what_is_held_tells_a_live_token_from_a_revoked_or_missing_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let t = GatewayTokens::open(tmp.path());
+        assert_eq!(t.held("c1"), Some(Held::Nothing));
+        let first = t.issue("c1", "laptop", "me").unwrap();
+        assert_eq!(t.held("c1"), Some(Held::Active(token_hash(&first))));
+        assert_eq!(
+            t.held("c1").unwrap().header(),
+            format!("sha256:{}", token_hash(&first))
+        );
+        assert!(
+            !t.held("c1")
+                .unwrap()
+                .header()
+                .contains(&first[PREFIX.len()..])
+        );
+        let second = t.issue("c1", "laptop", "me").unwrap();
+        assert_ne!(t.held("c1"), Some(Held::Active(token_hash(&first))));
+        assert_eq!(t.held("c1"), Some(Held::Active(token_hash(&second))));
+        t.revoke("c1").unwrap();
+        assert_eq!(t.held("c1"), Some(Held::Revoked));
+        assert_eq!(Held::Revoked.header(), "revoked");
+        assert_eq!(Held::Nothing.header(), "none");
+        std::fs::write(tmp.path().join("gateway-tokens.json"), "{not json").unwrap();
+        assert_eq!(GatewayTokens::open(tmp.path()).held("c1"), None);
     }
 
     #[test]

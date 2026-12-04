@@ -193,7 +193,8 @@ async fn add_machine(home: &Path, config: &Config, target: &str) {
     let target = mixtape_web::remote::Target::parse(target).unwrap_or_else(|e| fail(e));
     let (origin, code) = pairing(home, config);
     eprintln!("Installing mixtaped on {target} over SSH…");
-    match mixtape_web::remote::install_over_ssh(&origin, &code, &target).await {
+    let state = state_dir(home, config);
+    match mixtape_web::remote::install_over_ssh(&origin, &code, &target, &state).await {
         Ok(done) => {
             print!("{}", done.output);
             println!(
