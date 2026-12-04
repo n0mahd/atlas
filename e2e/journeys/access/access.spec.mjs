@@ -210,7 +210,7 @@ test("the settings switches save and change what Save does", async ({ owner }) =
   await owner.locator("label.switch", { hasText: "Also push project repos" }).click();
   await expect(send).not.toBeChecked();
   await expect(push).toBeChecked();
-  await owner.getByRole("button", { name: "Save", exact: true }).click();
+  await owner.locator("#updates").getByRole("button", { name: "Save", exact: true }).click();
   await expect(owner.locator(".flash")).toHaveText("Settings saved.");
   await owner.reload();
   await expect(send).not.toBeChecked();
@@ -228,7 +228,7 @@ test("the settings switches save and change what Save does", async ({ owner }) =
   await owner.goto("/settings");
   await owner.locator("label.switch", { hasText: "Send changes to my machines" }).click();
   await owner.locator("label.switch", { hasText: "Also push project repos" }).click();
-  await owner.getByRole("button", { name: "Save", exact: true }).click();
+  await owner.locator("#updates").getByRole("button", { name: "Save", exact: true }).click();
   await expect(owner.locator(".flash")).toHaveText("Settings saved.");
   await expect(send).toBeChecked();
   await expect(push).not.toBeChecked();

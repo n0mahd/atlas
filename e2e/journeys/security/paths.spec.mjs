@@ -92,14 +92,12 @@ test("links to hidden files or out of the repo are not followed, and are flagged
     const res = await request(world, { path: p });
     expect(res.status, p).toBe(404);
   }
-  // A link to a plain file inside the repo is followed (the debt register's rule), so the
-  // hub lists and shows it, but machines won't install a SKILL.md that links out of its
-  // own folder: its row is flagged and Needs attention gives mixtaped's reason.
+  // A link to a plain file inside the same repo is followed by both the hub and machines
+  // (decision 0088), so `kept` is listed cleanly with no warning flag. Links out of the
+  // repo (`outside`, `outfile`) and links to hidden files (`dotenv`, `leak`) are skipped.
   const kept = owner.locator("details.row", { has: owner.locator(".row-name", { hasText: /^kept$/ }) });
-  await expect(kept.locator(".row-flag")).toHaveText("Machines skip it");
-  await owner.goto("/skills?attention=1");
-  await expect(kept.locator(".reasons")).toContainText("Skipped: SKILL.md (external symlink)");
-  await shot(owner, "kept is flagged: machines skip it");
+  await expect(kept.locator(".row-flag")).toHaveCount(0);
+  await shot(owner, "kept is listed without a warning flag");
   await owner.goto("/skills/private/kept");
   await expect(owner.locator("main")).toContainText("Kept in docs.");
   await owner.goto("/");
@@ -139,6 +137,7 @@ test("a machine never installs the escaping hook or the linked-out skills", asyn
   expect(settings).not.toContain("secret");
   expect(settings).not.toContain("escape");
   expect(m.exists(".claude/skills/deploy")).toBe(true);
+  expect(m.exists(".claude/skills/kept/SKILL.md")).toBe(true);
   expect(m.link(".claude/skills/outside")).toBeNull();
   machineLaptop = m;
 });
@@ -160,8 +159,8 @@ test("a machine doesn't install a skill whose SKILL.md links to a hidden file", 
 test("a machine skips a SKILL.md linked out of the repo and names both skips", async () => {
   const m = machineLaptop;
   expect(m.link(".claude/skills/outfile")).toBeNull();
-  const status = await mixtaped(m, "run");
-  test.info().attach("mixtaped run (second pass)", { body: status.out, contentType: "text/plain" });
+  const status = await mixtaped(m, "status");
+  test.info().attach("mixtaped status", { body: status.out, contentType: "text/plain" });
   for (const name of ["dotenv", "outfile"])
     expect(status.out).toMatch(new RegExp(`skill ${name} skipped: SKILL\\.md \\(external symlink\\)`));
 });

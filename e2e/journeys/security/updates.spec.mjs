@@ -29,8 +29,11 @@ test.describe.configure({ mode: "serial" });
 let good; // a machine that follows the owner's updates throughout
 const sent = {}; // each signed update as the hub served it, by number
 
-/** Mixtape's own bookkeeping: git's files in its copies, and the lock one pass holds. */
-const mixtapeOwn = (rel) => gitInternals(rel) || rel === ".local/share/mixtape/sources/.lock";
+/** Mixtape's own bookkeeping: git's files in its copies, the pass lock, and the quiet-problem cache. */
+const mixtapeOwn = (rel) =>
+  gitInternals(rel) ||
+  rel === ".local/share/mixtape/sources/.lock" ||
+  rel === ".local/state/mixtape-client/problems-said.json";
 
 /** Runs mixtaped while the hub serves `forge(real)`; checks it refused and wrote nothing. */
 async function expectRefused(world, m, forge, reason) {
