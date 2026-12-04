@@ -162,9 +162,7 @@ mod tests {
                 let _ = write!(s, "{b:02x}");
                 s
             })),
-            last_projects: Vec::new(),
-            last_sources: Vec::new(),
-            delegations_not_before: None,
+            ..State::default()
         };
         let err = check(&signed, &state, hub).unwrap_err();
         assert!(err.contains("isn't a hub address"), "{err}");

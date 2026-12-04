@@ -15,7 +15,7 @@ fn unreachable(w: &mut World, why: &str, dry_run: bool) -> Run {
         &w.paths,
         &w.config,
         &w.state,
-        Fetched::Unreachable(why.to_owned()),
+        Fetched::Unreachable(why.into()),
         &NoHub,
         dry_run,
         1,
@@ -164,5 +164,106 @@ fn the_timers_run_prints_a_standing_problem_once() {
     assert!(
         !mixtaped(&["run"]).contains("problem:"),
         "a look changes nothing"
+    );
+}
+
+/// An outage seen through the network library: the same cause reads the same every run
+/// whatever the library's own words were, so the timer says it once; the time it began is
+/// written once; and every report carries it with its kind.
+#[test]
+fn an_outage_is_said_once_per_cause_and_its_start_is_written_once() {
+    use mixtape_client::http::Unreachable;
+    use mixtape_core::distribution::{ContactError, NetErrorKind, PROTOCOL_VERSION, ProblemKind};
+
+    let key = Key::new(1, "Laptop");
+    let mut w = World::new(&key);
+    let down = |w: &mut World, cause: NetErrorKind, words: &str, run: u64| {
+        let p = pass::run(
+            &w.paths,
+            &w.config,
+            &w.state,
+            Fetched::Unreachable(Unreachable {
+                cause,
+                said: words.to_owned(),
+                // What the library says can change every run (an address, a port).
+                detail: Some(format!("error sending request: attempt {run}")),
+            }),
+            &NoHub,
+            false,
+            run,
+        );
+        let wrote = p.state != w.state;
+        w.state = p.state.clone();
+        (said(w, p, false), wrote)
+    };
+
+    let mut prints = 0;
+    let mut writes = 0;
+    for run in 10..20 {
+        let (r, wrote) = down(&mut w, NetErrorKind::Tls, "the TLS connection failed", run);
+        prints += usize::from(r.said != Said::Unchanged);
+        writes += usize::from(wrote);
+        let item = &r.pass.report.problem_items[0];
+        assert_eq!(
+            item.kind,
+            ProblemKind::HubUnreachable {
+                cause: NetErrorKind::Tls
+            }
+        );
+        assert_eq!(r.pass.report.protocol_version, Some(PROTOCOL_VERSION));
+        assert!(r.pass.report.client_version.is_some());
+        assert!(r.pass.detail.is_some());
+    }
+    assert_eq!(prints, 1, "said once through the whole outage");
+    assert_eq!(writes, 1, "state.json written once, when it began");
+    assert_eq!(
+        w.state.last_contact_error,
+        Some(ContactError {
+            at: 10,
+            kind: NetErrorKind::Tls
+        })
+    );
+
+    // Another cause is news: said, and the run of failures is counted from it.
+    let (r, wrote) = down(
+        &mut w,
+        NetErrorKind::Dns,
+        "its name doesn't resolve (DNS)",
+        30,
+    );
+    assert_eq!(r.said, Said::Changed);
+    assert!(wrote);
+    assert_eq!(
+        w.state.last_contact_error,
+        Some(ContactError {
+            at: 30,
+            kind: NetErrorKind::Dns
+        })
+    );
+    let (r, wrote) = down(
+        &mut w,
+        NetErrorKind::Dns,
+        "its name doesn't resolve (DNS)",
+        31,
+    );
+    assert_eq!(r.said, Said::Unchanged);
+    assert!(!wrote);
+
+    // Back again: the report the hub gets carries the outage, once.
+    let p = pass::run(
+        &w.paths,
+        &w.config,
+        &w.state,
+        Fetched::Nothing,
+        &NoHub,
+        false,
+        40,
+    );
+    assert_eq!(
+        p.report.last_contact_error,
+        Some(ContactError {
+            at: 30,
+            kind: NetErrorKind::Dns
+        })
     );
 }

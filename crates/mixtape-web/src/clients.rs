@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use axum::http::{HeaderMap, header};
-use mixtape_core::distribution::Report;
+use mixtape_core::distribution::{PROTOCOL_HEADER, PROTOCOL_VERSION, Report};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -18,9 +18,75 @@ pub struct Client {
     pub paired: u64,
     pub last_seen: Option<u64>,
     pub report: Option<Report>,
+    /// The mixtaped build it last ran, such as `0.1.0`: from its report, or from the
+    /// `User-Agent: mixtaped/<version>` of its last request (older builds too). Absent
+    /// until it has been in touch since the hub learned to keep it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_version: Option<String>,
+    /// The protocol that build speaks ([`PROTOCOL_VERSION`]); absent for builds from
+    /// before protocol 2, which don't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol_version: Option<u32>,
     /// The `last_seen` in `clients.json` now; the one above can be newer, in memory only.
     #[serde(skip)]
     saved_seen: Option<u64>,
+}
+
+impl Client {
+    /// Its mixtaped is older than this hub's protocol (or hasn't said which it speaks), so
+    /// it refuses an update signed under a never-expiring delegation until it is updated.
+    #[must_use]
+    pub fn needs_newer_client(&self) -> bool {
+        self.protocol_version.unwrap_or(1) < PROTOCOL_VERSION
+    }
+}
+
+/// The paired machines (by name, once each, sorted) whose mixtaped won't accept a
+/// never-expiring delegation yet ([`Client::needs_newer_client`]).
+#[must_use]
+pub fn older_machines(list: &[Client]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for c in list.iter().filter(|c| c.needs_newer_client()) {
+        if !names.iter().any(|n| n.eq_ignore_ascii_case(&c.machine)) {
+            names.push(c.machine.clone());
+        }
+    }
+    names.sort_by_key(|n| n.to_ascii_lowercase());
+    names
+}
+
+/// Which mixtaped a request came from, as its headers say.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Build {
+    /// From `User-Agent: mixtaped/<version>`, which every mixtaped sends.
+    pub version: Option<String>,
+    /// From `X-Mixtape-Protocol`, which only protocol 2 and later send.
+    pub protocol: Option<u32>,
+}
+
+impl Build {
+    #[must_use]
+    pub fn of(headers: &HeaderMap) -> Self {
+        let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+        Self {
+            version: text(header::USER_AGENT.as_str())
+                .and_then(|ua| ua.strip_prefix("mixtaped/"))
+                .and_then(version_text),
+            protocol: text(PROTOCOL_HEADER).and_then(|p| p.trim().parse().ok()),
+        }
+    }
+}
+
+/// A version as a client states it, kept only if it looks like one (`0.1.0`,
+/// `1.2.3-rc.1+abc`), at most 32 characters.
+fn version_text(raw: &str) -> Option<String> {
+    let v = raw.split_whitespace().next()?;
+    let ok = !v.is_empty()
+        && v.len() <= 32
+        && v.starts_with(|c: char| c.is_ascii_digit())
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
+    ok.then(|| v.to_owned())
 }
 
 /// A client checking in with nothing new rewrites `clients.json` at most this often
@@ -34,6 +100,7 @@ fn same_report(a: &Report, b: &Report) -> bool {
         && a.harnesses == b.harnesses
         && a.problems == b.problems
         && a.kept_edits == b.kept_edits
+        && a.last_contact_error == b.last_contact_error
 }
 
 /// A client just paired: its id, its token (shown once, never stored) and the machine
@@ -179,6 +246,8 @@ impl Clients {
             paired: now(),
             last_seen: None,
             report: None,
+            client_version: None,
+            protocol_version: None,
             saved_seen: None,
         });
         self.save(&mut list)?;
@@ -204,27 +273,53 @@ impl Clients {
             .cloned()
     }
 
-    /// Records a client's report (and that it was seen). When nothing but the time moved
-    /// (no report, or the same one again), `clients.json` is rewritten at most once a
-    /// minute per client; the newer time stays in memory in between.
+    /// Records a client's report (and that it was seen), and which mixtaped it runs: the
+    /// report's word for it, else its request's headers (`build`). When nothing but the
+    /// time moved (no report, or the same one again, from the same build), `clients.json`
+    /// is rewritten at most once a minute per client; the newer time stays in memory in
+    /// between.
     ///
     /// # Errors
     /// If the list can't be saved.
-    pub fn record(&self, id: &str, report: Option<Report>) -> Result<(), String> {
-        self.record_at(id, report, now())
+    pub fn record(&self, id: &str, report: Option<Report>, build: &Build) -> Result<(), String> {
+        self.record_at(id, report, build, now())
     }
 
-    fn record_at(&self, id: &str, report: Option<Report>, now: u64) -> Result<(), String> {
+    fn record_at(
+        &self,
+        id: &str,
+        report: Option<Report>,
+        build: &Build,
+        now: u64,
+    ) -> Result<(), String> {
         let mut list = self.lock();
         let Some(client) = list.iter_mut().find(|c| c.id == id) else {
             return Err("unknown client".to_owned());
         };
-        let news = report.as_ref().is_some_and(|r| {
+        let mut news = report.as_ref().is_some_and(|r| {
             client
                 .report
                 .as_ref()
                 .is_none_or(|old| !same_report(old, r))
         });
+        let mut heard = build.clone();
+        if let Some(r) = &report {
+            if let Some(v) = r.client_version.as_deref().and_then(version_text) {
+                heard.version = Some(v);
+            }
+            if r.protocol_version.is_some() {
+                heard.protocol = r.protocol_version;
+            }
+        }
+        // Only a request that names its build says which protocol it speaks (an older
+        // build says nothing, which is protocol 1).
+        if heard.version.is_some()
+            && (client.client_version != heard.version || client.protocol_version != heard.protocol)
+        {
+            client.client_version = heard.version;
+            client.protocol_version = heard.protocol;
+            news = true;
+        }
         client.last_seen = Some(now);
         if report.is_some() {
             client.report = report;
@@ -541,44 +636,113 @@ mod tests {
         let report = |at, problems: &[&str]| Report {
             release: Some(1),
             at,
-            harnesses: Vec::new(),
             problems: problems.iter().map(|p| (*p).to_owned()).collect(),
-            mcp_skipped: Vec::new(),
-            outside: Vec::new(),
-            kept: Vec::new(),
-            kept_edits: Vec::new(),
-            overrides: mixtape_core::distribution::Overrides::default(),
+            ..Report::default()
         };
+        let none = Build::default();
         let t = 1_000_000;
 
         // Two release GETs within a minute: one write. The second time is still seen.
-        clients.record_at(&id, None, t).unwrap();
-        clients.record_at(&id, None, t + 30).unwrap();
+        clients.record_at(&id, None, &none, t).unwrap();
+        clients.record_at(&id, None, &none, t + 30).unwrap();
         assert_eq!(on_disk().last_seen, Some(t));
         assert_eq!(clients.list()[0].last_seen, Some(t + 30));
 
         // A first report is news; the same report a little later isn't.
         clients
-            .record_at(&id, Some(report(t + 31, &[])), t + 31)
+            .record_at(&id, Some(report(t + 31, &[])), &none, t + 31)
             .unwrap();
         assert_eq!(on_disk().last_seen, Some(t + 31));
         clients
-            .record_at(&id, Some(report(t + 40, &[])), t + 40)
+            .record_at(&id, Some(report(t + 40, &[])), &none, t + 40)
             .unwrap();
         assert_eq!(on_disk().last_seen, Some(t + 31));
         assert_eq!(clients.list()[0].report.as_ref().unwrap().at, t + 40);
 
         // A report that says something new is written at once.
         clients
-            .record_at(&id, Some(report(t + 45, &["broken"])), t + 45)
+            .record_at(&id, Some(report(t + 45, &["broken"])), &none, t + 45)
             .unwrap();
         assert_eq!(on_disk().report.unwrap().problems, ["broken"]);
 
         // A minute after the last write, the time is written again.
-        clients.record_at(&id, None, t + 104).unwrap();
+        clients.record_at(&id, None, &none, t + 104).unwrap();
         assert_eq!(on_disk().last_seen, Some(t + 45));
-        clients.record_at(&id, None, t + 105).unwrap();
+        clients.record_at(&id, None, &none, t + 105).unwrap();
         assert_eq!(on_disk().last_seen, Some(t + 105));
+    }
+
+    #[test]
+    fn the_build_a_machine_runs_is_kept_and_an_older_one_is_named() {
+        let tmp = tempfile::tempdir().unwrap();
+        let clients = Clients::open(tmp.path());
+        let old = clients.pair("laptop", "me", None).unwrap();
+        let new = clients.pair("box", "me", None).unwrap();
+        let silent = clients.pair("pi", "me", None).unwrap();
+        let headers = |ua: &str, protocol: Option<&str>| {
+            let mut h = HeaderMap::new();
+            h.insert(header::USER_AGENT, HeaderValue::from_str(ua).unwrap());
+            if let Some(p) = protocol {
+                h.insert(PROTOCOL_HEADER, HeaderValue::from_str(p).unwrap());
+            }
+            h
+        };
+        // An older mixtaped names its build in its user agent and nothing else.
+        clients
+            .record(&old.id, None, &Build::of(&headers("mixtaped/0.0.9", None)))
+            .unwrap();
+        // A current one also says its protocol, in its headers and its report.
+        clients
+            .record(
+                &new.id,
+                None,
+                &Build::of(&headers("mixtaped/0.1.0", Some("2"))),
+            )
+            .unwrap();
+        let on_disk = |id: &str| {
+            Clients::open(tmp.path())
+                .list()
+                .into_iter()
+                .find(|c| c.id == id)
+                .unwrap()
+        };
+        let laptop = on_disk(&old.id);
+        assert_eq!(laptop.client_version.as_deref(), Some("0.0.9"));
+        assert_eq!(laptop.protocol_version, None);
+        assert!(laptop.needs_newer_client());
+        let boxed = on_disk(&new.id);
+        assert_eq!(
+            (boxed.client_version.as_deref(), boxed.protocol_version),
+            (Some("0.1.0"), Some(2))
+        );
+        assert!(!boxed.needs_newer_client());
+        assert!(
+            on_disk(&silent.id).needs_newer_client(),
+            "unknown counts as older"
+        );
+        assert_eq!(older_machines(&clients.list()), ["laptop", "pi"]);
+
+        // Updated on the laptop: its report says so, and it drops off the list.
+        let report = Report {
+            protocol_version: Some(PROTOCOL_VERSION),
+            client_version: Some("0.1.0".to_owned()),
+            ..Report::default()
+        };
+        clients
+            .record(&old.id, Some(report), &Build::default())
+            .unwrap();
+        assert_eq!(on_disk(&old.id).protocol_version, Some(2));
+        assert_eq!(older_machines(&clients.list()), ["pi"]);
+
+        // Something that isn't a version is never kept.
+        assert_eq!(Build::of(&headers("mixtaped/<script>", None)).version, None);
+        assert_eq!(Build::of(&headers("curl/8.0", Some("x"))), Build::default());
+        // A clients.json from before keeps loading.
+        let before = r#"[{"id":"c","machine":"m","user":"u","token_hash":"x","paired":0,"last_seen":null,"report":null}]"#;
+        std::fs::write(tmp.path().join("clients.json"), before).unwrap();
+        let loaded = Clients::open(tmp.path()).list();
+        assert_eq!(loaded[0].client_version, None);
+        assert!(loaded[0].needs_newer_client());
     }
 
     #[test]

@@ -11,6 +11,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use mixtape_core::catalog::SkillHome;
+use mixtape_core::distribution::{ProblemKind, ReportedProblem};
 use mixtape_core::kernel::Slug;
 use mixtape_core::release::remote_key;
 use mixtape_fs::library::read_tree;
@@ -52,8 +53,9 @@ fn holders(harnesses: &[&'static Layout], co: &Checkout, name: &str) -> Vec<&'st
 /// Where the project's own skills and the global skills it uses go in `co`.
 pub(crate) fn place(harnesses: &[&'static Layout], desired: &Desired, co: &Checkout) -> Placed {
     let mut placer = Placer::new(harnesses, Reach::Project, &co.root);
-    let mut conflicts = Vec::new();
-    let own_skills = desired::skills_in(&co.root.join(OWN), &co.root, &mut conflicts);
+    let mut skipped = Vec::new();
+    let own_skills = desired::skills_in(&co.root.join(OWN), &co.root, &mut skipped);
+    let mut conflicts: Vec<String> = skipped.into_iter().map(|p| p.text).collect();
     let home = SkillHome::Project(co.project.clone());
     for (name, source) in &own_skills {
         let off = Slug::new(name.as_str()).map_or_else(
@@ -414,14 +416,27 @@ fn adopt_notes(plan: &mut Plan, shown: &str, link: PathBuf, target: PathBuf, tar
             keep,
         }),
         0 => {}
-        1 => plan.conflicts.push(format!(
-            "1 note in {shown} isn't in Mixtape yet, so the folder stays; bring it in from the \
-             hub's Memory page"
-        )),
-        n => plan.conflicts.push(format!(
-            "{n} notes in {shown} aren't in Mixtape yet, so the folder stays; bring them in from \
-             the hub's Memory page"
-        )),
+        n => {
+            let text = if n == 1 {
+                format!(
+                    "1 note in {shown} isn't in Mixtape yet, so the folder stays; bring it in from the \
+                     hub's Memory page"
+                )
+            } else {
+                format!(
+                    "{n} notes in {shown} aren't in Mixtape yet, so the folder stays; bring them in from \
+                     the hub's Memory page"
+                )
+            };
+            plan.typed.push(ReportedProblem {
+                kind: ProblemKind::NotesToBringIn {
+                    count: n,
+                    folders: 1,
+                },
+                text: text.clone(),
+            });
+            plan.conflicts.push(text);
+        }
     }
 }
 

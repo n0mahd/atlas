@@ -686,7 +686,21 @@ fn an_unreachable_hub_changes_nothing() {
         2,
     );
     assert_eq!(snapshot(w.home()), before);
-    assert_eq!(pass.state, w.state);
+    // Only when the run of failed contacts began is kept, for the next report to say.
+    assert_eq!(
+        pass.state.last_contact_error,
+        Some(mixtape_core::distribution::ContactError {
+            at: 2,
+            kind: mixtape_core::distribution::NetErrorKind::Other
+        })
+    );
+    assert_eq!(
+        mixtape_client::config::State {
+            last_contact_error: None,
+            ..pass.state.clone()
+        },
+        w.state
+    );
     assert!(
         pass.problems[0].contains("agents keep using the local copies (update 1)"),
         "{:?}",

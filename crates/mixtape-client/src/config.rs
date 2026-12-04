@@ -264,7 +264,8 @@ impl Config {
     }
 }
 
-/// What the client trusts and has applied. Changes only after a release applied.
+/// What the client trusts and has applied, and its last contact with the hub. Changes
+/// after a release applied and when contact with the hub breaks or comes back.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
     /// Keys whose signatures this login accepts.
@@ -287,6 +288,16 @@ pub struct State {
     /// release whose delegation was issued before this timestamp is rejected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegations_not_before: Option<u64>,
+    /// When a pass last reached the hub, as last written: on the report that ended a run
+    /// of failed contacts, and the first time this login reached it. Not rewritten by
+    /// every run, so an idle run still writes nothing (decision 0042).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_hub_ok_at: Option<u64>,
+    /// A run of failed contacts with the hub that no report has told it about yet: when it
+    /// began and why. Written when it begins (or its cause changes), cleared once a report
+    /// carrying it reached the hub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_contact_error: Option<mixtape_core::distribution::ContactError>,
 }
 
 impl State {

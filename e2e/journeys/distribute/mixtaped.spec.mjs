@@ -262,7 +262,14 @@ test("hub down: harness files stay, mixtaped says why, and recovers when the hub
     expect(down.out).toContain("couldn't reach the hub");
     expect(down.out).toContain(`agents keep using the local copies (update ${n})`);
     expect(harnessFiles(m), "nothing changes").toEqual(files);
-    expect(m.read(".local/state/mixtape-client/state.json")).toBe(state);
+    // The outage's start is written once, and nothing else in state.json moves.
+    const broke = JSON.parse(m.read(".local/state/mixtape-client/state.json"));
+    expect(broke.last_contact_error, "when contact broke, and why").toMatchObject({ kind: "other" });
+    const { last_contact_error: _, ...rest } = broke;
+    expect(rest).toEqual(JSON.parse(state));
+    const again = m.read(".local/state/mixtape-client/state.json");
+    expect((await mixtaped(m, ["run"])).code).toBe(0);
+    expect(m.read(".local/state/mixtape-client/state.json"), "a second run in the same outage writes nothing").toBe(again);
     const status = await mixtaped(m, ["status"]);
     expect(status.out).toContain(`Last applied update: ${n}`);
     expect(status.out).toContain("couldn't reach the hub");
@@ -278,6 +285,7 @@ test("hub down: harness files stay, mixtaped says why, and recovers when the hub
   const back = await mixtaped(m, ["run"]);
   expect(back.code, back.out).toBe(0);
   expect(back.out).toContain(`Update ${n + 1} is applied.`);
+  expect(JSON.parse(m.read(".local/state/mixtape-client/state.json")).last_contact_error, "cleared once the hub has heard").toBeUndefined();
   expect(m.link(".claude/skills/after-outage")).toBe(copy(m, "knowledge/skills/after-outage"));
   await owner.goto("/machines");
   await expect(owner.locator("section.ledger", { has: owner.getByRole("heading", { name: "laptop-offline", exact: true }) }).locator(".client-row")).toContainText(`Update ${n + 1}, up to date`);

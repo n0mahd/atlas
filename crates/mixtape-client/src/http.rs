@@ -3,19 +3,135 @@
 use std::time::Duration;
 
 use mixtape_core::distribution::{
-    AddMachineRequest, MachinesListResponse, PairCodeResponse, PairRequest, PairResponse,
-    RemoveMachineResponse, Report,
+    AddMachineRequest, MachinesListResponse, NetErrorKind, PROTOCOL_HEADER, PROTOCOL_VERSION,
+    PairCodeResponse, PairRequest, PairResponse, RemoveMachineResponse, Report,
 };
 use mixtape_core::release::SignedRelease;
 use reqwest::StatusCode;
-use reqwest::blocking::{Client, Response};
+use reqwest::blocking::{Client, ClientBuilder, Response};
+
+/// Every request names this build (`User-Agent: mixtaped/<version>`) and the protocol it
+/// speaks, so the hub knows which machines need a newer mixtaped.
+fn builder() -> ClientBuilder {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(PROTOCOL_HEADER, PROTOCOL_VERSION.into());
+    Client::builder()
+        .user_agent(concat!("mixtaped/", env!("CARGO_PKG_VERSION")))
+        .default_headers(headers)
+}
 
 fn client() -> Result<Client, String> {
-    Client::builder()
+    builder()
         .timeout(Duration::from_secs(30))
-        .user_agent(concat!("mixtaped/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| e.to_string())
+}
+
+/// What kind of failure a request that got no answer met, read from the error and the
+/// errors under it (the network library gives no kinds of its own for DNS or TLS).
+#[must_use]
+pub fn net_error_kind(e: &reqwest::Error) -> NetErrorKind {
+    use std::io::ErrorKind;
+    if e.is_timeout() {
+        return NetErrorKind::Timeout;
+    }
+    let mut said = String::new();
+    let mut next: Option<&(dyn std::error::Error + 'static)> = Some(e);
+    while let Some(err) = next {
+        if let Some(io) = err.downcast_ref::<std::io::Error>() {
+            match io.kind() {
+                ErrorKind::ConnectionRefused => return NetErrorKind::Refused,
+                ErrorKind::TimedOut => return NetErrorKind::Timeout,
+                _ => {}
+            }
+        }
+        said.push_str(&err.to_string().to_lowercase());
+        said.push('\n');
+        next = err.source();
+    }
+    let any = |words: &[&str]| words.iter().any(|w| said.contains(w));
+    if any(&[
+        "dns error",
+        "failed to lookup address",
+        "name or service not known",
+    ]) {
+        NetErrorKind::Dns
+    } else if any(&[
+        "tls",
+        "certificate",
+        "handshake",
+        "corrupt message",
+        "alert",
+    ]) {
+        NetErrorKind::Tls
+    } else if any(&["connection refused"]) {
+        NetErrorKind::Refused
+    } else if any(&["timed out"]) {
+        NetErrorKind::Timeout
+    } else {
+        NetErrorKind::Other
+    }
+}
+
+/// The whole chain of a request's error, for the one line logged when contact changes.
+fn chain(e: &reqwest::Error) -> String {
+    let mut out = e.to_string();
+    let mut next = std::error::Error::source(e);
+    while let Some(err) = next {
+        out.push_str(": ");
+        out.push_str(&err.to_string());
+        next = err.source();
+    }
+    out
+}
+
+/// Why the hub couldn't be had this run, in words that stay the same while it stays that
+/// way, so `problems-said.json` keeps the log quiet through an outage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unreachable {
+    pub cause: NetErrorKind,
+    /// The same words every run for the same cause.
+    pub said: String,
+    /// The network library's own words, which can change from run to run: logged only
+    /// when the problems change.
+    pub detail: Option<String>,
+}
+
+impl Unreachable {
+    /// A request that got no answer.
+    #[must_use]
+    pub fn from_error(e: &reqwest::Error) -> Self {
+        let cause = net_error_kind(e);
+        let said = match cause {
+            NetErrorKind::Dns => "its name doesn't resolve (DNS)",
+            NetErrorKind::Tls => "the TLS connection failed",
+            NetErrorKind::Refused => "connection refused",
+            NetErrorKind::Timeout => "it didn't answer in time",
+            NetErrorKind::Other => "network error",
+        };
+        Self {
+            cause,
+            said: said.to_owned(),
+            detail: Some(chain(e)),
+        }
+    }
+}
+
+impl From<String> for Unreachable {
+    /// An answer that wasn't one, in its own words (`the hub answered 502 …`).
+    fn from(said: String) -> Self {
+        Self {
+            cause: NetErrorKind::Other,
+            said,
+            detail: None,
+        }
+    }
+}
+
+impl From<&str> for Unreachable {
+    fn from(said: &str) -> Self {
+        said.to_owned().into()
+    }
 }
 
 fn refused(resp: Response) -> String {
@@ -51,8 +167,8 @@ pub fn pair(hub: &str, request: &PairRequest) -> Result<PairResponse, String> {
 pub enum ReleaseError {
     /// The hub doesn't know this login's token: it was unpaired there.
     Unpaired,
-    /// The hub is unreachable or answered something else, in words.
-    Failed(String),
+    /// The hub is unreachable or answered something else.
+    Failed(Unreachable),
 }
 
 /// What `/api/release` answered.
@@ -95,11 +211,11 @@ impl Answer {
 pub fn release(hub: &str, token: &str, applied: Option<u64>) -> Result<Answer, ReleaseError> {
     let applied = applied.map_or_else(|| "none".to_owned(), |n| n.to_string());
     let resp = client()
-        .map_err(ReleaseError::Failed)?
+        .map_err(|e| ReleaseError::Failed(e.into()))?
         .get(format!("{hub}/api/release?applied={applied}"))
         .bearer_auth(token)
         .send()
-        .map_err(|e| ReleaseError::Failed(e.to_string()))?;
+        .map_err(|e| ReleaseError::Failed(Unreachable::from_error(&e)))?;
     let header = |name: &str| {
         resp.headers()
             .get(name)
@@ -111,11 +227,10 @@ pub fn release(hub: &str, token: &str, applied: Option<u64>) -> Result<Answer, R
     let release = match resp.status() {
         StatusCode::NO_CONTENT => None,
         StatusCode::UNAUTHORIZED => return Err(ReleaseError::Unpaired),
-        s if s.is_success() => Some(
-            resp.json()
-                .map_err(|e| ReleaseError::Failed(format!("the hub's update isn't valid: {e}")))?,
-        ),
-        _ => return Err(ReleaseError::Failed(refused(resp))),
+        s if s.is_success() => Some(resp.json().map_err(|e| {
+            ReleaseError::Failed(format!("the hub's update isn't valid: {e}").into())
+        })?),
+        _ => return Err(ReleaseError::Failed(refused(resp).into())),
     };
     Ok(Answer {
         release,
@@ -155,11 +270,10 @@ impl crate::sources::Hub for HubTrees {
         }
         // A large tree on a slow link takes longer than the other calls' 30 seconds.
         // Never follow redirects, so bearer tokens and requests stay on the paired hub.
-        let client = Client::builder()
+        let client = builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(30))
             .timeout(Duration::from_mins(10))
-            .user_agent(concat!("mixtaped/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| e.to_string())?;
         let resp = client
@@ -375,4 +489,100 @@ pub fn proposals(hub: &str, token: &str) -> Result<Vec<mixtape_core::proposal::S
     }
     resp.json()
         .map_err(|e| format!("the hub's answer isn't valid: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+
+    fn kind_of(url: &str, timeout: Duration) -> NetErrorKind {
+        let client = builder().timeout(timeout).build().unwrap();
+        let err = client.get(url).send().unwrap_err();
+        net_error_kind(&err)
+    }
+
+    #[test]
+    fn a_closed_port_is_refused() {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        assert_eq!(
+            kind_of(&format!("http://127.0.0.1:{port}/"), Duration::from_secs(5)),
+            NetErrorKind::Refused
+        );
+    }
+
+    #[test]
+    fn a_hub_that_never_answers_times_out() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let held = std::thread::spawn(move || {
+            let (conn, _) = listener.accept().unwrap();
+            std::thread::sleep(Duration::from_secs(2));
+            drop(conn);
+        });
+        assert_eq!(
+            kind_of(
+                &format!("http://127.0.0.1:{port}/"),
+                Duration::from_millis(300)
+            ),
+            NetErrorKind::Timeout
+        );
+        held.join().unwrap();
+    }
+
+    #[test]
+    fn plain_text_where_tls_was_expected_is_a_tls_failure() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 512];
+            let _ = conn.read(&mut buf);
+            let _ = conn.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
+        });
+        assert_eq!(
+            kind_of(
+                &format!("https://127.0.0.1:{port}/"),
+                Duration::from_secs(5)
+            ),
+            NetErrorKind::Tls
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_name_that_cannot_resolve_is_dns() {
+        // `.invalid` never resolves (RFC 2606).
+        assert_eq!(
+            kind_of("http://mixtape-hub.invalid/", Duration::from_secs(10)),
+            NetErrorKind::Dns
+        );
+    }
+
+    #[test]
+    fn the_same_cause_reads_the_same_every_time() {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let once = || {
+            let err = builder()
+                .build()
+                .unwrap()
+                .get(format!("http://127.0.0.1:{port}/"))
+                .send()
+                .unwrap_err();
+            Unreachable::from_error(&err)
+        };
+        let (a, b) = (once(), once());
+        assert_eq!((a.cause, &a.said), (b.cause, &b.said));
+        assert_eq!(a.said, "connection refused");
+        assert!(a.detail.is_some_and(|d| d.contains("127.0.0.1")));
+    }
 }

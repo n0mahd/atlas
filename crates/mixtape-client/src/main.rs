@@ -12,7 +12,7 @@ use mixtape_client::clock::{self, Clock};
 use mixtape_client::config::{self as client_config, CliConfig, Config, Paths, State};
 use mixtape_client::pass::{self, Fetched};
 use mixtape_client::{http, release, ssh};
-use mixtape_core::distribution::PairRequest;
+use mixtape_core::distribution::{PairRequest, ProblemKind};
 use mixtape_core::release::OwnerKey;
 
 const USAGE: &str = "\
@@ -280,10 +280,16 @@ fn run(paths: &Paths, mode: Mode) -> Result<ExitCode, String> {
         );
         // Said once, and in whichever pass's report goes to the hub.
         if let Some(p) = &gateway {
+            let kind = if p == mixtape_client::gateway::REVOKED {
+                ProblemKind::AuthRevoked
+            } else {
+                ProblemKind::Other
+            };
             if first {
-                pass.problems.push(p.clone());
+                pass.add_problem(kind, p.clone());
+            } else {
+                pass.report_problem(kind, p.clone());
             }
-            pass.report.problems.push(p.clone());
         }
         print(paths, &pass, mode);
         let applied = pass.state.last_applied != state.last_applied;
@@ -315,8 +321,8 @@ fn run(paths: &Paths, mode: Mode) -> Result<ExitCode, String> {
             state = pass.state;
             continue;
         }
-        if !dry_run && reachable {
-            report(&config, &paths.outbox, &pass);
+        if !dry_run && reachable && report(&config, &paths.outbox, &pass) {
+            reported(paths, &mut pass.state)?;
         }
         return Ok(if pass.failed {
             ExitCode::FAILURE
@@ -344,16 +350,36 @@ fn print(paths: &Paths, pass: &pass::Pass, mode: Mode) {
                     eprintln!("problem: {p}");
                 }
             }
+            // The network library's own words, only when what is said changes.
+            if let Some(detail) = &pass.detail {
+                eprintln!("detail: {detail}");
+            }
         }
     }
 }
 
+/// After a report reached the hub: a run of failed contacts it carried has been told, so
+/// it is forgotten, and the time contact came back is kept. Writes `state.json` only then
+/// and the first time, never on an idle run (decision 0042).
+fn reported(paths: &Paths, state: &mut State) -> Result<(), String> {
+    if state.last_contact_error.is_none() && state.last_hub_ok_at.is_some() {
+        return Ok(());
+    }
+    state.last_contact_error = None;
+    state.last_hub_ok_at = Some(now());
+    state.save(&paths.state)
+}
+
 /// Sends the pass's report, then proposals made in Local Mixtape while the hub couldn't
 /// be reached.
-fn report(config: &Config, outbox: &std::path::Path, pass: &pass::Pass) {
-    if let Err(e) = http::report(&config.hub, &config.token, &pass.report) {
-        eprintln!("problem: couldn't send the report: {e}");
-    }
+fn report(config: &Config, outbox: &std::path::Path, pass: &pass::Pass) -> bool {
+    let sent = match http::report(&config.hub, &config.token, &pass.report) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("problem: couldn't send the report: {e}");
+            false
+        }
+    };
     let flushed = mixtape_client::outbox::flush(outbox, config);
     for s in &flushed.sent {
         println!("Sent the proposal {} {} to the hub.", s.kind.word(), s.name);
@@ -361,6 +387,7 @@ fn report(config: &Config, outbox: &std::path::Path, pass: &pass::Pass) {
     for (name, why) in &flushed.refused {
         eprintln!("problem: the hub refused the proposal {name}: {why}");
     }
+    sent
 }
 
 /// Keeps this login's gateway token one the hub holds: gets one when the files are

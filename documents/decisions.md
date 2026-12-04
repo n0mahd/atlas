@@ -2195,3 +2195,56 @@ distribution's missing packages or AppArmor, and a machine's own clock were neve
   `e2e/vm/macos-apfs.sh`, under bash 3.2 and APFS), and runs the desktop journeys in three
   shards on every push; a nightly workflow adds phone width, perf and the VM level.
   Runners skip the pixel and text baselines, which are recorded on the owner's machine.
+
+## 0091 · 2026-12-04 · Client versions, typed problem reports, and honest machine contact state
+The hub read meaning out of mixtaped's English sentences (decision 0089), didn't know which
+mixtaped each machine ran, and called any machine quiet for five minutes "behind" with no
+way to tell a laptop asleep from one that can't reach the hub. A never-expiring delegation
+(decision 0084) also helps only machines whose mixtaped understands it.
+- **Protocol and build.** `mixtape_core::distribution::PROTOCOL_VERSION` is 2: protocol 1
+  (or none said) is every mixtaped from before never-expiring delegations and typed
+  problems. Every mixtaped request carries `User-Agent: mixtaped/<version>` (as before)
+  and `X-Mixtape-Protocol: 2`; each report also says `protocol_version` and
+  `client_version`. The hub reads both on `/api/release` and `/api/report`, so even an
+  older build's version is captured from its user agent, and keeps them on the client in
+  `clients.json`. A machine that never said a protocol counts as protocol 1.
+- **Shown calmly.** Each paired account on Machines has a muted line, "mixtaped 0.1.0",
+  "mixtaped 0.0.9 (older)" or "mixtaped (older build)"; never red. When a paired machine
+  is older than protocol 2, Settings (while Never expire is picked or in use) and Home
+  (while the key in use, or the next unlock, never expires) name it in a calm note: it
+  won't accept a never-expiring key, so routine updates wait there for the passkey until
+  mixtaped is updated on it.
+- **Typed problems.** Each report carries `problem_items` beside `problems` (kept as
+  before, so older hubs and tools read the same lines): a `ProblemKind`
+  (`hub-unreachable` with a `NetErrorKind` cause, `auth-revoked`, `delegation-refused`,
+  `clock-untrusted`, `notes-to-bring-in`, `hook-skipped`, `skill-skipped`, `write-failed`,
+  `other`) and the sentence. mixtaped gives each kind where the problem is found
+  (`pass::Outcome::problem`, `Plan::typed`, `Desired::typed`); anything untyped is `other`,
+  a fault. Unknown kinds from a newer client read as `other`, and an item this hub can't
+  read is dropped rather than refusing the report. The hub routes by kind first
+  (`views::reported_lines`), keeping decision 0089: notes go to Home's To review, a
+  skipped hook goes nowhere, every other kind is red on Machines. Only a report with no
+  `problem_items` (an older mixtaped) is read by its words, as before.
+- **Quiet outages.** mixtaped classifies a request that got no answer as DNS, TLS,
+  refused, timeout or other (`http::net_error_kind`) and words the problem the same every
+  run for the same cause, so the timer prints it once (`problems-said.json`); the network
+  library's own words are logged only when the problems change. The first failed run of an
+  outage (or one whose cause changes) records `last_contact_error` (when it began, and why)
+  in `state.json`; the next report that reaches the hub carries it once, after which it is
+  cleared and `last_hub_ok_at` is written. An idle run still writes nothing (decision
+  0042): `state.json` changes only when contact breaks or comes back.
+- **Honest status.** A machine in touch within five minutes shows as before. One quiet for
+  longer reads "asleep or offline for 3 h" in muted text, never red. One whose last report
+  had only just got through after a run of failures, and then went quiet, reads "can't
+  reach the hub (TLS) · last seen 3 h ago" in red: the hub learns of an outage only from
+  the report after it, so that is the best evidence it has. A typed `delegation-refused` or
+  `clock-untrusted` still points at Send now.
+- **What this can't see.** An outage that never ends is never reported, so a machine that
+  stopped reaching the hub for good reads as asleep unless its last report said otherwise.
+  A machine whose clock is far off reports a skewed `last_contact_error.at`.
+- Tests: `mixtape-core` `distribution::tests` (wire shape, older reports, unknown kinds),
+  `mixtape-client` `http::tests` (real sockets: refused, timeout, TLS, DNS) and
+  `tests/problems_said.rs` (`an_outage_is_said_once_per_cause_and_its_start_is_written_once`),
+  `mixtape-web` `views::tests` (typed routing and legacy fallback, asleep vs failing,
+  version lines), `clients::tests`, `delegation::tests::machines_too_old_for_a_never_expiring_key_are_named_calmly`
+  and `distribute::tests::the_hub_keeps_which_mixtaped_each_machine_runs`.

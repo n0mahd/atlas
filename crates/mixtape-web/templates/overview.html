@@ -53,6 +53,7 @@
   </div>
   <p class="marginalia warn-note sync-error" data-error hidden role="alert"></p>
   {% endif %}
+  {% if sy.warns_older() %}<p class="marginalia sync-older" role="note" data-older-clients>{{ sy.older_note() }}</p>{% endif %}
 </section>
 {% endif %}
 

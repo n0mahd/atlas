@@ -199,6 +199,10 @@
       if (unlockWords[pick.value]) b.textContent = unlockWords[pick.value];
       b.dataset.delegationTtl = pick.value;
     });
+    // Machines too old for a never-expiring key are named while Never expire is picked.
+    document.querySelectorAll("[data-older-clients]").forEach(function (note) {
+      note.hidden = pick.value !== "never" && !note.hasAttribute("data-always");
+    });
   });
 
   // What is left of an unlocked background sync, counted down on the page. A delegation

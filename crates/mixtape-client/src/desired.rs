@@ -13,6 +13,7 @@ use mixtape_core::catalog::{
     ClaudeAgentsMd, DefKind, Definition, HookManifest, MCP_FILE, PLACEMENTS_FILE, Placement,
     Placements,
 };
+use mixtape_core::distribution::{ProblemKind, ReportedProblem};
 use mixtape_core::kernel::{HarnessKind, Slug};
 use mixtape_fs::library::LibraryError;
 use mixtape_harness::hooks::ManagedHook;
@@ -105,6 +106,8 @@ pub struct Desired {
     /// they are. No file is an empty list.
     pub mcp: Option<McpDesired>,
     pub problems: Vec<String>,
+    /// The kinds of those of `problems` whose kind is known (a skill skipped).
+    pub typed: Vec<ReportedProblem>,
 }
 
 impl Desired {
@@ -140,7 +143,7 @@ impl Desired {
     /// runs a file that is missing or can't run here goes with a line saying so (returned);
     /// so does a hook meant for every machine whose line names a path missing here, or
     /// names paths Mixtape can't read for sure.
-    pub fn keep_what_runs_here(&mut self, home: &Path, machine: &str) -> Vec<String> {
+    pub fn keep_what_runs_here(&mut self, home: &Path, machine: &str) -> Vec<ReportedProblem> {
         let mut skipped = Vec::new();
         self.hooks.retain(|h| {
             if h.machines.as_ref().is_some_and(|m| {
@@ -152,7 +155,12 @@ impl Desired {
             match missing_here(home, h) {
                 None => true,
                 Some(why) => {
-                    skipped.push(format!("hook {} skipped here: {why}", h.hook.name));
+                    skipped.push(ReportedProblem {
+                        kind: ProblemKind::HookSkipped {
+                            name: h.hook.name.to_string(),
+                        },
+                        text: format!("hook {} skipped here: {why}", h.hook.name),
+                    });
                     false
                 }
             }
@@ -176,8 +184,16 @@ impl Desired {
 pub(crate) fn skills_in(
     dir: &Path,
     repo: &Path,
-    problems: &mut Vec<String>,
+    problems: &mut Vec<ReportedProblem>,
 ) -> BTreeMap<String, PathBuf> {
+    let mut skipped = |name: &str, text: String| {
+        problems.push(ReportedProblem {
+            kind: ProblemKind::SkillSkipped {
+                name: name.to_owned(),
+            },
+            text,
+        });
+    };
     let mut out = BTreeMap::new();
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let Ok(name) = entry.file_name().into_string() else {
@@ -196,19 +212,23 @@ pub(crate) fn skills_in(
         // The installable rule (mixtape-fs): a real folder whose links all stay inside it,
         // or lead to a plain file elsewhere in the same repo.
         if let Err(why) = mixtape_fs::library::installable_folder(&path, "SKILL.md", Some(repo)) {
-            problems.push(format!("skill {name} skipped: {why}"));
+            skipped(&name, format!("skill {name} skipped: {why}"));
             continue;
         }
         if Slug::new(name.as_str()).is_err() {
-            problems.push(format!(
-                "skill folder {name:?} skipped: its name isn't lowercase-with-hyphens"
-            ));
+            skipped(
+                &name,
+                format!("skill folder {name:?} skipped: its name isn't lowercase-with-hyphens"),
+            );
             continue;
         }
         if name == mixtape_harness::mcp::CLAUDE_PLUGIN {
-            problems.push(format!(
-                "skill {name} skipped: the name is kept for Mixtape's MCP plugin in Claude Code"
-            ));
+            skipped(
+                &name,
+                format!(
+                    "skill {name} skipped: the name is kept for Mixtape's MCP plugin in Claude Code"
+                ),
+            );
             continue;
         }
         out.insert(name, path);
@@ -555,11 +575,15 @@ fn mcp(knowledge: &Path, problems: &mut Vec<String>) -> Option<McpDesired> {
 #[must_use]
 pub fn read(knowledge: Option<&Path>, public_skills: Option<&Path>) -> Desired {
     let mut d = Desired::default();
+    let mut typed = Vec::new();
     let private = knowledge.map_or_else(BTreeMap::new, |k| {
-        skills_in(&k.join("skills"), k, &mut d.problems)
+        skills_in(&k.join("skills"), k, &mut typed)
     });
-    if let Some(public) = public_skills {
-        for (name, path) in skills_in(public, public, &mut d.problems) {
+    let public = public_skills.map(|p| (p, skills_in(p, p, &mut typed)));
+    d.problems.extend(typed.iter().map(|p| p.text.clone()));
+    d.typed = typed;
+    if let Some((_, public)) = public {
+        for (name, path) in public {
             if private.contains_key(&name) {
                 d.problems.push(format!(
                     "skill {name} is in both the knowledge repo and the public skills repo; using the knowledge repo's"

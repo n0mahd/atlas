@@ -161,7 +161,7 @@ pub fn preview(paths: &Paths, config: &Config, manifest: &Manifest) -> Result<Pr
         Err(e) => problems.push(format!("{e}; nothing is turned off on this machine")),
     }
     let skipped = desired.keep_what_runs_here(&paths.home, &config.machine);
-    problems.extend(skipped);
+    problems.extend(skipped.into_iter().map(|p| p.text));
     if let Some(mcp) = desired.mcp.as_mut() {
         config.machine.clone_into(&mut mcp.machine);
         if crate::gateway::present(&paths.home) {

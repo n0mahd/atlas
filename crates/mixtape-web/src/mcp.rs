@@ -1421,7 +1421,9 @@ mod tests {
             ],
         }))
         .unwrap();
-        clients.record(&id, Some(report)).unwrap();
+        clients
+            .record(&id, Some(report), &crate::clients::Build::default())
+            .unwrap();
         let body = page(&hub).await;
         for t in [
             "title=\"Claude Code on laptop: also set up by hand\"",

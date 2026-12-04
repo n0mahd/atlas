@@ -5,7 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use mixtape_core::distribution::{KeptCopy, MAX_KEPT_EDITS, Report};
+use mixtape_core::distribution::{
+    ContactError, KeptCopy, MAX_KEPT_EDITS, PROTOCOL_VERSION, ProblemKind, Report, ReportedProblem,
+};
 use mixtape_core::release::{Manifest, SignedRelease, SourceId};
 use mixtape_verify::{ApplicableRelease, TrustLevel};
 
@@ -23,7 +25,7 @@ pub enum Fetched {
     /// The hub has no signed release yet.
     Nothing,
     /// The hub couldn't be reached; the local copies stay as they are.
-    Unreachable(String),
+    Unreachable(crate::http::Unreachable),
     /// The hub refused this login's token: it was unpaired there.
     Unpaired,
 }
@@ -46,9 +48,29 @@ pub struct Pass {
     /// The update this run changed something on the machine for (not a dry run, not an
     /// idle run), for Local Mixtape's "last update" ([`crate::last`]).
     pub changed: Option<u64>,
-    /// The state to keep: changed only when a release applied.
+    /// The state to keep: changed when a release applied, and when the hub stops being
+    /// reachable for a new reason ([`State::last_contact_error`]).
     pub state: State,
     pub report: Report,
+    /// The network library's own words for why the hub couldn't be reached, which can
+    /// differ from run to run: `mixtaped run` logs them only when the problems change.
+    pub detail: Option<String>,
+}
+
+impl Pass {
+    /// Adds a problem found after the pass (by the binary) to what it says and reports.
+    pub fn add_problem(&mut self, kind: ProblemKind, text: String) {
+        self.problems.push(text.clone());
+        self.report_problem(kind, text);
+    }
+
+    /// Adds a problem to the report only (said elsewhere, or once already).
+    pub fn report_problem(&mut self, kind: ProblemKind, text: String) {
+        self.report.problems.push(text.clone());
+        self.report
+            .problem_items
+            .push(ReportedProblem { kind, text });
+    }
 }
 
 /// This login's gateway token: fetched from the hub when it is missing and some hub or
@@ -75,7 +97,7 @@ fn gateway_access(
                 }
             }
             Err(crate::http::GatewayTokenError::Revoked) => {
-                out.problems.push(crate::gateway::REVOKED.to_owned());
+                out.problem(ProblemKind::AuthRevoked, crate::gateway::REVOKED.to_owned());
             }
             Err(crate::http::GatewayTokenError::Failed(e)) => out
                 .problems
@@ -136,21 +158,16 @@ pub fn run_with(
     };
 
     match fetched {
-        Fetched::Unreachable(e) => {
-            let at = state.last_applied.map_or_else(
-                || "nothing applied yet".to_owned(),
-                |n| format!("update {n}"),
-            );
-            out.problems.push(format!(
-                "couldn't reach the hub ({e}); agents keep using the local copies ({at})"
-            ));
-        }
+        Fetched::Unreachable(e) => unreachable(e, state, &mut next, now, &mut out),
         Fetched::Unpaired => {
             failed = true;
-            out.problems.push(format!(
-                "this login isn't paired with {} any more, so agents keep using the local copies. {HOW_TO_PAIR}",
-                config.hub
-            ));
+            out.problem(
+                ProblemKind::AuthRevoked,
+                format!(
+                    "this login isn't paired with {} any more, so agents keep using the local copies. {HOW_TO_PAIR}",
+                    config.hub
+                ),
+            );
         }
         Fetched::Nothing => {
             let line = "The hub has no signed update yet, so there is nothing to link.";
@@ -160,15 +177,24 @@ pub fn run_with(
         Fetched::Release(signed) => match release::check_at(&signed, state, &config.hub, now) {
             Err(e) => {
                 failed = true;
-                out.problems
-                    .push(format!("refused update {}: {e}", signed.number));
+                // A delegated update refused (expired, revoked, a first update) waits for
+                // one the passkey signs; an owner-signed one refused is a fault of its own.
+                let kind = if signed.delegated.is_some() {
+                    ProblemKind::DelegationRefused
+                } else {
+                    ProblemKind::Other
+                };
+                out.problem(kind, format!("refused update {}: {e}", signed.number));
             }
             Ok(checked) if waits_for_the_clock(&checked, clock) => {
                 failed = true;
-                out.problems.push(format!(
-                    "refused update {}: this machine's clock is not synchronized yet, so it can't judge when the delegation expires; waiting for NTP or an owner-signed update",
-                    checked.release.number()
-                ));
+                out.problem(
+                    ProblemKind::ClockUntrusted,
+                    format!(
+                        "refused update {}: this machine's clock is not synchronized yet, so it can't judge when the delegation expires; waiting for NTP or an owner-signed update",
+                        checked.release.number()
+                    ),
+                );
             }
             Ok(checked) => {
                 let n = checked.release.number();
@@ -224,6 +250,37 @@ pub fn run_with(
     pass
 }
 
+/// The hub couldn't be had: said in words that stay the same while the cause does, and the
+/// start of the run of failures kept for the next report.
+fn unreachable(
+    e: crate::http::Unreachable,
+    state: &State,
+    next: &mut State,
+    now: u64,
+    out: &mut Outcome,
+) {
+    let at = state.last_applied.map_or_else(
+        || "nothing applied yet".to_owned(),
+        |n| format!("update {n}"),
+    );
+    out.problem(
+        ProblemKind::HubUnreachable { cause: e.cause },
+        format!(
+            "couldn't reach the hub ({}); agents keep using the local copies ({at})",
+            e.said
+        ),
+    );
+    out.detail = e.detail;
+    // When the run of failures began, kept until a report tells the hub: written once per
+    // outage (and again only if its cause changes), never every run.
+    if state.last_contact_error.is_none_or(|c| c.kind != e.cause) {
+        next.last_contact_error = Some(ContactError {
+            at: now,
+            kind: e.cause,
+        });
+    }
+}
+
 /// A new delegated update with an expiry waits while the clock is known not to be
 /// synchronized: its delegation's expiry is judged by that clock. Asks the clock only
 /// then. Never-expiring delegations have no expiry to judge (and revocation uses the
@@ -256,7 +313,10 @@ fn run_checked(
         && matches!(checked.release.trust_level(), TrustLevel::Delegated { .. })
         && let Err(reason) = crate::scope::check_manifest(checked.release.manifest(), state)
     {
-        out.problems.push(format!("refused update {n}: {reason}"));
+        out.problem(
+            ProblemKind::DelegationRefused,
+            format!("refused update {n}: {reason}"),
+        );
         return (false, None);
     }
     let copies = if dry_run {
@@ -403,7 +463,7 @@ fn finish(
     keeper: &Keeper,
     mut out: Outcome,
 ) -> Pass {
-    let report = make_report(paths, config, (next.last_applied, now), keeper, &mut out);
+    let report = make_report(paths, config, (&next, now), keeper, &mut out);
     Pass {
         lines: out.lines,
         problems: out.problems,
@@ -413,6 +473,7 @@ fn finish(
         changed,
         state: next,
         report,
+        detail: out.detail,
     }
 }
 
@@ -455,10 +516,18 @@ fn one_at_a_time(sources: &Path) -> Result<Option<std::fs::File>, String> {
 fn make_report(
     paths: &Paths,
     config: &Config,
-    (release, now): (Option<u64>, u64),
+    (state, now): (&State, u64),
     keeper: &Keeper,
     out: &mut Outcome,
 ) -> Report {
+    let problems: Vec<String> = out.problems.iter().chain(&out.standing).cloned().collect();
+    let problem_items = problems
+        .iter()
+        .map(|text| ReportedProblem {
+            kind: out.kind_of(text),
+            text: text.clone(),
+        })
+        .collect();
     let mut managed = vec![paths.sources.clone()];
     managed.extend(config.adopt_roots(&paths.home));
     let shown = |(original, copy): &(PathBuf, PathBuf)| KeptCopy {
@@ -466,10 +535,15 @@ fn make_report(
         copy: display(&paths.home, copy),
     };
     Report {
-        release,
+        release: state.last_applied,
         at: now,
         harnesses: report::harnesses(&paths.home, &paths.sources, &out.mcp),
-        problems: out.problems.iter().chain(&out.standing).cloned().collect(),
+        problems,
+        problem_items,
+        protocol_version: Some(PROTOCOL_VERSION),
+        client_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+        last_hub_ok_at: state.last_hub_ok_at,
+        last_contact_error: state.last_contact_error,
         outside: report::outside(&paths.home, &managed),
         kept: std::mem::take(&mut out.kept)
             .into_iter()
@@ -497,6 +571,32 @@ struct Outcome {
     standing: Vec<String>,
     /// What the MCP part found, for the report.
     mcp: plan::McpNotes,
+    /// The kind of each problem whose kind is known where it was found, by its words; any
+    /// other is [`ProblemKind::Other`], a fault.
+    kinds: Vec<(String, ProblemKind)>,
+    /// See [`Pass::detail`].
+    detail: Option<String>,
+}
+
+impl Outcome {
+    /// A problem, with its kind.
+    fn problem(&mut self, kind: ProblemKind, text: String) {
+        self.kinds.push((text.clone(), kind));
+        self.problems.push(text);
+    }
+
+    /// Kinds known for problems already in the list, or about to be.
+    fn typed(&mut self, typed: impl IntoIterator<Item = ReportedProblem>) {
+        self.kinds
+            .extend(typed.into_iter().map(|p| (p.text, p.kind)));
+    }
+
+    fn kind_of(&self, text: &str) -> ProblemKind {
+        self.kinds
+            .iter()
+            .find(|(t, _)| t == text)
+            .map_or(ProblemKind::Other, |(_, k)| k.clone())
+    }
 }
 
 /// Names the files kept from Mixtape's copies before they were reset, in the output and the
@@ -566,6 +666,7 @@ fn apply_release(
             .map(PathBuf::as_path),
     );
     out.problems.extend(desired.problems.iter().cloned());
+    out.typed(desired.typed.iter().cloned());
     match crate::overrides::load(&paths.overrides) {
         Ok(off) => crate::overrides::apply(&off, &mut desired),
         Err(e) => out
@@ -584,6 +685,7 @@ fn apply_release(
     let plan = plan::plan_machine(&paths.home, &desired, &roots, &machine);
     out.lines.extend(plan.notes.iter().cloned());
     out.problems.extend(plan.conflicts.iter().cloned());
+    out.typed(plan.typed.iter().cloned());
     out.left_alone.extend(plan.conflicts.iter().cloned());
     out.mcp = plan.mcp.clone();
 
@@ -627,14 +729,18 @@ fn apply_release(
         !applied.failed.is_empty(),
     );
     let ok = applied.failed.is_empty();
-    out.problems.extend(applied.failed);
+    for failed in applied.failed {
+        out.problem(ProblemKind::WriteFailed, failed);
+    }
     ok
 }
 
 /// Hooks skipped on this machine: in the report every pass, said in the output the first
 /// time (mixtaped runs every minute) and by every dry run. The lines already said are kept beside
 /// `state.json`, written only when they change and never by a dry run.
-fn said_once(paths: &Paths, lines: Vec<String>, dry_run: bool, out: &mut Outcome) {
+fn said_once(paths: &Paths, skipped: Vec<ReportedProblem>, dry_run: bool, out: &mut Outcome) {
+    let lines: Vec<String> = skipped.iter().map(|p| p.text.clone()).collect();
+    out.typed(skipped);
     let file = paths.state.with_file_name("hooks-skipped");
     let before: std::collections::BTreeSet<String> = std::fs::read_to_string(&file)
         .unwrap_or_default()
