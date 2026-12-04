@@ -29,7 +29,6 @@ mod mcp_bring_key;
 mod mcp_keys;
 mod memory_ops;
 pub mod release;
-pub mod remote;
 // What an update changes, read from its pinned commits; shared with Local Mixtape.
 use mixtape_fs::review;
 mod skill_files;
@@ -470,7 +469,6 @@ fn distribute_routes() -> Router<AppState> {
         .route("/api/pending", get(distribute::api_pending))
         .route("/send/review/{id}", get(distribute::review_page))
         .route("/machines/pair", post(distribute::pair_code))
-        .route("/machines/pair/ssh", post(distribute::pair_ssh))
         .route("/machines/forget", post(distribute::forget_machine_ui))
         .route("/machines/{id}/remove", post(distribute::unpair))
         .route("/machines/{id}/gateway/revoke", post(gateway::revoke))
@@ -792,8 +790,6 @@ struct MachinesPage {
     page: Page,
     machines: Vec<views::Machine>,
     pair_command: Option<String>,
-    pair_target: String,
-    ssh_result: Option<SshResult>,
     /// The machine whose inline forget confirmation is open (empty when none).
     confirm_forget: String,
     /// The hub has mixtaped builds to hand out; without them there is no install command.
@@ -813,8 +809,6 @@ struct MachinesList {
 #[derive(Default)]
 pub(crate) struct MachinesView {
     pub pair_command: Option<String>,
-    pub pair_target: Option<String>,
-    pub ssh_result: Option<SshResult>,
     pub confirm_forget: Option<String>,
     /// A line for the top of the page, such as "Gateway token revoked."
     pub flash: &'static str,
@@ -825,15 +819,6 @@ pub(crate) fn has_builds(s: &AppState) -> bool {
     s.writer
         .as_ref()
         .is_some_and(|w| install::has_builds(&w.state_dir))
-}
-
-/// What an install over SSH from the Machines page came to.
-pub(crate) struct SshResult {
-    pub ok: bool,
-    pub message: String,
-    pub output: String,
-    /// The address typed, offered again after a failure so it needn't be retyped.
-    pub target: String,
 }
 
 // ---------------------------------------------------------------- handlers
@@ -1208,8 +1193,8 @@ async fn machines_data(
     Ok((page, machines))
 }
 
-/// The Machines page; `view` carries any one-time pairing command, SSH result, or
-/// machine awaiting confirmation to be forgotten.
+/// The Machines page; `view` carries any one-time pairing command or machine awaiting
+/// confirmation to be forgotten.
 pub(crate) async fn machines_page(
     s: &AppState,
     headers: &HeaderMap,
@@ -1217,15 +1202,12 @@ pub(crate) async fn machines_page(
 ) -> Result<Response, AppError> {
     let (mut page, machines) = machines_data(s, headers).await?;
     view.flash.clone_into(&mut page.flash);
-    let pair_target = view.pair_target.unwrap_or_else(|| "you@machine".to_owned());
     let confirm_forget = view.confirm_forget.unwrap_or_default();
     Ok(Html(
         MachinesPage {
             page,
             machines,
             pair_command: view.pair_command,
-            pair_target,
-            ssh_result: view.ssh_result,
             confirm_forget,
             builds: has_builds(s),
         }

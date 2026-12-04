@@ -128,12 +128,6 @@ const sshConfig = (world) => path.join(world.root, "ssh_config");
 /** This machine's real ssh, never the wrapper. */
 const realSsh = () => onPath("ssh", process.env.PATH.split(":").filter((d) => !d.endsWith("/vmbin"))) ?? "/usr/bin/ssh";
 
-/**
- * A PATH with the world's ssh wrapper first, for `worldOptions.env`: the hub's own
- * `ssh mix@vm-debian` (add-machine, Install over SSH) then reaches the VM by name.
- */
-export const vmPath = (world) => `${vmBin(world)}:${process.env.PATH}`;
-
 function writeSshWrapper(world) {
   const dir = vmBin(world);
   const file = path.join(dir, "ssh");
@@ -142,7 +136,7 @@ function writeSshWrapper(world) {
   if (!fs.existsSync(sshConfig(world))) fs.writeFileSync(sshConfig(world), "");
   // Written by a child so this process never holds an executable open for writing (ETXTBSY).
   execFileSync("sh", ["-c", 'cat > "$1" && chmod 755 "$1"', "sh", file], {
-    input: `#!/bin/sh\n# The VMs' names, ports and key for ssh run by the world's hub.\nexec ${realSsh()} -F "${sshConfig(world)}" "$@"\n`,
+    input: `#!/bin/sh\n# The VMs' names, ports and key for ssh run in the world.\nexec ${realSsh()} -F "${sshConfig(world)}" "$@"\n`,
   });
   return dir;
 }
@@ -426,8 +420,7 @@ grep -q ' ${this.hostname}$' /etc/hosts || echo '127.0.1.1 ${this.hostname}' >> 
 
   /**
    * The folder holding an `ssh` that reaches this VM by its hostname (`ssh mix@vm-debian`),
-   * through the world's ssh_config; the hub has it first on PATH when the world was made
-   * with `env: (w) => ({ PATH: vmPath(w) })`.
+   * through the world's ssh_config; put it first on PATH for `mixtaped machines add`.
    */
   sshWrapperDir() {
     return writeSshWrapper(this.world);

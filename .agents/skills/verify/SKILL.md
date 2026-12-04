@@ -44,7 +44,7 @@ error or CSP violation, and records a screenshot per meaningful step, a video an
 | Touched | After a change: the features it touches (find them in `features/`) | `npx playwright test journeys/<area>` |
 | Full | Before merging to `main` or rolling out | `npm run verify`, then `npm run perf` (alone: timings next to other workers are noise), plus the Rust checks below |
 | Live | After a deploy: a read-only look at the real hub | `MIXTAPE_VERIFY_LIVE=<hub address> npx playwright test journeys/live` |
-| VM | After changing the install script, the systemd units, lingering, the desktop launcher, SSH install or anything clock- or OS-dependent in mixtaped | `npm run vm:bake` (once), then `npm run verify:vm`; on a Mac, `e2e/vm/macos-apfs.sh` (see "VMs") |
+| VM | After changing the install script, the systemd units, lingering, the desktop launcher, `mixtaped machines add` or anything clock- or OS-dependent in mixtaped | `npm run vm:bake` (once), then `npm run verify:vm`; on a Mac, `e2e/vm/macos-apfs.sh` (see "VMs") |
 | Nightly | Unattended, on a worker machine | See "Nightly" |
 
 Rust checks that belong to a full run:
@@ -123,7 +123,7 @@ shimmed. The VM level runs the same owner (a throwaway hub, Chromium, a virtual 
 against real machines: stock Ubuntu 24.04, Debian 12 and Arch Linux under KVM
 (`e2e/lib/vm.mjs`, journeys in `e2e/vm/journeys/`). They run the hub's real install
 script and the static musl mixtaped it hands out, with real `systemd --user` timers,
-lingering across a real reboot, real sshd for Install over SSH, and their own clocks.
+lingering across a real reboot, real sshd for `mixtaped machines add`, and their own clocks.
 
 - **Bake** once: `cd e2e && npm run vm:bake` (or `bash vm/bake.sh --distro ubuntu`).
   It needs `/dev/kvm`, `qemu-system-x86_64`, `qemu-img` and `cloud-localds` (or

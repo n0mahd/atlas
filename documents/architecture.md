@@ -13,7 +13,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | Saving an edit as a commit | `crates/mixtape-web/src/edit.rs`, `crates/mixtape-fs/src/change.rs`, `crates/mixtape-git/src/lib.rs` |
 | Sign-in, sessions, passkeys | `crates/mixtape-web/src/auth.rs`, `crates/mixtape-signer/src/lib.rs`; who a request is from: `crates/mixtape-tailscale/src/lib.rs` |
 | Sending an update | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/delegation.rs` (routine delegation for the owner's chosen key lifetime), `crates/mixtape-web/src/release.rs`, `crates/mixtape-core/src/release.rs`, `crates/mixtape-fs/src/review.rs` (what an update changes, for the check before sending, routine delegation scope, and Local Mixtape) |
-| Pairing and installing on a machine | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/clients.rs` (who a paired machine is), `crates/mixtape-web/src/install.rs`, `crates/mixtape-web/src/remote.rs` |
+| Pairing and installing on a machine | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/clients.rs` (who a paired machine is), `crates/mixtape-web/src/install.rs`, `crates/mixtape-client/src/ssh.rs` (`mixtaped machines add`) |
 | What mixtaped does on a machine | `crates/mixtape-client/src/pass.rs` (one run), `crates/mixtape-client/src/scope.rs` (delegated routine-only enforcement), `crates/mixtape-client/src/clock.rs` (whether the clock can judge a delegation's expiry), `crates/mixtape-client/src/plan.rs`, `crates/mixtape-client/src/apply.rs` |
 | How a machine gets the pinned files | `crates/mixtape-web/src/trees.rs` (hub side), `crates/mixtape-client/src/sources.rs` (machine side), the pack and tree-validation functions in `crates/mixtape-git/src/lib.rs` |
 | How one agent's config is written | `crates/mixtape-harness/src/lib.rs` and that format's module; golden files in `crates/mixtape-harness/tests/` |
@@ -244,7 +244,10 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
   whatever the hub's machine can: services on its loopback, the LAN and the tailnet, and it
   can read the hub's pages (a request from the hub's machine carries the owner's login);
   every place a hub server is shown says so in one line. A hub without a
-  working bubblewrap starts none (found once at start). It starts only from a signed update
+  working bubblewrap starts none (found once at start). The hub's own unit (`deploy/mixtape-hub.service`)
+  therefore has no setting that needs a mount namespace (PrivateTmp, ProtectSystem and the
+  like): in a user service each maps only the hub's user, so bwrap no longer looks root's
+  and none would start (`crates/mixtape-hub/tests/service_unit.rs`). It starts only from a signed update
   the owner was shown, never from a file in the knowledge or public skills repo; the check
   page says where it runs. Setting, replacing or removing a key, and moving one in from an
   agent's file, each need a fresh tap; the page never holds a key.
@@ -287,9 +290,10 @@ Planned: `ScopedPath`,
 - Markdown is sanitised; askama auto-escapes everything else.
 - Pairing: the Machines page (or `mixtape-hub pair-code`) issues a one-time code such as
   `K7QF-9XMR2D` and shows `curl <hub>/install | sh -s -- <code>`; the hub takes at most
-  five wrong codes a minute (decision 0039). With a passkey session the hub can also run it
-  on a machine itself over SSH (`mixtape_web::remote`, used by the page and by
-  `mixtape-hub add-machine`; decision 0025). With no mixtaped build in `<state>/dist/` none
+  five wrong codes a minute (decision 0039). The hub runs no SSH: from the owner's own
+  computer, `mixtaped machines add you@host` gets a code with a CLI token and runs the
+  install there over that computer's `ssh` (`crates/mixtape-client/src/ssh.rs`; decision
+  "Remove SSH from the hub"). With no mixtaped build in `<state>/dist/` none
   of them issues a code; the page says how to add a build. The script checks for user
   services, pairs, prints the first pass's plan (`mixtaped run --dry-run`), asks once when a
   person is at a terminal, runs the first pass in the foreground with `mixtaped run
@@ -352,7 +356,7 @@ signatures/attestations automatically in the installers.
 | Hub compromise | Not solved. An update needs a tap from the owner's passkey, which stops an attacker who only reads the hub's files or holds a session; but a hub that is taken over serves the page that asks for the tap and can misuse the next one, can withhold updates, and is trusted by any machine paired afterwards. MCP keys are in the hub's keystore, which no page shows and no session can read, and which no hub-run server can see. Planned: signing in Local Mixtape, signed mixtaped builds. |
 | Another tailnet device | Only listed Tailscale logins can read; changes need a passkey session; each machine has its own token. tailscaled replaces any login header a client sends. |
 | Another process on the hub machine | The login header counts only on connections from tailscaled's user id (root or the hub's own user; nothing else can open the socket), so a process of the hub's user can't claim the owner's login on the socket. Not solved: any local process, another user's included, can open the hub's own Tailscale address, where `tailscale serve` attaches the hub machine's login, which the installer allows; it can read the hub and, in the first-run window, enrol the first passkey (mitigation: a hub machine only the owner uses, or a tag or separate login for it outside `allowed_logins`). Also, the hub's user can edit `hub.toml` (say, `serve_uid`) or the hub binary and restart the hub, and can write to the repos directly. The hub warns at start when `serve_uid` is its own user id. |
-| Hub web process starting SSH sessions | Only behind a passkey session and CSRF; the target is checked strictly and passed after `--`, never through a shell (decision 0025). |
+| A taken-over hub reaching machines over SSH | The hub runs no SSH and needs no SSH access to any machine (decision "Remove SSH from the hub"). Installs over SSH run only from the owner's own computer (`mixtaped machines add`), with its own keys; the target is checked strictly and passed after `--`, never through a shell. |
 | Poisoned content (skills, memory, hooks) | `Untrusted<Markdown>` and sanitised rendering keep it from running in the hub's pages. The content scanner (`crates/mixtape-core/src/scan.rs`) flags injected instructions, hidden characters, script or HTML and download-and-run commands on the item and before sending; it flags and never blocks, and its short pattern lists catch the common forms, not every rewording. A skill's other text files are scanned too. A file too large to check (over 1 MiB, or past a read budget) is flagged "Not scanned", never passed as clean. |
 | Secret leaks | Tokens are stored as hashes; secret-looking values in hook commands are masked on screen (`mask_secrets`). MCP keys are age-encrypted, read only into `Secret<T>`, never logged or returned, and reach only their own server. The scanner flags secret-looking values in skills, instructions, memory and hooks (judged by `mixtape_core::catalog::secret`, the one key detector), without repeating them, but doesn't stop the save or the send. |
 | A compromised MCP package run on the hub | It runs walled off: no sight of the keystore, the hub's state, config, home or repos, no privileges, and it dies with its server. It holds its own key and the hub's network: loopback services, the LAN and the tailnet stay in reach (debt register). |

@@ -1,14 +1,14 @@
 # Machines (pairing, install, SSH, unpair, status, CLI)
 
-The owner pairs machines with one-time codes, installs mixtaped with one line or over SSH,
-watches what each machine reports, and manages machines from a workstation CLI
-(decisions 0019, 0025, 0031).
+The owner pairs machines with one-time codes, installs mixtaped with one line or over SSH
+from their own computer (`mixtaped machines add`; the hub runs no SSH, decision "Remove
+SSH from the hub"), watches what each machine reports, and manages machines from a
+workstation CLI (decisions 0019, 0031).
 
 ## Routes
 - `GET /machines`
 - `GET /machines/list` (the list polls itself every 10 s)
 - `POST /machines/pair`
-- `POST /machines/pair/ssh`
 - `POST /machines/forget`
 - `POST /machines/{id}/remove`
 - `GET /install`
@@ -24,7 +24,8 @@ watches what each machine reports, and manages machines from a workstation CLI
 ## Sub-features
 - **Add a machine**: one **Add a machine** button issues a one-time code (15 minutes) and
   shows `curl -fsSL <hub>/install | sh -s -- <code>` with Copy, plus a closed **Other ways**
-  row holding `ssh <target> '<command>'` (with Copy) and the install-over-SSH form. A code
+  row holding `ssh you@machine '<command>'` and `mixtaped machines add you@machine` (each
+  with Copy); no form, since the hub runs no SSH. A code
   works once; a wrong hub address is refused before the code is spent. Without mixtaped builds
   in `<state>/dist/`, the page says so and offers no command.
 - **Forget / remove**: removing a machine from its row opens a plain form confirmation
@@ -57,11 +58,12 @@ watches what each machine reports, and manages machines from a workstation CLI
   as before. The hub's address and each build's SHA-256 are filled in;
   `/install/mixtaped-linux-<arch>` (GET) serves `<state>/dist/mixtaped-linux-<arch>`; no build
   yet → "This hub has no mixtaped builds to hand out yet."; other names 404.
-- **Install over SSH** from **Other ways** on the page and `mixtape-hub add-machine`: fresh
-  code, `ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new --
-  <target> "<command>"`; failures open **Other ways** automatically keeping the typed
-  address, explain themselves in plain words with the output's tail, and offer the command
-  to run by hand; bad addresses never reach ssh.
+- **Install over SSH** with `mixtaped machines add <target>` on the owner's computer (CLI
+  token): a fresh code, `ssh -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new --
+  <target> sh -c '<download to a file, then run it>' sh '<hub>' '<code>'` (works whatever
+  the login shell), then a check with the hub that a new client paired; bad addresses never
+  reach ssh. the old `/machines/pair/ssh` route is gone (404) and `mixtape-hub add-machine` only says
+  where the command went.
 - **CLI**: Settings → CLI tokens (shown once; revocable) or `mixtape-hub token <name>`;
   `mixtaped auth`, `mixtaped machines [list|track|remove|add]`, `mixtaped pair-code`.
 
@@ -77,7 +79,7 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
 - `e2e/journeys/distribute/machines.spec.mjs`: `The open Machines page picks up a newly paired machine without a reload`.
 - `e2e/journeys/distribute/machines.spec.mjs`: Add a machine shows one install command
   that works once (Other ways closed until opened: the `ssh you@machine '…'` variant and
-  the SSH form) · Removing a machine asks first, then forgets it · Unpair a client: its
+  `mixtaped machines add you@machine`, no form) · Removing a machine asks first, then forgets it · Unpair a client: its
   token stops working (after its confirmation) · T3 Code and Herdr host agents but aren't
   listed as agents · Removing a paired machine also unpairs its clients
 - `e2e/journeys/distribute/install.spec.mjs`: before a build is published, /install says so ·
@@ -89,12 +91,13 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
   refused: non-zero exit, no `~/.local/bin/mixtaped`, no client.toml, no units, no
   systemctl/loginctl calls, the binary never runs, and the same code then pairs with the
   genuine build
-- `e2e/journeys/distribute/ssh.spec.mjs`: Install over SSH from the Machines page (Add a
-  machine → Other ways) · A failed SSH install explains itself and offers the command to
-  run by hand · A download that fails on the machine is never called installed (curl's exit
-  code comes back; no `curl | sh` on the far side) · An install that exits cleanly without
-  pairing is never called installed (the hub checks its code was used and a client paired)
-  · mixtape-hub add-machine installs over SSH from the hub's terminal
+- `e2e/journeys/distribute/ssh.spec.mjs`: The Machines page offers SSH commands and the hub
+  runs none (the old `/machines/pair/ssh` route answers 404, `mixtape-hub add-machine` points to `mixtaped
+  machines add`, nothing reaches ssh) · mixtaped machines add installs and pairs over the
+  workstation's own ssh (`sh -c` on the far side, never `curl | sh`; the code it used can't
+  pair another login) · mixtaped machines add says why an install failed and never calls it
+  installed (bad address never reaches ssh, unreachable host, a failed download, an install
+  that exits cleanly without pairing)
 - `e2e/journeys/distribute/same-name.spec.mjs`: two machines pairing as `ubuntu`/`verify`
   both stay paired (the second as `ubuntu-2`) and both report; pairing one again replaces
   only its own entry and keeps its applied update
@@ -122,8 +125,9 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
   (headless: no launcher), the real `mixtaped.timer` firing twice on its own, Arch with
   `XDG_CURRENT_DESKTOP=Hyprland` (a `Mixtape.desktop` that `desktop-file-validate`
   accepts, chrome or brave window class by the default browser, its Exec line opens the
-  hub; no polkit, so no lingering, and the script says so), `mixtape-hub add-machine` over
-  real sshd to stock Debian 12, and after a real reboot: lingering keeps Ubuntu syncing
+  hub; no polkit, so no lingering, and the script says so), `mixtaped machines add` from a
+  workstation over real sshd to stock Debian 12 (refused cleanly without git, then
+  installed once git is there), and after a real reboot: lingering keeps Ubuntu syncing
   with nobody logged in, while Arch (no lingering) applies nothing until mix logs in ·
   `e2e/vm/journeys/day-in-the-life-vms.spec.mjs`: two VMs taking routine updates through
   their own timers, one offline past the delegation's expiry on its own clock refusing the
@@ -133,7 +137,7 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
 ## Evidence
 - Screenshots: machines before pairing, pairing command (and with other ways open), two
   machines paired, laptop remove asked / forgotten, spare paired / unpair asked /
-  unpaired, installed over ssh, ssh install failed, bad ssh address refused, cli token created / revoked, machines: fresh
+  unpaired, other ways: commands only, box paired from a workstation, cli token created / revoked, machines: fresh
   installed by the script; nothing paired after the refused / tampered install, paired with
   the genuine build.
 - Files on the fake machine: `~/.local/bin/mixtaped` (mode 755, same SHA-256 as the build),
@@ -150,8 +154,8 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
   its name from a private UTS namespace (`unshare -r -u`); without unprivileged user
   namespaces the SSH and install journeys can't name machines.
 - In the main suite `ssh` is a fake that runs the command locally. The VM level drives
-  real OpenSSH (keys, accept-new host keys) to a Debian VM; Tailscale SSH and the
-  3-minute limit still aren't driven.
+  real OpenSSH (keys, accept-new host keys) to a Debian VM; Tailscale SSH isn't driven, and
+  neither is an interactive ssh prompt (the journeys run without a terminal).
 - Only the build for this machine's architecture is published and checked.
 - Reloading Settings right after creating a CLI token resubmits the POST (no redirect after
   it), which would create a second token; the journey navigates instead.
@@ -161,15 +165,15 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
   `loginctl enable-linger` is refused for mix) and no `hostname` command; read
   `/proc/sys/kernel/hostname` (as mixtaped does). Run anything that must not give `mix` a
   login session (the reboot/lingering check) as root: `vm.exec(cmd, { as: "root" })`.
-- The SSH form and the ssh variant only exist after **Add a machine** (or a failed SSH
-  install): they live in the closed **Other ways** row, so open its summary first.
+- The ssh variant and `mixtaped machines add` only exist after **Add a machine**: they
+  live in the closed **Other ways** row, so open its summary first.
 - Remove and Unpair are `<details class="confirm-remove">`: the labelled **Remove** /
   **Unpair** summary (named "Remove <machine>" / "Unpair <user> on <machine>") opens a box
   whose own **Remove** / **Unpair** button posts.
 - `machine().mixtaped(...)` in `world.mjs` is synchronous and blocks the event loop the proxy
   runs on: any mixtaped command that talks to the hub then times out ("error sending request").
   Use the async `mixtaped(m, args)` in `e2e/lib/distribute.mjs`. Same for running the install
-  script or `mixtape-hub add-machine` (they curl the proxy).
+  script or `mixtaped machines add` (they curl the proxy).
 - Write fake executables with `writeExecutable` (a separate `sh` writes them) to avoid
   ETXTBSY, as in commit 9ff1304.
 - The fake ssh needs the machine folder `<world>/machines/<host>` to exist (call

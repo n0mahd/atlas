@@ -27,15 +27,17 @@ test("Add a machine shows one install command that works once", async ({ owner, 
   await expect(section.locator(".copy-btn")).toHaveAttribute("data-copy", command);
   await expect(section.getByText("Single-use, valid for 15 minutes. Appears below once it finishes.")).toBeVisible();
   await expect(owner.locator("form.setting-row[action='/machines/pair']"), "the button gives way to the command").toHaveCount(0);
-  // The SSH variant and the install-over-SSH form wait, closed, under Other ways.
+  // The SSH variant and `mixtaped machines add` wait, closed, under Other ways; the hub
+  // runs no SSH itself, so there is no form there.
   const other = owner.locator("details.other-ways");
   await expect(other).not.toHaveAttribute("open", "");
-  await expect(other.locator("form[action='/machines/pair/ssh']")).toBeHidden();
+  await expect(other.locator("pre.ink-block").first()).toBeHidden();
   await shot(owner, "pairing command");
   await other.locator("summary").click();
-  await expect(other.locator("pre.ink-block")).toHaveText(`ssh you@machine '${command}'`);
-  await expect(other.locator(".copy-btn")).toHaveAttribute("data-copy", `ssh you@machine '${command}'`);
-  await expect(other.locator("form[action='/machines/pair/ssh']").getByLabel("The machine's SSH address")).toBeVisible();
+  await expect(other.locator("pre.ink-block")).toHaveText([`ssh you@machine '${command}'`, "mixtaped machines add you@machine"]);
+  await expect(other.locator(".copy-btn").first()).toHaveAttribute("data-copy", `ssh you@machine '${command}'`);
+  await expect(other.locator(".copy-btn").nth(1)).toHaveAttribute("data-copy", "mixtaped machines add you@machine");
+  await expect(other.locator("form")).toHaveCount(0);
   await shot(owner, "pairing command, other ways open");
 
   const second = await pairCode(owner);

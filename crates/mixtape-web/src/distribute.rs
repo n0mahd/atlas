@@ -18,9 +18,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::edit::{CsrfForm, Writer, csrf_header};
+use crate::install::{PAIRING_TTL, install_command};
 use crate::release;
-use crate::remote::{self, PAIRING_TTL};
-use crate::{AppError, AppState, SshResult, auth};
+use crate::{AppError, AppState, auth};
 
 /// How long a built update waits for its signature.
 const PENDING_TTL: std::time::Duration = std::time::Duration::from_mins(10);
@@ -1226,8 +1226,6 @@ pub(crate) async fn releases_moved() -> Redirect {
 pub(crate) struct PairForm {
     #[serde(default)]
     csrf: String,
-    #[serde(default)]
-    machine: String,
 }
 
 /// Issues a one-time pairing code and shows the command to run on the machine.
@@ -1245,15 +1243,11 @@ pub(crate) async fn pair_code(
         return crate::machines_page(&s, &headers, crate::MachinesView::default()).await;
     }
     let code = issue_pairing_code(w)?;
-    let pair_target = remote::Target::parse(&f.machine)
-        .ok()
-        .map(|t| t.to_string());
     crate::machines_page(
         &s,
         &headers,
         crate::MachinesView {
-            pair_command: Some(remote::install_command(w.origin(), &code)),
-            pair_target,
+            pair_command: Some(install_command(w.origin(), &code)),
             ..Default::default()
         },
     )
@@ -1305,98 +1299,6 @@ pub(crate) async fn forget_machine_ui(
         crate::gateway::forget_unpaired(&s);
     }
     Ok(Redirect::to("/machines").into_response())
-}
-
-#[derive(Deserialize)]
-pub(crate) struct SshForm {
-    #[serde(default)]
-    csrf: String,
-    #[serde(default)]
-    target: String,
-}
-
-/// Installs and pairs mixtaped on another machine over SSH, with a fresh pairing code.
-pub(crate) async fn pair_ssh(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Form(f): Form<SshForm>,
-) -> Result<Response, AppError> {
-    let w = writer(&s)?;
-    if !w.authorised(&headers, &f.csrf) {
-        return Ok(forbidden("Sign in again to pair a machine.\n"));
-    }
-    if !crate::has_builds(&s) {
-        return crate::machines_page(&s, &headers, crate::MachinesView::default()).await;
-    }
-    let target = match remote::Target::parse(&f.target) {
-        Ok(t) => t,
-        Err(message) => {
-            let result = SshResult {
-                ok: false,
-                message,
-                output: String::new(),
-                target: f.target.trim().to_owned(),
-            };
-            return crate::machines_page(
-                &s,
-                &headers,
-                crate::MachinesView {
-                    ssh_result: Some(result),
-                    ..Default::default()
-                },
-            )
-            .await;
-        }
-    };
-    let code = issue_pairing_code(w)?;
-    tracing::info!("installing mixtaped on {target} over ssh");
-    let (result, command, pair_target) = match remote::install_over_ssh(
-        w.origin(),
-        &code,
-        &target,
-        &w.state_dir,
-    )
-    .await
-    {
-        Ok(_) => (
-            SshResult {
-                ok: true,
-                message: format!(
-                    "Installed and paired on {target}. It shows here once mixtaped reports, within a minute."
-                ),
-                output: String::new(),
-                target: String::new(),
-            },
-            None,
-            None,
-        ),
-        Err(e) => {
-            tracing::warn!("install on {target} over ssh failed: {}", e.message);
-            (
-                SshResult {
-                    ok: false,
-                    message: e.message,
-                    output: e.output,
-                    target: target.to_string(),
-                },
-                // The code may still be unused, so offer the command to run by hand.
-                mixtape_signer::setup::pairing_live(&w.state_dir, &code)
-                    .then(|| remote::install_command(w.origin(), &code)),
-                Some(target.to_string()),
-            )
-        }
-    };
-    crate::machines_page(
-        &s,
-        &headers,
-        crate::MachinesView {
-            pair_command: command,
-            pair_target,
-            ssh_result: Some(result),
-            ..Default::default()
-        },
-    )
-    .await
 }
 
 pub(crate) async fn unpair(
@@ -1493,7 +1395,7 @@ pub(crate) async fn api_admin_pair_code(
     }
     let code = issue_pairing_code(w)?;
     let origin = w.origin().to_owned();
-    let command = remote::install_command(&origin, &code);
+    let command = install_command(&origin, &code);
     Ok(Json(PairCodeResponse {
         origin,
         code,
@@ -2461,14 +2363,11 @@ pub(crate) mod tests {
             assert!(!page.contains(absent), "{absent}");
         }
 
-        let body = format!("csrf={}&machine=workstation", hub.csrf);
+        let body = format!("csrf={}", hub.csrf);
         let (status, page) = call(&hub.app, post_form(&hub, "/machines/pair", body)).await;
         assert_eq!(status, StatusCode::OK);
         assert!(!page.contains("/install | sh"), "no code issued");
         assert!(page.contains("No mixtaped builds to hand out yet"));
-        let body = format!("csrf={}&target=you%40laptop", hub.csrf);
-        let (_, page) = call(&hub.app, post_form(&hub, "/machines/pair/ssh", body)).await;
-        assert!(!page.contains("/install | sh"), "nothing ran over SSH");
 
         let req = admin_req(Request::post("/api/admin/pair-code"), &cli_token)
             .body(Body::empty())
@@ -2500,72 +2399,49 @@ pub(crate) mod tests {
         );
     }
 
+    /// The hub runs no SSH (decision "Remove SSH from the hub"): the old install route is
+    /// gone, and Add a machine offers the command to run over SSH by hand and `mixtaped
+    /// machines add` from the owner's own computer.
     #[tokio::test]
-    async fn installing_over_ssh_needs_a_session_and_a_plain_address() {
+    async fn the_hub_offers_ssh_commands_but_runs_none() {
         let hub = SendHub::new();
-        let form = |body: String, signed_in: bool| {
-            let mut r = Request::post("/machines/pair/ssh")
-                .header("tailscale-user-login", LOGIN)
-                .header(header::ORIGIN, ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-            if signed_in {
-                r = r.header(
-                    header::COOKIE,
-                    format!("{}={}", crate::auth::COOKIE, hub.cookie),
-                );
-            }
-            r.body(Body::from(body)).unwrap()
-        };
         let body = format!("csrf={}&target=laptop", hub.csrf);
-        let (status, _) = call(&hub.app, form(body, false)).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        let (status, _) = call(&hub.app, form("csrf=wrong&target=laptop".into(), true)).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-
-        let body = format!("csrf={}&target=-oProxyCommand%3Dx", hub.csrf);
-        let (status, page) = call(&hub.app, form(body, true)).await;
-        assert_eq!(status, StatusCode::OK);
-        assert!(page.contains("isn&#39;t an SSH address"), "{page}");
-        assert!(page.contains("marginalia warn-note"));
-        assert!(
-            page.contains(r#"<details class="row other-ways" open>"#),
-            "Other ways opens by itself after a failed SSH install"
+        let (status, _) = call(&hub.app, post_form(&hub, "/machines/pair/ssh", body)).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "no install over SSH from the hub"
         );
-        assert!(
-            page.contains("value=\"-oProxyCommand=x\""),
-            "keeps what was typed"
-        );
-        // Nothing ran, so no pairing command (and no code) was issued.
-        assert!(!page.contains("sh -s --"));
 
-        // Before pressing Add a machine, only the single button is shown; pressing it
-        // shows the command and a closed Other ways holding both SSH options.
         let (_, page) = call(&hub.app, hub.get("/machines")).await;
-        assert!(!page.contains("action=\"/machines/pair/ssh\""));
         assert!(!page.contains("Other ways"));
-        let pair = Request::post("/machines/pair")
-            .header("tailscale-user-login", LOGIN)
-            .header(header::ORIGIN, ORIGIN)
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .header(
-                header::COOKIE,
-                format!("{}={}", crate::auth::COOKIE, hub.cookie),
-            )
-            .body(Body::from(format!("csrf={}", hub.csrf)))
-            .unwrap();
-        let (status, page) = call(&hub.app, pair).await;
+        let (status, page) = call(
+            &hub.app,
+            post_form(&hub, "/machines/pair", format!("csrf={}", hub.csrf)),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK);
         assert!(
             page.contains(r#"<details class="row other-ways">"#),
             "Other ways starts closed after pressing Add a machine"
         );
-        assert!(page.contains("action=\"/machines/pair/ssh\""));
         assert!(
             page.contains(&format!(
                 "ssh you@machine 'curl -fsSL {ORIGIN}/install | sh -s -- "
             )),
             "{page}"
         );
+        assert!(
+            page.contains(r#"data-copy="mixtaped machines add you@machine""#),
+            "{page}"
+        );
+        for absent in [
+            "/machines/pair/ssh",
+            "name=\"target\"",
+            "over SSH from the hub",
+        ] {
+            assert!(!page.contains(absent), "{absent} in {page}");
+        }
     }
 
     fn post_form(hub: &SendHub, path: &str, body: String) -> Request<Body> {
@@ -3586,18 +3462,12 @@ pub(crate) mod tests {
 
         let (status, page) = call(
             &hub.app,
-            post_form(
-                &hub,
-                "/machines/pair",
-                format!("csrf={}&machine=workstation", hub.csrf),
-            ),
+            post_form(&hub, "/machines/pair", format!("csrf={}", hub.csrf)),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
         assert!(
-            page.contains(&format!(
-                "ssh workstation 'curl -fsSL {ORIGIN}/install | sh -s -- "
-            )),
+            page.contains(&format!("curl -fsSL {ORIGIN}/install | sh -s -- ")),
             "{page}"
         );
 
@@ -3687,7 +3557,7 @@ pub(crate) mod tests {
             page.contains(r#"<details class="row other-ways">"#),
             "{page}"
         );
-        assert!(page.contains("action=\"/machines/pair/ssh\""), "{page}");
+        assert!(page.contains("mixtaped machines add you@machine"), "{page}");
 
         // Adding another machine pluralises the running head.
         hub.writer().machines.add("laptop").unwrap();

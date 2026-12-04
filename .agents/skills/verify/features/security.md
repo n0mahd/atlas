@@ -41,7 +41,6 @@ until the product changes.
 - `POST /delegation/revoke`
 - `GET /delegation/status`
 - `POST /machines/pair`
-- `POST /machines/pair/ssh`
 - `POST /machines/forget`
 - `POST /machines/{id}/remove`
 - `GET /install`
@@ -69,7 +68,7 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 | Hub compromise: the hub can't sign | `updates.spec.mjs`: edited update bytes refused; update signed by a key the machine never enrolled refused (with a control signed by the owner's key, accepted); `send.spec.mjs`: a stolen session can't finish a send without the passkey, and an old owner assertion can't sign a new update. Timed 24-hour delegation (`POST /delegation/start`, `POST /delegation/finish`, `POST /delegation/revoke`, `GET /delegation/status`) requires a passkey tap and is cryptographically bounded to routine-only diffs on every client (`crates/mixtape-verify/tests/verify.rs`, `crates/mixtape-client/tests/delegation.rs`, `crates/mixtape-web/src/delegation.rs`) |
 | Passkey enrolment | `enrolment.spec.mjs`: first run claimed once; enrol needs a session and its CSRF token once a passkey exists; setup link works once; `enrolment-clock.spec.mjs`: first-run window closes, setup link expires |
 | Another tailnet device | `identity.spec.mjs` (no login, near-miss logins, socket 0600 in a 0700 folder); `stranger.spec.mjs` (login not allowed, forged header replaced by the proxy, no first-run enrolment); `sessions.spec.mjs`; `client-api.spec.mjs` |
-| Hub web process starting SSH sessions | `sessions.spec.mjs`: `POST /machines/pair/ssh` refused without session, CSRF or same origin |
+| A taken-over hub reaching machines over SSH | The hub runs no SSH: `distribute/ssh.spec.mjs` (the old `/machines/pair/ssh` route answers 404, `mixtape-hub add-machine` gone, nothing reaches ssh); installs over SSH run only from the owner's computer with `mixtaped machines add` |
 | Poisoned content (skills, memory, hooks) | `poisoned.spec.mjs` (sanitised rendering, CSP stops a beacon, editor shows text; the content scanner's flag in Home's To review, on the skills and memory rows and each page, and on the check before sending); `paths.spec.mjs` (escaping hook flagged on the hub and never installed by mixtaped) |
 | Secret leaks | `secrets.spec.mjs`: passkey private key, session cookie, CSRF token and used pairing code appear in no file of the world; each token only in its own 0600 machine file; hub state 0600/0700 |
 | Bad client writes | `updates.spec.mjs`: every refusal leaves the machine's files byte-identical; `paths.spec.mjs` |
@@ -84,7 +83,7 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 | Another process on the hub machine | `socket.spec.mjs`: with the default `serve_uid` (root), the owner's login sent straight to the socket by a process of the hub's user is refused on pages, `/install`, the API and sign-in, and so is the proxy; the hub logs the refused user id; the same bytes get in when `serve_uid` is that user (control) |
 | Links in the store (debt register) | `paths.spec.mjs`: links out of the repo and to hidden files skipped and flagged; a link to a plain file inside the repo followed |
 | Path traversal | `paths.spec.mjs`: 25 encoded and plain traversals across every parameterised route read nothing; saves to traversal paths write nothing |
-| A compromised MCP package run on the hub | Rust: `crates/mixtape-gateway/src/sandbox.rs` tests (`only_narrow_unhidden_paths_are_read`: `~`, `/`, `~/.ssh`, credential and agent stores, `~/.bash_history`, the state folder, a parent of it or a link into it, sockets, `/run`, `/dev`, `/proc`, `/sys` are never shown; `a_home_behind_a_link_is_walled_off_the_same`; `only_a_bubblewrap_root_alone_can_change_is_used`), `tests/sandbox.rs` `a_home_behind_a_link_hides_the_keystore_the_same`, `tests/hub_run.rs` (`each_start_gets_its_own_work_folder`, `a_changed_command_starts_with_an_empty_home`); `hub-sandbox.spec.mjs`: a hub server reads none of the keystore, its identity, `hub.toml`, the repos or `~/.ssh`, sees only its own folder of the state, and still answers a tool call with its key; `hub-sandbox-refused.spec.mjs`: without bubblewrap none starts; Rust: `crates/mixtape-gateway/tests/sandbox.rs` (its `/tmp` and work folder are its own, the network works, a daemon dies with its server) |
+| A compromised MCP package run on the hub | Rust: `crates/mixtape-gateway/src/sandbox.rs` tests (`only_narrow_unhidden_paths_are_read`: `~`, `/`, `~/.ssh`, credential and agent stores, `~/.bash_history`, the state folder, a parent of it or a link into it, sockets, `/run`, `/dev`, `/proc`, `/sys` are never shown; `a_home_behind_a_link_is_walled_off_the_same`; `only_a_bubblewrap_root_alone_can_change_is_used`), `tests/sandbox.rs` `a_home_behind_a_link_hides_the_keystore_the_same`, `tests/hub_run.rs` (`each_start_gets_its_own_work_folder`, `a_changed_command_starts_with_an_empty_home`); `hub-sandbox.spec.mjs`: a hub server reads none of the keystore, its identity, `hub.toml`, the repos or `~/.ssh`, sees only its own folder of the state, and still answers a tool call with its key; `hub-sandbox-refused.spec.mjs`: without bubblewrap none starts; Rust: `crates/mixtape-gateway/tests/sandbox.rs` (its `/tmp` and work folder are its own, the network works, a daemon dies with its server); `crates/mixtape-hub/tests/service_unit.rs`: the hub's systemd unit keeps its hardening and none of the settings that would stop bubblewrap (any mount-namespace setting makes bwrap look not root's) |
 
 ## How to get to it (owner's view)
 - Send: Settings → Updates → **Send now** (one passkey tap), or save an edit with
@@ -158,7 +157,6 @@ says why, so a green run isn't read as proof of them.
 ## Gaps
 - mixtaped's own tree-hash comparison is not reached: an object stored under the pinned id
   is refused earlier by git's object hash check. Reaching it needs a SHA-1 collision.
-- `POST /machines/pair/ssh` is only checked for refusal; a real SSH install needs a host.
 - Install builds aren't signed yet (debt register): the checksum arrives in the script
   over the same connection as the binary, so the journey covers a swapped download, not a
   swapped script.

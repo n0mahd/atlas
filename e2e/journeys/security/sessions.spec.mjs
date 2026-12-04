@@ -55,7 +55,6 @@ function writes() {
     ["/send/start", "json", { next: "/" }],
     ["/send/finish", "json", { credential: cred, next: "/" }],
     ["/machines/pair", "form", { machine: "" }],
-    ["/machines/pair/ssh", "form", { target: "evil@example.invalid" }],
     ["/machines/forget", "form", { name: "laptop" }],
     [`/machines/${ids.client}/remove`, "form", {}],
     ["/skills/private/deploy/edit", "form", { base: ids.bases.skill, text: "# pwned\n" }],
