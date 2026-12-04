@@ -237,7 +237,7 @@ commits; Mixtape never pushes public skills (they reach machines after the owner
 by hand, 0016); the "Also push project repos after saving" setting applies only to project
 repos. If nothing changed since the latest update, sending asks for no tap.
 
-## 0025 · 2026-11-27 · Installing mixtaped over SSH from the hub
+## 0025 · 2026-11-27 · Installing mixtaped over SSH from the hub (hub side superseded by "Remove SSH from the hub")
 The owner can pair a machine without sitting at it: on the Machines page ("Or install it
 from here over SSH", an address such as `you@laptop`) or with `mixtape-hub add-machine
 you@laptop`. The hub issues a fresh pairing code and runs the hub account's own `ssh`:
@@ -2284,3 +2284,36 @@ already queued proposals in its outbox, but the hub had nowhere to keep them.
 - Tests: `proposals::tests`, `proposal_review::tests`,
   `crates/mixtape-client/tests/memory_return.rs` and
   `e2e/journeys/day-in-the-life/memory-return.spec.mjs`.
+
+## 0093 · 2026-12-04 · Remove SSH from the hub
+Supersedes the hub-side part of decision 0025. Mixtape's sync never used SSH (machines
+pull from the hub over Tailscale HTTPS), yet the hub could start SSH sessions as its own
+user: the "Install from the hub over SSH" form on the Machines page (`POST
+/machines/pair/ssh`) and `mixtape-hub add-machine`. That invited giving the hub's account
+SSH access to every machine, so a taken-over hub could run commands on all of them.
+- **Removed:** `mixtape-web::remote`, the route and form, and `mixtape-hub add-machine`
+  (it now only says where the command went). The hub runs no SSH and needs no SSH access
+  to any machine.
+- **Kept:** the one-line `curl <hub>/install | sh -s -- <code>`; **Other ways** on the
+  Machines page now offers `ssh you@machine '<command>'` and `mixtaped machines add
+  you@machine` to copy. `mixtaped machines add` (`mixtape-client::ssh`, decision 0031)
+  is the only SSH installer: it runs from the owner's own computer with that computer's
+  keys and a CLI token, and checks with the hub that a new client paired. The SSH target
+  check and far-side command now have one home there (debt item 4).
+- **The hub's unit stays without a file-system sandbox.** Decision 0025 dropped
+  `PrivateTmp`, `ProtectSystem` and `ProtectKernelTunables` for ssh, but SSH was not the
+  only reason. In a systemd user service, any setting that needs a mount namespace puts
+  the hub in a user namespace that maps only its own user. Root's files then look owned
+  by `nobody`, and the gateway's check that `/usr/bin/bwrap` is root's alone refuses it,
+  so no hub-run MCP server starts. This was checked by running
+  `crates/mixtape-gateway/tests/sandbox.rs` under `systemd-run --user` with the unit's
+  settings: they pass as shipped and fail with only `PrivateTmp=yes` added. git over ssh
+  remotes would also refuse `/etc/ssh/ssh_config.d/*`. `ProtectKernelTunables` and
+  `ProtectKernelLogs` additionally stop bwrap mounting `/proc`, and `RestrictSUIDSGID` and
+  `RestrictNamespaces` stop it outright. Added: `RestrictRealtime=yes` (seccomp only).
+  `crates/mixtape-hub/tests/service_unit.rs` keeps the hardening and keeps those settings
+  off.
+- **Trade-off, not taken:** restoring the sandbox would need the gateway to trust a bwrap
+  owned by the overflow user when root isn't mapped. That would also trust any other
+  user's file there. The hub's user can't write `/usr` or `/etc` anyway, so little is lost
+  (strategy's standing items).

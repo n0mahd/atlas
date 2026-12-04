@@ -17,13 +17,20 @@ StateDirectory=mixtape-hub
 StateDirectoryMode=0700
 UMask=0077
 NoNewPrivileges=yes
-# The web UI is a Unix socket; INET is for git push and for installing mixtaped over SSH.
+# The web UI is a Unix socket; INET is for git push and fetch. The hub runs no SSH of its
+# own (decision "Remove SSH from the hub").
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-# No PrivateTmp, ProtectSystem or ProtectKernelTunables (decision 0025): in a user service
-# they put the hub in a user namespace where root's files look owned by nobody, and ssh
-# then refuses /etc/ssh/ssh_config.d/*. The hub runs as its user, who can't write /usr,
-# /etc or /proc/sys anyway, and home must stay writable for commits.
 LockPersonality=yes
+RestrictRealtime=yes
+# No PrivateTmp, ProtectSystem, ProtectKernelModules, ProtectControlGroups or any other
+# setting that needs a mount namespace: in a user service each one puts the hub in a user
+# namespace that maps only its own user, so root's files look owned by nobody. bwrap is
+# then not root's alone to the gateway's check and no hub-run MCP server starts; ssh (git
+# to ssh remotes) also refuses /etc/ssh/ssh_config.d/*. The hub runs as its own user, who
+# can't write /usr, /etc or /proc/sys anyway, and home must stay writable for commits.
+# ProtectKernelTunables, ProtectKernelLogs, RestrictSUIDSGID and RestrictNamespaces would
+# also stop bwrap building a sandbox at all. crates/mixtape-hub/tests/service_unit.rs
+# keeps this list.
 # Hub-run MCP servers run in a bubblewrap sandbox, which needs the mount calls (@mount)
 # inside its own user namespace; the hub itself can't mount anything outside one. No
 # MemoryDenyWriteExecute: its children inherit it, and node's JIT (npx servers) can't run

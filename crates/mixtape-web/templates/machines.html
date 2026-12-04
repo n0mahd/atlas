@@ -4,10 +4,6 @@
   {% if !page.signed_in && page.can_sign_in %}
   <p class="marginalia">Sign in with your passkey to add or remove machines. <a class="link-cap" href="/signin?next=/machines">Sign in</a></p>
   {% endif %}
-  {% if let Some(r) = ssh_result %}
-  <p class="marginalia{% if !r.ok %} warn-note{% endif %}" role="status">{{ r.message }}</p>
-  {% if !r.output.is_empty() %}<pre class="ink-block wrap">{{ r.output }}</pre>{% endif %}
-  {% endif %}
   {% if page.signed_in %}
   {% if !builds %}
   <p class="marginalia warn-note" role="status">No mixtaped builds to hand out yet, so there is no install command. Add one with “Give the hub mixtaped builds to hand out” in the hub guide, <span class="mono">documents/guide/install-hub.md</span>.</p>
@@ -29,26 +25,23 @@
     <button class="button-ink" type="submit">Add a machine</button>
   </form>
   {% endif %}
-  {% if pair_command.is_some() || ssh_result.is_some() %}
-  <details class="row other-ways"{% if let Some(r) = ssh_result %}{% if !r.ok %} open{% endif %}{% endif %}>
+  {% if let Some(cmd) = pair_command %}
+  <details class="row other-ways">
     <summary>
-      <span class="row-main"><span class="row-name">Other ways</span><span class="row-desc">From another computer, or from the hub over SSH.</span></span>
+      <span class="row-main"><span class="row-name">Other ways</span><span class="row-desc">From another computer that can reach the machine over SSH.</span></span>
       <span class="chev" aria-hidden="true"></span>
     </summary>
     <div class="drawer">
-      {% if let Some(cmd) = pair_command %}
-      <p class="editor-note">From another computer that can reach the machine over SSH:</p>
+      <p class="editor-note">Run the same command over SSH:</p>
       <div class="code-row">
-        <pre class="ink-block wrap">ssh {{ pair_target }} '{{ cmd }}'</pre>
-        <button class="button-plain button-sm copy-btn" type="button" data-copy="ssh {{ pair_target }} '{{ cmd }}'">Copy</button>
+        <pre class="ink-block wrap">ssh you@machine '{{ cmd }}'</pre>
+        <button class="button-plain button-sm copy-btn" type="button" data-copy="ssh you@machine '{{ cmd }}'">Copy</button>
       </div>
-      {% endif %}
-      <form method="post" action="/machines/pair/ssh" class="setting-row" data-busy="Installing…">
-        <input type="hidden" name="csrf" value="{{ page.csrf }}">
-        <span class="row-main"><span class="row-name">Install from the hub over SSH</span><span class="row-desc">Needs Tailscale SSH on the machine, or the hub's SSH key.</span></span>
-        <label class="field grow"><span class="sr">The machine's SSH address</span><input class="search" name="target" placeholder="you@laptop"{% if let Some(r) = ssh_result %}{% if !r.ok %} value="{{ r.target }}"{% endif %}{% endif %} required maxlength="253" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-        <button class="button-plain" type="submit">Install</button>
-      </form>
+      <p class="editor-note">Or, on a computer where mixtaped has a CLI token (<span class="mono">mixtaped auth</span>), let it get its own code and install for you:</p>
+      <div class="code-row">
+        <pre class="ink-block wrap">mixtaped machines add you@machine</pre>
+        <button class="button-plain button-sm copy-btn" type="button" data-copy="mixtaped machines add you@machine">Copy</button>
+      </div>
     </div>
   </details>
   {% endif %}

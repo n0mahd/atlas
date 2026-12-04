@@ -3,18 +3,20 @@
 // Chromium as in every journey; the VMs run the hub's real install script, the static
 // musl mixtaped it hands out, and their own systemd: real `systemctl --user`, a real
 // mixtaped.timer firing every minute, real lingering across a real reboot, a real
-// OpenSSH sshd for the hub's install over SSH, and a real desktop-file-validate.
+// OpenSSH sshd for `mixtaped machines add` from the owner's workstation (the hub runs no
+// SSH), and a real desktop-file-validate.
 // Nothing on any VM is shimmed except the Omarchy launcher and xdg-settings on Arch,
 // which a headless VM can't have.
 
 import fs from "node:fs";
-import { test, expect, shot, publishGuestBuild, vmPath, waitUntil, GUEST_HOME } from "../../lib/vm.mjs";
-import { pairCode, hubCommand, sendNow, updateCount } from "../../lib/distribute.mjs";
+import { test, expect, shot, publishGuestBuild, waitUntil, GUEST_HOME } from "../../lib/vm.mjs";
+import { pairCode, hubCommand, mixtaped, sendNow, updateCount } from "../../lib/distribute.mjs";
+import { machine } from "../../lib/world.mjs";
 import { openEditor, saveText } from "../../lib/catalog.mjs";
 import { skillMd } from "../../lib/library.mjs";
 import { clientRow, ledgerOf, taps } from "../../lib/day.mjs";
 
-test.use({ worldOptions: { tag: "vm-install", env: (w) => ({ PATH: vmPath(w) }) } });
+test.use({ worldOptions: { tag: "vm-install" } });
 test.describe.configure({ mode: "serial" });
 
 let ubuntu;
@@ -38,6 +40,20 @@ async function expectInstalled(vm) {
     expect(await vm.read(`~/.config/systemd/user/${unit}`)).toBe(fs.readFileSync(new URL(`../../../deploy/${unit}`, import.meta.url), "utf8"));
   const timer = await vm.exec("systemctl --user is-enabled mixtaped.timer; systemctl --user is-active mixtaped.timer");
   expect(timer.stdout.trim().split("\n"), both(timer)).toEqual(["enabled", "active"]);
+}
+
+/** The owner's workstation on this host: a CLI token saved by `mixtaped auth`, and the
+ * VMs' ssh wrapper first on its PATH, so `ssh mix@vm-debian` reaches the VM by name. */
+let ws;
+async function workstation(world, vm) {
+  if (ws) return ws;
+  const m = machine(world, "workstation");
+  const made = await hubCommand(world, "token", "workstation");
+  expect(made.code, made.out).toBe(0);
+  const auth = await mixtaped(m, made.out.match(/mixtaped auth \S+ \S+/)[0].split(" ").slice(1));
+  expect(auth.code, auth.out).toBe(0);
+  ws = { add: (target) => mixtaped(m, ["machines", "add", target], { path: vm.sshWrapperDir() }) };
+  return ws;
 }
 
 /** mixtaped.timer's last trigger as systemd reports it. */
@@ -174,21 +190,22 @@ chmod 755 ~/stubs/omarchy-launch-webapp`,
   expect(await arch.lastApplied()).toBe(1);
 });
 
-test("Debian 12 (stock) has no git: mixtape-hub add-machine refuses cleanly before installing or pairing", async ({ world }) => {
-  expect(world.env.PATH.split(":")[0], "the hub runs the VMs' ssh wrapper").toBe(debian.sshWrapperDir());
+test("Debian 12 (stock) has no git: mixtaped machines add refuses cleanly before installing or pairing", async ({ world }) => {
   expect((await debian.exec("command -v git")).code, "stock Debian has no git").not.toBe(0);
   await debian.exec("mkdir -p ~/.claude", { check: true });
 
-  const r = await hubCommand(world, "add-machine", `mix@${debian.hostname}`);
-  test.info().attach("mixtape-hub add-machine mix@vm-debian (no git)", { body: r.out });
+  const r = await (await workstation(world, debian)).add(`mix@${debian.hostname}`);
+  test.info().attach("mixtaped machines add mix@vm-debian (no git)", { body: r.out });
   expect(r.code, r.out).not.toBe(0);
   expect(r.out).toContain("git is required for mixtaped");
   expect(r.out).toContain("Nothing was installed or paired");
   expect((await debian.exec("test -e ~/.local/bin/mixtaped || test -e ~/.config/mixtape/client.toml")).code).not.toBe(0);
   expect(await debian.lastApplied(), "nothing applied without git").toBeNull();
+  // The workstation checks with the hub, so a refused install is never called installed.
+  expect(r.out).not.toContain("Installed and paired");
 });
 
-test("Debian 12 with git installed: mixtape-hub add-machine installs over real SSH and applies the update", async ({ owner, world }) => {
+test("Debian 12 with git installed: mixtaped machines add installs over real SSH and applies the update", async ({ owner, world }) => {
   const polkit = (await debian.exec("test -e /usr/share/polkit-1/actions || command -v pkcheck")).code === 0;
   const apt = await debian.exec(
     "sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 -qq update && sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 -qq install -y git >/dev/null",
@@ -196,8 +213,8 @@ test("Debian 12 with git installed: mixtape-hub add-machine installs over real S
   );
   expect(apt.code, both(apt)).toBe(0);
 
-  const r = await hubCommand(world, "add-machine", `mix@${debian.hostname}`);
-  test.info().attach("mixtape-hub add-machine mix@vm-debian (with git)", { body: r.out });
+  const r = await (await workstation(world, debian)).add(`mix@${debian.hostname}`);
+  test.info().attach("mixtaped machines add mix@vm-debian (with git)", { body: r.out });
   expect(r.code, r.out).toBe(0);
   expect(r.out).toContain(`Installing mixtaped on mix@${debian.hostname} over SSH`);
   expect(r.out).toContain(`Paired ${debian.hostname} (mix)`);

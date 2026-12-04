@@ -142,7 +142,6 @@ fn default_state_dir(
 const USAGE: &str = "usage: mixtape-hub                         serve the hub
        mixtape-hub setup                   print a one-time link (and QR code) to add a passkey
        mixtape-hub pair-code               print a one-time command that installs and pairs mixtaped
-       mixtape-hub add-machine <you@host>  install and pair mixtaped on a machine over SSH
        mixtape-hub token <name>            create a CLI token for managing machines remotely";
 
 /// The hub's public origin from `public_url`.
@@ -156,14 +155,14 @@ fn public_origin(config: &Config) -> String {
         .ascii_serialization()
 }
 
-/// The hub's origin and a fresh pairing code, for `pair-code` and `add-machine`.
+/// The hub's origin and a fresh pairing code, for `pair-code`.
 fn pairing(home: &Path, config: &Config) -> (String, String) {
     let origin = public_origin(config);
     let state = state_dir(home, config);
     if !mixtape_web::install::has_builds(&state) {
         fail(mixtape_web::install::NO_BUILDS);
     }
-    let code = mixtape_signer::setup::issue_pairing(&state, mixtape_web::remote::PAIRING_TTL)
+    let code = mixtape_signer::setup::issue_pairing(&state, mixtape_web::install::PAIRING_TTL)
         .unwrap_or_else(|e| fail(format!("can't write the pairing code: {e}")));
     (origin, code)
 }
@@ -182,32 +181,10 @@ fn create_token(home: &Path, config: &Config, name: &str) {
 /// `mixtape-hub pair-code`: the command to run on a machine, for copying by hand.
 fn pair_code(home: &Path, config: &Config) {
     let (origin, code) = pairing(home, config);
-    let cmd = mixtape_web::remote::install_command(&origin, &code);
+    let cmd = mixtape_web::install::install_command(&origin, &code);
     println!(
-        "On the machine, as the account Mixtape should manage (works once, for 15 minutes):\n\n  {cmd}\n\nOr from another computer:\n\n  ssh you@machine '{cmd}'"
+        "On the machine, as the account Mixtape should manage (works once, for 15 minutes):\n\n  {cmd}\n\nOr from another computer:\n\n  ssh you@machine '{cmd}'\n\nOr, from a computer where mixtaped has a CLI token (`mixtape-hub token <name>`):\n\n  mixtaped machines add you@machine"
     );
-}
-
-/// `mixtape-hub add-machine <target>`: installs and pairs mixtaped there over SSH.
-async fn add_machine(home: &Path, config: &Config, target: &str) {
-    let target = mixtape_web::remote::Target::parse(target).unwrap_or_else(|e| fail(e));
-    let (origin, code) = pairing(home, config);
-    eprintln!("Installing mixtaped on {target} over SSH…");
-    let state = state_dir(home, config);
-    match mixtape_web::remote::install_over_ssh(&origin, &code, &target, &state).await {
-        Ok(done) => {
-            print!("{}", done.output);
-            println!(
-                "\nInstalled and paired on {target}. It shows on the Machines page once mixtaped reports, within a minute."
-            );
-        }
-        Err(e) => {
-            if !e.output.is_empty() {
-                eprintln!("{}\n", e.output);
-            }
-            fail(e.message);
-        }
-    }
 }
 
 /// `mixtape-hub setup`: a one-time link to add a passkey, for first setup or lost passkeys.
@@ -233,19 +210,11 @@ fn setup(home: &Path, config: &Config) {
 }
 
 /// Runs a subcommand, if one was given. Returns false to serve the hub.
-async fn subcommand(home: &Path, args: &[String]) -> bool {
+fn subcommand(home: &Path, args: &[String]) -> bool {
     match args.first().map(String::as_str) {
         None => return false,
         Some("setup") => setup(home, &load_config(home)),
         Some("pair-code") => pair_code(home, &load_config(home)),
-        Some("add-machine") => {
-            let [_, target] = args else {
-                fail(format!(
-                    "add-machine takes one SSH address, such as you@laptop\n{USAGE}"
-                ));
-            };
-            add_machine(home, &load_config(home), target).await;
-        }
         Some("token") => {
             let [_, name] = args else {
                 fail(format!("token takes a name, such as workstation\n{USAGE}"));
@@ -256,6 +225,10 @@ async fn subcommand(home: &Path, args: &[String]) -> bool {
             keystore_cmd::run(&state_dir(home, &load_config(home)), &args[1..])
                 .unwrap_or_else(|e| fail(e));
         }
+        // The hub runs no SSH (decision "Remove SSH from the hub"); say where the command went.
+        Some("add-machine") => fail(
+            "the hub no longer installs over SSH. From your own computer run `mixtaped machines add you@host` (after `mixtaped auth`), or `mixtape-hub pair-code` for the command to run on the machine",
+        ),
         Some("-h" | "--help" | "help") => println!("{USAGE}\n{}", keystore_cmd::USAGE),
         Some(other) => fail(format!(
             "unknown command {other:?}\n{USAGE}\n{}",
@@ -269,7 +242,7 @@ async fn subcommand(home: &Path, args: &[String]) -> bool {
 async fn main() {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| fail("HOME is not set")));
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if subcommand(&home, &args).await {
+    if subcommand(&home, &args) {
         return;
     }
 

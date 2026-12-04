@@ -62,8 +62,9 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   `crates/mixtape-web/tests/core_mcp.rs` and `crates/mixtape-web/src/delegation.rs`.
 - A hub-run MCP server runs only walled off, out of sight of the hub's keystore, state,
   config, home and repos, and dies with its server; without a working bubblewrap none
-  runs. Enforced by `crates/mixtape-gateway/tests/sandbox.rs` and
-  `e2e/journeys/security/hub-sandbox.spec.mjs`.
+  runs. Enforced by `crates/mixtape-gateway/tests/sandbox.rs`,
+  `e2e/journeys/security/hub-sandbox.spec.mjs` and, for the hub's unit not breaking
+  bubblewrap, `crates/mixtape-hub/tests/service_unit.rs`.
 - Project skills belong to their project repo; Mixtape commits edits there (to `main`).
   Enforced by tests in `crates/mixtape-web`.
 - The `Tailscale-User-Login` header counts only on connections from tailscaled's user id.
@@ -116,13 +117,11 @@ skills work about to land):
    `distribute.rs` are over 1,500 each and hold four or more jobs apiece.
 3. Two commit pipelines (`edit.rs` and `change.rs`) each lock, check the branch, commit
    and restore on failure. One should remain.
-4. One concept, several homes: the SSH target check and the command run on the far side
-   of an install over SSH (`mixtape-web::remote` and `mixtape-client::ssh`),
-   eight temp-file-and-rename writers, and the
+4. One concept, several homes: eight temp-file-and-rename writers, and the
    session check (and, for sensitive actions, the grant check of decision 0038) that
    handlers call by hand instead of through an extractor.
-5. `mixtape-hub` has one test (where its state folder is); configuration, the socket and
-   first run have none, and the passkey
+5. `mixtape-hub`'s tests cover where its state folder is, the keystore commands and its
+   systemd unit; configuration, the socket and first run have none, and the passkey
    ceremonies are tested only through the hub's pages.
 6. Planned protections the architecture page lists as not built: signed binaries. (Tailscale WhoIs is no longer planned: it can't tie a request to a
    peer over a Unix socket. The hub checks the socket peer's user id instead.)
@@ -188,10 +187,12 @@ Then the standing items:
   separate owner signing key yet, and the installers don't check attestations
   automatically. macOS clients run from a launchd agent instead of a systemd timer
   (decision 0033).
-- Installing over SSH from the Machines page (decision 0025) runs inside the request, up to
-  3 minutes, with no progress until it ends. A Tailscale SSH policy in `check` mode wants
-  a browser sign-in that BatchMode can't give, so it only times out. A background job with
-  streamed output would fix both if it matters.
+- The hub's systemd unit has no file-system sandbox (no PrivateTmp or ProtectSystem): in a
+  user service each such setting maps only the hub's user into a user namespace, so
+  `/usr/bin/bwrap` looks owned by nobody and the gateway's "root's alone" check refuses it
+  (decision "Remove SSH from the hub"). The hub runs as its own user, who can't write
+  `/usr` or `/etc` anyway, so little is lost. Restoring it needs that check to accept the
+  overflow owner when root isn't mapped, which also accepts any other user's file there.
 - Harness folder paths in `mixtape-harness` for Claude Code and Codex come from the existing
   `link-agents` script, not from each harness's docs (Amp, Muse and Herdr were checked,
   decision 0021; Grok Build, 0022; OpenCode, Pi, Cursor, Gemini CLI, Copilot CLI and Kiro,

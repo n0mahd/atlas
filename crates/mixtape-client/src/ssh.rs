@@ -1,8 +1,8 @@
 //! Installing mixtaped on another machine over SSH from the owner's workstation.
 //!
-//! Unlike the hub's headless SSH runner, `mixtaped machines add` runs in the owner's own
-//! terminal, so it inherits stdio and lets SSH use the workstation's keys, agent, or
-//! interactive prompts.
+//! The only SSH installer in Mixtape: the hub runs no SSH (decision "Remove SSH from the
+//! hub"). `mixtaped machines add` runs in the owner's own terminal, so it inherits stdio
+//! and lets SSH use the workstation's keys, agent, or interactive prompts.
 
 use std::ffi::OsStr;
 use std::process::{Command, Stdio};
@@ -70,7 +70,7 @@ fn shell_safe(s: &str) -> bool {
 /// `curl` fails and exits 0, so a failed download would look like a finished install. The
 /// script is downloaded to a file and run only if `curl` succeeded, under `sh -c` whatever
 /// the login shell, with the origin and code as single-quoted arguments (both are
-/// [`shell_safe`]). The same command as the hub's (`mixtape-web::remote`).
+/// [`shell_safe`]).
 fn remote_command(origin: &str, code: &str) -> String {
     format!(
         r#"sh -c 't=$(mktemp) || exit 1; curl -fsSL "$1/install" -o "$t" && sh "$t" "$2"; s=$?; rm -f "$t"; exit $s' sh '{origin}' '{code}'"#

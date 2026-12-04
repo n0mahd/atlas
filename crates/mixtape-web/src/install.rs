@@ -11,6 +11,10 @@
 //! person is at a terminal, runs the first pass in the foreground and prints its summary,
 //! then starts the timer (decisions: "The install script runs the first pass in the
 //! foreground"). Run without a terminal (over SSH, from a program) it doesn't ask.
+//!
+//! The hub never runs the command itself: the owner runs it on the machine, or from their
+//! own computer with `mixtaped machines add you@host` (decision "Remove SSH from the
+//! hub").
 
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
@@ -25,6 +29,15 @@ const TIMER: &str = include_str!("../../../deploy/mixtaped.timer");
 const PLIST: &str = include_str!("../../../deploy/mixtaped.plist");
 /// Operating systems mixtaped is built for, as they appear in build names (`mixtaped-<os>-<arch>`).
 const OSES: [&str; 2] = ["linux", "macos"];
+
+/// How long a pairing code works.
+pub const PAIRING_TTL: std::time::Duration = std::time::Duration::from_mins(15);
+
+/// The command that installs and pairs mixtaped, run in a terminal on the machine.
+#[must_use]
+pub fn install_command(origin: &str, code: &str) -> String {
+    format!("curl -fsSL {origin}/install | sh -s -- {code}")
+}
 
 /// Said wherever an install can't go ahead because the hub has no builds to hand out.
 pub const NO_BUILDS: &str = "This hub has no mixtaped builds to hand out yet. Add one with the build step in the hub guide (documents/guide/install-hub.md, \"Give the hub mixtaped builds to hand out\").";

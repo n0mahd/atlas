@@ -246,21 +246,6 @@ pub fn issue_pairing(state_dir: &Path, ttl: Duration) -> Result<String, SignerEr
     Ok(format!("{}-{}", &code[..4], &code[4..]))
 }
 
-/// Whether a pairing code is still live (issued, unexpired and not yet used), without
-/// using it up or counting it against the limit. The hub asks after an install over SSH
-/// says it finished, to tell a machine that paired from one that never got that far.
-#[must_use]
-pub fn pairing_live(state_dir: &Path, code: &str) -> bool {
-    let Some(h) = normalise(code).map(|c| hash(&c)) else {
-        return false;
-    };
-    let now = crate::now();
-    load(state_dir, PAIRING_CODES)
-        .links
-        .iter()
-        .any(|l| l.hash == h && l.expires > now)
-}
-
 /// Uses a pairing code up, under the hub-wide limit on wrong codes.
 ///
 /// # Errors
@@ -354,23 +339,6 @@ mod tests {
             });
             assert_eq!(wins, 1);
         }
-    }
-
-    #[test]
-    fn a_pairing_code_is_live_until_it_is_used() {
-        let tmp = tempfile::tempdir().unwrap();
-        let code = issue_pairing(tmp.path(), Duration::from_mins(15)).unwrap();
-        assert!(pairing_live(tmp.path(), &code));
-        assert!(
-            pairing_live(tmp.path(), &code.to_lowercase()),
-            "read loosely"
-        );
-        assert!(!pairing_live(tmp.path(), "0000-000000"));
-        assert!(!pairing_live(tmp.path(), "nonsense"));
-        // Asking never counts as a wrong code.
-        assert_eq!(load(tmp.path(), PAIRING_CODES).failures.len(), 0);
-        assert_eq!(redeem_pairing(tmp.path(), &code).unwrap(), Pairing::Paired);
-        assert!(!pairing_live(tmp.path(), &code));
     }
 
     #[test]

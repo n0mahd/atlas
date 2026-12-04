@@ -45,18 +45,20 @@ ssh you@laptop 'curl -fsSL https://hub.example.ts.net:7443/install | sh -s -- K7
 
 Keep the single quotes, so the whole command runs on the other machine.
 
-## 3. From the hub, without a terminal
+## 3. From your own computer, with mixtaped
 
-- In the hub: **Machines**, press **Add a machine**, open **Other ways**, then use the
-  "Install from the hub over SSH" row. Enter `you@laptop` and press **Install**. The page
-  shows the result, and the output if it failed. It can take up to a few minutes; leave
-  the page open.
-- Or, on the hub machine: `mixtape-hub add-machine you@laptop`. To just print a fresh
-  install command to copy yourself: `mixtape-hub pair-code`.
+On a computer where mixtaped has a CLI token, one command gets a fresh code, installs over
+SSH with that computer's own keys, and checks with the hub that the machine paired:
 
-Both need the hub to reach the machine over SSH: either Tailscale SSH turned on there
-(run `sudo tailscale set --ssh` on the machine once), or the hub's SSH key in that
-account's `~/.ssh/authorized_keys`.
+```sh
+mixtaped machines add you@laptop
+```
+
+To give a computer a CLI token, create one in the hub under **Settings → CLI tokens** (or
+run `mixtape-hub token <name>` on the hub machine) and run the `mixtaped auth …` line it
+shows on that computer. **Other ways** on the Machines page shows the same command.
+
+The hub itself never runs SSH: it holds no SSH access to your machines.
 
 ## What the installer does
 

@@ -535,7 +535,7 @@ fn pair_code(paths: &Paths) -> Result<ExitCode, String> {
     let cli = CliConfig::load(&paths.cli)?;
     let resp = http::admin_pair_code(&cli.hub, &cli.token)?;
     println!(
-        "On the machine, as the account Mixtape should manage (works once, for {} minutes):\n\n  {}\n\nOr from here over SSH:\n\n  ssh you@machine '{}'",
+        "On the machine, as the account Mixtape should manage (works once, for {} minutes):\n\n  {}\n\nOr from here over SSH:\n\n  ssh you@machine '{}'\n\n(`mixtaped machines add you@machine` does that for you with a fresh code.)",
         resp.ttl_seconds / 60,
         resp.command,
         resp.command
