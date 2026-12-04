@@ -144,11 +144,8 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
 ## Gaps
 - In the main suite the install script's `systemctl --user` and `loginctl enable-linger`
   are shims that only record their arguments, and the journey runs
-  `~/.local/bin/mixtaped run` by hand. The VM level runs them for real (above).
-- On stock Debian 12 (no git), mixtaped's first pass fails with "couldn't open the
-  knowledge repo's copy: No such file or directory (os error 2)": the missing file is the
-  git binary. Marked `test.fail()` with a `bug` annotation in the VM install journey. The
-  install script doesn't check for git before pairing either, as it does for systemd.
+  `~/.local/bin/mixtaped run` by hand. The VM level runs them for real (above), including
+  stock Debian 12 refusing before pairing when `git` is absent (decision 0088).
 - The script can't name the machine; mixtaped pairs under the hostname. The fake machine gets
   its name from a private UTS namespace (`unshare -r -u`); without unprivileged user
   namespaces the SSH and install journeys can't name machines.

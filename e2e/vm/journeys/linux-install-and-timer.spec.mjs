@@ -21,7 +21,6 @@ let ubuntu;
 let debian;
 let arch;
 let build;
-let debianInstall = "";
 
 const DEPLOY_LINK = `${GUEST_HOME}/.local/share/mixtape/sources/knowledge/skills/deploy`;
 const DESKTOP = "~/.local/share/applications/Mixtape.desktop";
@@ -175,14 +174,30 @@ chmod 755 ~/stubs/omarchy-launch-webapp`,
   expect(await arch.lastApplied()).toBe(1);
 });
 
-test("Debian 12 (stock): mixtape-hub add-machine installs over real SSH", async ({ world }) => {
+test("Debian 12 (stock) has no git: mixtape-hub add-machine refuses cleanly before installing or pairing", async ({ world }) => {
   expect(world.env.PATH.split(":")[0], "the hub runs the VMs' ssh wrapper").toBe(debian.sshWrapperDir());
+  expect((await debian.exec("command -v git")).code, "stock Debian has no git").not.toBe(0);
   await debian.exec("mkdir -p ~/.claude", { check: true });
-  const polkit = (await debian.exec("test -e /usr/share/polkit-1/actions || command -v pkcheck")).code === 0;
 
   const r = await hubCommand(world, "add-machine", `mix@${debian.hostname}`);
-  debianInstall = r.out;
-  test.info().attach("mixtape-hub add-machine mix@vm-debian", { body: r.out });
+  test.info().attach("mixtape-hub add-machine mix@vm-debian (no git)", { body: r.out });
+  expect(r.code, r.out).not.toBe(0);
+  expect(r.out).toContain("git is required for mixtaped");
+  expect(r.out).toContain("Nothing was installed or paired");
+  expect((await debian.exec("test -e ~/.local/bin/mixtaped || test -e ~/.config/mixtape/client.toml")).code).not.toBe(0);
+  expect(await debian.lastApplied(), "nothing applied without git").toBeNull();
+});
+
+test("Debian 12 with git installed: mixtape-hub add-machine installs over real SSH and applies the update", async ({ owner, world }) => {
+  const polkit = (await debian.exec("test -e /usr/share/polkit-1/actions || command -v pkcheck")).code === 0;
+  const apt = await debian.exec(
+    "sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 -qq update && sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 -qq install -y git >/dev/null",
+    { timeout: 900000 },
+  );
+  expect(apt.code, both(apt)).toBe(0);
+
+  const r = await hubCommand(world, "add-machine", `mix@${debian.hostname}`);
+  test.info().attach("mixtape-hub add-machine mix@vm-debian (with git)", { body: r.out });
   expect(r.code, r.out).toBe(0);
   expect(r.out).toContain(`Installing mixtaped on mix@${debian.hostname} over SSH`);
   expect(r.out).toContain(`Paired ${debian.hostname} (mix)`);
@@ -194,32 +209,7 @@ test("Debian 12 (stock): mixtape-hub add-machine installs over real SSH", async 
   test.info().annotations.push({ type: "stock Debian", description: `polkit ${polkit ? "present" : "absent"}; Linger=${linger}` });
   if (linger !== "yes") expect(r.out).toContain("Couldn't turn on lingering (loginctl enable-linger)");
   else expect(r.out).not.toContain("Couldn't turn on lingering");
-});
 
-test("Debian 12 (stock) has no git: the first pass says git is what's missing", async () => {
-  // mixtaped unpacks updates with git. On stock Debian the first pass fails with
-  // "couldn't open the knowledge repo's copy: No such file or directory (os error 2)":
-  // the missing file is the git binary, but the message points at the repo copy.
-  test.fail(true, "mixtaped reports a missing git as a missing knowledge repo copy");
-  test.info().annotations.push({
-    type: "bug",
-    description: "Without git, mixtaped's first pass says \"couldn't open the knowledge repo's copy: No such file or directory\" instead of naming git",
-  });
-  expect((await debian.exec("command -v git")).code, "still no git").not.toBe(0);
-  expect(await debian.lastApplied(), "nothing applied without git").toBeNull();
-  expect(debianInstall).toContain("The first run had problems");
-  expect(debianInstall).toMatch(/\bgit\b/);
-});
-
-test("Debian 12 with git installed: the next pass applies the update", async ({ owner }) => {
-  const apt = await debian.exec(
-    "sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 -qq update && sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 -qq install -y git >/dev/null",
-    { timeout: 900000 },
-  );
-  expect(apt.code, both(apt)).toBe(0);
-  const run = await debian.exec("mixtaped run");
-  test.info().attach("mixtaped run on Debian with git", { body: both(run) });
-  expect(run.code, both(run)).toBe(0);
   expect(await debian.lastApplied()).toBe(await updateCount(owner));
   expect((await debian.exec("readlink ~/.claude/skills/deploy")).stdout.trim()).toBe(DEPLOY_LINK);
 

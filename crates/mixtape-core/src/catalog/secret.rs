@@ -380,6 +380,27 @@ fn pem(value: &str) -> bool {
     value.contains("-----BEGIN") && value.contains("PRIVATE KEY")
 }
 
+/// One whitespace-separated piece of a value. A path (standalone, or attached to a
+/// `--flag=<path>`) is checked only for explicit key prefixes and JWTs, so numbered
+/// system directories like macOS `/var/folders/...` or `/nix/store/...` aren't flagged as
+/// random tokens.
+fn word_secret(word: &str) -> bool {
+    let trimmed = word.trim_matches(|c: char| "\"'`()[]{}<>".contains(c));
+    if is_path(trimmed) {
+        return trimmed.split(SPLIT).any(|t| known_prefix(t) || jwt(t));
+    }
+    if let Some((flag, value)) = trimmed.split_once('=')
+        && flag.starts_with('-')
+    {
+        let value = value.trim_matches(|c: char| "\"'`".contains(c));
+        if is_path(value) {
+            return flag.split(SPLIT).any(token_secret)
+                || value.split(SPLIT).any(|t| known_prefix(t) || jwt(t));
+        }
+    }
+    trimmed.split(SPLIT).any(token_secret)
+}
+
 /// Whether a value on its own looks like a key or token: a known prefix, a JWT, long hex,
 /// base64 or random-looking text in any part of it; a PEM private key; a `Bearer` or
 /// `Basic` credential; credentials in a URL; a webhook URL; a Mixtape `{secret:...}`
@@ -416,7 +437,7 @@ pub fn looks_secret(value: &str) -> bool {
         // Folder names are often long and numbered: in a path only key shapes count.
         return v.split(SPLIT).any(|t| known_prefix(t) || jwt(t));
     }
-    v.split(SPLIT).any(token_secret)
+    v.split_whitespace().any(word_secret)
 }
 
 /// Whether an env variable's name is itself key-like: a secret-looking value, or long
@@ -1724,5 +1745,28 @@ mod tests {
         for text in ordinary {
             assert!(!secret_in_script(text), "flagged: {text:?}");
         }
+    }
+
+    #[test]
+    fn system_paths_in_flags_and_env_values_are_not_flagged_as_secrets() {
+        let mac_tmp = "/var/folders/_v/mv538smd58d3jsq7vq9k4t100000gn/T/tmp.abc123/mcp";
+        assert!(!looks_secret(mac_tmp));
+        assert!(!looks_secret(&format!("--root={mac_tmp}")));
+        assert!(!secret_env(
+            "NODE_OPTIONS",
+            &format!("--require {mac_tmp}/x.js")
+        ));
+        assert!(!looks_secret(
+            "--bin=/nix/store/0123456789abcdefghij1234567890ab-pkg/bin/mcp"
+        ));
+        // Explicit key shapes inside a path or non-path flag values are still caught.
+        assert!(looks_secret(&format!(
+            "--root={mac_tmp}/sk-1234567890abcdef1234"
+        )));
+        assert!(looks_secret("--root=a1b2c3d4e5f6g7h8i9j0k1l2m3n4"));
+        assert!(secret_env(
+            "NODE_OPTIONS",
+            &format!("--require {mac_tmp}/x.js --flag=a1b2c3d4e5f6g7h8i9j0k1l2")
+        ));
     }
 }
