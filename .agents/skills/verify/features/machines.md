@@ -86,6 +86,17 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
   and pair-code · mixtaped machines add installs over the workstation's own ssh · the admin
   API refuses calls without a CLI token
 - Status and drift: `mixtaped.spec.mjs` (laptop one update behind, then up to date).
+- `e2e/journeys/day-in-the-life/multi-machine-day.spec.mjs`: two machines' agents and
+  "Update N, up to date"; laptop "Update 1, 4 behind" while off; "Kept 1 local edit" (its
+  title names `~/.local/state/mixtape-client/replaced`) after it catches up; a machine that
+  refused a delegated update reads "Needs an update signed with your passkey: Send now in
+  Settings" instead of "Applies at the next check".
+- `e2e/journeys/day-in-the-life/hooks-and-machines-day.spec.mjs`: "hook guard skipped
+  here: ~/.claude/hooks/guard.py is not on this machine" as a warning; laptop's Claude Code
+  memory notes Mixtape lacks as a quiet notice (`muted`, not `warn`) with **Bring in on
+  Memory** leading to `/memory`; a project skill whose SKILL.md links outside its folder
+  as a warning with the fix ("Replace the symlink with a regular file inside the skill
+  folder so Mixtape can sync it.").
 
 ## Evidence
 - Screenshots: machines before pairing, pairing command (and with other ways open), two

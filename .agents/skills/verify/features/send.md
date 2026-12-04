@@ -26,6 +26,9 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
 - Save sends: with "Send changes to my machines when I save" on, Save on an edit page saves
   and sends with the same tap (the flash says "Saved"; a send on its own says "Sent").
 - Nothing new: no tap, no new update; Settings says "Your machines have every saved change".
+  Nothing is new only when the newest update carries the owner's signature: after an
+  update background sync's delegation signed, Send signs the same content again as the
+  next number (one tap), so a machine that refused the delegated one can catch up.
 - Passkey prompt closed: "The passkey prompt was closed. Try again." on Home; after a save,
   "Saved. Not on your machines yet" with a **Send** button in the flash; pressing it sends
   and the flash says "Saved" again, without the button.
@@ -96,6 +99,22 @@ Also used by every other distribute journey (`sendNow` in `e2e/lib/distribute.mj
   no second tap (the virtual passkey's sign count doesn't move); **Lock now** on Home
   returns to Home, locked
 - a closed passkey prompt leaves it locked and says so in place
+
+`e2e/journeys/day-in-the-life/multi-machine-day.spec.mjs` (two paired machines, real
+mixtaped, sign counts checked at every step):
+- two machines pair, take update 1 with one tap, and both show up to date
+- one tap on Home unlocks background sync; a skill edit, the global AGENTS.md, a memory
+  note brought in and a skill turned off for Claude Code each become a delegation-signed
+  update with no tap and apply on workstation while laptop stays off
+- a new hook (Hook editor) doesn't sync on its own: Check before sending, nothing pushed
+  before the tap, then one tap and an owner-signed update
+- Lock now: the next routine save asks for the passkey, and that update carries
+  `delegations_not_before`, which workstation and later laptop keep
+- laptop comes back six updates behind, catches up in one run and keeps its hand edit to
+  Mixtape's copy in `~/.local/state/mixtape-client/replaced` ("Kept 1 local edit")
+- a machine that missed an owner-signed hook change refuses the delegated update after it
+  ("Needs an update signed with your passkey: Send now in Settings" on Machines); Send now
+  signs the same content again and both machines catch up, then background sync carries on
 
 ## Gaps
 - The note a send carries (`SignOptions.note`, e.g. the public-skills note or a source

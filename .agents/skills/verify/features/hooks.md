@@ -69,6 +69,24 @@ Rail **Hooks** → **New hook**; or expand a Global row → **Edit hook**.
 - bringing in a hook that calls a script carries it, Check before sending shows the copy,
   and a paired machine without the script runs the hook
 
+`e2e/journeys/catalog/hook-editor.spec.mjs`: New hook (Preview, a key refused, Create
+through Check before sending) and Edit hook keeping the script's file name. Stale edits,
+project scope 404 and signed-out/CSRF refusals are HTTP-tested in
+`crates/mixtape-web/tests/hooks_subagents.rs`.
+
+`e2e/journeys/day-in-the-life/hooks-and-machines-day.spec.mjs` (two paired machines with
+Claude Code, Codex and Gemini CLI):
+- New hook refuses a script holding a key in place (nothing committed or written), then a
+  clean hook is created with one tap and mixtaped writes it into Claude Code, Codex and
+  Gemini CLI with its matcher and timeout
+- Edit hook changes its tools (`Bash|Edit`) and script; the next update rewrites every
+  agent's entry on both machines
+- a hook wrapping `~/.claude/hooks/guard.py`, which only workstation has: installed there,
+  skipped on laptop with the line on Machines; once the script is deleted from workstation
+  the next run takes the managed entry out of every agent's settings there
+- (New hook while background sync is unlocked still asks for the passkey and shows Check
+  before sending: `multi-machine-day.spec.mjs`)
+
 `e2e/journeys/catalog/folds.spec.mjs`:
 - Hooks: In Mixtape and Outside Mixtape fold on their own and stay folded
 
@@ -83,9 +101,6 @@ that commit (sent), the flash "Removed from Mixtape…" and "0 in Mixtape".
   outside the home, unclear commands, other paths, a secret in the script, key files, files
   beside it) and limits holding no paired machine are driven in
   `crates/mixtape-web/tests/hook_scripts.rs`, not in a browser journey.
-- New hook and Edit hook are driven over HTTP in `crates/mixtape-web/tests/hooks_subagents.rs`
-  (create, preview, secret refusal, edit keeping `replaces`/`machines`, stale edit,
-  project scope 404, signed-out and CSRF refusals), not yet in a browser journey.
 - Project hooks (`.agents/hooks`) and the "Script missing" flag aren't driven (no seeded
   broken hook). **Bring into Mixtape** and **Bring all in** are driven in
   `import.md`.

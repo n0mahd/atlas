@@ -181,7 +181,10 @@ Memory skips steps 3–5 by default: agents write it straight to git (decision 0
   tree against `refs/mixtape/applied^{tree}` against a strict path, mode (`100644`), UTF-8/NUL,
   shebang, extension, case-collision, hook-reference, frontmatter/YAML, `placements.toml`,
   1 MiB, and zero-scanner-flag allow-list. Any violation is refused without modifying any
-  copy or harness and always requires an owner passkey tap.
+  copy or harness and always requires an owner passkey tap. So a machine that missed an
+  owner-signed update (or was paired since, or saw the delegation expire) waits for one the
+  passkey signs: Machines says so, and Send signs the newest content again when only the
+  delegation signed it (decision "Send signs again after an update the delegation signed").
 - The limit of that promise: the hub serves the page that asks for the tap, so a hub
   machine or account that has itself been taken over can misuse the owner's next tap.
   The passkey protects against everyone who cannot get the owner to tap; it does not

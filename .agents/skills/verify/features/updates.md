@@ -75,10 +75,29 @@ global lock (outside git) byte for byte unchanged, and shop's `computedHash` mat
   and Clean, runner Flagged with its 0755 script and unticked, three `pin` inputs; Add
   selected commits only brief
 
+`e2e/journeys/day-in-the-life/updates-fringe-cases.spec.mjs` (acme/skills with seven
+tracked skills: three clean, one merged, two clashing on the owner's edited line, one
+gaining a 0755 script; acme/extras for Add from GitHub):
+- a check sorts the day's updates (clean, "you edited it")
+- Update all: "4 ready to apply · 2 with conflicts (skipped) · 1 flagged for review
+  (skipped)"; clashing and flagged rows disabled with **Review** links; the first
+  applicable row unticked; one tap; one commit holding exactly the other three; their lock
+  records at the new tree, every skipped skill's file and record untouched
+- a preview whose skill is changed and committed by hand before **Update** is refused in
+  place ("changed since the preview … nothing changed"): no commit, the hand edit kept, a
+  clean tree, the lock untouched
+- a clash shows both sides (`-alpha (mine)` / `+alpha (theirs)`, one line each) with
+  neither choice made; **Keep my edits** commits nothing, keeps the file and records the
+  new tree in the lock, and the next check says "Current, with your edits"
+- **Use the new version** commits "Update clash-b from acme/skills" with upstream's text
+- Add from GitHub refuses `https://gitlab.com/…` before asking anything; a skill changed
+  upstream after discovery is refused ("'checklist' changed on GitHub since you looked;
+  discover again …") with no commit, no folder and the lock untouched; discovering again
+  adds the new version
+
 ## Gaps
-- Not driven in a browser (HTTP tests only): a clash and its choice, "Keeps yours", a file
-  removed upstream, an edited project skill, a refusal after the folder changed since the
-  preview, rate limits and unknown repos.
+- Not driven in a browser (HTTP tests only): a file removed upstream, an edited project
+  skill, rate limits and unknown repos.
 
 ## Gotchas
 - After layout's merge the next check still offers it: its record is in the global lock,

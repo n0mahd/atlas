@@ -67,7 +67,8 @@ Visual baselines for Memory with Select on and the confirm page.
 - Per-repo agent notes (`~/.claude/projects/<repo>/memory`) are read-only and not seeded,
   so a project's notes list and its "<agent>'s notes" heading aren't driven.
 - **Bring in** / **Bring all in** for Claude Code's per-repo notes are driven in
-  `import.md`.
+  `import.md`; bringing one in while background sync is unlocked sends it with no tap in
+  `day-in-the-life/multi-machine-day.spec.mjs`.
 
 ## Gotchas
 - `memory/index.md` has no frontmatter and isn't listed as a note.
