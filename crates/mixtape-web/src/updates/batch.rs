@@ -646,7 +646,7 @@ pub struct AutoUpdateTickReport {
 
 /// Hook invoked after a clean, unflagged skill auto-update commits cleanly.
 /// Triggers `distribute::try_auto_release` so the update syncs automatically when an
-/// unexpired 24-hour delegation is active (and otherwise waits for an owner passkey tap).
+/// active delegation is in place (and otherwise waits for an owner passkey tap).
 async fn on_clean_auto_update(state: &AppState, applied: &AutoUpdateApplied) {
     let release = crate::distribute::try_auto_release(state).await;
     tracing::info!(

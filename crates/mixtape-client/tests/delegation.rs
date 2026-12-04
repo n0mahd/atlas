@@ -1157,4 +1157,51 @@ fn an_unsynchronized_clock_refuses_delegated_updates_but_not_owner_signed_ones()
     );
     assert!(!p.failed, "{:?}", p.problems);
     assert_eq!(w.state.last_applied, Some(3));
+
+    // A never-expiring delegation has no expiry to judge, so it applies even while the
+    // clock is unsynchronized.
+    commit_file(
+        &k,
+        "AGENTS.md",
+        "# Updated under never-expiring delegation\n",
+    );
+    refresh_knowledge_source(&mut w);
+    let m4 = Manifest {
+        created: NOW + 180,
+        ..w.manifest(4, &[&owner])
+    };
+    let del = Delegation {
+        format: FORMAT,
+        hub: HUB.to_owned(),
+        delegate_public_key: encode(del_key.verifying_key().as_bytes()),
+        issued_at: NOW,
+        expires_at: None,
+        scope: DelegationScope::RoutineOnly,
+    };
+    let del_bytes = serde_json::to_vec(&del).unwrap();
+    let del_sig = owner.sign(&mixtape_verify::delegation_challenge(&del_bytes));
+    let manifest_bytes = serde_json::to_vec(&m4).unwrap();
+    let manifest_digest: [u8; 32] = Sha256::digest(&manifest_bytes).into();
+    let ed_sig = del_key.sign(&manifest_digest);
+    let never_expiring = SignedRelease::delegated(
+        m4.number,
+        encode(&manifest_bytes),
+        DelegatedSignature {
+            delegation: SignedDelegation {
+                bytes: del_bytes,
+                signature: del_sig,
+            },
+            signature: encode(&ed_sig.to_bytes()),
+        },
+    );
+    let p = run_on(
+        &mut w,
+        &never_expiring,
+        Clock {
+            now: NOW + 180,
+            synchronized: || Some(false),
+        },
+    );
+    assert!(!p.failed, "{:?}", p.problems);
+    assert_eq!(w.state.last_applied, Some(4));
 }

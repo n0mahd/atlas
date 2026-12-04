@@ -224,11 +224,18 @@ pub fn run_with(
     pass
 }
 
-/// A new delegated update waits while the clock is known not to be synchronized: its
-/// delegation's expiry is judged by that clock. Asks the clock only then.
+/// A new delegated update with an expiry waits while the clock is known not to be
+/// synchronized: its delegation's expiry is judged by that clock. Asks the clock only
+/// then. Never-expiring delegations have no expiry to judge (and revocation uses the
+/// delegation's issuance timestamp, not the wall clock).
 fn waits_for_the_clock(checked: &release::Checked, clock: Clock) -> bool {
     checked.newer
-        && matches!(checked.release.trust_level(), TrustLevel::Delegated { .. })
+        && matches!(
+            checked.release.trust_level(),
+            TrustLevel::Delegated {
+                expires_at: Some(_)
+            }
+        )
         && (clock.synchronized)() == Some(false)
 }
 
