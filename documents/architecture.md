@@ -42,6 +42,8 @@ when this page and the code disagree about which crates exist or which paths it 
 | Skill updates & Add from GitHub | `crates/mixtape-fs/src/lock.rs`, `crates/mixtape-web/src/updates.rs`, `crates/mixtape-web/src/updates/batch.rs` (Update all & background auto-update), `crates/mixtape-web/src/updates/discover.rs` (Add from GitHub) |
 | Projects and memory on each machine | `crates/mixtape-client/src/project.rs`, `crates/mixtape-client/src/tree.rs` |
 | The MCP gateway and keys | `crates/mixtape-gateway/src/lib.rs` (one request), `crates/mixtape-gateway/src/stdio.rs` and `crates/mixtape-gateway/src/sandbox.rs` (hub-run servers and their walls), `crates/mixtape-web/src/gateway.rs` (signed servers, tokens, pages), `crates/mixtape-web/src/core_mcp/mod.rs` (built-in Mixtape MCP server at `/gateway/mixtape`), `crates/mixtape-keystore/src/lib.rs` |
+| The hub from the terminal (`mixtaped skills …`, CLI tokens) | `crates/mixtape-web/src/admin_api.rs` (`/api/admin/*`: each route calls the same operation as its page), `crates/mixtape-web/src/change.rs` (`Actor`: who a change is from), `crates/mixtape-web/src/tokens.rs` (`CliAuth`), `crates/mixtape-client/src/cli/mod.rs` (the commands), `crates/mixtape-client/src/cli/io.rs` (hub, files, no-echo prompt) |
+| The built-in `mixtape` skill on machines | `crates/mixtape-client/assets/mixtape-skill/SKILL.md`, `crates/mixtape-client/src/builtin.rs` (written read-only, added to the plan unless the owner has one) |
 | Local Mixtape (`mixtaped ui`) | `documents/local-mixtape.md`, `crates/mixtape-client/src/ui/mod.rs` (server), `crates/mixtape-client/src/ui/gate.rs` (who may reach it), `crates/mixtape-client/templates/ui/` |
 
 ## Components
@@ -120,7 +122,8 @@ Elsewhere or planned:
   and `mixtape-signer`. Each session names the passkey that opened it; adding or removing
   a passkey and creating a CLI token also need a fresh tap, which yields a single-use
   grant for that action and session (decision 0038). One-time codes are checked and used
-  under one lock (decision 0039). There is no audit log yet.
+  under one lock (decision 0039). A CLI token reaches the CLI API (`/api/admin/*`,
+  `mixtape-web::admin_api`) and nothing else that writes. There is no audit log yet.
 - **Gateway** (`mixtape-gateway`, wired in `mixtape-web::gateway` and `mixtape-web::core_mcp`): MCP servers from the latest
   signed update, the built-in Mixtape MCP server at `/gateway/mixtape` (read tools and git-committed proposals that still wait for a passkey tap), tool allowlists, a gateway token per paired client and the use log.
 
@@ -220,6 +223,13 @@ cross-machine memory return"). A machine never commits.
   attaches that login. Such a process can read the hub, and in the first-run window enrol
   the first passkey. The mitigations are a hub machine only the owner uses, or a Tailscale
   tag or separate login for the hub machine that isn't in `allowed_logins`.
+- A CLI token (made in Settings with a fresh tap) can do what the pages' Save buttons do
+  through `/api/admin/*`: commit changes, set or remove an MCP key (write-only; its value
+  never comes back), lock Live sync, and, while the owner has Live sync unlocked, have
+  routine changes sent as delegated updates like a Save. It can't sign anything: there is
+  no route for it to unlock Live sync, enrol or remove a passkey, or sign an update, and
+  hooks, MCP servers, scripts and mixtaped builds still wait for the owner's tap (decision
+  "Full CLI parity and built-in mixtape agent skill").
 - GitHub is untrusted storage, and so is the hub as a file server: whatever arrives,
   from either, must have the tree hash the owner signed (decision 00XX).
 - A machine token (never a gateway or CLI admin token) reads the client API, and since
@@ -297,8 +307,14 @@ manifests and mixtaped's state carry, and `mixtape-verify` checks with.
 Clone, zeroed on drop, reached only through `expose()`, whose production call sites
 `crates/mixtape-gateway/tests/expose_sites.rs` lists.
 
-Planned: `ScopedPath`,
-`Actor`.
+`Actor` (`crates/mixtape-web/src/change.rs`): who a change is from, and so which commit
+trailer it carries. `Owner` is a passkey session with its CSRF token (`Mixtape-Change:
+hub`); `Cli` holds a `CliAuth` (`crates/mixtape-web/src/tokens.rs`), which only
+`CliTokens::check` makes from a live token (`Mixtape-Change: cli`, plus the token's id);
+`Agent` is a built-in MCP call (`Mixtape-Change: mcp`, never sent by background sync).
+Every operation the pages and the CLI API share takes one, so the two can't drift.
+
+Planned: `ScopedPath`.
 
 ## Web UI (from phase 1)
 - Reachable only on the hub's Tailscale address, over HTTPS with a ts.net certificate

@@ -25,7 +25,7 @@ use mixtape_core::catalog::secret::{HIDDEN, mask_command, secret_env};
 use mixtape_core::kernel::{HarnessKind, Scope};
 use mixtape_fs::mcp::{OutsideServer, ServerInput};
 
-use crate::change::{ChangeError, RepoChange, commit_change, respond};
+use crate::change::{ChangeError, RepoChange, respond};
 use crate::review::{escaped, quoted};
 use crate::views::Page;
 use crate::{AppError, AppState, ListQuery, icons};
@@ -809,8 +809,7 @@ pub(crate) type EditText = Box<dyn FnOnce(&str) -> Result<String, String> + Send
 /// since the page was opened.
 pub(crate) async fn change_file(
     s: &AppState,
-    headers: &HeaderMap,
-    csrf: &str,
+    actor: crate::change::Actor<'_>,
     base: &str,
     message: String,
     edit: EditText,
@@ -838,7 +837,61 @@ pub(crate) async fn change_file(
         mixtape_fs::library::write_file(&knowledge, MCP_FILE, next.as_bytes())
             .map_err(|e| e.to_string())
     });
-    commit_change(s, headers, csrf, repos, apply).await
+    crate::change::commit_as(s, actor, repos, apply).await
+}
+
+/// Adds or replaces local server `name` in `mcp.toml` as one commit by `actor`, after the
+/// same checks the page's Save runs. Machines start it only once an update the owner's
+/// passkey signed carries it.
+pub(crate) async fn set_server_as(
+    s: &AppState,
+    actor: crate::change::Actor<'_>,
+    name: &str,
+    input: mixtape_fs::mcp::ServerInput,
+) -> Result<crate::change::Outcome, ChangeError> {
+    actor.authorise(s)?;
+    mixtape_fs::mcp::check_server(name, &input).map_err(|e| ChangeError::Refused(e.0))?;
+    if runs_from_repo(s, name, &input) {
+        return Err(ChangeError::Refused(FROM_REPO.to_owned()));
+    }
+    let text = std::fs::read_to_string(mcp_path(s)).unwrap_or_default();
+    let existed = toml::from_str::<toml::Table>(&text).is_ok_and(|t| {
+        t.get("servers")
+            .and_then(toml::Value::as_table)
+            .is_some_and(|servers| servers.contains_key(name))
+    });
+    let old = existed.then(|| name.to_owned());
+    let edit_name = name.to_owned();
+    let verb = if existed { "Edit" } else { "Add" };
+    change_file(
+        s,
+        actor,
+        &mixtape_fs::edit::content_hash(&text),
+        format!("{verb} the MCP server {name} in Mixtape"),
+        Box::new(move |text| {
+            mixtape_fs::mcp::set_server(text, old.as_deref(), &edit_name, &input).map_err(|e| e.0)
+        }),
+    )
+    .await
+}
+
+/// Removes server `name` from `mcp.toml` as one commit by `actor`.
+pub(crate) async fn remove_server_as(
+    s: &AppState,
+    actor: crate::change::Actor<'_>,
+    name: &str,
+) -> Result<crate::change::Outcome, ChangeError> {
+    actor.authorise(s)?;
+    let text = std::fs::read_to_string(mcp_path(s)).unwrap_or_default();
+    let target = name.to_owned();
+    change_file(
+        s,
+        actor,
+        &mixtape_fs::edit::content_hash(&text),
+        format!("Remove the MCP server {name} in Mixtape"),
+        Box::new(move |text| mixtape_fs::mcp::remove_server(text, &target).map_err(|e| e.0)),
+    )
+    .await
 }
 
 /// The session and CSRF token are checked before anything in the form is read.
@@ -888,8 +941,10 @@ pub(crate) async fn save(
     let verb = if old.is_empty() { "Add" } else { "Edit" };
     let outcome = change_file(
         &s,
-        &headers,
-        field(&form, "csrf"),
+        crate::change::Actor::Owner {
+            headers: &headers,
+            csrf: field(&form, "csrf"),
+        },
         field(&form, "base"),
         format!("{verb} the MCP server {name} in Mixtape"),
         Box::new(move |text| {
@@ -913,8 +968,10 @@ pub(crate) async fn remove(
     let target = name.clone();
     let outcome = change_file(
         &s,
-        &headers,
-        field(&form, "csrf"),
+        crate::change::Actor::Owner {
+            headers: &headers,
+            csrf: field(&form, "csrf"),
+        },
         field(&form, "base"),
         format!("Remove the MCP server {name} in Mixtape"),
         Box::new(move |text| mixtape_fs::mcp::remove_server(text, &target).map_err(|e| e.0)),
@@ -998,8 +1055,10 @@ pub(crate) async fn bring_in(
     let new_name = name.to_owned();
     let outcome = change_file(
         &s,
-        &headers,
-        field(&form, "csrf"),
+        crate::change::Actor::Owner {
+            headers: &headers,
+            csrf: field(&form, "csrf"),
+        },
         field(&form, "base"),
         format!("Bring the MCP server {name} into Mixtape"),
         Box::new(move |text| {

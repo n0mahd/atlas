@@ -68,6 +68,17 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   wait for an owner passkey tap. Enforced by
   `the_hub_runs_a_command_only_from_the_signed_update` in `crates/mixtape-web/src/gateway.rs`,
   `crates/mixtape-web/tests/core_mcp.rs` and `crates/mixtape-web/src/delegation.rs`.
+- A CLI token is never a passkey: through `/api/admin/*` it commits (`Mixtape-Change:
+  cli`), sets MCP keys write-only and can lock Live sync, and its routine changes go out
+  only under a delegation the owner's passkey already signed; it can't unlock Live sync,
+  enrol or remove passkeys, or sign an update, and hooks, MCP servers, scripts and builds
+  wait for the owner's tap. Enforced by
+  `a_cli_token_sends_routine_saves_under_live_sync_but_never_unlocks_it`,
+  `an_mcp_key_is_write_only` and `refused_without_a_live_token_and_on_a_read_only_hub` in
+  `crates/mixtape-web/src/admin_api.rs`, and `e2e/journeys/distribute/cli-parity.spec.mjs`.
+- Everything the hub's pages change can be changed from the terminal (`mixtaped skills|
+  instructions|memory|hooks|mcp|proposals|settings|sync`), through the same operations.
+  Convention, helped by `Actor`: an operation the pages and the CLI share takes one.
 - A hub-run MCP server runs only walled off, out of sight of the hub's keystore, state,
   config, home and repos, and dies with its server; without a working bubblewrap none
   runs. Enforced by `crates/mixtape-gateway/tests/sandbox.rs`,
@@ -119,7 +130,10 @@ skills work about to land):
    crate; then build `mixtape-testkit`. First moves, for Local Mixtape: the commit pipeline
    (`mixtape_fs::change`), the update review (`mixtape_fs::review`), and the "can act on
    it" rule (`OutsideSkill::actionable`), reusing `mixtape_core::catalog::secret`; they go
-   to the application crate when it exists.
+   to the application crate when it exists. The CLI API (`admin_api.rs`) is the third
+   front end: it reuses the page operations through `change::Actor` instead of copying
+   them, which is the first step done for those operations (skills, placements, memory,
+   instructions, hooks, MCP servers, proposals, updates); the rest still take HTTP types.
 2. Eleven source files are over 800 lines; `mixtape-web`'s `views.rs`, `edit.rs` and
    `distribute.rs` are over 1,500 each and hold four or more jobs apiece.
 3. Two commit pipelines (`edit.rs` and `change.rs`) each lock, check the branch, commit

@@ -23,6 +23,9 @@ pub const MIXTAPE_TRAILER: &str = "Mixtape-Change: hub";
 pub const MIXTAPE_MCP_TRAILER: &str = "Mixtape-Change: mcp";
 /// The trailer commits made by the hub's background skill auto-updater carry.
 pub const MIXTAPE_AUTO_UPDATE_TRAILER: &str = "Mixtape-Change: auto-update";
+/// The trailer commits the owner's CLI (`mixtaped`, with a CLI token) makes carry. Background
+/// sync may send them like the hub's own saves, under the same routine-only rules.
+pub const MIXTAPE_CLI_TRAILER: &str = "Mixtape-Change: cli";
 /// The trailer commits bringing in a hook or an edit a machine proposed carry: background
 /// sync never sends them, so they wait for a passkey tap.
 pub const MIXTAPE_PROPOSAL_TRAILER: &str = "Mixtape-Change: proposal";
@@ -59,6 +62,31 @@ pub fn with_proposal_trailer(message: &str) -> String {
         return message.to_owned();
     }
     format!("{}\n\n{MIXTAPE_PROPOSAL_TRAILER}", message.trim_end())
+}
+
+/// The git trailer key recording which CLI token (its id, never the token) made a commit.
+pub const MIXTAPE_CLI_TOKEN_TRAILER_KEY: &str = "Mixtape-Cli-Token";
+
+/// `message` with [`MIXTAPE_CLI_TRAILER`] and the CLI token's id as its last paragraph
+/// (once).
+#[must_use]
+pub fn with_cli_trailer(message: &str, token_id: &str) -> String {
+    if has_mixtape_trailer(message) {
+        return message.to_owned();
+    }
+    let id: String = token_id
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(32)
+        .collect();
+    if id.is_empty() {
+        format!("{}\n\n{MIXTAPE_CLI_TRAILER}", message.trim_end())
+    } else {
+        format!(
+            "{}\n\n{MIXTAPE_CLI_TRAILER}\n{MIXTAPE_CLI_TOKEN_TRAILER_KEY}: {id}",
+            message.trim_end()
+        )
+    }
 }
 
 /// The git trailer key recording which paired machine submitted an MCP commit.

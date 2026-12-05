@@ -40,6 +40,9 @@ pub struct Paths {
     pub state: PathBuf,
     /// `~/.local/share/mixtape/sources`: one local copy per release source.
     pub sources: PathBuf,
+    /// `~/.local/share/mixtape/builtin-skills`: skills mixtaped carries itself, such as the
+    /// `mixtape` skill that tells agents how to use Mixtape ([`crate::builtin`]).
+    pub builtin_skills: PathBuf,
     /// `~/.local/state/mixtape-client/replaced`: copies of what mixtaped replaced or removed
     /// when what took its place doesn't hold the same bytes, by UTC date ([`crate::keep`]).
     pub replaced: PathBuf,
@@ -68,6 +71,7 @@ impl Paths {
             cli: home.join(".config/mixtape/cli.toml"),
             state: home.join(".local/state/mixtape-client/state.json"),
             sources: home.join(".local/share/mixtape/sources"),
+            builtin_skills: home.join(".local/share/mixtape/builtin-skills"),
             replaced: home.join(".local/state/mixtape-client/replaced"),
             last_update: home.join(".local/state/mixtape-client/last-update.json"),
             ui: home.join(".local/state/mixtape-client/ui"),
@@ -102,7 +106,7 @@ impl CliConfig {
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| {
             format!(
-                "can't read {}: {e}. Create a CLI token in Settings → CLI tokens, then run `mixtaped auth <hub-url> <token>`.",
+                "can't read {}: {e}. Create a CLI token in Settings → CLI tokens, then run `mixtaped login <hub-url>`.",
                 path.display()
             )
         })?;

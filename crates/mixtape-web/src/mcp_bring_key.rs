@@ -288,8 +288,10 @@ pub(crate) async fn confirm(
     let target = name.to_owned();
     let outcome = change_file(
         &s,
-        &headers,
-        field(&form, "csrf"),
+        crate::change::Actor::Owner {
+            headers: &headers,
+            csrf: field(&form, "csrf"),
+        },
         field(&form, "base"),
         format!("Bring the MCP server {name} into Mixtape, its key in the hub's keystore"),
         Box::new(move |text| {

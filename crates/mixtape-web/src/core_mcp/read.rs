@@ -46,7 +46,7 @@ fn scope_label(scope: &Scope) -> String {
     }
 }
 
-pub(super) fn parse_skill_home(s: &AppState, raw: &str) -> Result<SkillHome, String> {
+pub(crate) fn parse_skill_home(s: &AppState, raw: &str) -> Result<SkillHome, String> {
     let raw = raw.trim();
     if raw.is_empty() || raw.eq_ignore_ascii_case("private") || raw.eq_ignore_ascii_case("global") {
         return Ok(SkillHome::Private);
@@ -112,7 +112,7 @@ fn review_summary(s: &AppState, snap: &views::Snapshot) -> Value {
     })
 }
 
-pub(super) async fn mixtape_status(s: &AppState) -> ToolOutcome {
+pub(crate) async fn mixtape_status(s: &AppState) -> ToolOutcome {
     let Ok(snap) = s.snapshot().await else {
         return ToolOutcome::err("snapshot failed", "Couldn't read the Mixtape store.");
     };
@@ -199,7 +199,7 @@ struct ScopeFilterArgs {
     scope: Option<String>,
 }
 
-pub(super) async fn list_skills(s: &AppState, args: Value) -> ToolOutcome {
+pub(crate) async fn list_skills(s: &AppState, args: Value) -> ToolOutcome {
     let args: ScopeFilterArgs = match serde_json::from_value(args) {
         Ok(a) => a,
         Err(e) => return ToolOutcome::err("invalid arguments", format!("Invalid arguments: {e}")),
@@ -251,7 +251,7 @@ struct ReadSkillArgs {
     file: Option<String>,
 }
 
-pub(super) async fn read_skill(s: &AppState, args: Value) -> ToolOutcome {
+pub(crate) async fn read_skill(s: &AppState, args: Value) -> ToolOutcome {
     let args: ReadSkillArgs = match serde_json::from_value(args) {
         Ok(a) => a,
         Err(e) => return ToolOutcome::err("invalid arguments", format!("Invalid arguments: {e}")),
@@ -326,7 +326,7 @@ pub(super) async fn read_skill(s: &AppState, args: Value) -> ToolOutcome {
     }
 }
 
-pub(super) async fn list_hooks(s: &AppState, args: Value) -> ToolOutcome {
+pub(crate) async fn list_hooks(s: &AppState, args: Value) -> ToolOutcome {
     let args: ScopeFilterArgs = match serde_json::from_value(args) {
         Ok(a) => a,
         Err(e) => return ToolOutcome::err("invalid arguments", format!("Invalid arguments: {e}")),
@@ -384,7 +384,7 @@ fn hook_location(s: &AppState, scope: &Scope, name: &Slug) -> Option<(PathBuf, S
     }
 }
 
-pub(super) async fn read_hook(s: &AppState, args: Value) -> ToolOutcome {
+pub(crate) async fn read_hook(s: &AppState, args: Value) -> ToolOutcome {
     let args: ReadHookArgs = match serde_json::from_value(args) {
         Ok(a) => a,
         Err(e) => return ToolOutcome::err("invalid arguments", format!("Invalid arguments: {e}")),
@@ -476,7 +476,7 @@ pub(super) async fn read_hook(s: &AppState, args: Value) -> ToolOutcome {
     }
 }
 
-pub(super) async fn list_instructions(s: &AppState, args: Value) -> ToolOutcome {
+pub(crate) async fn list_instructions(s: &AppState, args: Value) -> ToolOutcome {
     let args: ScopeFilterArgs = match serde_json::from_value(args) {
         Ok(a) => a,
         Err(e) => return ToolOutcome::err("invalid arguments", format!("Invalid arguments: {e}")),
@@ -514,7 +514,7 @@ struct ReadInstructionArgs {
     file: Option<String>,
 }
 
-pub(super) async fn read_instruction(s: &AppState, args: Value) -> ToolOutcome {
+pub(crate) async fn read_instruction(s: &AppState, args: Value) -> ToolOutcome {
     let args: ReadInstructionArgs = match serde_json::from_value(args) {
         Ok(a) => a,
         Err(e) => return ToolOutcome::err("invalid arguments", format!("Invalid arguments: {e}")),
@@ -581,7 +581,7 @@ struct ListMemoryArgs {
     query: Option<String>,
 }
 
-pub(super) async fn list_memory(s: &AppState, args: Value) -> ToolOutcome {
+pub(crate) async fn list_memory(s: &AppState, args: Value) -> ToolOutcome {
     let args: ListMemoryArgs = match serde_json::from_value(args) {
         Ok(a) => a,
         Err(e) => return ToolOutcome::err("invalid arguments", format!("Invalid arguments: {e}")),
@@ -628,7 +628,7 @@ struct ReadMemoryArgs {
     name: String,
 }
 
-pub(super) async fn read_memory(s: &AppState, args: Value) -> ToolOutcome {
+pub(crate) async fn read_memory(s: &AppState, args: Value) -> ToolOutcome {
     let args: ReadMemoryArgs = match serde_json::from_value(args) {
         Ok(a) => a,
         Err(e) => return ToolOutcome::err("invalid arguments", format!("Invalid arguments: {e}")),
@@ -678,7 +678,7 @@ pub(super) async fn read_memory(s: &AppState, args: Value) -> ToolOutcome {
     }))
 }
 
-pub(super) async fn list_mcp_servers(s: &AppState) -> ToolOutcome {
+pub(crate) async fn list_mcp_servers(s: &AppState) -> ToolOutcome {
     let Ok(snap) = s.snapshot().await else {
         return ToolOutcome::err("snapshot failed", "Couldn't read the Mixtape store.");
     };
@@ -752,7 +752,7 @@ pub(super) async fn list_mcp_servers(s: &AppState) -> ToolOutcome {
     }))
 }
 
-pub(super) fn list_machines(s: &AppState) -> ToolOutcome {
+pub(crate) fn list_machines(s: &AppState) -> ToolOutcome {
     let clients = s
         .writer
         .as_ref()

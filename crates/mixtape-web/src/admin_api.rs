@@ -1,0 +1,1641 @@
+//! The owner's CLI API (`/api/admin/*` beyond machines): everything the hub's pages do,
+//! for `mixtaped` and scripts, as JSON.
+//!
+//! Every route checks the owner's CLI token first (`Authorization: Bearer`, compared by
+//! SHA-256 hash in constant time in [`crate::tokens::CliTokens`]): no token, or a revoked
+//! one, is `401`; a hub that can't write (no state folder, so no tokens either) is `403`.
+//! Requests still pass the hub's Tailscale login check like every other.
+//!
+//! Each handler only reads its input, calls the same operation the pages or the built-in
+//! MCP server call (`core_mcp::read` and `core_mcp::write`, `skill_ops`, `skills_place`,
+//! `memory_ops`, `import`, `proposal_review`, `updates`, `mcp`), with
+//! [`Actor::Cli`], and answers. What a CLI token may do, and what it may never do:
+//! - It commits to git (`Mixtape-Change: cli`) and, when Live sync (timed delegation) is on
+//!   and the change is routine, lets the hub send it as a delegated update, exactly like a
+//!   save in the pages. It can lock Live sync.
+//! - It can never sign with a passkey, unlock Live sync, enrol or remove a passkey, or get
+//!   a hook, an MCP server, a script or a new mixtaped build to machines without a tap:
+//!   such a change is committed and answered with `needs_passkey: true` and the hub's
+//!   address, where the owner sends it.
+//! - It can set or remove an MCP key in the keystore (write-only): a key's value is never
+//!   answered, logged or listed, only its name.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use axum::Json;
+use axum::Router;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use mixtape_core::catalog::edit::RepoKind;
+use mixtape_core::catalog::{ClaudeAgentsMd, SkillHome};
+use mixtape_core::kernel::{HarnessKind, Slug};
+use mixtape_core::release::DelegationLifetime;
+use mixtape_keystore::Secret;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::change::{self, Actor, ChangeError, Outcome};
+use crate::core_mcp::write::{Refusal, WriteResult};
+use crate::core_mcp::{ToolOutcome, read, write};
+use crate::distribute::AutoReleaseOutcome;
+use crate::edit::{Settings, Writer};
+use crate::tokens::CliAuth;
+use crate::{AppState, import, memory_ops, proposal_review, skills_place, updates};
+
+/// The CLI's routes. `lib.rs` merges them into the hub's router.
+pub(crate) fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/admin/skills", get(skills_list))
+        .route("/api/admin/skills/github", post(skills_github))
+        .route("/api/admin/skills/import", post(skills_import))
+        .route("/api/admin/skills/updates/check", post(updates_check))
+        .route("/api/admin/skills/updates/apply", post(updates_apply))
+        .route(
+            "/api/admin/skills/{home}/{name}",
+            get(skill_get).put(skill_put).delete(skill_delete),
+        )
+        .route("/api/admin/skills/{home}/{name}/agents", post(skill_agents))
+        .route("/api/admin/skills/{home}/{name}/scope", post(skill_scope))
+        .route("/api/admin/instructions", get(instructions_list))
+        .route("/api/admin/instructions/claude-mode", post(claude_mode))
+        .route(
+            "/api/admin/instructions/{scope}",
+            get(instruction_get).put(instruction_put),
+        )
+        .route("/api/admin/memory", get(memory_list))
+        .route("/api/admin/memory/import", post(memory_import))
+        .route(
+            "/api/admin/memory/{*name}",
+            get(memory_get).put(memory_put).delete(memory_delete),
+        )
+        .route("/api/admin/hooks", get(hooks_list))
+        .route("/api/admin/hooks/import", post(hooks_import))
+        .route(
+            "/api/admin/hooks/{scope}/{name}",
+            get(hook_get).put(hook_put).delete(hook_delete),
+        )
+        .route("/api/admin/mcp", get(mcp_list))
+        .route("/api/admin/mcp/secrets", get(secrets_list))
+        .route(
+            "/api/admin/mcp/secrets/{name}",
+            put(secret_put).delete(secret_delete),
+        )
+        .route("/api/admin/mcp/{name}", put(mcp_put).delete(mcp_delete))
+        .route("/api/admin/proposals", get(proposals_list))
+        .route("/api/admin/proposals/{id}/approve", post(proposal_approve))
+        .route("/api/admin/proposals/{id}/decline", post(proposal_decline))
+        .route(
+            "/api/admin/settings",
+            get(settings_get).patch(settings_patch),
+        )
+        .route("/api/admin/sync", get(sync_status))
+        .route("/api/admin/sync/lock", post(sync_lock))
+}
+
+// ---------------------------------------------------------------- access and answers
+
+/// The hub's writer and the CLI token's proof, or the refusal: `403` on a read-only hub,
+/// `401` without an active CLI token.
+fn cli(s: &AppState, headers: &HeaderMap) -> Result<(Arc<Writer>, CliAuth), Refused> {
+    let Some(w) = s.writer.as_ref() else {
+        return Err(Box::new(error(
+            StatusCode::FORBIDDEN,
+            "This hub is read-only, so it has no CLI tokens and changes nothing.",
+        )));
+    };
+    match w.tokens.check(headers) {
+        Some(auth) => Ok((Arc::clone(w), auth)),
+        None => Err(Box::new(error(
+            StatusCode::UNAUTHORIZED,
+            "Invalid or missing CLI token. Create one in Settings → CLI tokens, then run `mixtaped login <hub-url>`.",
+        ))),
+    }
+}
+
+/// A refusal on its way out (boxed: a `Response` is large next to what succeeds).
+type Refused = Box<Response>;
+
+fn error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "error": message }))).into_response()
+}
+
+fn change_error(e: ChangeError) -> Response {
+    match e {
+        ChangeError::ReadOnly => error(StatusCode::FORBIDDEN, "This hub is read-only."),
+        ChangeError::Forbidden => error(StatusCode::UNAUTHORIZED, "Not authorised."),
+        ChangeError::Refused(m) => error(StatusCode::CONFLICT, &m),
+    }
+}
+
+fn refusal(r: &Refusal) -> Response {
+    let status = match r.reason {
+        "not found" => StatusCode::NOT_FOUND,
+        "invalid arguments" | "invalid input" | "secret detected" => StatusCode::BAD_REQUEST,
+        "read-only hub" => StatusCode::FORBIDDEN,
+        "forbidden" => StatusCode::UNAUTHORIZED,
+        _ => StatusCode::CONFLICT,
+    };
+    error(status, &r.message)
+}
+
+/// A read tool's answer as the API's.
+fn read_answer(out: ToolOutcome) -> Response {
+    match out {
+        ToolOutcome::Ok(v) => Json(v).into_response(),
+        ToolOutcome::Err { message, .. } if message.contains("not found") => {
+            error(StatusCode::NOT_FOUND, &message)
+        }
+        ToolOutcome::Err {
+            audit_reason,
+            message,
+        } => refusal(&Refusal {
+            reason: audit_reason,
+            message,
+        }),
+        ToolOutcome::Unknown => error(StatusCode::NOT_FOUND, "Unknown."),
+    }
+}
+
+/// What a CLI write did, for `mixtaped` to print and scripts to read.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Saved {
+    /// A commit was made.
+    pub committed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit_sha: Option<String>,
+    pub files: Vec<String>,
+    /// Background sync sent it to the machines as a delegated update.
+    pub sent: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update: Option<u64>,
+    /// It reaches machines only after the owner's passkey tap on the hub.
+    pub needs_passkey: bool,
+    /// Why background sync couldn't send it, when it tried.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<String>,
+    pub hub_url: String,
+    /// One line to print.
+    pub message: String,
+}
+
+/// The answer to a change the CLI made: committed, and sent by background sync when it is
+/// on and the change is routine (as a save in the pages is), or waiting for a tap.
+async fn saved(s: &AppState, w: &Writer, outcome: &Outcome, files: Vec<String>) -> Response {
+    let hub_url = w.origin().to_owned();
+    let needs_tap = format!("Saved to hub. Open {hub_url}/settings to send with your passkey.");
+    let mut out = Saved {
+        committed: false,
+        commit_sha: None,
+        files,
+        sent: false,
+        update: None,
+        needs_passkey: false,
+        reasons: Vec::new(),
+        hub_url: hub_url.clone(),
+        message: "Nothing changed.".to_owned(),
+    };
+    let Outcome::Committed { kinds, sha, .. } = outcome else {
+        return Json(out).into_response();
+    };
+    out.committed = true;
+    out.commit_sha = Some(sha.clone());
+    if !kinds.contains(&RepoKind::Knowledge) {
+        "Saved to hub.".clone_into(&mut out.message);
+        return Json(out).into_response();
+    }
+    out.needs_passkey = true;
+    out.message.clone_from(&needs_tap);
+    if w.settings().send_on_save {
+        match crate::distribute::try_auto_release(s).await {
+            AutoReleaseOutcome::Released(n) => {
+                out.sent = true;
+                out.update = Some(n);
+                out.needs_passkey = false;
+                out.message = format!("Saved to hub and sent to your machines as update {n}.");
+            }
+            AutoReleaseOutcome::UpToDate => {
+                out.needs_passkey = false;
+                "Saved to hub; your machines already have it.".clone_into(&mut out.message);
+            }
+            AutoReleaseOutcome::NeedsPasskey(reasons) => out.reasons = reasons,
+            AutoReleaseOutcome::Failed(e) => out.reasons = vec![e],
+            AutoReleaseOutcome::NotDelegated => {}
+        }
+    }
+    Json(out).into_response()
+}
+
+async fn written(s: &AppState, w: &Writer, result: WriteResult) -> Response {
+    match result {
+        Ok(done) => saved(s, w, &done.outcome, done.files).await,
+        Err(r) => refusal(&r),
+    }
+}
+
+async fn changed(
+    s: &AppState,
+    w: &Writer,
+    result: Result<Outcome, ChangeError>,
+    files: Vec<String>,
+) -> Response {
+    match result {
+        Ok(outcome) => saved(s, w, &outcome, files).await,
+        Err(e) => change_error(e),
+    }
+}
+
+fn parse_home(s: &AppState, raw: &str) -> Result<SkillHome, Refused> {
+    read::parse_skill_home(s, raw).map_err(|m| Box::new(error(StatusCode::BAD_REQUEST, &m)))
+}
+
+fn slug(raw: &str, what: &str) -> Result<Slug, Refused> {
+    Slug::new(raw.trim()).map_err(|_| {
+        Box::new(error(
+            StatusCode::BAD_REQUEST,
+            &format!("That isn't a {what} name."),
+        ))
+    })
+}
+
+// ---------------------------------------------------------------- skills
+
+#[derive(Default, Deserialize)]
+struct ScopeQuery {
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    file: Option<String>,
+}
+
+async fn skills_list(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ScopeQuery>,
+) -> Response {
+    if let Err(r) = cli(&s, &headers) {
+        return *r;
+    }
+    read_answer(read::list_skills(&s, json!({ "scope": q.scope })).await)
+}
+
+async fn skill_get(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((home, name)): Path<(String, String)>,
+    Query(q): Query<ScopeQuery>,
+) -> Response {
+    if let Err(r) = cli(&s, &headers) {
+        return *r;
+    }
+    let mut args = json!({ "name": name, "scope": home });
+    if let Some(f) = q.file {
+        args["file"] = json!(f);
+    }
+    read_answer(read::read_skill(&s, args).await)
+}
+
+#[derive(Deserialize)]
+struct SkillBody {
+    content: String,
+    #[serde(default)]
+    files: Vec<Value>,
+}
+
+async fn skill_put(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((home, name)): Path<(String, String)>,
+    Json(body): Json<SkillBody>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let args = json!({ "name": name, "scope": home, "content": body.content, "files": body.files });
+    let result = write::upsert_skill(&s, Actor::Cli(&auth), args).await;
+    written(&s, &w, result).await
+}
+
+async fn skill_delete(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((home, name)): Path<(String, String)>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let result = write::delete_skill(
+        &s,
+        Actor::Cli(&auth),
+        json!({ "name": name, "scope": home }),
+    )
+    .await;
+    written(&s, &w, result).await
+}
+
+#[derive(Deserialize)]
+struct AgentsBody {
+    /// An agent's id (`claude-code`, `codex`, …); none for every agent.
+    #[serde(default)]
+    agent: Option<String>,
+    on: bool,
+}
+
+/// The skill named, as the store has it now.
+async fn known_skill(s: &AppState, home: &SkillHome, name: &Slug) -> Result<(), Refused> {
+    let snap = s.snapshot().await.map_err(|_| {
+        Box::new(error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Couldn't read the store.",
+        ))
+    })?;
+    if snap
+        .catalog
+        .skills
+        .iter()
+        .any(|k| &k.home == home && &k.name == name)
+    {
+        Ok(())
+    } else {
+        Err(Box::new(error(
+            StatusCode::NOT_FOUND,
+            &format!("Skill {name} isn't in {}.", home.key()),
+        )))
+    }
+}
+
+async fn skill_agents(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((home, name)): Path<(String, String)>,
+    Json(body): Json<AgentsBody>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let (home, name) = match (parse_home(&s, &home), slug(&name, "skill")) {
+        (Ok(h), Ok(n)) => (h, n),
+        (Err(r), _) | (_, Err(r)) => return *r,
+    };
+    if let Err(r) = known_skill(&s, &home, &name).await {
+        return *r;
+    }
+    let agent = match body.agent.as_deref().map(str::trim) {
+        None | Some("" | "all") => None,
+        Some(id) => match id.parse::<HarnessKind>().ok().filter(|k| !k.is_host()) {
+            Some(k) => Some(k),
+            None => return error(StatusCode::BAD_REQUEST, &format!("Unknown agent {id:?}.")),
+        },
+    };
+    let result =
+        skills_place::set_agents(&s, Actor::Cli(&auth), vec![(home, name)], agent, body.on).await;
+    changed(
+        &s,
+        &w,
+        result,
+        vec![mixtape_core::catalog::PLACEMENTS_FILE.to_owned()],
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct ScopeBody {
+    /// Projects to use the skill in only; none (or empty) for every project.
+    #[serde(default)]
+    projects: Option<Vec<String>>,
+}
+
+async fn skill_scope(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((home, name)): Path<(String, String)>,
+    Json(body): Json<ScopeBody>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let (home, name) = match (parse_home(&s, &home), slug(&name, "skill")) {
+        (Ok(h), Ok(n)) => (h, n),
+        (Err(r), _) | (_, Err(r)) => return *r,
+    };
+    if matches!(home, SkillHome::Project(_)) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "A project's skill is used in its project only; scope applies to Global skills.",
+        );
+    }
+    if let Err(r) = known_skill(&s, &home, &name).await {
+        return *r;
+    }
+    let projects = match body.projects.filter(|p| !p.is_empty()) {
+        None => None,
+        Some(list) => {
+            let mut set = BTreeSet::new();
+            for raw in list {
+                let Ok(p) = Slug::new(raw.trim()) else {
+                    return error(
+                        StatusCode::BAD_REQUEST,
+                        &format!("{raw:?} isn't a project."),
+                    );
+                };
+                if !s.sources.projects.iter().any(|x| x.name == p) {
+                    return error(
+                        StatusCode::BAD_REQUEST,
+                        &format!("Project {p} isn't registered on this hub."),
+                    );
+                }
+                set.insert(p);
+            }
+            Some(set)
+        }
+    };
+    let result = skills_place::set_use(&s, Actor::Cli(&auth), home, name, projects).await;
+    changed(
+        &s,
+        &w,
+        result,
+        vec![mixtape_core::catalog::PLACEMENTS_FILE.to_owned()],
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct GithubBody {
+    /// `owner/repo`, a GitHub URL, or one with a folder (`…/tree/main/skills/pdf`).
+    repo: String,
+    #[serde(default)]
+    git_ref: Option<String>,
+    /// `private` (Global, the default) or a registered project.
+    #[serde(default)]
+    target: Option<String>,
+    /// Skills to install by name; none installs every one found.
+    #[serde(default)]
+    names: Vec<String>,
+}
+
+async fn skills_github(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<GithubBody>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let result = updates::discover::install_named(
+        &s,
+        Actor::Cli(&auth),
+        &body.repo,
+        body.git_ref.as_deref(),
+        body.target.as_deref().unwrap_or("private"),
+        &body.names,
+    )
+    .await;
+    match result {
+        Ok((outcome, files)) => saved(&s, &w, &outcome, files).await,
+        Err(e) => change_error(e),
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct ImportBody {
+    /// One item by name; none brings every one that comes in plainly.
+    #[serde(default)]
+    name: Option<String>,
+}
+
+async fn skills_import(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ImportBody>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let Ok(snap) = import::fresh(&s).await else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Couldn't read the store.",
+        );
+    };
+    match import::plan_bring_skills(&s, &snap, body.name.as_deref()) {
+        Err(m) => error(StatusCode::CONFLICT, &m),
+        Ok(None) => nothing_outside(&s, &w, body.name.as_deref(), "skill").await,
+        Ok(Some((plan, _))) => commit_plans(&s, &w, &auth, vec![plan]).await,
+    }
+}
+
+async fn nothing_outside(s: &AppState, w: &Writer, name: Option<&str>, noun: &str) -> Response {
+    match name {
+        Some(n) => error(
+            StatusCode::NOT_FOUND,
+            &format!("No {noun} called {n} outside Mixtape can come in plainly; see the hub."),
+        ),
+        None => saved(s, w, &Outcome::Unchanged, Vec::new()).await,
+    }
+}
+
+async fn commit_plans(
+    s: &AppState,
+    w: &Writer,
+    auth: &CliAuth,
+    plans: Vec<import::Plan>,
+) -> Response {
+    let files = plans
+        .iter()
+        .flat_map(|p| p.writes.iter().map(|w| w.rel().to_owned()))
+        .collect();
+    let (repos, apply) = import::to_change(plans);
+    let result = change::commit_as(s, Actor::Cli(auth), repos, apply).await;
+    changed(s, w, result, files).await
+}
+
+fn batch_json(preview: &updates::batch::BatchPreview) -> Value {
+    let items: Vec<Value> = preview
+        .items
+        .iter()
+        .map(|i| {
+            json!({
+                "home": i.home_key,
+                "name": i.name,
+                "source": i.source,
+                "state": i.class.label(),
+                "detail": i.detail,
+                "flags": i.flags,
+                "can_apply": i.class.applicable(),
+            })
+        })
+        .collect();
+    json!({
+        "checked": preview.checked,
+        "applicable": preview.applicable_count(),
+        "updates": items,
+    })
+}
+
+async fn updates_check(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = cli(&s, &headers) {
+        return *r;
+    }
+    if updates::run_check(&s).await.is_err() {
+        return error(
+            StatusCode::BAD_GATEWAY,
+            "Checking GitHub for updates failed.",
+        );
+    }
+    match updates::batch::build_batch_preview(&s).await {
+        Ok(p) => Json(batch_json(&p)).into_response(),
+        Err(_) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Couldn't read the updates.",
+        ),
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct ApplyBody {
+    /// Skills to update by name; none updates every one that applies cleanly.
+    #[serde(default)]
+    names: Vec<String>,
+}
+
+async fn updates_apply(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ApplyBody>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let Ok(preview) = updates::batch::build_batch_preview(&s).await else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Couldn't read the updates.",
+        );
+    };
+    if !preview.checked {
+        return error(
+            StatusCode::CONFLICT,
+            "Check for updates first (`mixtaped skills updates check`).",
+        );
+    }
+    // The same fields Update all's form sends: each row with its two pins.
+    let mut fields = Vec::new();
+    let mut names = Vec::new();
+    for item in preview
+        .items
+        .iter()
+        .filter(|i| i.class.applicable() && (body.names.is_empty() || body.names.contains(&i.name)))
+    {
+        let n = names.len();
+        fields.push((format!("s{n}"), format!("{}/{}", item.home_key, item.name)));
+        fields.push((format!("l{n}"), item.local_pin.clone()));
+        fields.push((format!("u{n}"), item.upstream_pin.clone()));
+        names.push(item.name.clone());
+    }
+    for wanted in &body.names {
+        if !names.contains(wanted) {
+            return error(
+                StatusCode::CONFLICT,
+                &format!(
+                    "{wanted} has no update that applies cleanly; review it on the hub's updates page."
+                ),
+            );
+        }
+    }
+    if names.is_empty() {
+        return saved(&s, &w, &Outcome::Unchanged, Vec::new()).await;
+    }
+    match updates::batch::apply_all(&s, Actor::Cli(&auth), &fields).await {
+        Ok(done) => saved(&s, &w, &done.outcome, done.updated).await,
+        Err(e) => change_error(e),
+    }
+}
+
+// ---------------------------------------------------------------- instructions
+
+async fn instructions_list(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = cli(&s, &headers) {
+        return *r;
+    }
+    read_answer(read::list_instructions(&s, json!({})).await)
+}
+
+async fn instruction_get(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(scope): Path<String>,
+    Query(q): Query<ScopeQuery>,
+) -> Response {
+    if let Err(r) = cli(&s, &headers) {
+        return *r;
+    }
+    let mut args = json!({ "scope": scope });
+    if let Some(f) = q.file {
+        args["file"] = json!(f);
+    }
+    read_answer(read::read_instruction(&s, args).await)
+}
+
+#[derive(Deserialize)]
+struct InstructionBody {
+    content: String,
+    #[serde(default)]
+    file: Option<String>,
+}
+
+async fn instruction_put(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(scope): Path<String>,
+    Json(body): Json<InstructionBody>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let args = json!({ "scope": scope, "file": body.file, "content": body.content });
+    let result = write::upsert_instruction(&s, Actor::Cli(&auth), args).await;
+    written(&s, &w, result).await
+}
+
+#[derive(Deserialize)]
+struct ClaudeModeBody {
+    /// One of `ClaudeAgentsMd`'s ids.
+    value: String,
+}
+
+async fn claude_mode(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ClaudeModeBody>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let Some(choice) = ClaudeAgentsMd::from_id(body.value.trim()) else {
+        return error(StatusCode::BAD_REQUEST, "Unknown choice.");
+    };
+    let result = crate::instructions_manage::set_claude_choice(&s, Actor::Cli(&auth), choice).await;
+    changed(
+        &s,
+        &w,
+        result,
+        vec![mixtape_core::catalog::PLACEMENTS_FILE.to_owned()],
+    )
+    .await
+}
+
+// ---------------------------------------------------------------- memory
+
+async fn memory_list(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = cli(&s, &headers) {
+        return *r;
+    }
+    read_answer(read::list_memory(&s, json!({})).await)
+}
+
+async fn memory_get(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Response {
+    if let Err(r) = cli(&s, &headers) {
+        return *r;
+    }
+    read_answer(read::read_memory(&s, json!({ "name": name })).await)
+}
+
+#[derive(Deserialize)]
+struct ContentBody {
+    content: String,
+}
+
+async fn memory_put(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+    Json(body): Json<ContentBody>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let result = write::upsert_memory(
+        &s,
+        Actor::Cli(&auth),
+        json!({ "name": name, "content": body.content }),
+    )
+    .await;
+    written(&s, &w, result).await
+}
+
+async fn memory_delete(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let Ok(snap) = import::fresh(&s).await else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Couldn't read the store.",
+        );
+    };
+    // A note by its file (`memory/x.md`, `x.md`, `x`) or its frontmatter name.
+    let name = name.trim();
+    let as_file = [
+        name.to_owned(),
+        format!("memory/{name}"),
+        format!("memory/{name}.md"),
+    ];
+    let target = snap
+        .catalog
+        .memory
+        .iter()
+        .find(|m| as_file.contains(&m.file))
+        .map_or_else(
+            || memory_ops::resolve_single(&snap.catalog, name, ""),
+            |m| memory_ops::resolve_single(&snap.catalog, &m.name, &m.file),
+        );
+    let target = match target {
+        Ok(t) => t,
+        Err(m) => return error(StatusCode::NOT_FOUND, &m),
+    };
+    let file = target.file.clone();
+    let (repo, apply) = match memory_ops::plan_delete(&s.sources, &[target]) {
+        Ok(p) => p,
+        Err(m) => return error(StatusCode::CONFLICT, &m),
+    };
+    let result = change::commit_as(&s, Actor::Cli(&auth), vec![repo], apply).await;
+    changed(&s, &w, result, vec![file]).await
+}
+
+async fn memory_import(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ImportBody>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let Ok(snap) = import::fresh(&s).await else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Couldn't read the store.",
+        );
+    };
+    let global = mixtape_core::kernel::Scope::Global;
+    match import::plan_bring_notes(&s, &snap, &global, body.name.as_deref()) {
+        Err(m) => error(StatusCode::CONFLICT, &m),
+        Ok(None) => nothing_outside(&s, &w, body.name.as_deref(), "note").await,
+        Ok(Some(plan)) => commit_plans(&s, &w, &auth, vec![plan]).await,
+    }
+}
+
+// ---------------------------------------------------------------- hooks
+
+async fn hooks_list(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = cli(&s, &headers) {
+        return *r;
+    }
+    read_answer(read::list_hooks(&s, json!({})).await)
+}
+
+async fn hook_get(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((scope, name)): Path<(String, String)>,
+) -> Response {
+    if let Err(r) = cli(&s, &headers) {
+        return *r;
+    }
+    read_answer(read::read_hook(&s, json!({ "name": name, "scope": scope })).await)
+}
+
+async fn hook_put(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((scope, name)): Path<(String, String)>,
+    Json(mut body): Json<Value>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    if scope != "global" {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Only Global hooks are written here; a project's hooks live in its repo.",
+        );
+    }
+    let Some(obj) = body.as_object_mut() else {
+        return error(StatusCode::BAD_REQUEST, "Send the hook as a JSON object.");
+    };
+    obj.insert("name".to_owned(), json!(name));
+    let result = write::upsert_hook(&s, Actor::Cli(&auth), body).await;
+    written(&s, &w, result).await
+}
+
+async fn hook_delete(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((scope, name)): Path<(String, String)>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let Ok(snap) = import::fresh(&s).await else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Couldn't read the store.",
+        );
+    };
+    match import::plan_delete_hook(&s.sources, &snap.catalog, &scope, &name) {
+        Ok(plan) => commit_plans(&s, &w, &auth, vec![plan]).await,
+        Err(m) => error(StatusCode::NOT_FOUND, &m),
+    }
+}
+
+async fn hooks_import(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ImportBody>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let Ok(snap) = import::fresh(&s).await else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Couldn't read the store.",
+        );
+    };
+    match import::plan_bring_hooks(&s, &snap, body.name.as_deref()) {
+        Err(m) => error(StatusCode::CONFLICT, &m),
+        Ok(None) => nothing_outside(&s, &w, body.name.as_deref(), "hook").await,
+        Ok(Some(plan)) => commit_plans(&s, &w, &auth, vec![plan]).await,
+    }
+}
+
+// ---------------------------------------------------------------- MCP servers and keys
+
+async fn mcp_list(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = cli(&s, &headers) {
+        return *r;
+    }
+    read_answer(read::list_mcp_servers(&s).await)
+}
+
+/// A local server, as the MCP page's form takes it.
+#[derive(Deserialize)]
+struct ServerBody {
+    command: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    env: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    requires: Vec<String>,
+    /// Only these agents' ids.
+    #[serde(default)]
+    only: Vec<String>,
+    /// Every agent but these.
+    #[serde(default)]
+    except: Vec<String>,
+}
+
+fn agents_set(list: &[String]) -> Result<BTreeSet<HarnessKind>, String> {
+    list.iter()
+        .map(|id| {
+            id.trim()
+                .parse::<HarnessKind>()
+                .ok()
+                .filter(|k| !k.is_host())
+                .ok_or_else(|| format!("Unknown agent {id:?}."))
+        })
+        .collect()
+}
+
+async fn mcp_put(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+    Json(body): Json<ServerBody>,
+) -> Response {
+    use mixtape_core::catalog::mcp::HarnessFilter;
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let harnesses = match (agents_set(&body.only), agents_set(&body.except)) {
+        (Err(m), _) | (_, Err(m)) => return error(StatusCode::BAD_REQUEST, &m),
+        (Ok(only), Ok(except)) => match (only.is_empty(), except.is_empty()) {
+            (true, true) => None,
+            (false, true) => Some(HarnessFilter::Only(only)),
+            (true, false) => Some(HarnessFilter::Except(except)),
+            (false, false) => {
+                return error(StatusCode::BAD_REQUEST, "Give only or except, not both.");
+            }
+        },
+    };
+    let input = mixtape_fs::mcp::ServerInput {
+        description: body.description.trim().to_owned(),
+        command: body.command.trim().to_owned(),
+        args: body.args,
+        env: body.env,
+        requires: body.requires,
+        harnesses,
+    };
+    match crate::mcp::set_server_as(&s, Actor::Cli(&auth), &name, input).await {
+        Ok(outcome) => {
+            saved(
+                &s,
+                &w,
+                &outcome,
+                vec![mixtape_core::catalog::MCP_FILE.to_owned()],
+            )
+            .await
+        }
+        Err(e) => change_error(e),
+    }
+}
+
+async fn mcp_delete(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let result = crate::mcp::remove_server_as(&s, Actor::Cli(&auth), &name).await;
+    changed(
+        &s,
+        &w,
+        result,
+        vec![mixtape_core::catalog::MCP_FILE.to_owned()],
+    )
+    .await
+}
+
+/// The keystore's key names (never a value).
+async fn secrets_list(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = cli(&s, &headers) {
+        return *r;
+    }
+    let Some(gw) = &s.gateway else {
+        return error(StatusCode::NOT_FOUND, "The MCP gateway is off on this hub.");
+    };
+    match gw.keystore().names() {
+        Ok(names) => Json(json!({ "count": names.len(), "secrets": names })).into_response(),
+        Err(_) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The keystore can't be read.",
+        ),
+    }
+}
+
+/// `{"value": "…"}`, taken into a `Secret` at once. No `Debug`, so it can't be logged.
+#[derive(Deserialize)]
+struct SecretBody {
+    value: String,
+}
+
+async fn secret_put(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+    Json(body): Json<SecretBody>,
+) -> Response {
+    let value = Secret::new(body.value);
+    let (_, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let Some(gw) = &s.gateway else {
+        return error(StatusCode::NOT_FOUND, "The MCP gateway is off on this hub.");
+    };
+    if !mixtape_keystore::valid_name(&name) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "A key's name is letters, digits, '-' and '_' (at most 64).",
+        );
+    }
+    let replaced = gw.keystore().has(&name);
+    match gw.keystore().set(&name, &value) {
+        Ok(()) => {
+            gw.key_changed(&name);
+            let did = if replaced { "replaced" } else { "set" };
+            tracing::warn!("MCP key {name} {did} with CLI token {}", auth.id);
+            Json(json!({
+                "name": name,
+                "replaced": replaced,
+                "message": format!("Key {name} {did} in the hub's keystore. It is never shown again; reference it as {{secret:{name}}}."),
+            }))
+            .into_response()
+        }
+        Err(mixtape_keystore::KeystoreError::BadValue) => error(
+            StatusCode::BAD_REQUEST,
+            "That value can't be stored (empty, too long, or with a line break).",
+        ),
+        Err(mixtape_keystore::KeystoreError::NameLooksLikeKey) => error(
+            StatusCode::BAD_REQUEST,
+            "That name looks like a key itself; name it after the service instead.",
+        ),
+        Err(e) => {
+            tracing::warn!("MCP key {name} not saved: {e}");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The key couldn't be saved.",
+            )
+        }
+    }
+}
+
+async fn secret_delete(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Response {
+    let (_, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let Some(gw) = &s.gateway else {
+        return error(StatusCode::NOT_FOUND, "The MCP gateway is off on this hub.");
+    };
+    match gw.keystore().remove(&name) {
+        Ok(true) => {
+            gw.key_changed(&name);
+            tracing::warn!("MCP key {name} removed with CLI token {}", auth.id);
+            Json(json!({ "name": name, "removed": true })).into_response()
+        }
+        Ok(false) => error(StatusCode::NOT_FOUND, &format!("No key called {name}.")),
+        Err(e) => {
+            tracing::warn!("MCP key {name} not removed: {e}");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The key couldn't be removed.",
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------- proposals
+
+async fn proposals_list(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = cli(&s, &headers) {
+        return *r;
+    }
+    let list = proposal_review::listed(&s);
+    Json(json!({ "count": list.len(), "proposals": list })).into_response()
+}
+
+async fn proposal_approve(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let result = proposal_review::approve_as(&s, Actor::Cli(&auth), &id).await;
+    changed(&s, &w, result, Vec::new()).await
+}
+
+async fn proposal_decline(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(r) = cli(&s, &headers) {
+        return *r;
+    }
+    match proposal_review::decline_checked(&s, &id) {
+        Ok(()) => Json(json!({ "id": id, "declined": true })).into_response(),
+        Err(e) => change_error(e),
+    }
+}
+
+// ---------------------------------------------------------------- settings and sync
+
+/// Settings as the CLI reads and writes them.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct SettingsJson {
+    pub send_on_save: bool,
+    pub push_after_save: bool,
+    /// `[updates] auto-update-all` in `mixtape/placements.toml`.
+    pub auto_update_all: bool,
+    /// `24h`, `1w`, `3m`, `1y` or `never`: how long the next Live sync unlock lasts.
+    pub delegation_ttl: String,
+}
+
+fn settings_json(s: &AppState, w: &Writer) -> SettingsJson {
+    let now = w.settings();
+    let auto = mixtape_fs::library::read_placements(&s.sources.knowledge)
+        .is_ok_and(|(p, _)| p.updates.auto_update_all);
+    SettingsJson {
+        send_on_save: now.send_on_save,
+        push_after_save: now.push_after_save,
+        auto_update_all: auto,
+        delegation_ttl: now.delegation_ttl.key().to_owned(),
+    }
+}
+
+async fn settings_get(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    let (w, _) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    Json(settings_json(&s, &w)).into_response()
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettingsPatch {
+    #[serde(default)]
+    send_on_save: Option<bool>,
+    #[serde(default)]
+    push_after_save: Option<bool>,
+    #[serde(default)]
+    auto_update_all: Option<bool>,
+    #[serde(default)]
+    delegation_ttl: Option<String>,
+}
+
+async fn settings_patch(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Json(p): Json<SettingsPatch>,
+) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let ttl = match p.delegation_ttl.as_deref().map(str::trim) {
+        None => None,
+        Some(key) => match DelegationLifetime::from_key(key) {
+            Some(l) => Some(l),
+            None => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "Live sync lasts 24h, 1w, 3m, 1y or never.",
+                );
+            }
+        },
+    };
+    let now = w.settings();
+    let next = Settings {
+        send_on_save: p.send_on_save.unwrap_or(now.send_on_save),
+        push_after_save: p.push_after_save.unwrap_or(now.push_after_save),
+        delegation_ttl: ttl.unwrap_or(now.delegation_ttl),
+    };
+    if next != now
+        && let Err(e) = w.save_settings(next)
+    {
+        tracing::warn!("settings not saved: {e}");
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Settings couldn't be saved.",
+        );
+    }
+    if let Some(on) = p.auto_update_all
+        && settings_json(&s, &w).auto_update_all != on
+    {
+        let word = if on { "on" } else { "off" };
+        let result = change::edit_placements(
+            &s,
+            Actor::Cli(&auth),
+            format!("Turn auto-update {word} for all skills"),
+            move |pl| {
+                pl.updates.auto_update_all = on;
+                Ok(())
+            },
+        )
+        .await;
+        if let Err(e) = result {
+            return change_error(e);
+        }
+    }
+    Json(settings_json(&s, &w)).into_response()
+}
+
+async fn sync_status(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    let (w, _) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let status = s.delegation_status();
+    let waiting = crate::distribute::waiting(&s).await.and_then(|w| w.text());
+    Json(json!({
+        "live": status.active,
+        "expires_at": status.expires_at,
+        "never_expires": status.never_expires,
+        "latest_update": w.releases.numbers().last().copied(),
+        "waiting": waiting,
+        "hub_url": w.origin(),
+        "unlock": format!("Live sync is unlocked only with your passkey: open {}/settings.", w.origin()),
+    }))
+    .into_response()
+}
+
+async fn sync_lock(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    let (w, auth) = match cli(&s, &headers) {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    if let Err(e) = w.delegation.revoke() {
+        tracing::error!("{e}");
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Live sync was locked in memory, but the revocation couldn't be saved to disk.",
+        );
+    }
+    tracing::warn!(
+        "timed background sync delegation revoked with CLI token {}",
+        auth.id
+    );
+    Json(json!({ "live": false, "message": "Live sync locked. Unlocking it again needs your passkey on the hub." }))
+        .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use serde_json::{Value, json};
+
+    use crate::distribute::tests::{LOGIN, SendHub, assertion, call, git};
+
+    fn token(hub: &SendHub) -> (String, String) {
+        let (made, raw) = hub.writer().tokens.create("desk").unwrap();
+        (made.id, raw)
+    }
+
+    fn req(method: &str, path: &str, token: Option<&str>, body: Option<Value>) -> Request<Body> {
+        let mut r = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("tailscale-user-login", LOGIN)
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(t) = token {
+            r = r.header(header::AUTHORIZATION, format!("Bearer {t}"));
+        }
+        r.body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
+            .unwrap()
+    }
+
+    async fn api(hub: &SendHub, t: &str, method: &str, path: &str, body: Option<Value>) -> Value {
+        let (status, text) = call(&hub.app, req(method, path, Some(t), body)).await;
+        assert!(status.is_success(), "{method} {path}: {status} {text}");
+        serde_json::from_str(&text).unwrap()
+    }
+
+    fn last_commit(hub: &SendHub) -> String {
+        git(&hub.knowledge, &["log", "-1", "--format=%B"])
+    }
+
+    #[tokio::test]
+    async fn refused_without_a_live_token_and_on_a_read_only_hub() {
+        let hub = SendHub::new();
+        let get = |t: Option<&str>| req("GET", "/api/admin/skills", t, None);
+        assert_eq!(call(&hub.app, get(None)).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            call(&hub.app, get(Some("not-a-token"))).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        // The owner's signed-in session isn't a CLI token either.
+        let (status, _) = call(&hub.app, hub.get("/api/admin/skills")).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let (id, raw) = token(&hub);
+        assert_eq!(call(&hub.app, get(Some(&raw))).await.0, StatusCode::OK);
+        assert!(hub.writer().tokens.remove(&id).unwrap());
+        let (status, body) = call(&hub.app, get(Some(&raw))).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "revoked");
+        assert!(body.contains("mixtaped login"), "{body}");
+
+        let read_only = crate::AppState::new((*hub.state.sources).clone(), "hub", Vec::new(), None);
+        let app = crate::test_router(read_only, &[LOGIN]);
+        let put = req(
+            "PUT",
+            "/api/admin/memory/x",
+            Some(&raw),
+            Some(json!({ "content": "x" })),
+        );
+        assert_eq!(call(&app, put).await.0, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn skills_memory_instructions_and_settings_round_trip_as_cli_commits() {
+        let hub = SendHub::new();
+        let (id, t) = token(&hub);
+        let skill = "---\nname: notes\ndescription: Takes notes\n---\n# Notes\n";
+        let saved = api(
+            &hub,
+            &t,
+            "PUT",
+            "/api/admin/skills/private/notes",
+            Some(json!({ "content": skill, "files": [{ "path": "ref.md", "content": "r\n" }] })),
+        )
+        .await;
+        assert_eq!(saved["committed"], true, "{saved}");
+        let msg = last_commit(&hub);
+        assert!(msg.contains("Mixtape-Change: cli"), "{msg}");
+        assert!(msg.contains(&format!("Mixtape-Cli-Token: {id}")), "{msg}");
+        assert!(!msg.contains(&t), "the raw token never goes in git");
+
+        let list = api(&hub, &t, "GET", "/api/admin/skills", None).await;
+        assert!(
+            list["skills"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|k| k["name"] == "notes" && k["scope"] == "private"),
+            "{list}"
+        );
+        let shown = api(&hub, &t, "GET", "/api/admin/skills/private/notes", None).await;
+        assert_eq!(shown["content"], skill);
+        // An edit without files keeps the others.
+        let edited = skill.replace("# Notes", "# Notes, edited");
+        api(
+            &hub,
+            &t,
+            "PUT",
+            "/api/admin/skills/private/notes",
+            Some(json!({ "content": edited })),
+        )
+        .await;
+        assert!(hub.knowledge.join("skills/notes/ref.md").is_file());
+        api(
+            &hub,
+            &t,
+            "POST",
+            "/api/admin/skills/private/notes/agents",
+            Some(json!({ "agent": "codex", "on": false })),
+        )
+        .await;
+        let placements =
+            std::fs::read_to_string(hub.knowledge.join("mixtape/placements.toml")).unwrap();
+        assert!(placements.contains("codex"), "{placements}");
+
+        api(
+            &hub,
+            &t,
+            "PUT",
+            "/api/admin/memory/deploy-notes",
+            Some(json!({ "content": "# Deploy\nRun tests.\n" })),
+        )
+        .await;
+        let note = api(&hub, &t, "GET", "/api/admin/memory/deploy-notes", None).await;
+        assert!(note["content"].as_str().unwrap().contains("Run tests."));
+        api(&hub, &t, "DELETE", "/api/admin/memory/deploy-notes", None).await;
+        assert!(!hub.knowledge.join("memory/deploy-notes.md").exists());
+
+        api(
+            &hub,
+            &t,
+            "PUT",
+            "/api/admin/instructions/global",
+            Some(json!({ "content": "# Global\nBe brief.\n" })),
+        )
+        .await;
+        let global = api(&hub, &t, "GET", "/api/admin/instructions/global", None).await;
+        assert_eq!(global["content"], "# Global\nBe brief.\n");
+
+        let patched = api(
+            &hub,
+            &t,
+            "PATCH",
+            "/api/admin/settings",
+            Some(json!({ "send_on_save": false, "delegation_ttl": "1w" })),
+        )
+        .await;
+        assert_eq!(patched["send_on_save"], false);
+        assert_eq!(patched["delegation_ttl"], "1w");
+        let (status, _) = call(
+            &hub.app,
+            req(
+                "PATCH",
+                "/api/admin/settings",
+                Some(&t),
+                Some(json!({ "owner_keys": [] })),
+            ),
+        )
+        .await;
+        assert!(status.is_client_error(), "unknown settings are refused");
+
+        let proposals = api(&hub, &t, "GET", "/api/admin/proposals", None).await;
+        assert_eq!(proposals["proposals"], json!([]));
+        let (status, _) = call(
+            &hub.app,
+            req("POST", "/api/admin/proposals/nope/approve", Some(&t), None),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "no longer waiting");
+    }
+
+    #[tokio::test]
+    async fn an_mcp_key_is_write_only() {
+        let hub = SendHub::new();
+        let (_, t) = token(&hub);
+        let value = "value-that-must-never-come-back-7f3a";
+        let (status, body) = call(
+            &hub.app,
+            req(
+                "PUT",
+                "/api/admin/mcp/secrets/search",
+                Some(&t),
+                Some(json!({ "value": value })),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(!body.contains(value), "{body}");
+        let (_, list) = call(
+            &hub.app,
+            req("GET", "/api/admin/mcp/secrets", Some(&t), None),
+        )
+        .await;
+        assert!(
+            list.contains("\"search\"") && !list.contains(value),
+            "{list}"
+        );
+        let logged = git(&hub.knowledge, &["log", "-p", "--all"]);
+        assert!(!logged.contains(value), "never in git");
+        // No route reads a key back.
+        let (status, body) = call(
+            &hub.app,
+            req("GET", "/api/admin/mcp/secrets/search", Some(&t), None),
+        )
+        .await;
+        assert!(
+            !body.contains(value) && status != StatusCode::OK,
+            "{status}"
+        );
+
+        api(&hub, &t, "DELETE", "/api/admin/mcp/secrets/search", None).await;
+        let (status, _) = call(
+            &hub.app,
+            req("DELETE", "/api/admin/mcp/secrets/search", Some(&t), None),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    /// The owner unlocks Live sync with a passkey; the token then sends routine saves on
+    /// its own, never hooks, can lock but never unlock.
+    #[tokio::test]
+    async fn a_cli_token_sends_routine_saves_under_live_sync_but_never_unlocks_it() {
+        let hub = SendHub::new();
+        let (_, t) = token(&hub);
+        std::fs::write(hub.knowledge.join("AGENTS.md"), "# Seeded by the test\n").unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "seed"]);
+        hub.send_all().await;
+        assert_eq!(hub.writer().releases.numbers(), vec![1]);
+
+        // Locked: a save is committed and waits for the passkey.
+        let saved = api(
+            &hub,
+            &t,
+            "PUT",
+            "/api/admin/memory/one",
+            Some(json!({ "content": "# One\n" })),
+        )
+        .await;
+        assert_eq!(
+            (&saved["committed"], &saved["sent"], &saved["needs_passkey"]),
+            (&json!(true), &json!(false), &json!(true)),
+            "{saved}"
+        );
+        assert_eq!(
+            saved["message"],
+            "Saved to hub. Open https://hub.test/settings to send with your passkey."
+        );
+
+        // The token can't start Live sync: there is no such route for it, and the
+        // owner's ceremony needs the signed-in session.
+        for path in ["/api/admin/sync/unlock", "/api/admin/sync/start"] {
+            let (status, _) = call(&hub.app, req("POST", path, Some(&t), None)).await;
+            assert!(status.is_client_error(), "{path}: {status}");
+        }
+        let (status, _) = call(
+            &hub.app,
+            req("POST", "/delegation/start", Some(&t), Some(json!({}))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        for path in ["/passkeys/enroll/start", "/release/sign"] {
+            let (status, _) = call(&hub.app, req("POST", path, Some(&t), Some(json!({})))).await;
+            assert!(status.is_client_error(), "{path}: {status}");
+        }
+        assert_eq!(hub.writer().releases.numbers(), vec![1]);
+
+        // The owner unlocks with a passkey.
+        let (status, body) = call(&hub.app, hub.post("/delegation/start", "{}", true)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let start: Value = serde_json::from_str(&body).unwrap();
+        let challenge =
+            crate::distribute::decode_b64(start["challenge"].as_str().unwrap()).unwrap();
+        let finish = assertion(&challenge, start["pending"].as_str().unwrap());
+        let (status, body) = call(&hub.app, hub.post("/delegation/finish", &finish, true)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let after_unlock = *hub.writer().releases.numbers().last().unwrap();
+
+        let saved = api(
+            &hub,
+            &t,
+            "PUT",
+            "/api/admin/memory/two",
+            Some(json!({ "content": "# Two\n" })),
+        )
+        .await;
+        assert_eq!(saved["sent"], true, "{saved}");
+        assert_eq!(saved["update"], after_unlock + 1);
+
+        // A hook always waits for the passkey, Live sync or not.
+        let hook = json!({
+            "event": "pre-tool-use",
+            "script_filename": "guard.sh",
+            "script_content": "#!/bin/sh\nexit 0\n"
+        });
+        let saved = api(&hub, &t, "PUT", "/api/admin/hooks/global/guard", Some(hook)).await;
+        assert_eq!(
+            (&saved["committed"], &saved["sent"], &saved["needs_passkey"]),
+            (&json!(true), &json!(false), &json!(true)),
+            "{saved}"
+        );
+        assert_eq!(
+            *hub.writer().releases.numbers().last().unwrap(),
+            after_unlock + 1,
+            "no update for the hook"
+        );
+
+        let status = api(&hub, &t, "GET", "/api/admin/sync", None).await;
+        assert_eq!(status["live"], true);
+        api(&hub, &t, "POST", "/api/admin/sync/lock", None).await;
+        let status = api(&hub, &t, "GET", "/api/admin/sync", None).await;
+        assert_eq!(status["live"], false);
+        assert!(!hub.writer().delegation.is_active(crate::clients::now()));
+    }
+}

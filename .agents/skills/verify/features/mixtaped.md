@@ -17,8 +17,46 @@ the hub can't serve it and the update names one (decision 00XX).
 - `POST /api/proposals`
 - `GET /api/proposals`
 - `GET /machines`
+- CLI API (CLI token only, `crates/mixtape-web/src/admin_api.rs`):
+  `GET /api/admin/skills`, `POST /api/admin/skills/github`, `POST /api/admin/skills/import`,
+  `POST /api/admin/skills/updates/check`, `POST /api/admin/skills/updates/apply`,
+  `GET /api/admin/skills/{home}/{name}`, `PUT /api/admin/skills/{home}/{name}`,
+  `DELETE /api/admin/skills/{home}/{name}`, `POST /api/admin/skills/{home}/{name}/agents`,
+  `POST /api/admin/skills/{home}/{name}/scope`, `GET /api/admin/instructions`,
+  `POST /api/admin/instructions/claude-mode`, `GET /api/admin/instructions/{scope}`,
+  `PUT /api/admin/instructions/{scope}`, `GET /api/admin/memory`,
+  `POST /api/admin/memory/import`, `GET /api/admin/memory/{*name}`,
+  `PUT /api/admin/memory/{*name}`, `DELETE /api/admin/memory/{*name}`,
+  `GET /api/admin/hooks`, `POST /api/admin/hooks/import`, `GET /api/admin/hooks/{scope}/{name}`,
+  `PUT /api/admin/hooks/{scope}/{name}`, `DELETE /api/admin/hooks/{scope}/{name}`,
+  `GET /api/admin/mcp`, `PUT /api/admin/mcp/{name}`, `DELETE /api/admin/mcp/{name}`,
+  `GET /api/admin/mcp/secrets`, `PUT /api/admin/mcp/secrets/{name}`,
+  `DELETE /api/admin/mcp/secrets/{name}`, `GET /api/admin/proposals`,
+  `POST /api/admin/proposals/{id}/approve`, `POST /api/admin/proposals/{id}/decline`,
+  `GET /api/admin/settings`, `PATCH /api/admin/settings`, `GET /api/admin/sync`,
+  `POST /api/admin/sync/lock`
 
 ## Sub-features
+- **The hub from the terminal** (decision 0098, "Full CLI parity and built-in mixtape
+  agent skill"): `mixtaped login <hub> [token]` (the token from stdin or a hidden prompt
+  when not given) saves `~/.config/mixtape/cli.toml`; then `mixtaped skills|instructions|
+  memory|hooks|mcp|proposals|settings|sync …` do what the hub's pages do, with `--json`
+  for the hub's answer. 401 without a live CLI token (the message names `mixtaped login`),
+  403 on a read-only hub. Each change is one commit with `Mixtape-Change: cli` and
+  `Mixtape-Cli-Token: <id>` (never the token). With Live sync on, a routine change is sent
+  ("Saved to hub and sent to your machines as update N."); otherwise, and always for hooks and MCP servers,
+  `{committed: true, sent: false, needs_passkey: true, hub_url}` and "Saved to hub. Open
+  <hub>/settings to send with your passkey." `mixtaped sync lock` locks Live sync; there is
+  no unlock, passkey or signing route for a token. `mixtaped mcp secrets set <name>` reads
+  the value from stdin or a no-echo prompt (a value as an argument is refused before
+  anything is sent); the hub stores it in the keystore and never answers with it;
+  `secrets list` gives names only.
+- **The built-in `mixtape` skill**: every pass on a paired machine keeps
+  `~/.local/share/mixtape/builtin-skills/mixtape/SKILL.md` (0444, written only when absent
+  or different, so an idle run still writes nothing) and links it like a Global skill
+  (`~/.claude/skills/mixtape`, `~/.agents/skills/mixtape`, …). The owner's own `mixtape`
+  skill wins; `placements.toml` or this machine's switches turn it off. It isn't counted on
+  the Machines page and isn't offered under Bring in.
 - **Instant wake** (decision 0094): `mixtaped wake
   [--trigger=systemd|launchd|exec]` holds `GET /api/events` open with the machine token
   ("Listening to <hub> for new updates."). The hub sends `event: release` /
@@ -140,6 +178,11 @@ Machines page after each run.
 - a new build is shown on Home, Settings and Check before sending, signed, then swapped in
   on the machine (versions, links, 0600 state, Machines up to date, idle writes nothing)
 - a build that fails its first run is rolled back, shown on Machines, and not downloaded again
+
+`e2e/journeys/distribute/cli-parity.spec.mjs`:
+- login, then skills add/list/toggle, memory set/list, a key set through stdin (never in
+  output or git), settings show/set, sync status/lock, and the paired machine gets the
+  built-in mixtape skill
 
 `e2e/journeys/distribute/more-agents.spec.mjs`:
 - Cursor, Gemini CLI, Copilot CLI and Kiro: skills, instructions, hooks, switches, owner comments/trailing commas kept, and brand marks on Machines and Instructions

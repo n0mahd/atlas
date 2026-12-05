@@ -433,6 +433,11 @@ pub(crate) enum BatchClass {
 }
 
 impl BatchClass {
+    /// Update all applies it (clean, or merged with the owner's edits).
+    pub(crate) const fn applicable(self) -> bool {
+        matches!(self, Self::Clean | Self::Merged)
+    }
+
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Clean => "Clean update",

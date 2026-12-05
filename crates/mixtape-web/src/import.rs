@@ -488,7 +488,7 @@ pub(crate) enum Write {
 pub(crate) type PlacementsEdit = Box<dyn Fn(&mut mixtape_core::catalog::Placements) + Send>;
 
 impl Write {
-    fn rel(&self) -> &str {
+    pub(crate) fn rel(&self) -> &str {
         match self {
             Self::Tree { rel, .. }
             | Self::File { rel, .. }
@@ -828,17 +828,42 @@ pub(crate) async fn bring_all_skills(
         Ok(snap) => snap,
         Err(e) => return e.into_response(),
     };
+    match plan_bring_skills(&s, &snap, None) {
+        Err(m) => refuse(&headers, m),
+        Ok(None) => change::respond(&s, &headers, &Outcome::Unchanged, "/skills").await,
+        Ok(Some((plan, skipped))) => {
+            let next = if skipped > 0 {
+                with_done("/skills", &format!("skipped-{skipped}"))
+            } else {
+                "/skills".to_owned()
+            };
+            commit(&s, &headers, &f.csrf, vec![plan], &next).await
+        }
+    }
+}
+
+/// Plans bringing the outside skills that come in plainly (one copy, no clash) into
+/// Global, as one commit: every one, or only those called `name`. `Ok(None)`: nothing to
+/// bring. The second value counts files left out (links, oversized). Shared by the page's
+/// Bring all and the CLI.
+pub(crate) fn plan_bring_skills(
+    s: &AppState,
+    snap: &Snapshot,
+    name: Option<&str>,
+) -> Result<Option<(Plan, usize)>, String> {
     let mut names = BTreeSet::new();
     let mut writes = Vec::new();
     let mut skipped = 0;
-    for item in snap.outside.skills.iter().filter(|x| plain_import(x)) {
+    for item in snap
+        .outside
+        .skills
+        .iter()
+        .filter(|x| plain_import(x) && name.is_none_or(|n| x.name == n))
+    {
         if !names.insert(item.name.clone()) {
             continue;
         }
-        let tree = match read_source(&s, item) {
-            Ok(t) => t,
-            Err(m) => return refuse(&headers, m),
-        };
+        let tree = read_source(s, item)?;
         skipped += tree.skipped.len();
         writes.push(Write::Tree {
             rel: format!("skills/{}", item.name),
@@ -847,29 +872,20 @@ pub(crate) async fn bring_all_skills(
         });
     }
     if writes.is_empty() {
-        return change::respond(&s, &headers, &Outcome::Unchanged, "/skills").await;
+        return Ok(None);
     }
-    let message = format!(
-        "Bring {} into Mixtape",
-        plural(
-            writes.len(),
-            "skill from this machine",
-            "skills from this machine"
-        )
-    );
-    let next = if skipped > 0 {
-        with_done("/skills", &format!("skipped-{skipped}"))
-    } else {
-        "/skills".to_owned()
+    let message = match name {
+        Some(n) => format!("Bring {n} into Mixtape from this machine"),
+        None => format!(
+            "Bring {} into Mixtape",
+            plural(
+                writes.len(),
+                "skill from this machine",
+                "skills from this machine"
+            )
+        ),
     };
-    commit(
-        &s,
-        &headers,
-        &f.csrf,
-        vec![knowledge(&s, writes, message)],
-        &next,
-    )
-    .await
+    Ok(Some((knowledge(s, writes, message), skipped)))
 }
 
 pub(crate) fn plural(n: usize, one: &str, many: &str) -> String {
@@ -997,6 +1013,24 @@ pub(crate) async fn bring_all_notes(
         Err(e) => return e.into_response(),
     };
     let scope = views::resolve_scope(&snap, &f.scope);
+    let next = with_done(&memory_next(&snap, &f.scope), "notes");
+    match plan_bring_notes(&s, &snap, &scope, None) {
+        Err(m) => refuse(&headers, m),
+        Ok(None) => change::respond(&s, &headers, &Outcome::Unchanged, &next).await,
+        Ok(Some(plan)) => commit(&s, &headers, &f.csrf, vec![plan], &next).await,
+    }
+}
+
+/// Plans bringing Claude Code's new notes into the store as one commit: every new one
+/// (in `scope`'s project when it is one), or only the note whose file or
+/// `<project>/<file>` is `name`. `Ok(None)`: nothing to bring. Shared by the page's Bring
+/// all and the CLI.
+pub(crate) fn plan_bring_notes(
+    s: &AppState,
+    snap: &Snapshot,
+    scope: &Scope,
+    name: Option<&str>,
+) -> Result<Option<Plan>, String> {
     let mut writes = Vec::new();
     let mut count = 0;
     for group in &snap.outside.memory {
@@ -1007,33 +1041,29 @@ pub(crate) async fn bring_all_notes(
             .notes
             .iter()
             .filter(|n| !n.kept && n.state == NoteState::New)
+            .filter(|n| {
+                name.is_none_or(|w| {
+                    n.file == w
+                        || n.file.strip_suffix(".md") == Some(w)
+                        || format!("{}/{}", group.project, n.file) == w
+                })
+            })
             .map(|n| n.file.clone())
             .collect();
         if files.is_empty() {
             continue;
         }
         count += files.len();
-        match note_writes(&s, group, &files) {
-            Ok(w) => writes.extend(w),
-            Err(m) => return refuse(&headers, m),
-        }
+        writes.extend(note_writes(s, group, &files)?);
     }
-    let next = with_done(&memory_next(&snap, &f.scope), "notes");
     if writes.is_empty() {
-        return change::respond(&s, &headers, &Outcome::Unchanged, &next).await;
+        return Ok(None);
     }
     let message = format!(
         "Bring {} into Mixtape",
         plural(count, "Claude Code note", "Claude Code notes")
     );
-    commit(
-        &s,
-        &headers,
-        &f.csrf,
-        vec![knowledge(&s, writes, message)],
-        &next,
-    )
-    .await
+    Ok(Some(knowledge(s, writes, message)))
 }
 
 /// The writes for one hook: `hooks/<name>/hook.toml` and its script.
@@ -1136,36 +1166,47 @@ pub(crate) async fn bring_all_hooks(
         Ok(snap) => snap,
         Err(e) => return e.into_response(),
     };
+    match plan_bring_hooks(&s, &snap, None) {
+        Err(m) => refuse(&headers, m),
+        Ok(None) => change::respond(&s, &headers, &Outcome::Unchanged, "/hooks").await,
+        Ok(Some(plan)) => {
+            commit(
+                &s,
+                &headers,
+                &f.csrf,
+                vec![plan],
+                &with_done("/hooks", "hook"),
+            )
+            .await
+        }
+    }
+}
+
+/// Plans bringing the hooks that can come in under their suggested names, as one commit:
+/// every one, or only the one called `name`. `Ok(None)`: nothing to bring. Shared by the
+/// page's Bring all and the CLI.
+pub(crate) fn plan_bring_hooks(
+    s: &AppState,
+    snap: &Snapshot,
+    name: Option<&str>,
+) -> Result<Option<Plan>, String> {
     let mut writes = Vec::new();
     let mut count = 0;
     let machine = s.this_machine();
-    for hook in snap
-        .outside
-        .hooks
-        .iter()
-        .filter(|h| !h.kept && hook_blocked(h, &machine).is_none())
-    {
-        match hook_writes(&snap, hook, &hook.name, &machine) {
-            Ok(w) => writes.extend(w),
-            Err(m) => return refuse(&headers, m),
-        }
+    for hook in snap.outside.hooks.iter().filter(|h| {
+        !h.kept && hook_blocked(h, &machine).is_none() && name.is_none_or(|n| h.name == n)
+    }) {
+        writes.extend(hook_writes(snap, hook, &hook.name, &machine)?);
         count += 1;
     }
     if writes.is_empty() {
-        return change::respond(&s, &headers, &Outcome::Unchanged, "/hooks").await;
+        return Ok(None);
     }
     let message = format!(
         "Bring {} into Mixtape",
         plural(count, "hook from this machine", "hooks from this machine")
     );
-    commit(
-        &s,
-        &headers,
-        &f.csrf,
-        vec![knowledge(&s, writes, message)],
-        &with_done("/hooks", "hook"),
-    )
-    .await
+    Ok(Some(knowledge(s, writes, message)))
 }
 
 /// Plans removing one hook's folder from its store repo (knowledge for global, the

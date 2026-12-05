@@ -2530,3 +2530,64 @@ background, and under background sync a clean skill turns on and off without a t
   delegation page tests in `crates/mixtape-web/src/delegation.rs`,
   `e2e/journeys/distribute/background-sync.spec.mjs` (opens Live sync's (i)),
   `e2e/journeys/a11y/` and the visual baselines.
+
+## 0098 · 2026-12-04 · Full CLI parity and built-in mixtape agent skill
+Everything the hub's pages change can now be changed from a terminal, and every paired
+machine gives its agents a skill that says to change the owner's setup on the hub, not in
+the local copies.
+- **One set of operations, three front ends.** The pages, the built-in MCP server and the
+  new CLI API (`/api/admin/*`, `crates/mixtape-web/src/admin_api.rs`) call the same
+  operations: skill create/edit/delete, agents and projects, Add from GitHub, updates,
+  Bring in, instructions and Claude Code's `AGENTS.md` choice, memory, hooks, MCP servers,
+  proposals and settings. Each takes a `change::Actor` (`Owner` with session and CSRF,
+  `Cli` with a `CliAuth` only `CliTokens::check` makes, `Agent` for MCP) instead of a
+  header map, which picks the commit trailer: `Mixtape-Change: hub`, `cli` (plus
+  `Mixtape-Cli-Token: <id>`, never the token) or `mcp`. No route duplicates a page's logic.
+- **What a CLI token may do.** The token (made in Settings with a fresh tap, decision
+  0038) commits, as a Save does, and the answer says what happened:
+  `{committed, sent, update, needs_passkey, reasons, hub_url, message}`. With Live sync on
+  and Send on save set, a routine change goes out as a delegated update, exactly like a
+  Save (`check_commit_provenance` now trusts `cli` beside `hub` and `auto-update`); hooks,
+  MCP servers, scripts and mixtaped builds stay outside routine scope, so they wait:
+  "Saved to hub. Open <hub>/settings to send with your passkey." The token can lock Live
+  sync (`POST /api/admin/sync/lock`). There is no route for it to unlock Live sync, enrol
+  or remove a passkey, or sign an update; the delegation and passkey ceremonies still need
+  the signed-in session. 401 without a live token, 403 on a read-only hub.
+- **MCP keys are write-only from the terminal.** `GET /api/admin/mcp/secrets` lists names;
+  `PUT …/{name}` takes the value into `Secret<T>` at once and answers with the name only;
+  nothing reads a key back. `mixtaped mcp secrets set <name>` reads it from stdin or a
+  prompt with echo off and refuses a value given as an argument. Unlike the MCP page, the
+  CLI API doesn't ask for a per-action passkey grant (decision 0038) to set or remove a
+  key: a CLI token already took a fresh tap to make, has no session to bind a grant to,
+  and `mixtape-hub keystore` on the hub never asked for one either. The worst a stolen
+  token can do here is replace or remove a key, never disclose one; each set and remove is
+  logged with the key's name and the token's id.
+- **The commands.** `mixtaped login <hub> [token]` (token from stdin or a hidden prompt
+  when not given; `auth` stays), then `mixtaped skills list|show|add|edit|toggle|scope|
+  import|updates|remove`, `instructions list|show|set|claude-mode`, `memory list|show|set|
+  import|remove`, `hooks list|show|remove|import`, `mcp list|remove|secrets list|set|remove`,
+  `proposals list|approve|decline`, `settings show|set` and `sync status|lock`, each with
+  `--json` for the hub's answer (`crates/mixtape-client/src/cli/`). `skills add` takes a
+  folder (its text files go up with `SKILL.md`; hidden, linked, binary and oversized files
+  stay behind, said once) or `owner/repo` / a GitHub URL (Add from GitHub's checks). The
+  existing commands are unchanged.
+- **The built-in `mixtape` skill.** mixtaped carries
+  `crates/mixtape-client/assets/mixtape-skill/SKILL.md` (`include_str!`). Each pass on a
+  paired machine writes it to `~/.local/share/mixtape/builtin-skills/mixtape/SKILL.md`
+  (0444, only when missing or different, so an idle pass still writes nothing, decision
+  0042) and adds it to the plan as a Global skill, so it is linked wherever the owner's
+  skills are and `placements.toml` or this machine's switches turn it off like any other.
+  An owner's own skill named `mixtape` (Knowledge or public skills) wins and nothing is
+  written. A dry run plans the link without writing. Its link is neither "from Mixtape" nor
+  "outside" on the Machines page and is never offered under Bring in.
+- **More for agents.** The built-in MCP server gains `set_skill_agents`,
+  `add_skill_from_github` (the same checks as the page: every file against its git SHA,
+  strictly clean skills only, nothing already there replaced) and `list_proposals`; its
+  writes still commit with `Mixtape-Change: mcp` and are never sent without a tap.
+- Tests: the four in `crates/mixtape-web/src/admin_api.rs` (refusals, round trips as `cli`
+  commits, write-only keys, Live sync sending routine CLI saves but never hooks and never
+  unlocked by a token), `crates/mixtape-web/tests/core_mcp.rs` (the new tools),
+  `crates/mixtape-client/src/cli/mod.rs` (each command's call; a key never on the command
+  line or in output), `crates/mixtape-client/src/builtin.rs`,
+  `crates/mixtape-client/tests/builtin_skill.rs`, and
+  `e2e/journeys/distribute/cli-parity.spec.mjs`.

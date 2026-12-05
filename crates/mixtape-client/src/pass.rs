@@ -529,7 +529,7 @@ fn make_report(
             text: text.clone(),
         })
         .collect();
-    let mut managed = vec![paths.sources.clone()];
+    let mut managed = vec![paths.sources.clone(), paths.builtin_skills.clone()];
     managed.extend(config.adopt_roots(&paths.home));
     let shown = |(original, copy): &(PathBuf, PathBuf)| KeptCopy {
         original: display(&paths.home, original),
@@ -668,6 +668,12 @@ fn apply_release(
     );
     out.problems.extend(desired.problems.iter().cloned());
     out.typed(desired.typed.iter().cloned());
+    crate::builtin::add(
+        &paths.builtin_skills,
+        &mut desired,
+        !dry_run,
+        &mut out.problems,
+    );
     match crate::overrides::load(&paths.overrides) {
         Ok(off) => crate::overrides::apply(&off, &mut desired),
         Err(e) => out
@@ -680,7 +686,7 @@ fn apply_release(
         gateway_access(paths, config, dry_run, mcp, out);
     }
 
-    let mut roots = vec![paths.sources.clone()];
+    let mut roots = vec![paths.sources.clone(), paths.builtin_skills.clone()];
     roots.extend(config.adopt_roots(&paths.home));
     let machine = machine(paths, config, manifest, &mut out.lines);
     let plan = plan::plan_machine(&paths.home, &desired, &roots, &machine);

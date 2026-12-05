@@ -171,7 +171,13 @@ fn an_invalid_placements_file_changes_no_skill_links() {
             .collect();
         assert_eq!(
             names,
-            BTreeSet::from(["alpha".into(), "beta".into(), "gamma".into()]),
+            // mixtaped's built-in `mixtape` skill, linked by the first run, stays too.
+            BTreeSet::from([
+                "alpha".into(),
+                "beta".into(),
+                "gamma".into(),
+                "mixtape".into()
+            ]),
             "{dir}: links kept as they were"
         );
     }

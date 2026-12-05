@@ -1,6 +1,6 @@
 //! Write / propose tools for the built-in Mixtape MCP server.
 //!
-//! Every write validates input strictly, commits atomically via [`crate::change::commit_mcp`]
+//! Every write validates input strictly, commits atomically via [`crate::change::commit_as`] (as an agent, `Actor::Agent`)
 //! with the `Mixtape-Change: mcp` trailer, invalidates the hub's snapshot cache, and returns
 //! a clear next-step URL for the owner to tap their passkey once to review and send the
 //! update to all machines. No release is ever signed or stored here.
@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::AppState;
-use crate::change::{self, Apply, ChangeError, Outcome, RepoChange};
+use crate::change::{self, Actor, Apply, ChangeError, Outcome, RepoChange};
 
 use super::ToolOutcome;
 use super::read::{event_str, parse_skill_home};
@@ -48,12 +48,62 @@ fn repo_label(kind: &RepoKind) -> String {
     }
 }
 
-fn write_response(
-    s: &AppState,
-    outcome: Outcome,
-    repo_name: &str,
-    files: &[String],
-) -> ToolOutcome {
+/// What a write did: its outcome, the repo it went to and the files it wrote.
+pub(crate) struct Written {
+    pub(crate) outcome: Outcome,
+    pub(crate) repo: String,
+    pub(crate) files: Vec<String>,
+}
+
+/// Why a write was refused: a short reason for the gateway's use log (never an argument)
+/// and the sentence for whoever asked.
+pub(crate) struct Refusal {
+    pub(crate) reason: &'static str,
+    pub(crate) message: String,
+}
+
+/// The result of one write, shared by the MCP tools and the CLI's admin API.
+pub(crate) type WriteResult = Result<Written, Refusal>;
+
+fn refuse(reason: &'static str, message: impl Into<String>) -> WriteResult {
+    Err(Refusal {
+        reason,
+        message: message.into(),
+    })
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn done(outcome: Outcome, repo: &str, files: &[String]) -> WriteResult {
+    Ok(Written {
+        outcome,
+        repo: repo.to_owned(),
+        files: files.to_vec(),
+    })
+}
+
+pub(crate) fn change_refusal(e: ChangeError) -> Refusal {
+    match e {
+        ChangeError::ReadOnly => Refusal {
+            reason: "read-only hub",
+            message: "This hub is read-only.".to_owned(),
+        },
+        ChangeError::Forbidden => Refusal {
+            reason: "forbidden",
+            message: "Not authorised.".to_owned(),
+        },
+        ChangeError::Refused(message) => Refusal {
+            reason: "refused",
+            message,
+        },
+    }
+}
+
+/// An agent's answer: committed on the hub, waiting for the owner's passkey tap.
+pub(super) fn into_tool(s: &AppState, result: WriteResult) -> ToolOutcome {
+    let w = match result {
+        Ok(w) => w,
+        Err(r) => return ToolOutcome::err(r.reason, r.message),
+    };
     let origin = s
         .writer
         .as_ref()
@@ -68,10 +118,10 @@ fn write_response(
     } else {
         format!("{origin}/send/review")
     };
-    match outcome {
+    match w.outcome {
         Outcome::Committed { kinds, sha, .. } => {
             let repos: Vec<String> = if kinds.is_empty() {
-                vec![repo_name.to_owned()]
+                vec![w.repo.clone()]
             } else {
                 kinds.iter().map(repo_label).collect()
             };
@@ -80,9 +130,9 @@ fn write_response(
             );
             ToolOutcome::ok(json!({
                 "committed": true,
-                "repo": repo_name,
+                "repo": w.repo,
                 "repos": repos,
-                "files": files,
+                "files": w.files,
                 "commit_sha": sha,
                 "sent_to_machines": false,
                 "hub_url": hub_url,
@@ -92,22 +142,14 @@ fn write_response(
         }
         Outcome::Unchanged => ToolOutcome::ok(json!({
             "committed": false,
-            "repo": repo_name,
-            "files": files,
+            "repo": w.repo,
+            "files": w.files,
             "commit_sha": Value::Null,
             "sent_to_machines": false,
             "hub_url": hub_url,
             "review_url": review_url,
             "next_step": "No files changed, so nothing new was committed.",
         })),
-    }
-}
-
-fn change_err(e: ChangeError) -> ToolOutcome {
-    match e {
-        ChangeError::ReadOnly => ToolOutcome::err("read-only hub", "This hub is read-only."),
-        ChangeError::Forbidden => ToolOutcome::err("forbidden", "Not authorised."),
-        ChangeError::Refused(msg) => ToolOutcome::err("refused", msg),
     }
 }
 
@@ -188,19 +230,19 @@ fn validate_skill_files(
     Ok((skill_md, prepared))
 }
 
-pub(super) async fn upsert_skill(s: &AppState, machine: &str, args: Value) -> ToolOutcome {
+pub(crate) async fn upsert_skill(s: &AppState, actor: Actor<'_>, args: Value) -> WriteResult {
     let args: UpsertSkillArgs = match serde_json::from_value(args) {
         Ok(a) => a,
-        Err(e) => return ToolOutcome::err("invalid arguments", format!("Invalid arguments: {e}")),
+        Err(e) => return refuse("invalid arguments", format!("Invalid arguments: {e}")),
     };
     let Ok(slug) = Slug::new(args.name.trim()) else {
-        return ToolOutcome::err(
+        return refuse(
             "invalid input",
             "Skill name must be lowercase a-z, 0-9 and single hyphens.",
         );
     };
     if slug.as_str() == mixtape_harness::mcp::CLAUDE_PLUGIN {
-        return ToolOutcome::err(
+        return refuse(
             "invalid input",
             format!(
                 "The skill name {:?} is reserved for Mixtape's MCP plugin in Claude Code.",
@@ -210,17 +252,17 @@ pub(super) async fn upsert_skill(s: &AppState, machine: &str, args: Value) -> To
     }
     let home = match parse_skill_home(s, args.scope.as_deref().unwrap_or("private")) {
         Ok(h) => h,
-        Err(msg) => return ToolOutcome::err("invalid input", msg),
+        Err(msg) => return refuse("invalid input", msg),
     };
     if matches!(home, SkillHome::Public) {
-        return ToolOutcome::err(
+        return refuse(
             "refused",
             "Public skills are managed by hand after a privacy check; upsert into \"private\" or a project scope instead.",
         );
     }
     let (skill_md, extra_files) = match validate_skill_files(&args.content, &args.files) {
         Ok(v) => v,
-        Err((reason, msg)) => return ToolOutcome::err(reason, msg),
+        Err((reason, msg)) => return refuse(reason, msg),
     };
 
     let (kind, root, folder, repo_name) = match &home {
@@ -232,7 +274,7 @@ pub(super) async fn upsert_skill(s: &AppState, machine: &str, args: Value) -> To
         ),
         SkillHome::Project(p) => {
             let Some(proj) = s.sources.projects.iter().find(|x| &x.name == p) else {
-                return ToolOutcome::err("not found", "That project isn't registered.");
+                return refuse("not found", "That project isn't registered.");
             };
             (
                 RepoKind::Project(p.clone()),
@@ -282,9 +324,9 @@ pub(super) async fn upsert_skill(s: &AppState, machine: &str, args: Value) -> To
         Ok(())
     });
 
-    match change::commit_mcp(s, machine, repos, apply).await {
-        Ok(outcome) => write_response(s, outcome, &repo_name, &written_paths),
-        Err(e) => change_err(e),
+    match change::commit_as(s, actor, repos, apply).await {
+        Ok(outcome) => done(outcome, &repo_name, &written_paths),
+        Err(e) => Err(change_refusal(e)),
     }
 }
 
@@ -297,20 +339,20 @@ struct DeleteSkillArgs {
     scope: Option<String>,
 }
 
-pub(super) async fn delete_skill(s: &AppState, machine: &str, args: Value) -> ToolOutcome {
+pub(crate) async fn delete_skill(s: &AppState, actor: Actor<'_>, args: Value) -> WriteResult {
     let args: DeleteSkillArgs = match serde_json::from_value(args) {
         Ok(a) => a,
-        Err(e) => return ToolOutcome::err("invalid arguments", format!("Invalid arguments: {e}")),
+        Err(e) => return refuse("invalid arguments", format!("Invalid arguments: {e}")),
     };
     let Ok(slug) = Slug::new(args.name.trim()) else {
-        return ToolOutcome::err("invalid input", "Skill name must be a valid slug.");
+        return refuse("invalid input", "Skill name must be a valid slug.");
     };
     let home = match parse_skill_home(s, args.scope.as_deref().unwrap_or("private")) {
         Ok(h) => h,
-        Err(msg) => return ToolOutcome::err("invalid input", msg),
+        Err(msg) => return refuse("invalid input", msg),
     };
     if matches!(home, SkillHome::Public) {
-        return ToolOutcome::err(
+        return refuse(
             "refused",
             "Public skills are managed by hand after a privacy check; delete private or project skills instead.",
         );
@@ -320,9 +362,9 @@ pub(super) async fn delete_skill(s: &AppState, machine: &str, args: Value) -> To
         SkillHome::Project(p) => (format!("project:{p}"), format!(".agents/skills/{slug}")),
         SkillHome::Public => unreachable!(),
     };
-    match crate::skill_ops::delete_skills_mcp(s, machine, vec![(home, slug)]).await {
-        Ok(outcome) => write_response(s, outcome, &repo_name, &[rel]),
-        Err(e) => change_err(e),
+    match crate::skill_ops::delete_skills(s, actor, vec![(home, slug)]).await {
+        Ok(outcome) => done(outcome, &repo_name, &[rel]),
+        Err(e) => Err(change_refusal(e)),
     }
 }
 
@@ -407,26 +449,30 @@ fn parse_only_projects(
     }
 }
 
-pub(super) async fn set_skill_placement(s: &AppState, machine: &str, args: Value) -> ToolOutcome {
+pub(crate) async fn set_skill_placement(
+    s: &AppState,
+    actor: Actor<'_>,
+    args: Value,
+) -> WriteResult {
     let args: SetPlacementArgs = match serde_json::from_value(args) {
         Ok(a) => a,
-        Err(e) => return ToolOutcome::err("invalid arguments", format!("Invalid arguments: {e}")),
+        Err(e) => return refuse("invalid arguments", format!("Invalid arguments: {e}")),
     };
     if args.agents_off.is_none() && matches!(args.only_projects, OnlyProjectsUpdate::Unchanged) {
-        return ToolOutcome::err(
+        return refuse(
             "invalid input",
             "Specify `agents_off`, `only_projects`, or both.",
         );
     }
     let Ok(slug) = Slug::new(args.name.trim()) else {
-        return ToolOutcome::err("invalid input", "Skill name must be a valid slug.");
+        return refuse("invalid input", "Skill name must be a valid slug.");
     };
     let home = match parse_skill_home(s, args.scope.as_deref().unwrap_or("private")) {
         Ok(h) => h,
-        Err(msg) => return ToolOutcome::err("invalid input", msg),
+        Err(msg) => return refuse("invalid input", msg),
     };
     let Ok(snap) = s.snapshot().await else {
-        return ToolOutcome::err("snapshot failed", "Couldn't read the Mixtape store.");
+        return refuse("snapshot failed", "Couldn't read the Mixtape store.");
     };
     if !snap
         .catalog
@@ -434,18 +480,18 @@ pub(super) async fn set_skill_placement(s: &AppState, machine: &str, args: Value
         .iter()
         .any(|sk| sk.home == home && sk.name == slug)
     {
-        return ToolOutcome::err(
+        return refuse(
             "not found",
             format!("Skill {slug} was not found in scope {}.", home.key()),
         );
     }
     let agents_off = match args.agents_off.map(parse_agents_off).transpose() {
         Ok(v) => v,
-        Err(msg) => return ToolOutcome::err("invalid input", msg),
+        Err(msg) => return refuse("invalid input", msg),
     };
     let only_projects = match parse_only_projects(s, &home, args.only_projects) {
         Ok(v) => v,
-        Err(msg) => return ToolOutcome::err("invalid input", msg),
+        Err(msg) => return refuse("invalid input", msg),
     };
 
     let root = s.sources.knowledge.clone();
@@ -468,9 +514,9 @@ pub(super) async fn set_skill_placement(s: &AppState, machine: &str, args: Value
             Ok(())
         })
     });
-    match change::commit_mcp(s, machine, repos, apply).await {
-        Ok(outcome) => write_response(s, outcome, "knowledge", &[PLACEMENTS_FILE.to_owned()]),
-        Err(e) => change_err(e),
+    match change::commit_as(s, actor, repos, apply).await {
+        Ok(outcome) => done(outcome, "knowledge", &[PLACEMENTS_FILE.to_owned()]),
+        Err(e) => Err(change_refusal(e)),
     }
 }
 
@@ -710,14 +756,14 @@ fn prepare_hook(args: UpsertHookArgs) -> Result<PreparedHook, (&'static str, Str
     })
 }
 
-pub(super) async fn upsert_hook(s: &AppState, machine: &str, args: Value) -> ToolOutcome {
+pub(crate) async fn upsert_hook(s: &AppState, actor: Actor<'_>, args: Value) -> WriteResult {
     let args: UpsertHookArgs = match serde_json::from_value(args) {
         Ok(a) => a,
-        Err(e) => return ToolOutcome::err("invalid arguments", format!("Invalid arguments: {e}")),
+        Err(e) => return refuse("invalid arguments", format!("Invalid arguments: {e}")),
     };
     let hook = match prepare_hook(args) {
         Ok(h) => h,
-        Err((reason, msg)) => return ToolOutcome::err(reason, msg),
+        Err((reason, msg)) => return refuse(reason, msg),
     };
 
     let root = s.sources.knowledge.clone();
@@ -766,9 +812,9 @@ pub(super) async fn upsert_hook(s: &AppState, machine: &str, args: Value) -> Too
         library::write_tree(&root, &rel, &tree).map_err(|e| format!("{e}."))?;
         Ok(())
     });
-    match change::commit_mcp(s, machine, repos, apply).await {
-        Ok(outcome) => write_response(s, outcome, "knowledge", &files),
-        Err(e) => change_err(e),
+    match change::commit_as(s, actor, repos, apply).await {
+        Ok(outcome) => done(outcome, "knowledge", &files),
+        Err(e) => Err(change_refusal(e)),
     }
 }
 
@@ -783,10 +829,10 @@ struct UpsertInstructionArgs {
     content: String,
 }
 
-pub(super) async fn upsert_instruction(s: &AppState, machine: &str, args: Value) -> ToolOutcome {
+pub(crate) async fn upsert_instruction(s: &AppState, actor: Actor<'_>, args: Value) -> WriteResult {
     let args: UpsertInstructionArgs = match serde_json::from_value(args) {
         Ok(a) => a,
-        Err(e) => return ToolOutcome::err("invalid arguments", format!("Invalid arguments: {e}")),
+        Err(e) => return refuse("invalid arguments", format!("Invalid arguments: {e}")),
     };
     let scope_raw = args.scope.as_deref().map_or("global", str::trim);
     let file = args
@@ -797,15 +843,15 @@ pub(super) async fn upsert_instruction(s: &AppState, machine: &str, args: Value)
         .unwrap_or("AGENTS.md");
     let content = match mixtape_core::catalog::edit::prepare(&args.content, false) {
         Ok(c) => c,
-        Err(e) => return ToolOutcome::err("invalid input", format!("Invalid content: {e}.")),
+        Err(e) => return refuse("invalid input", format!("Invalid content: {e}.")),
     };
     if let Err((reason, msg)) = check_no_secrets(file, &content) {
-        return ToolOutcome::err(reason, msg);
+        return refuse(reason, msg);
     }
     let (kind, root, file_name, repo_name, message) =
         if scope_raw.is_empty() || scope_raw.eq_ignore_ascii_case("global") {
             if file != "AGENTS.md" {
-                return ToolOutcome::err(
+                return refuse(
                     "invalid input",
                     "Global instructions only support AGENTS.md.",
                 );
@@ -819,19 +865,19 @@ pub(super) async fn upsert_instruction(s: &AppState, machine: &str, args: Value)
             )
         } else {
             let Ok(slug) = Slug::new(scope_raw) else {
-                return ToolOutcome::err(
+                return refuse(
                     "invalid input",
                     "Scope must be \"global\" or a registered project slug.",
                 );
             };
             if !matches!(file, "AGENTS.md" | "CLAUDE.md") {
-                return ToolOutcome::err(
+                return refuse(
                     "invalid input",
                     "Project instruction file must be AGENTS.md or CLAUDE.md.",
                 );
             }
             let Some(proj) = s.sources.projects.iter().find(|p| p.name == slug) else {
-                return ToolOutcome::err(
+                return refuse(
                     "not found",
                     format!("Project {slug} is not registered on this hub."),
                 );
@@ -855,9 +901,9 @@ pub(super) async fn upsert_instruction(s: &AppState, machine: &str, args: Value)
     let apply: Apply = Box::new(move || {
         library::write_file(&root, &rel, content.as_bytes()).map_err(|e| format!("{e}."))
     });
-    match change::commit_mcp(s, machine, repos, apply).await {
-        Ok(outcome) => write_response(s, outcome, &repo_name, &[file_name]),
-        Err(e) => change_err(e),
+    match change::commit_as(s, actor, repos, apply).await {
+        Ok(outcome) => done(outcome, &repo_name, &[file_name]),
+        Err(e) => Err(change_refusal(e)),
     }
 }
 
@@ -914,26 +960,26 @@ fn resolve_memory_path(raw: &str) -> Result<String, String> {
     Ok(rel)
 }
 
-pub(super) async fn upsert_memory(s: &AppState, machine: &str, args: Value) -> ToolOutcome {
+pub(crate) async fn upsert_memory(s: &AppState, actor: Actor<'_>, args: Value) -> WriteResult {
     let args: UpsertMemoryArgs = match serde_json::from_value(args) {
         Ok(a) => a,
-        Err(e) => return ToolOutcome::err("invalid arguments", format!("Invalid arguments: {e}")),
+        Err(e) => return refuse("invalid arguments", format!("Invalid arguments: {e}")),
     };
     let rel = match resolve_memory_path(&args.name) {
         Ok(r) => r,
-        Err(msg) => return ToolOutcome::err("invalid input", msg),
+        Err(msg) => return refuse("invalid input", msg),
     };
     let content = match mixtape_core::catalog::edit::prepare(&args.content, true) {
         Ok(c) => c,
         Err(e) => {
-            return ToolOutcome::err("invalid input", format!("Invalid memory content: {e}."));
+            return refuse("invalid input", format!("Invalid memory content: {e}."));
         }
     };
     if content.len() as u64 > MAX_FILE_BYTES {
-        return ToolOutcome::err("invalid input", "Memory note exceeds 256 KiB.");
+        return refuse("invalid input", "Memory note exceeds 256 KiB.");
     }
     if let Err((reason, msg)) = check_no_secrets(&rel, &content) {
-        return ToolOutcome::err(reason, msg);
+        return refuse(reason, msg);
     }
     let root = s.sources.knowledge.clone();
     let existed = root.join(&rel).exists();
@@ -956,8 +1002,107 @@ pub(super) async fn upsert_memory(s: &AppState, machine: &str, args: Value) -> T
     let apply: Apply = Box::new(move || {
         library::write_file(&root, &rel_for_apply, content.as_bytes()).map_err(|e| format!("{e}."))
     });
-    match change::commit_mcp(s, machine, repos, apply).await {
-        Ok(outcome) => write_response(s, outcome, "knowledge", &[rel]),
-        Err(e) => change_err(e),
+    match change::commit_as(s, actor, repos, apply).await {
+        Ok(outcome) => done(outcome, "knowledge", &[rel]),
+        Err(e) => Err(change_refusal(e)),
+    }
+}
+
+// ---------------------------------------------------------------- set_skill_agents
+
+#[derive(Deserialize)]
+struct SetAgentsArgs {
+    name: String,
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    agent: Option<String>,
+    on: bool,
+}
+
+pub(crate) async fn set_skill_agents(s: &AppState, actor: Actor<'_>, args: Value) -> WriteResult {
+    let args: SetAgentsArgs = match serde_json::from_value(args) {
+        Ok(a) => a,
+        Err(e) => return refuse("invalid arguments", format!("Invalid arguments: {e}")),
+    };
+    let Ok(slug) = Slug::new(args.name.trim()) else {
+        return refuse("invalid input", "Skill name must be a valid slug.");
+    };
+    let home = match parse_skill_home(s, args.scope.as_deref().unwrap_or("private")) {
+        Ok(h) => h,
+        Err(msg) => return refuse("invalid input", msg),
+    };
+    let agent = match args.agent.as_deref().map(str::trim) {
+        None | Some("" | "all") => None,
+        Some(id) => match id.parse::<HarnessKind>().ok().filter(|k| !k.is_host()) {
+            Some(k) => Some(k),
+            None => return refuse("invalid input", format!("Unknown agent {id:?}.")),
+        },
+    };
+    let Ok(snap) = s.snapshot().await else {
+        return refuse("snapshot failed", "Couldn't read the Mixtape store.");
+    };
+    if !snap
+        .catalog
+        .skills
+        .iter()
+        .any(|k| k.home == home && k.name == slug)
+    {
+        return refuse(
+            "not found",
+            format!("Skill {slug} was not found in scope {}.", home.key()),
+        );
+    }
+    match crate::skills_place::set_agents(s, actor, vec![(home, slug)], agent, args.on).await {
+        Ok(outcome) => done(outcome, "knowledge", &[PLACEMENTS_FILE.to_owned()]),
+        Err(e) => Err(change_refusal(e)),
+    }
+}
+
+// ---------------------------------------------------------------- add_skill_from_github
+
+#[derive(Deserialize)]
+struct FromGithubArgs {
+    repo: String,
+    #[serde(default)]
+    git_ref: Option<String>,
+    #[serde(default)]
+    target: Option<String>,
+    #[serde(default)]
+    names: Vec<String>,
+}
+
+pub(crate) async fn add_skill_from_github(
+    s: &AppState,
+    actor: Actor<'_>,
+    args: Value,
+) -> WriteResult {
+    let args: FromGithubArgs = match serde_json::from_value(args) {
+        Ok(a) => a,
+        Err(e) => return refuse("invalid arguments", format!("Invalid arguments: {e}")),
+    };
+    let target = args
+        .target
+        .as_deref()
+        .unwrap_or("private")
+        .trim()
+        .to_owned();
+    let result = crate::updates::discover::install_named(
+        s,
+        actor,
+        &args.repo,
+        args.git_ref.as_deref(),
+        &target,
+        &args.names,
+    )
+    .await;
+    let repo = if target.is_empty() || target == "private" || target == "global" {
+        "knowledge".to_owned()
+    } else {
+        format!("project:{target}")
+    };
+    match result {
+        Ok((outcome, names)) => done(outcome, &repo, &names),
+        Err(e) => Err(change_refusal(e)),
     }
 }
