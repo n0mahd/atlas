@@ -25,6 +25,7 @@ const ROOTS: &[&str] = &[
     "site/",
     "assets/",
     "e2e/",
+    "desktop/",
 ];
 
 const STRATEGY_SECTIONS: &[&str] = &[

@@ -1,0 +1,400 @@
+//! The Tauri side: the window's commands, the tray icon and its menu, and closing the
+//! window to the tray. Every command that runs something runs off the main thread.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::image::Image;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent, Wry};
+use tauri_plugin_opener::OpenerExt;
+
+use crate::pairing::{self, PairInput};
+use crate::process::{self, RunOutput};
+use crate::setup::{self, HubSetup};
+use crate::status::{self, Files, Snapshot, Status};
+use crate::{agents, services};
+
+/// How long each mixtaped command may take.
+const PAIR_LIMIT: Duration = Duration::from_secs(60);
+const RUN_LIMIT: Duration = Duration::from_secs(300);
+const STATUS_LIMIT: Duration = Duration::from_secs(120);
+/// How often the tray rereads mixtaped's files (a few small reads, no processes).
+const TRAY_POLL: Duration = Duration::from_secs(15);
+/// The event the window listens for to fetch the status again.
+const STATUS_CHANGED: &str = "status-changed";
+
+/// What every command shares.
+#[derive(Debug)]
+pub struct Shared {
+    home: PathBuf,
+    files: Files,
+    syncing: AtomicBool,
+}
+
+impl Shared {
+    fn snapshot(&self) -> Snapshot {
+        Snapshot::read(&self.files)
+    }
+
+    fn mixtaped(&self) -> Option<PathBuf> {
+        process::find_tool(&self.home, "mixtaped")
+    }
+
+    fn status(&self) -> Status {
+        let snap = self.snapshot();
+        let mixtaped = self.mixtaped();
+        let version = mixtaped.as_ref().and_then(|m| {
+            let out = process::run(m, &["--version"], Duration::from_secs(5), &[]);
+            out.ok.then(|| out.text.trim().to_owned())
+        });
+        snap.status(
+            self.syncing.load(Ordering::SeqCst),
+            agents::detect(&self.home),
+            version,
+            mixtaped.is_some(),
+            services::check(&self.home),
+        )
+    }
+
+    /// Runs mixtaped with the token blanked out of what it prints.
+    fn run_mixtaped(&self, args: &[&str], limit: Duration) -> RunOutput {
+        let Some(bin) = self.mixtaped() else {
+            return RunOutput::failed(
+                "mixtaped isn't installed for this login. Run the hub's install command in a terminal first.",
+            );
+        };
+        let snap = self.snapshot();
+        let token = snap.token().unwrap_or_default().to_owned();
+        let out = process::run(&bin, args, limit, &[&token]);
+        // Pairing writes a new token; blank that one too.
+        let after = self.snapshot();
+        match after.token() {
+            Some(t) if t != token => RunOutput {
+                text: process::clean(&out.text, &[t]),
+                ..out
+            },
+            _ => out,
+        }
+    }
+}
+
+type Handles = Arc<Shared>;
+
+/// The tray menu items whose text or state changes.
+struct TrayItems {
+    status: MenuItem<Wry>,
+    hub: MenuItem<Wry>,
+    sync: MenuItem<Wry>,
+    last: Mutex<String>,
+}
+
+/// Pairing's two steps, for the window.
+#[derive(Clone, Debug, Serialize)]
+pub struct PairResult {
+    pub pair: RunOutput,
+    pub first_run: Option<RunOutput>,
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_status(shared: State<'_, Handles>) -> Result<Status, String> {
+    let s = Arc::clone(&shared);
+    blocking(move || s.status()).await
+}
+
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values.
+fn parse_pair_input(text: String) -> Result<PairInput, String> {
+    pairing::parse_command(&text)
+}
+
+#[tauri::command]
+async fn pair_machine(
+    app: AppHandle,
+    shared: State<'_, Handles>,
+    hub: String,
+    code: String,
+    machine: String,
+) -> Result<PairResult, String> {
+    let input = pairing::pair_input(&hub, &code)?;
+    let machine = pairing::machine_name(&machine)?;
+    let s = Arc::clone(&shared);
+    if s.syncing.swap(true, Ordering::SeqCst) {
+        return Err("A sync is running. Try again when it finishes.".to_owned());
+    }
+    let result = blocking(move || {
+        let mut args = vec!["pair", input.hub.as_str(), input.code.as_str()];
+        if let Some(m) = &machine {
+            args.extend(["--machine", m.as_str()]);
+        }
+        let pair = s.run_mixtaped(&args, PAIR_LIMIT);
+        let first_run = pair
+            .ok
+            .then(|| s.run_mixtaped(&["run", "--summary"], RUN_LIMIT));
+        s.syncing.store(false, Ordering::SeqCst);
+        PairResult { pair, first_run }
+    })
+    .await;
+    shared.syncing.store(false, Ordering::SeqCst);
+    changed(&app);
+    result
+}
+
+#[tauri::command]
+async fn sync_now(app: AppHandle) -> Result<RunOutput, String> {
+    blocking(move || run_sync(&app)).await
+}
+
+/// One pass, from the window or the tray; a second press while one runs waits for nothing.
+fn run_sync(app: &AppHandle) -> RunOutput {
+    let shared = app.state::<Handles>().inner().clone();
+    if shared.syncing.swap(true, Ordering::SeqCst) {
+        return RunOutput::failed("A sync is already running.");
+    }
+    changed(app);
+    let out = shared.run_mixtaped(&["run", "--summary"], RUN_LIMIT);
+    shared.syncing.store(false, Ordering::SeqCst);
+    changed(app);
+    let _ = app.emit("sync-finished", &out);
+    out
+}
+
+#[tauri::command]
+async fn cli_status(shared: State<'_, Handles>) -> Result<RunOutput, String> {
+    let s = Arc::clone(&shared);
+    blocking(move || s.run_mixtaped(&["status"], STATUS_LIMIT)).await
+}
+
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values.
+fn open_hub(app: AppHandle, shared: State<'_, Handles>) -> Result<(), String> {
+    let url = shared
+        .snapshot()
+        .hub_url()
+        .ok_or("This machine isn't paired with a hub yet.")?;
+    open_in_browser(&app, &url)
+}
+
+#[tauri::command]
+async fn open_local_mixtape(shared: State<'_, Handles>) -> Result<(), String> {
+    let s = Arc::clone(&shared);
+    blocking(move || local_mixtape(&s)).await?
+}
+
+/// Starts `mixtaped ui`, which opens Local Mixtape in the system browser and serves it for
+/// up to an hour. Waits a moment only to report a quick failure.
+fn local_mixtape(shared: &Shared) -> Result<(), String> {
+    let bin = shared
+        .mixtaped()
+        .ok_or("mixtaped isn't installed for this login.")?;
+    let token = shared.snapshot().token().unwrap_or_default().to_owned();
+    let mut child = std::process::Command::new(bin)
+        .arg("ui")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Couldn't start mixtaped ui: {e}"))?;
+    let stderr = child.stderr.take();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(mut e) = stderr {
+            let _ = std::io::Read::read_to_string(&mut e, &mut text);
+        }
+        let ok = child.wait().is_ok_and(|s| s.success());
+        let _ = tx.send((ok, text));
+    });
+    match rx.recv_timeout(Duration::from_millis(1500)) {
+        Ok((false, text)) => Err(process::clean(text.trim(), &[&token])),
+        _ => Ok(()),
+    }
+}
+
+#[tauri::command]
+async fn hub_setup_checks(shared: State<'_, Handles>) -> Result<HubSetup, String> {
+    let s = Arc::clone(&shared);
+    blocking(move || setup::check(&s.home)).await
+}
+
+#[tauri::command]
+async fn open_hub_first_run(app: AppHandle, shared: State<'_, Handles>) -> Result<(), String> {
+    let s = Arc::clone(&shared);
+    let link = blocking(move || setup::first_run_link(&s.home)).await??;
+    open_in_browser(&app, &link)
+}
+
+/// Opens a hub address in the system browser, where passkeys work; never in this window.
+fn open_in_browser(app: &AppHandle, url: &str) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("Only https addresses open from here.".to_owned());
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| format!("Couldn't open the browser: {e}"))
+}
+
+/// Tells the window and the tray that something changed.
+fn changed(app: &AppHandle) {
+    refresh_tray(app);
+    let _ = app.emit(STATUS_CHANGED, ());
+}
+
+fn show_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+fn refresh_tray(app: &AppHandle) {
+    let (Some(items), Some(tray)) = (app.try_state::<TrayItems>(), app.tray_by_id("main")) else {
+        return;
+    };
+    let shared = app.state::<Handles>();
+    let snap = shared.snapshot();
+    let syncing = shared.syncing.load(Ordering::SeqCst);
+    let headline = snap.headline(syncing);
+    let hub = snap.hub_url();
+    let host = hub.as_deref().map(status::display_host);
+    let machine = snap.pairing.as_ref().map(|p| p.machine.clone());
+    let key = format!("{headline}|{host:?}|{machine:?}|{syncing}");
+    let mut last = items
+        .last
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *last == key {
+        return;
+    }
+    *last = key;
+    let _ = items.status.set_text(&headline);
+    let _ = items.hub.set_enabled(hub.is_some());
+    let _ = items.sync.set_enabled(snap.paired() && !syncing);
+    let _ = items
+        .sync
+        .set_text(if syncing { "Syncing…" } else { "Sync now" });
+    let _ = tray.set_tooltip(Some(status::tooltip(
+        &headline,
+        machine.as_deref(),
+        host.as_deref(),
+    )));
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let status = MenuItem::with_id(app, "status", "Mixtape", false, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open dashboard", true, None::<&str>)?;
+    let hub = MenuItem::with_id(app, "hub", "Open hub in browser", false, None::<&str>)?;
+    let local = MenuItem::with_id(app, "local", "Open Local Mixtape", true, None::<&str>)?;
+    let sync = MenuItem::with_id(app, "sync", "Sync now", false, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Mixtape", true, None::<&str>)?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &status,
+            &PredefinedMenuItem::separator(app)?,
+            &open,
+            &hub,
+            &local,
+            &sync,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
+    )?;
+    TrayIconBuilder::with_id("main")
+        .icon(Image::from_bytes(include_bytes!("../icons/tray.png"))?)
+        .tooltip("Mixtape")
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_window(app),
+            "hub" => {
+                let url = app.state::<Handles>().snapshot().hub_url();
+                if let Some(url) = url {
+                    let _ = open_in_browser(app, &url);
+                }
+            }
+            "local" => {
+                let shared = app.state::<Handles>().inner().clone();
+                std::thread::spawn(move || {
+                    let _ = local_mixtape(&shared);
+                });
+            }
+            "sync" => {
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    let _ = run_sync(&app);
+                });
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .build(app)?;
+    app.manage(TrayItems {
+        status,
+        hub,
+        sync,
+        last: Mutex::new(String::new()),
+    });
+    refresh_tray(app);
+    Ok(())
+}
+
+/// Starts the app.
+///
+/// # Panics
+/// When there is no home folder, or Tauri can't start (no display, say).
+pub fn run() {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .expect("HOME is set");
+    let shared: Handles = Arc::new(Shared {
+        files: Files::new(&home),
+        home,
+        syncing: AtomicBool::new(false),
+    });
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .manage(shared)
+        .invoke_handler(tauri::generate_handler![
+            get_status,
+            parse_pair_input,
+            pair_machine,
+            sync_now,
+            cli_status,
+            open_hub,
+            open_local_mixtape,
+            hub_setup_checks,
+            open_hub_first_run,
+        ])
+        .setup(|app| {
+            build_tray(app.handle())?;
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(TRAY_POLL);
+                    refresh_tray(&handle);
+                }
+            });
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the window keeps Mixtape in the tray; Quit is in the tray's menu.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("Mixtape's window to start");
+}

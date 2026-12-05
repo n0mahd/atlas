@@ -100,3 +100,14 @@ extra text behind an intentional expand or click.
   skipped where its script isn't, skills outside Mixtape) is never red.
 - Words for non-technical owners: changes reach machines as "updates", never "releases"; Save
   sends them with one passkey tap (decision 0022).
+
+## Desktop app
+The tray app (`desktop/ui/`) is one ~480×680 window in the same Tactile Studio look: the 3px
+trim, the mark and `MIXTAPE` wordmark in its header, sheets, wells and keys, the System /
+Light / Dark switch, and the hub's tokens (repeated in `desktop/ui/app.css`). Its light is
+about this machine, not the hub's sync mode, so it never says Live or Locked: **Synced**
+(emerald), **Syncing** (cyan, blinking), **Waiting** (amber: paired, no update yet),
+**Attention** (red: a fault to fix here) and **Not paired** (grey), always beside its word.
+The tray menu leads with the same line ("Synced · Update 14"). The Attention card follows
+decision 0089: faults in red with `!`, notes such as Claude Code notes to bring in muted
+with `i`. Anything that needs a passkey opens in the system browser.

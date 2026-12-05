@@ -1,0 +1,404 @@
+// Mixtape desktop window. Every fact comes from the Rust side's commands; every string
+// from mixtaped or this machine is set with textContent, never parsed as HTML.
+"use strict";
+
+(function () {
+  var tauri = window.__TAURI__;
+  var invoke = tauri.core.invoke;
+  var listen = tauri.event.listen;
+
+  var POLL_MS = 15000;
+  var status = null;
+  var onboardingForced = false;
+  var pairBusy = false;
+  var parsed = null;
+
+  function $(id) { return document.getElementById(id); }
+  function show(el, on) { el.hidden = !on; }
+  function text(el, value) { el.textContent = value == null ? "" : String(value); }
+
+  // ---------------------------------------------------------------- theme
+  function applyTheme(choice) {
+    if (choice === "light" || choice === "dark") {
+      document.documentElement.setAttribute("data-theme", choice);
+    } else {
+      document.documentElement.removeAttribute("data-theme");
+      choice = "system";
+    }
+    try { localStorage.setItem("mixtape-theme", choice); } catch (e) { /* none */ }
+    document.querySelectorAll("[data-theme-choice]").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-theme-choice") === choice ? "true" : "false");
+    });
+  }
+  function initTheme() {
+    var choice = "system";
+    try { choice = localStorage.getItem("mixtape-theme") || "system"; } catch (e) { /* none */ }
+    applyTheme(choice);
+    document.querySelectorAll("[data-theme-choice]").forEach(function (b) {
+      b.addEventListener("click", function () { applyTheme(b.getAttribute("data-theme-choice")); });
+    });
+  }
+
+  // ---------------------------------------------------------------- helpers
+  var toastTimer = null;
+  function toast(message) {
+    var el = $("toast");
+    text(el, message);
+    show(el, true);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { show(el, false); }, 8000);
+  }
+  function errorText(e) { return typeof e === "string" ? e : (e && e.message) || "Something went wrong."; }
+
+  function ago(seconds) {
+    if (!seconds) return "Never";
+    var diff = Math.max(0, Math.round(Date.now() / 1000 - seconds));
+    if (diff < 45) return "Just now";
+    if (diff < 3600) return Math.round(diff / 60) + " min ago";
+    if (diff < 86400) return Math.round(diff / 3600) + " h ago";
+    var d = new Date(seconds * 1000);
+    return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  }
+
+  function serviceLine(el, state, onWord) {
+    el.className = "";
+    var words = {
+      "active": [onWord, "state-on"],
+      "inactive": ["Off", "state-off"],
+      "failed": ["Failed", "state-bad"],
+      "missing": ["Not set up", "state-off"],
+      "unknown": ["Unknown", ""]
+    };
+    var w = words[state] || words.unknown;
+    text(el, w[0]);
+    if (w[1]) el.className = w[1];
+  }
+
+  function busy(button, on, label) {
+    button.disabled = on;
+    button.classList.toggle("busy", on);
+    var l = button.querySelector(".label-text");
+    if (l && label) text(l, label);
+  }
+
+  function output(wrap, pre, summaryText, result) {
+    text(pre, (result && result.text) ? result.text.trim() || "(no output)" : "(no output)");
+    wrap.classList.toggle("failed", !!(result && !result.ok));
+    var summary = wrap.querySelector("summary");
+    if (summary && summaryText) text(summary, summaryText);
+    show(wrap, true);
+  }
+
+  // ---------------------------------------------------------------- status
+  function render(s) {
+    status = s;
+    var led = $("led");
+    led.setAttribute("data-led", s.led);
+    text($("led-word"), ledWord(s.led));
+    led.title = s.headline;
+    text($("who-sub"), s.paired && s.machine_name
+      ? s.machine_name + (s.hub_host ? " · " + s.hub_host : "")
+      : "This machine");
+
+    var onboarding = !s.paired || onboardingForced;
+    show($("onboarding"), onboarding);
+    show($("dashboard"), !onboarding);
+    show($("no-mixtaped"), !s.mixtaped_found);
+    show($("to-dashboard"), s.paired && onboardingForced);
+    updatePairButton();
+    if (!onboarding) renderDashboard(s);
+  }
+
+  function ledWord(led) {
+    return {
+      "synced": "Synced", "syncing": "Syncing", "waiting": "Waiting",
+      "attention": "Attention", "not-paired": "Not paired"
+    }[led] || led;
+  }
+
+  function renderDashboard(s) {
+    text($("dash-update"), s.applied_update != null ? "Update " + s.applied_update : "No update yet");
+    text($("dash-hub"), s.hub_host || "—");
+    $("dash-hub").title = s.hub_url || "";
+    text($("dash-last-ok"), ago(s.last_ok_at));
+    text($("dash-last-change"), ago(s.last_change_at));
+    serviceLine($("dash-timer"), s.services.timer, "Every minute");
+    serviceLine($("dash-wake"), s.services.wake, "On");
+    text($("dash-version"), s.mixtaped_version ? s.mixtaped_version.replace(/^mixtaped\s+/, "") : (s.mixtaped_found ? "—" : "Not installed"));
+
+    var syncing = s.led === "syncing";
+    busy($("sync-go"), syncing || !s.mixtaped_found, syncing ? "Syncing…" : "Sync now");
+    $("act-hub").disabled = !s.hub_url;
+    $("act-local").disabled = !s.mixtaped_found;
+    $("act-cli").disabled = !s.mixtaped_found;
+
+    var list = $("problems");
+    list.textContent = "";
+    s.problems.forEach(function (p) {
+      var li = document.createElement("li");
+      li.className = p.fault ? "fault" : "note";
+      var icon = document.createElement("span");
+      icon.className = "icon";
+      icon.setAttribute("aria-hidden", "true");
+      text(icon, p.fault ? "!" : "i");
+      var body = document.createElement("span");
+      text(body, p.text);
+      li.appendChild(icon);
+      li.appendChild(body);
+      list.appendChild(li);
+    });
+    text($("attention-count"), s.problems.length);
+    show($("attention"), s.problems.length > 0);
+
+    var agents = $("agents");
+    agents.textContent = "";
+    s.agents.forEach(function (a) {
+      var li = document.createElement("li");
+      if (a.host) li.className = "host";
+      text(li, a.name);
+      var where = document.createElement("span");
+      where.className = "where";
+      text(where, "~/" + a.marker);
+      li.appendChild(where);
+      agents.appendChild(li);
+    });
+    text($("agents-count"), s.agents.length);
+    show($("agents-empty"), s.agents.length === 0);
+  }
+
+  var refreshing = false;
+  function refresh() {
+    if (refreshing) return Promise.resolve();
+    refreshing = true;
+    return invoke("get_status").then(render, function (e) { toast(errorText(e)); })
+      .then(function () { refreshing = false; }, function () { refreshing = false; });
+  }
+
+  // ---------------------------------------------------------------- onboarding
+  function choosePath(path) {
+    show($("choices"), !path);
+    show($("path-pair"), path === "pair");
+    show($("path-hub"), path === "hub");
+    if (path === "pair") $("pair-command").focus();
+    if (path === "hub") checkHub();
+  }
+
+  function setParse(ok, nodes) {
+    var el = $("pair-parse");
+    el.textContent = "";
+    el.classList.toggle("bad", !ok);
+    nodes.forEach(function (n) { el.appendChild(n); });
+  }
+  function chip(label, value) {
+    var c = document.createElement("span");
+    c.className = "chip";
+    var b = document.createElement("b");
+    text(b, label);
+    c.appendChild(b);
+    c.appendChild(document.createTextNode(value));
+    return c;
+  }
+
+  var parseSeq = 0;
+  function parseCommand() {
+    var line = $("pair-command").value;
+    var seq = ++parseSeq;
+    if (!line.trim()) {
+      parsed = null;
+      setParse(true, []);
+      updatePairButton();
+      return;
+    }
+    invoke("parse_pair_input", { text: line }).then(function (p) {
+      if (seq !== parseSeq) return;
+      parsed = p;
+      setParse(true, [chip("Hub", p.hub), chip("Code", p.code)]);
+      updatePairButton();
+    }, function (e) {
+      if (seq !== parseSeq) return;
+      parsed = null;
+      setParse(false, [document.createTextNode(errorText(e))]);
+      updatePairButton();
+    });
+  }
+
+  function pairFields() {
+    if (parsed && $("pair-command").value.trim()) return { hub: parsed.hub, code: parsed.code };
+    var hub = $("pair-hub").value.trim();
+    var code = $("pair-code").value.trim();
+    return hub && code ? { hub: hub, code: code } : null;
+  }
+
+  function updatePairButton() {
+    var ready = !!pairFields() && !pairBusy && !!(status && status.mixtaped_found);
+    $("pair-go").disabled = !ready;
+  }
+
+  function stepState(step, state) {
+    var li = document.querySelector('#pair-progress [data-step="' + step + '"]');
+    if (state) li.setAttribute("data-state", state); else li.removeAttribute("data-state");
+  }
+
+  function pair() {
+    var f = pairFields();
+    if (!f) return;
+    pairBusy = true;
+    updatePairButton();
+    show($("pair-progress"), true);
+    show($("pair-output-wrap"), false);
+    stepState("pair", "running");
+    stepState("run", null);
+    invoke("pair_machine", { hub: f.hub, code: f.code, machine: $("pair-machine").value })
+      .then(function (r) {
+        stepState("pair", r.pair.ok ? "done" : "failed");
+        if (!r.pair.ok) {
+          output($("pair-output-wrap"), $("pair-output"), "Why pairing failed", r.pair);
+          $("pair-output-wrap").open = true;
+          return;
+        }
+        stepState("run", r.first_run && r.first_run.ok ? "done" : "failed");
+        var log = r.pair.text.trim() + "\n\n" + (r.first_run ? r.first_run.text.trim() : "");
+        output($("pair-output-wrap"), $("pair-output"), "Output", { ok: r.first_run && r.first_run.ok, text: log });
+        onboardingForced = false;
+        return refresh();
+      }, function (e) {
+        stepState("pair", "failed");
+        toast(errorText(e));
+      })
+      .then(function () { pairBusy = false; updatePairButton(); });
+  }
+
+  function checkItem(ok, what, why) {
+    var li = document.createElement("li");
+    li.setAttribute("data-ok", ok ? "yes" : "no");
+    var w = document.createElement("span");
+    w.className = "what";
+    text(w, what);
+    li.appendChild(w);
+    if (why) {
+      var y = document.createElement("span");
+      y.className = "why";
+      text(y, why);
+      li.appendChild(y);
+    }
+    return li;
+  }
+
+  function checkHub() {
+    var list = $("hub-checks");
+    list.textContent = "";
+    list.appendChild(checkItem(false, "Checking this machine…"));
+    return invoke("hub_setup_checks").then(function (h) {
+      list.textContent = "";
+      if (!h.os_supported) {
+        list.appendChild(checkItem(false, "The hub runs on Linux", "Set it up on a Linux machine that is usually on, then pair this one."));
+      }
+      list.appendChild(checkItem(h.tailscale_installed && h.tailscale_running,
+        h.tailscale_running ? "Tailscale is running" : (h.tailscale_installed ? "Tailscale isn't connected" : "Tailscale isn't installed"),
+        h.tailscale_name ? "This machine is " + h.tailscale_name : "Install Tailscale and turn on HTTPS certificates in its admin console."));
+      list.appendChild(checkItem(h.hub_installed, h.hub_installed ? "mixtape-hub is installed" : "mixtape-hub isn't installed yet"));
+      if (h.hub_installed) {
+        list.appendChild(checkItem(h.hub_service === "active",
+          h.hub_service === "active" ? "The hub is running" : "The hub isn't running",
+          h.hub_url || "No public_url in ~/.config/mixtape/hub.toml"));
+      }
+      text($("hub-install-command"), h.install_command);
+      show($("hub-install"), h.os_supported && !h.hub_installed);
+      show($("hub-firstrun"), h.hub_installed && !!h.hub_url);
+    }, function (e) {
+      list.textContent = "";
+      toast(errorText(e));
+    });
+  }
+
+  function copy(value, button) {
+    var done = function () {
+      var old = button.textContent;
+      text(button, "Copied");
+      setTimeout(function () { text(button, old); }, 1500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(value).then(done, function () { toast("Couldn't copy. Select the text and copy it."); });
+    } else {
+      toast("Couldn't copy. Select the text and copy it.");
+    }
+  }
+
+  // ---------------------------------------------------------------- dashboard actions
+  function syncNow() {
+    busy($("sync-go"), true, "Syncing…");
+    invoke("sync_now").then(function (r) {
+      output($("sync-output-wrap"), $("sync-output"), r.ok ? "Last sync" : "Last sync failed", r);
+      if (!r.ok) $("sync-output-wrap").open = true;
+    }, function (e) { toast(errorText(e)); }).then(refresh);
+  }
+
+  function cliStatus() {
+    var b = $("act-cli");
+    b.disabled = true;
+    text($("cli-output"), "Asking the hub…");
+    show($("cli-output-wrap"), true);
+    $("cli-output-wrap").open = true;
+    invoke("cli_status").then(function (r) {
+      output($("cli-output-wrap"), $("cli-output"), "mixtaped status", r);
+    }, function (e) { toast(errorText(e)); }).then(function () { b.disabled = false; });
+  }
+
+  // ---------------------------------------------------------------- wiring
+  function init() {
+    initTheme();
+    document.querySelectorAll("[data-path]").forEach(function (b) {
+      b.addEventListener("click", function () { choosePath(b.getAttribute("data-path")); });
+    });
+    document.querySelectorAll("[data-back]").forEach(function (b) {
+      b.addEventListener("click", function () { choosePath(null); });
+    });
+    $("pair-command").addEventListener("input", parseCommand);
+    $("pair-hub").addEventListener("input", updatePairButton);
+    $("pair-code").addEventListener("input", updatePairButton);
+    $("pair-go").addEventListener("click", pair);
+    $("copy-pair-command").addEventListener("click", function () {
+      copy($("pair-command").value.trim(), $("copy-pair-command"));
+    });
+    $("hub-recheck").addEventListener("click", checkHub);
+    $("copy-hub-command").addEventListener("click", function () {
+      copy($("hub-install-command").textContent, $("copy-hub-command"));
+    });
+    $("hub-open-first-run").addEventListener("click", function () {
+      invoke("open_hub_first_run").catch(function (e) { toast(errorText(e)); });
+    });
+    $("sync-go").addEventListener("click", syncNow);
+    $("act-hub").addEventListener("click", function () {
+      invoke("open_hub").catch(function (e) { toast(errorText(e)); });
+    });
+    $("act-local").addEventListener("click", function () {
+      invoke("open_local_mixtape").catch(function (e) { toast(errorText(e)); });
+    });
+    $("act-cli").addEventListener("click", cliStatus);
+    $("to-dashboard").addEventListener("click", function () {
+      onboardingForced = false;
+      choosePath(null);
+      render(status);
+    });
+    $("reconfigure").addEventListener("click", function () {
+      onboardingForced = true;
+      choosePath("pair");
+      render(status);
+    });
+
+    listen("status-changed", refresh);
+    listen("sync-finished", function (event) {
+      var r = event.payload;
+      output($("sync-output-wrap"), $("sync-output"), r.ok ? "Last sync" : "Last sync failed", r);
+    });
+    // Poll only while the window is visible; the tray rereads the files itself.
+    setInterval(function () { if (document.visibilityState === "visible") refresh(); }, POLL_MS);
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") refresh();
+    });
+    window.addEventListener("focus", refresh);
+    refresh();
+  }
+
+  init();
+})();

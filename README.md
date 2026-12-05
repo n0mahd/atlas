@@ -14,7 +14,8 @@ The hub runs on Linux. mixtaped, the client, runs on Linux (x86_64 and ARM) and 
   reports what it applied.
 
 Mixtape is early software by one developer. It works day to day, but expect breaking
-changes between versions. Not yet built: the desktop app and MCP servers.
+changes between versions. Not yet built: MCP servers. The desktop tray app (`desktop/`) is
+a first slice: it builds from source on Linux and isn't packaged yet.
 
 ## You need
 

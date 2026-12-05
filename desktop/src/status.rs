@@ -1,0 +1,553 @@
+//! What the window and the tray show about this machine, read from the files mixtaped
+//! keeps (`~/.config/mixtape/client.toml`, `~/.local/state/mixtape-client/state.json` and
+//! `last-update.json`). Read only, never written, and never the machine's token: the
+//! [`Status`] the window gets has no field that could hold it.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use mixtape_core::distribution::ContactError;
+use serde::{Deserialize, Serialize};
+
+use crate::agents::Agent;
+use crate::services::{ServiceState, Services};
+
+/// Said when this login was paired without the install script, which is what sets up the
+/// every-minute pass.
+pub const NO_TIMER: &str = "Background sync isn't set up here, so updates arrive only when you press Sync now. Run the hub's install command in a terminal to add it.";
+
+/// Where mixtaped keeps its files for one login (the same paths as
+/// `mixtape_client::config::Paths`).
+#[derive(Clone, Debug)]
+pub struct Files {
+    pub config: PathBuf,
+    pub state: PathBuf,
+    pub last_update: PathBuf,
+}
+
+impl Files {
+    #[must_use]
+    pub fn new(home: &Path) -> Self {
+        Self {
+            config: home.join(".config/mixtape/client.toml"),
+            state: home.join(".local/state/mixtape-client/state.json"),
+            last_update: home.join(".local/state/mixtape-client/last-update.json"),
+        }
+    }
+}
+
+/// The machine's token, kept only to blank it out of anything mixtaped prints before the
+/// window sees it. No `Serialize`, and `Debug` hides it.
+#[derive(Clone, Default, Deserialize)]
+pub struct Token(String);
+
+impl Token {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Token {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Token(<hidden>)")
+    }
+}
+
+/// The fields of `client.toml` the desktop reads; serde skips the rest.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Pairing {
+    pub hub: String,
+    pub machine: String,
+    #[serde(default)]
+    pub token: Token,
+}
+
+/// The fields of `state.json` the desktop reads, under mixtaped's own names.
+#[allow(clippy::struct_field_names)]
+#[derive(Clone, Debug, Default, Deserialize)]
+struct TrustState {
+    last_applied: Option<u64>,
+    #[serde(default)]
+    last_hub_ok_at: Option<u64>,
+    #[serde(default)]
+    last_contact_error: Option<ContactError>,
+}
+
+/// The fields of `last-update.json` the desktop reads.
+#[derive(Clone, Debug, Default, Deserialize)]
+struct LastUpdate {
+    #[serde(default)]
+    at: u64,
+    #[serde(default)]
+    problems: Vec<String>,
+}
+
+/// The status light, in the words `documents/design.md` uses beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Led {
+    /// Paired and holding the hub's update with no fault.
+    Synced,
+    /// A pass started here is running.
+    Syncing,
+    /// Paired, but no update has been applied yet.
+    Waiting,
+    /// A fault to fix on this machine.
+    Attention,
+    /// No `client.toml`.
+    NotPaired,
+}
+
+impl Led {
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Synced => "Synced",
+            Self::Syncing => "Syncing",
+            Self::Waiting => "Waiting",
+            Self::Attention => "Attention",
+            Self::NotPaired => "Not paired",
+        }
+    }
+}
+
+/// One line of the Attention card. `fault` lines are for the owner to fix here; the rest
+/// (notes to bring in, a hook skipped where its script isn't) are working as meant and are
+/// never shown in red (decision 0089).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Problem {
+    pub text: String,
+    pub fault: bool,
+}
+
+/// Everything the window shows. Built only from the fields above: there is deliberately
+/// no way to put the token in it.
+#[derive(Clone, Debug, Serialize)]
+pub struct Status {
+    pub paired: bool,
+    pub led: Led,
+    /// "Synced · Update 14", for the tray and the window's header.
+    pub headline: String,
+    /// The hub's origin (`https://host:port`), never a path or query.
+    pub hub_url: Option<String>,
+    /// The hub's host name alone, for display.
+    pub hub_host: Option<String>,
+    pub machine_name: Option<String>,
+    pub applied_update: Option<u64>,
+    /// Seconds since the Unix epoch.
+    pub last_ok_at: Option<u64>,
+    pub last_change_at: Option<u64>,
+    pub problems: Vec<Problem>,
+    pub agents: Vec<Agent>,
+    pub mixtaped_version: Option<String>,
+    pub mixtaped_found: bool,
+    pub services: Services,
+    /// A file that exists but couldn't be read.
+    pub read_error: Option<String>,
+}
+
+/// What the files say, before the slower facts (agents, mixtaped, services) are added.
+#[derive(Clone, Debug, Default)]
+pub struct Snapshot {
+    pub pairing: Option<Pairing>,
+    trust: TrustState,
+    last: LastUpdate,
+    pub read_error: Option<String>,
+}
+
+impl Snapshot {
+    /// Reads the three files. A missing `client.toml` means not paired; a missing
+    /// `state.json` or `last-update.json` just means nothing happened yet.
+    #[must_use]
+    pub fn read(files: &Files) -> Self {
+        let mut out = Self::default();
+        match std::fs::read_to_string(&files.config) {
+            Ok(text) => match toml::from_str::<Pairing>(&text) {
+                Ok(p) => out.pairing = Some(p),
+                Err(_) => out.read_error = Some(format!("{} isn't valid", files.config.display())),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => out.read_error = Some(format!("can't read {}: {e}", files.config.display())),
+        }
+        match std::fs::read(&files.state) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(s) => out.trust = s,
+                Err(_) => {
+                    out.read_error
+                        .get_or_insert_with(|| format!("{} isn't valid", files.state.display()));
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                out.read_error
+                    .get_or_insert_with(|| format!("can't read {}: {e}", files.state.display()));
+            }
+        }
+        if let Ok(bytes) = std::fs::read(&files.last_update)
+            && let Ok(l) = serde_json::from_slice(&bytes)
+        {
+            out.last = l;
+        }
+        out
+    }
+
+    #[must_use]
+    pub fn paired(&self) -> bool {
+        self.pairing.is_some()
+    }
+
+    /// The token, to blank out of mixtaped's output.
+    #[must_use]
+    pub fn token(&self) -> Option<&str> {
+        self.pairing
+            .as_ref()
+            .map(|p| p.token.as_str())
+            .filter(|t| !t.is_empty())
+    }
+
+    #[must_use]
+    pub fn hub_url(&self) -> Option<String> {
+        self.pairing
+            .as_ref()
+            .and_then(|p| crate::pairing::hub_origin(&p.hub).ok())
+    }
+
+    /// The Attention card's lines: the contact error first, then the last update's
+    /// problems, faults before notes.
+    #[must_use]
+    pub fn problems(&self) -> Vec<Problem> {
+        let mut out = Vec::new();
+        if let Some(e) = self.trust.last_contact_error {
+            out.push(Problem {
+                text: format!("Can't reach the hub ({}).", e.kind.label()),
+                fault: true,
+            });
+        }
+        let mut lines: Vec<Problem> = self
+            .last
+            .problems
+            .iter()
+            .map(|t| Problem {
+                text: t.clone(),
+                fault: is_fault(t),
+            })
+            .collect();
+        lines.sort_by_key(|p| !p.fault);
+        out.extend(lines);
+        if let Some(e) = &self.read_error {
+            out.insert(
+                0,
+                Problem {
+                    text: e.clone(),
+                    fault: true,
+                },
+            );
+        }
+        out
+    }
+
+    #[must_use]
+    pub fn led(&self, syncing: bool) -> Led {
+        if self.pairing.is_none() && self.read_error.is_none() {
+            Led::NotPaired
+        } else if syncing {
+            Led::Syncing
+        } else if self.problems().iter().any(|p| p.fault) {
+            Led::Attention
+        } else if self.trust.last_applied.is_none() {
+            Led::Waiting
+        } else {
+            Led::Synced
+        }
+    }
+
+    /// The status line at the top of the tray menu and the window.
+    #[must_use]
+    pub fn headline(&self, syncing: bool) -> String {
+        headline(self.led(syncing), self.trust.last_applied)
+    }
+
+    /// Adds what isn't in the files.
+    #[must_use]
+    pub fn status(
+        &self,
+        syncing: bool,
+        agents: Vec<Agent>,
+        mixtaped_version: Option<String>,
+        mixtaped_found: bool,
+        services: Services,
+    ) -> Status {
+        let hub_url = self.hub_url();
+        let mut problems = self.problems();
+        if self.paired() && services.timer == ServiceState::Missing {
+            problems.push(Problem {
+                text: NO_TIMER.to_owned(),
+                fault: false,
+            });
+        }
+        Status {
+            paired: self.paired(),
+            led: self.led(syncing),
+            headline: self.headline(syncing),
+            hub_host: hub_url.as_deref().map(display_host),
+            hub_url,
+            machine_name: self.pairing.as_ref().map(|p| p.machine.clone()),
+            applied_update: self.trust.last_applied,
+            last_ok_at: self.trust.last_hub_ok_at,
+            last_change_at: (self.last.at > 0).then_some(self.last.at),
+            problems,
+            agents,
+            mixtaped_version,
+            mixtaped_found,
+            services,
+            read_error: self.read_error.clone(),
+        }
+    }
+}
+
+/// "Synced · Update 14", "Not paired", "Attention · Update 14" …
+#[must_use]
+pub fn headline(led: Led, applied: Option<u64>) -> String {
+    match (led, applied) {
+        (Led::NotPaired, _) => "Not paired".to_owned(),
+        (Led::Waiting, _) => "Paired · waiting for the first update".to_owned(),
+        (Led::Attention, None) => "Attention needed".to_owned(),
+        (led, Some(n)) => format!("{} · Update {n}", led.word()),
+        (led, None) => led.word().to_owned(),
+    }
+}
+
+/// The tray icon's tooltip: the headline, and the machine and hub when paired.
+#[must_use]
+pub fn tooltip(headline: &str, machine: Option<&str>, hub_host: Option<&str>) -> String {
+    match (machine, hub_host) {
+        (Some(m), Some(h)) => format!("Mixtape: {headline}\n{m} on {h}"),
+        _ => format!("Mixtape: {headline}"),
+    }
+}
+
+/// The host of an origin, without scheme or port.
+#[must_use]
+pub fn display_host(origin: &str) -> String {
+    let rest = origin.split_once("://").map_or(origin, |(_, r)| r);
+    rest.split(':').next().unwrap_or(rest).to_owned()
+}
+
+/// Whether a line from mixtaped is a fault to fix here. Notes waiting to be brought in and
+/// hooks left out where their script isn't are choices working as meant (decision 0089).
+#[must_use]
+pub fn is_fault(text: &str) -> bool {
+    let notes = text.contains("in Mixtape yet") && text.contains("bring");
+    let hook_skipped = text.starts_with("hook ") && text.contains(" skipped here");
+    !(notes || hook_skipped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::Services;
+
+    fn files(dir: &Path) -> Files {
+        Files::new(dir)
+    }
+
+    fn write(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    const CLIENT: &str = r#"
+hub = "https://hub.example.ts.net:7443"
+client_id = "c-1"
+token = "SECRET-MACHINE-TOKEN-1234567890"
+machine = "work-laptop"
+project_roots = ["~/Projects"]
+"#;
+
+    fn status_json(snapshot: &Snapshot) -> String {
+        serde_json::to_string(&snapshot.status(
+            false,
+            Vec::new(),
+            Some("mixtaped 0.1.0".into()),
+            true,
+            Services::default(),
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn no_client_toml_is_not_paired() {
+        let home = tempfile::tempdir().unwrap();
+        let s = Snapshot::read(&files(home.path()));
+        assert!(!s.paired());
+        assert_eq!(s.led(false), Led::NotPaired);
+        assert_eq!(s.headline(false), "Not paired");
+        assert_eq!(s.problems(), Vec::<Problem>::new());
+    }
+
+    #[test]
+    fn the_token_never_reaches_the_window() {
+        let home = tempfile::tempdir().unwrap();
+        let f = files(home.path());
+        write(&f.config, CLIENT);
+        let s = Snapshot::read(&f);
+        assert_eq!(s.token(), Some("SECRET-MACHINE-TOKEN-1234567890"));
+        let json = status_json(&s);
+        assert!(!json.contains("SECRET-MACHINE-TOKEN"), "{json}");
+        assert!(!json.to_lowercase().contains("token"), "{json}");
+        assert!(!format!("{s:?}").contains("SECRET-MACHINE-TOKEN"));
+        assert!(json.contains("\"machine_name\":\"work-laptop\""), "{json}");
+        assert!(
+            json.contains("\"hub_url\":\"https://hub.example.ts.net:7443\""),
+            "{json}"
+        );
+        assert!(
+            json.contains("\"hub_host\":\"hub.example.ts.net\""),
+            "{json}"
+        );
+    }
+
+    #[test]
+    fn paired_with_an_update_is_synced() {
+        let home = tempfile::tempdir().unwrap();
+        let f = files(home.path());
+        write(&f.config, CLIENT);
+        write(
+            &f.state,
+            r#"{"owner_keys":[],"last_applied":14,"last_digest":"ab","last_hub_ok_at":1764900000}"#,
+        );
+        let s = Snapshot::read(&f);
+        assert_eq!(s.led(false), Led::Synced);
+        assert_eq!(s.headline(false), "Synced · Update 14");
+        assert_eq!(s.headline(true), "Syncing · Update 14");
+        let st = s.status(false, Vec::new(), None, false, Services::default());
+        assert_eq!(st.applied_update, Some(14));
+        assert_eq!(st.last_ok_at, Some(1_764_900_000));
+    }
+
+    #[test]
+    fn a_missing_timer_is_a_note() {
+        let home = tempfile::tempdir().unwrap();
+        let f = files(home.path());
+        write(&f.config, CLIENT);
+        write(&f.state, r#"{"owner_keys":[],"last_applied":2}"#);
+        let services = Services {
+            timer: ServiceState::Missing,
+            ..Services::default()
+        };
+        let st = Snapshot::read(&f).status(false, Vec::new(), None, true, services);
+        assert_eq!(
+            st.problems,
+            vec![Problem {
+                text: NO_TIMER.into(),
+                fault: false
+            }]
+        );
+        assert_eq!(st.led, Led::Synced);
+    }
+
+    #[test]
+    fn paired_without_an_update_waits() {
+        let home = tempfile::tempdir().unwrap();
+        let f = files(home.path());
+        write(&f.config, CLIENT);
+        write(&f.state, r#"{"owner_keys":[],"last_applied":null}"#);
+        let s = Snapshot::read(&f);
+        assert_eq!(s.led(false), Led::Waiting);
+        assert_eq!(s.headline(false), "Paired · waiting for the first update");
+    }
+
+    #[test]
+    fn a_contact_error_needs_attention() {
+        let home = tempfile::tempdir().unwrap();
+        let f = files(home.path());
+        write(&f.config, CLIENT);
+        write(
+            &f.state,
+            r#"{"owner_keys":[],"last_applied":3,"last_contact_error":{"at":1764900000,"kind":"dns"}}"#,
+        );
+        let s = Snapshot::read(&f);
+        assert_eq!(s.led(false), Led::Attention);
+        assert_eq!(s.headline(false), "Attention · Update 3");
+        assert_eq!(
+            s.problems(),
+            vec![Problem {
+                text: "Can't reach the hub (DNS).".into(),
+                fault: true
+            }]
+        );
+    }
+
+    #[test]
+    fn notes_to_bring_in_are_not_faults() {
+        let home = tempfile::tempdir().unwrap();
+        let f = files(home.path());
+        write(&f.config, CLIENT);
+        write(&f.state, r#"{"owner_keys":[],"last_applied":5}"#);
+        write(
+            &f.last_update,
+            r#"{"number":5,"at":1764900100,"summary":[],"lines":[],"problems":[
+              "2 notes in ~/.claude/projects/x/memory aren't in Mixtape yet, so the folder stays; bring them in from the hub's Memory page",
+              "hook fmt skipped here: cargo isn't installed",
+              "can't write ~/.codex/config.toml: permission denied"
+            ]}"#,
+        );
+        let s = Snapshot::read(&f);
+        let p = s.problems();
+        assert_eq!(p.len(), 3);
+        assert!(p[0].fault && p[0].text.starts_with("can't write"));
+        assert!(!p[1].fault && !p[2].fault);
+        assert_eq!(s.led(false), Led::Attention);
+    }
+
+    #[test]
+    fn only_notes_stay_synced() {
+        let home = tempfile::tempdir().unwrap();
+        let f = files(home.path());
+        write(&f.config, CLIENT);
+        write(&f.state, r#"{"owner_keys":[],"last_applied":5}"#);
+        write(
+            &f.last_update,
+            r#"{"number":5,"at":1,"summary":[],"lines":[],"problems":["1 note in ~/x isn't in Mixtape yet, so the folder stays; bring it in from the hub's Memory page"]}"#,
+        );
+        assert_eq!(Snapshot::read(&f).led(false), Led::Synced);
+    }
+
+    #[test]
+    fn a_broken_file_is_said_without_its_contents() {
+        let home = tempfile::tempdir().unwrap();
+        let f = files(home.path());
+        write(
+            &f.config,
+            "token = \"SECRET-MACHINE-TOKEN\"\nnot toml at all [",
+        );
+        let s = Snapshot::read(&f);
+        assert!(!s.paired());
+        assert_eq!(s.led(false), Led::Attention);
+        let json = status_json(&s);
+        assert!(json.contains("isn't valid"), "{json}");
+        assert!(!json.contains("SECRET-MACHINE-TOKEN"), "{json}");
+    }
+
+    #[test]
+    fn tray_labels() {
+        assert_eq!(headline(Led::Synced, Some(14)), "Synced · Update 14");
+        assert_eq!(headline(Led::NotPaired, Some(14)), "Not paired");
+        assert_eq!(headline(Led::Attention, None), "Attention needed");
+        assert_eq!(headline(Led::Syncing, None), "Syncing");
+        assert_eq!(
+            tooltip(
+                "Synced · Update 14",
+                Some("work-laptop"),
+                Some("hub.example.ts.net")
+            ),
+            "Mixtape: Synced · Update 14\nwork-laptop on hub.example.ts.net"
+        );
+        assert_eq!(tooltip("Not paired", None, None), "Mixtape: Not paired");
+        assert_eq!(
+            display_host("https://hub.example.ts.net:7443"),
+            "hub.example.ts.net"
+        );
+    }
+}

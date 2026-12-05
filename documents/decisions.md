@@ -2591,3 +2591,41 @@ the local copies.
   line or in output), `crates/mixtape-client/src/builtin.rs`,
   `crates/mixtape-client/tests/builtin_skill.rs`, and
   `e2e/journeys/distribute/cli-parity.spec.mjs`.
+
+## 00XX · 2026-12-05 · Tauri v2 desktop onboarding and tray app
+Mixtape gets an optional desktop app: a tray icon and one small window that pair a machine
+on first run and show how it syncs. It is a shell over the real mixtaped, not a second
+client.
+- **Where it lives.** `desktop/` at the repo root, its own Cargo workspace with its own
+  lock file, not a crate in `crates/`. The root workspace (the hub, mixtaped, the static
+  musl builds, `cargo test --workspace`, `cargo deny`) never pulls in GTK, WebKitGTK or
+  AppIndicator. It depends on `mixtape-core` and `mixtape-harness` by path for the types it
+  reads (`ContactError`, the agent markers in `layouts()`), so it keeps no copy of them.
+  The architecture map test now checks paths under `desktop/` too.
+- **No logic of its own.** Pairing, syncing, `status` and Local Mixtape run the real
+  mixtaped with fixed argument lists and no shell; the pasted install command is only
+  parsed into an `https` origin and a plain code, and anything else a shell would run is
+  refused. What it shows comes from `client.toml`, `state.json` and `last-update.json`,
+  read only. The machine token is read only to blank it out of mixtaped's output; the
+  status the window gets has no field that could carry it (tested).
+- **Passkeys stay in the system browser.** The hub, Local Mixtape (`mixtaped ui`) and the
+  new hub's one-time passkey link (from `mixtape-hub setup`, opened from Rust; the window
+  never sees it) all open in the system browser, because WebKitGTK handles passkeys
+  badly (`documents/local-mixtape.md`). The window wraps none of the hub's pages.
+- **A small surface.** The CSP allows only the window's own files and Tauri's IPC (no
+  inline script or style, nothing remote). The capability grants the app's nine commands
+  and listening for two events, nothing else: no shell, file system or opener permission
+  for the page. `unsafe_code = "forbid"` holds.
+- **Its own light words.** Synced, Syncing, Waiting, Attention, Not paired: this machine's
+  state, never the hub's Live or Locked. Faults and notes are told apart as on Machines
+  (decision 0089), by mixtaped's words for now, since `last-update.json` keeps problems as
+  text (debt register).
+- **Left out for now**: CI, `cargo deny` and release builds for it; a macOS bundle
+  (`.icns`, `Info.plist`, signing and notarization) and hiding the Dock icon; start at
+  login; one instance at a time; installing the background services from the window
+  (pairing there runs `mixtaped pair` and a first pass; the install script still sets up
+  the timer and wake listener, and the dashboard says when they're missing).
+- Tests: `desktop/src/pairing.rs` (the command parser, injection and scheme refusals),
+  `desktop/src/status.rs` (the token never serialized; LED, headline and tray labels;
+  faults versus notes), `desktop/src/agents.rs`, `desktop/src/process.rs` (no shell, time
+  limit, redaction), `desktop/src/setup.rs` and `desktop/src/services.rs`.

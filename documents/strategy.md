@@ -119,6 +119,12 @@ Roadmap after that, in order:
   Next: signing builds with a separate key, so the install script's first download needs
   no trust in the hub either.
 
+- **Desktop app: first slice built** (decision "Tauri v2 desktop onboarding and tray
+  app"). A tray icon and one window in `desktop/` pair a machine on first run and show how
+  it syncs, by running mixtaped; Local Mixtape and the hub stay in the system browser.
+  Next: CI and release builds, a macOS bundle, start at login, and a `mixtaped status
+  --json` so the desktop stops reading mixtaped's files itself.
+
 ## Debt register
 Structure first, ranked by what it costs the next change (measured 2026-11-27 on the
 skills work about to land):
@@ -487,6 +493,15 @@ Then the standing items:
   honest machine contact state"). `NetErrorKind` is read from the network library's error
   text for DNS and TLS, which a library upgrade could reword; `http::tests` checks each
   kind against real sockets.
+
+- The desktop app (`desktop/`) reads three of mixtaped's files itself, mirroring the few
+  fields it shows (`desktop/src/status.rs`), and tells a fault from a note in
+  `last-update.json` by mixtaped's words, since that file keeps problems as plain text. A
+  `mixtaped status --json` carrying typed problems would make mixtaped the only reader.
+  Its stylesheet repeats the hub's tokens from `crates/mixtape-web/static/mixtape.css`
+  (one window doesn't need the hub's 80 KB), so a token change is made in both. It isn't
+  in CI, `cargo deny` or the release workflow yet, and pairing from the window doesn't
+  install the background services (the dashboard says so; the install script does).
 
 ## Open decisions (the owner's)
 - When the write logic moves out of `mixtape-web`, does it go into `mixtape-core` or a new
