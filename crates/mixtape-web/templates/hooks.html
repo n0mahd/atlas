@@ -19,7 +19,7 @@
     <details class="row help">
       <summary><span class="row-main"><span class="row-name">No hooks in Mixtape yet</span><span class="row-desc">How to add one</span></span><span class="chev" aria-hidden="true"></span></summary>
       <div class="drawer">
-        {% if page.signed_in %}<p class="drawer-note">Use <a href="/hooks/new">New hook</a>, bring one in from Outside Mixtape below, or add a folder by hand:</p>{% endif %}
+        {% if page.signed_in %}<p class="drawer-note">Use <a href="/hooks/new">New hook</a>, import one from Outside Mixtape below, or add a folder by hand:</p>{% endif %}
         <pre class="ink-block">hooks/no-worktrees/hook.toml
 description = "Keep git worktrees out of project folders"
 event = "pre-tool-use"   # session-start, user-prompt, pre-tool-use, post-tool-use, stop

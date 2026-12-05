@@ -557,7 +557,7 @@ fn gateway_rows(
                 flag: match (kind, refusal) {
                     ("Hub", Some(why)) => why.to_owned(),
                     _ if missing.is_empty() => String::new(),
-                    _ => format!("Key not set: {}", missing.join(", ")),
+                    _ => format!("Secret not set: {}", missing.join(", ")),
                 },
                 grid: grid(
                     sv.name.as_str(),

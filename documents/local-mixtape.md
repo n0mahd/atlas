@@ -56,7 +56,7 @@ The token gains no power over the store, and it can't build or sign an update. P
 passkey session; approving is an ordinary Mixtape change (one commit, and Save sends).
 
 ## Proposals
-- **Bring in**: a skill folder, a subagent, a hook from an agent's config or a memory note
+- **Import**: a skill folder, a subagent, a hook from an agent's config or a memory note
   found here. Local Mixtape reads it with the hub's own rules (`mixtape_fs::outside`,
   `mixtape_fs::library::read_tree`: bounded, plain files only, links and `.git` left out
   and named) and sends the files.

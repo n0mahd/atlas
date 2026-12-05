@@ -10,7 +10,7 @@
 //! The active delegation and its ephemeral Ed25519 secret key are stored in
 //! `<state>/delegation.json` (mode `0600`), wrapped in [`zeroize::Zeroizing`] in memory,
 //! cleared automatically on expiry or revoke, and never logged or returned in HTTP
-//! responses or `Debug`. A delegation that never expires ends only with Lock now (and, on
+//! responses or `Debug`. A delegation that never expires ends only with Lock (and, on
 //! the machines, the revocation epoch the next owner-signed update carries).
 
 use std::collections::HashMap;
@@ -476,17 +476,12 @@ pub(crate) struct SyncView {
 }
 
 impl SyncView {
-    /// The setting's short name, for the Unlock button's `data-delegation-ttl`.
+    /// The setting's short name, for the Go live button's `data-delegation-ttl`.
     pub(crate) fn ttl(&self) -> &'static str {
         self.lifetime.key()
     }
 
-    /// "Unlock for 24 hours", or "Unlock until locked".
-    pub(crate) fn unlock_label(&self) -> String {
-        unlock_label(self.lifetime)
-    }
-
-    /// "for 24 hours", or "until you lock it", to end a sentence about unlocking.
+    /// "for 24 hours", or "until you lock it", to end a sentence about going live.
     pub(crate) fn for_how_long(&self) -> String {
         match self.lifetime.ttl_secs() {
             Some(_) => format!("for {}", self.lifetime.label()),
@@ -525,14 +520,6 @@ impl SyncView {
             .into_iter()
             .map(|l| (l.key(), l.label(), l == self.lifetime))
             .collect()
-    }
-}
-
-/// The Unlock button's words for `lifetime`.
-pub(crate) fn unlock_label(lifetime: DelegationLifetime) -> String {
-    match lifetime.ttl_secs() {
-        Some(_) => format!("Unlock for {}", lifetime.label()),
-        None => "Unlock until locked".to_owned(),
     }
 }
 
@@ -648,10 +635,10 @@ pub(crate) async fn start(
 ) -> Result<Response, AppError> {
     let w = writer(&s)?;
     if !w.authorised(&headers, csrf_header(&headers)) {
-        return Ok(forbidden("Sign in again to unlock background sync.\n"));
+        return Ok(forbidden("Sign in again to go live.\n"));
     }
     let Some(session) = session_of(w, &headers) else {
-        return Ok(forbidden("Sign in again to unlock background sync.\n"));
+        return Ok(forbidden("Sign in again to go live.\n"));
     };
     let req: StartRequest = if body.is_empty() {
         StartRequest::default()
@@ -740,10 +727,10 @@ pub(crate) async fn finish(
 ) -> Result<Response, AppError> {
     let w = writer(&s)?;
     if !w.authorised(&headers, csrf_header(&headers)) {
-        return Ok(forbidden("Sign in again to unlock background sync.\n"));
+        return Ok(forbidden("Sign in again to go live.\n"));
     }
     let Some(session) = session_of(w, &headers) else {
-        return Ok(forbidden("Sign in again to unlock background sync.\n"));
+        return Ok(forbidden("Sign in again to go live.\n"));
     };
     let Some(pending) = w.delegation.take_ceremony(&req.pending, &session) else {
         return Ok(forbidden("That delegation request expired. Try again.\n"));
@@ -763,7 +750,7 @@ pub(crate) async fn finish(
     ) {
         tracing::warn!("delegation signature refused: {e:?}");
         return Ok(forbidden(
-            "That passkey signature didn't check out, so background sync was not unlocked.\n",
+            "That passkey signature didn't check out, so sync stays Locked.\n",
         ));
     }
     w.delegation
@@ -780,9 +767,7 @@ pub(crate) async fn finish(
     if let Some(at) = pending.expires_at {
         tracing::warn!("routine background sync delegation unlocked (expires at {at})");
     } else {
-        tracing::warn!(
-            "routine background sync delegation unlocked (no expiry; ends with Lock now)"
-        );
+        tracing::warn!("routine background sync delegation unlocked (no expiry; ends with Lock)");
     }
     let released = match crate::distribute::try_auto_release(&s).await {
         AutoReleaseOutcome::Released(n) => Some(n),
@@ -820,7 +805,7 @@ pub(crate) async fn revoke(
         header_csrf
     };
     if !w.authorised(&headers, csrf) {
-        return Ok(forbidden("Sign in again to lock background sync.\n"));
+        return Ok(forbidden("Sign in again to lock sync.\n"));
     }
     if let Err(e) = w.delegation.revoke() {
         tracing::error!("{e}");
@@ -844,7 +829,7 @@ pub(crate) async fn revoke(
     if wants_json(&headers) {
         Ok(Json(DelegationStatus::default()).into_response())
     } else {
-        // A Lock now form names the page it sits on; anything else goes to Settings.
+        // A Lock form names the page it sits on; anything else goes to Settings.
         let next = form_urlencoded::parse(&body)
             .find(|(k, _)| k == "next")
             .map_or_else(|| "/settings".to_owned(), |(_, v)| auth::safe_next(&v));
@@ -904,10 +889,9 @@ mod tests {
         assert!(v.active && !v.never && v.left == "1h 0m" && v.expires_at == now + 3600);
         let off = SyncView::at(DelegationStatus::default(), true, now, day);
         assert!(!off.active && off.first && off.expires_at == 0);
-        assert_eq!(off.unlock_label(), "Unlock for 24 hours");
         assert_eq!(off.for_how_long(), "for 24 hours");
 
-        // Never expire: active with no countdown, and the button says so.
+        // Never expire: active with no countdown.
         let never = SyncView::at(
             DelegationStatus::active(None),
             false,
@@ -915,7 +899,6 @@ mod tests {
             DelegationLifetime::Never,
         );
         assert!(never.active && never.never && never.expires_at == 0);
-        assert_eq!(never.unlock_label(), "Unlock until locked");
         assert_eq!(never.for_how_long(), "until you lock it");
         assert_eq!(never.ttl(), "never");
         // Machines whose mixtaped won't take a never-expiring key are named, calmly.
@@ -947,20 +930,6 @@ mod tests {
             picked
                 .older_note()
                 .starts_with("laptop runs an older mixtaped")
-        );
-        let labels: Vec<String> = DelegationLifetime::ALL
-            .into_iter()
-            .map(unlock_label)
-            .collect();
-        assert_eq!(
-            labels,
-            [
-                "Unlock for 24 hours",
-                "Unlock for 1 week",
-                "Unlock for 3 months",
-                "Unlock for 1 year",
-                "Unlock until locked"
-            ]
         );
     }
 
@@ -1119,7 +1088,7 @@ mod tests {
 
         // Before the first signed update: Home stays quiet, Settings explains the first tap.
         let (_, home) = page("/").await;
-        assert!(!home.contains("Background sync"), "{home}");
+        assert!(!home.contains("data-sync"), "{home}");
         let (_, settings) = page("/settings").await;
         assert!(
             settings.contains("Send your first update with a passkey tap"),
@@ -1129,10 +1098,12 @@ mod tests {
 
         seed_owner_v1(&hub).await;
         let (_, home) = page("/").await;
-        assert!(home.contains("Background sync locked"), "{home}");
+        assert!(home.contains(r#"data-sync="locked""#), "{home}");
         assert!(home.contains("data-delegation-unlock"), "{home}");
+        assert!(home.contains(r#"data-live="locked""#), "{home}");
         let (_, settings) = page("/settings").await;
-        assert!(settings.contains("Unlock for 24 hours"), "{settings}");
+        assert!(settings.contains(">Go live</button>"), "{settings}");
+        assert!(settings.contains("for 24 hours"), "{settings}");
         assert!(
             settings.contains("Auto-update tracked skills"),
             "{settings}"
@@ -1141,21 +1112,23 @@ mod tests {
         let done = unlock(&hub).await;
         let expires = done["expires_at"].as_u64().unwrap();
         let (_, home) = page("/").await;
-        assert!(home.contains("Background sync unlocked"), "{home}");
+        assert!(home.contains(r#"data-sync="live""#), "{home}");
+        assert!(home.contains(r#"data-live="live""#), "{home}");
         assert!(
             home.contains(&format!(r#"data-expires-at="{expires}""#)),
             "{home}"
         );
         let (_, settings) = page("/settings").await;
-        assert!(settings.contains("Unlocked until"), "{settings}");
+        assert!(settings.contains("Live until"), "{settings}");
 
         // L5: a visitor who isn't signed in learns nothing about it.
         let (st, anon) = call(&hub.app, signed_out()).await;
         assert_eq!(st, StatusCode::OK);
-        assert!(!anon.contains("Background sync"), "{anon}");
+        assert!(!anon.contains("data-sync"), "{anon}");
+        assert!(!anon.contains("data-live"), "{anon}");
         assert!(!anon.contains("data-expires-at"), "{anon}");
 
-        // Lock now from Home returns to Home; an off-site next falls back to the hub's root.
+        // Lock from Home returns to Home; an off-site next falls back to the hub's root.
         let form = |next: &str| {
             Request::post("/delegation/revoke")
                 .header("tailscale-user-login", LOGIN)
@@ -1173,7 +1146,7 @@ mod tests {
         assert_eq!(res.headers()[header::LOCATION], "/");
         assert!(!hub.writer().delegation.is_active(crate::clients::now()));
         let (_, home) = page("/").await;
-        assert!(home.contains("Background sync locked"), "{home}");
+        assert!(home.contains(r#"data-sync="locked""#), "{home}");
         let res = hub
             .app
             .clone()
@@ -1713,13 +1686,13 @@ mod tests {
             DelegationLifetime::Week
         );
         let (_, settings) = page("/settings").await;
-        assert!(settings.contains("Unlock for 1 week"), "{settings}");
+        assert!(settings.contains("for 1 week"), "{settings}");
         assert!(
             settings.contains(r#"<option value="1w" selected>1 week</option>"#),
             "{settings}"
         );
         let (_, home) = page("/").await;
-        assert!(home.contains("Unlock for 1 week"), "{home}");
+        assert!(home.contains(">Go live</button>"), "{home}");
         assert!(home.contains("on their own for 1 week"), "{home}");
 
         // Saving the other settings keeps it; it is persisted across restarts.
@@ -1903,15 +1876,15 @@ mod tests {
 
         // Pages say so, with no countdown.
         let (_, home) = page("/").await;
-        assert!(home.contains("Background sync unlocked"), "{home}");
+        assert!(home.contains(r#"data-sync="live""#), "{home}");
         assert!(home.contains("no expiry"), "{home}");
         assert!(!home.contains("data-expires-at"), "{home}");
         let (_, settings) = page("/settings").await;
         assert!(settings.contains("no expiry"), "{settings}");
-        assert!(settings.contains("Lock now"), "{settings}");
+        assert!(settings.contains(">Lock</button>"), "{settings}");
         assert!(!settings.contains("data-expires-at"), "{settings}");
 
-        // Lock now ends it, and the cutoff it records revokes it on the machines.
+        // Lock ends it, and the cutoff it records revokes it on the machines.
         let res = hub
             .app
             .clone()
@@ -1941,7 +1914,8 @@ mod tests {
             )
         );
         let (_, home) = page("/").await;
-        assert!(home.contains("Unlock until locked"), "{home}");
+        assert!(home.contains(">Go live</button>"), "{home}");
+        assert!(home.contains("until you lock it"), "{home}");
     }
 
     /// Settings written before the lifetime existed read as a day; an unknown value too,

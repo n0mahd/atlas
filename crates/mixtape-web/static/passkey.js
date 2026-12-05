@@ -180,23 +180,21 @@
     if (!window.PublicKeyCredential || !window.fetch) return fail("This browser can't use passkeys.");
     if (error) error.hidden = true;
     button.disabled = true;
-    // Settings' Key lifetime picker counts even before its Save: unlocking saves it too.
+    // Settings' Live duration picker counts even before its Save: going live saves it too.
     var pick = document.querySelector("[data-delegation-ttl-pick]");
     var ttl = pick ? pick.value : button.dataset.delegationTtl;
-    // The page shows the live state, and any update the unlock sent at once.
+    // The page shows the Live state, and any update going live sent at once.
     unlockSync(ttl).then(function () { location.reload(); }).catch(function (e) {
       button.disabled = false;
-      fail(e && e.name === "NotAllowedError" ? "The passkey prompt was closed, so background sync stays locked." : (e.message || String(e)));
+      fail(e && e.name === "NotAllowedError" ? "The passkey prompt was closed, so sync stays Locked." : (e.message || String(e)));
     });
   });
 
-  // The Unlock button names the lifetime picked on Settings, before it is saved.
-  var unlockWords = { "24h": "Unlock for 24 hours", "1w": "Unlock for 1 week", "3m": "Unlock for 3 months", "1y": "Unlock for 1 year", "never": "Unlock until locked" };
+  // Go live asks for the lifetime picked on Settings, before it is saved.
   document.addEventListener("change", function (event) {
     var pick = event.target.closest("[data-delegation-ttl-pick]");
     if (!pick) return;
     document.querySelectorAll("[data-delegation-unlock]").forEach(function (b) {
-      if (unlockWords[pick.value]) b.textContent = unlockWords[pick.value];
       b.dataset.delegationTtl = pick.value;
     });
     // Machines too old for a never-expiring key are named while Never expire is picked.
@@ -205,7 +203,7 @@
     });
   });
 
-  // What is left of an unlocked background sync, counted down on the page. A delegation
+  // What is left of a Live sync, counted down on the page. A delegation
   // that never expires has no data-expires-at value, and no countdown.
   function left(secs) {
     var d = Math.floor(secs / 86400), h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60);

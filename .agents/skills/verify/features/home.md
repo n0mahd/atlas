@@ -1,7 +1,7 @@
 # Home: Get started, tiles and To review
 
 Home opens with the brand banner. A new hub then shows **Get started**, a four-step
-checklist: 1. Add your passkey, 2. Bring in what's here, 3. Add a machine, 4. Send your
+checklist: 1. Add your passkey, 2. Import what's here, 3. Add a machine, 4. Send your
 first update. Each step is read from what the hub holds (nothing is recorded), and once
 all four are done the sheet is gone. Below are five tiles, one per stripe (Skills,
 Instructions, Memory, Hooks, MCP servers), and **To review** when something waits.
@@ -13,7 +13,7 @@ Instructions, Memory, Hooks, MCP servers), and **To review** when something wait
 - Step 1 is done once the hub holds a passkey; until then it offers **Create passkey**
   (`/signin?next=/`, the first-run screen) and step 4 says "Needs your passkey".
 - Step 2 is done once Mixtape holds anything. Until then it counts what this machine has
-  outside Mixtape ("3 skills, 2 notes and 1 hook on this machine") and **Bring in** leads
+  outside Mixtape ("3 skills, 2 notes and 1 hook on this machine") and **Import** leads
   to the first page that has some (Tidy up, Memory's or Hooks' Outside Mixtape); with
   nothing found it offers **New skill**.
 - Step 3 is done once a machine is paired ("laptop paired"); until then **Add** leads to
@@ -26,11 +26,11 @@ Instructions, Memory, Hooks, MCP servers), and **To review** when something wait
   step 2 is open, To review leaves outside items to it.
 - To review lists what is waiting to send (with **Send**), items the content scanner
   flags (the red `!`, "Skill poisoned", a few words, **Show** to its page), hooks to repair, Tidy up's
-  offer, the hub's outside notes ("3 notes on <hub> aren't in Mixtape yet", **Bring in**)
+  offer, the hub's outside notes ("3 notes on <hub> aren't in Mixtape yet", **Import**)
   and the owner's own outside hooks (**Review**) not yet decided on, each to that page's
   Outside Mixtape, one row per other paired machine whose notes aren't in Mixtape yet
   ("2 notes on laptop aren't in Mixtape yet", or "N notes across P projects on <machine>
-  …", **Bring in** to `/memory#outside`; never on Machines, decision 0089), project skills
+  …", **Import** to `/memory#outside`; never on Machines, decision 0089), project skills
   Claude can't use, and problems.
 - What paired machines sent (decision "Hub proposals storage and cross-machine memory return") comes
   first in To review, per machine: "2 notes from laptop wait to come in" (**Review**, to

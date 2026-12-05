@@ -36,7 +36,7 @@ test("Skills → Subagents: bring one in, compare and take this machine's, leave
     const planner = outside.locator("details.row", { hasText: "planner" });
     await planner.locator(":scope > summary").click();
     await shot(owner, "outside subagent open");
-    await press(owner, planner.getByRole("button", { name: "Bring into Mixtape" }), /\/subagents\/planner\?.*sent=1/);
+    await press(owner, planner.getByRole("button", { name: "Import" }), /\/subagents\/planner\?.*sent=1/);
     let commit = lastCommit(world, world.knowledge);
     expect(commit.subject).toBe("Bring subagent planner into Mixtape from ~/.claude/agents/planner.md");
     expect(atHead(world, world.knowledge, "agents/planner.md")).toBe(PLANNER.trimEnd());

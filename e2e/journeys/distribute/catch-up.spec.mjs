@@ -32,8 +32,8 @@ test("a machine paired during background sync takes the owner's update, then the
   // delegation signs.
   await owner.goto("/");
   const band = owner.locator("section[data-sync]");
-  await band.getByRole("button", { name: "Unlock for 24 hours" }).click();
-  await expect(band).toHaveAttribute("data-sync", "unlocked");
+  await band.getByRole("button", { name: "Go live" }).click();
+  await expect(band).toHaveAttribute("data-sync", "live");
   before = await taps(auth);
   await owner.goto("/memory/user-tz");
   await openEditor(owner, "user-tz");

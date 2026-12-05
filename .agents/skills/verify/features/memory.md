@@ -42,9 +42,9 @@
   each (file, description, machine; "In Mixtape" or "Replaces Mixtape's" when the store has
   that file): the rendered, sanitised preview, the scanner's flags, From, Project, Found
   (`~/...` on that machine) and Goes to (`memory/projects/<project>/<file>`). Signed in:
-  **Bring in** (or **Use this copy**) commits it to Knowledge ("Bring Claude Code's note
+  **Import** (or **Use this copy**) commits it to Knowledge ("Bring Claude Code's note
   staging.md on shop in from laptop") and sends it like any save (a tap, or background sync
-  when unlocked and clean); **Decline** commits nothing. Either way the hub drops the note's
+  when Live and clean); **Decline** commits nothing. Either way the hub drops the note's
   text and the row goes; the machine reads the outcome from `GET /api/proposals`. Signed
   out: no buttons, "Sign in to bring them in"; a read-only hub has none. A project page
   lists only that project's notes.
@@ -63,7 +63,7 @@ A note's page → **Delete note** → **Delete**. Memory → **Select** → tick
 - laptop's mixtaped sends its notes once; a note with a key stays there
 - the hub refuses a note holding a key, even sent by hand
 - Home's To review leads to Memory, where each note shows with a preview
-- Bring in commits the note and sends it with a tap; Decline drops the other
+- Import commits the note and sends it with a tap; Decline drops the other
 - the next update carries the note to workstation, and laptop sends nothing again
 
 Unit tests: `proposals.rs` and `proposal_review.rs` in `mixtape-web` (auth, body limit,
@@ -98,8 +98,8 @@ Visual baselines for Memory with Select on and the confirm page.
 ## Gaps
 - Per-repo agent notes (`~/.claude/projects/<repo>/memory`) are read-only and not seeded,
   so a project's notes list and its "<agent>'s notes" heading aren't driven.
-- **Bring in** / **Bring all in** for Claude Code's per-repo notes are driven in
-  `import.md`; bringing one in while background sync is unlocked sends it with no tap in
+- **Import** / **Import all** for Claude Code's per-repo notes are driven in
+  `import.md`; bringing one in while sync is Live sends it with no tap in
   `day-in-the-life/multi-machine-day.spec.mjs`.
 
 - Notes from another machine whose mixtaped predates the way back still show only as

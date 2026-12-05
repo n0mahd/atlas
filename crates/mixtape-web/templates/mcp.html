@@ -11,16 +11,16 @@
 {% for p in v.problems %}<p class="marginalia warn-note">{{ p }}</p>{% endfor %}
 <div class="sections">
   <section class="section" id="keys">
-    <div class="section-head"><h2>Keys</h2><span class="count">{{ v.keys.len() }}</span></div>
+    <div class="section-head"><h2>Secrets</h2><span class="info-wrap"><button type="button" class="info-btn" aria-label="About Secrets" aria-expanded="false" aria-controls="info-secrets">i</button><span class="info-pop" role="tooltip" id="info-secrets">Encrypted on the hub and never committed to git. Store API keys, tokens or sensitive env vars here, then reference one as <code>{secret:name}</code>. Plain non-secret env vars go directly in a server's Env field.</span></span><span class="count">{{ v.keys.len() }}</span></div>
     {% if !v.key_flash.is_empty() %}<p class="key-flash" role="status">{{ v.key_flash }}</p>{% endif %}
     {% if page.signed_in %}
     <div class="section-actions">
       <details class="panel-toggle" data-key="key-add">
-        <summary class="button-ink button-small">Add a key</summary>
+        <summary class="button-ink button-small">Add secret</summary>
         <form method="post" action="/mcp/keys" class="key-form" data-confirm="set_key">
           <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="grant" value="">
           <label class="field"><span>Name</span><input class="input-small" name="name" required maxlength="64" pattern="[a-z0-9][a-z0-9._\-]*" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-          <label class="field"><span>Key</span><input class="input-small" name="value" type="password" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore></label>
+          <label class="field"><span>Value</span><input class="input-small" name="value" type="password" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore></label>
           <button class="button-ink button-small" type="submit">Save</button>
           <p class="warn-note" data-error hidden role="alert"></p>
         </form>
@@ -28,7 +28,7 @@
     </div>
     {% endif %}
     {% if v.keys.is_empty() %}
-    <p class="empty">No keys yet.</p>
+    <p class="empty">No secrets yet.</p>
     {% else %}
     <ul class="rows">
       {% for k in v.keys %}
@@ -41,7 +41,7 @@
             <summary class="button-plain button-small">{% if k.set %}Replace{% else %}Set{% endif %}</summary>
             <form method="post" action="/mcp/keys" class="confirm-box" data-confirm="set_key">
               <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="grant" value=""><input type="hidden" name="name" value="{{ k.name }}">
-              <label class="field"><span class="sr">New key for {{ k.name }}</span><input class="input-small" name="value" type="password" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore placeholder="New key"></label>
+              <label class="field"><span class="sr">New value for {{ k.name }}</span><input class="input-small" name="value" type="password" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore placeholder="New value"></label>
               <button class="button-ink button-small" type="submit">Save</button>
               <p class="warn-note" data-error hidden role="alert"></p>
             </form>
@@ -77,7 +77,7 @@
     <details class="row help" open>
       <summary><span class="row-main"><span class="row-name">No MCP servers in Mixtape yet</span><span class="row-desc">How to add one</span></span><span class="chev" aria-hidden="true"></span></summary>
       <div class="drawer">
-        <p class="drawer-desc">Add one here, bring one in from below, or write it in <span class="mono">mcp.toml</span> in your knowledge repo:</p>
+        <p class="drawer-desc">Add one here, import one from below, or write it in <span class="mono">mcp.toml</span> in your knowledge repo:</p>
         <pre class="ink-block" tabindex="0" aria-label="An example mcp.toml">mcp.toml
 version = 1
 [servers.browser]
@@ -92,7 +92,7 @@ harnesses = { except = ["antigravity"] }   # or { only = [...] }
 [servers.search]
 kind = "remote"                # reached through the hub
 url = "https://mcp.example.com/mcp"
-key = "search"                 # set it under Keys
+key = "search"                 # set it under Secrets
 tools = ["search"]</pre>
       </div>
     </details>
@@ -162,7 +162,7 @@ tools = ["search"]</pre>
             <dl class="facts">
               <dt>{% if r.kind == "Hub" %}Runs{% else %}URL{% endif %}</dt><dd class="mono">{{ r.runs }}</dd>
               {% if !r.env.is_empty() %}<dt>Env</dt><dd><ul class="chips">{% for e in r.env %}<li class="chip"><span class="chip-name">{{ e.0 }} = {{ e.1 }}</span></li>{% endfor %}</ul></dd>{% endif %}
-              {% if !r.keys.is_empty() %}<dt>Keys</dt><dd><ul class="chips">{% for k in r.keys %}<li class="chip{% if !k.1 %} warn{% endif %}" title="{% if k.1 %}Set{% else %}Not set{% endif %}">{{ v.key|safe }}<span class="chip-name">{{ k.0 }}</span>{% if !k.1 %}<span class="sr"> (not set)</span>{% endif %}</li>{% endfor %}</ul></dd>{% endif %}
+              {% if !r.keys.is_empty() %}<dt>Secrets</dt><dd><ul class="chips">{% for k in r.keys %}<li class="chip{% if !k.1 %} warn{% endif %}" title="{% if k.1 %}Set{% else %}Not set{% endif %}">{{ v.key|safe }}<span class="chip-name">{{ k.0 }}</span>{% if !k.1 %}<span class="sr"> (not set)</span>{% endif %}</li>{% endfor %}</ul></dd>{% endif %}
               <dt>Tools</dt><dd>{{ r.tools }}</dd>
               <dt>Machines</dt><dd>{{ r.machines }}</dd>
               <dt>Agents</dt><dd>{% if r.mode == "all" %}Claude Code, OpenCode, Pi{% else %}<span class="except">{% if r.mode == "only" %}Only{% else %}All except{% endif %} {% for m in r.marks %}<span class="mark" role="img" aria-label="{{ m.name }}" title="{{ m.name }}">{{ m.icon|safe }}</span>{% endfor %}</span>{% endif %}</dd>
@@ -183,7 +183,7 @@ tools = ["search"]</pre>
                 <summary class="button-plain button-small warn-btn">Remove</summary>
                 <form method="post" action="/mcp/{{ r.name }}/remove" class="confirm-box" data-send-on-save>
                   <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="base" value="{{ v.base }}">
-                  <span class="confirm-text">Remove <strong>{{ r.name }}</strong> from mcp.toml? Its key stays under Keys.</span>
+                  <span class="confirm-text">Remove <strong>{{ r.name }}</strong> from mcp.toml? Its secret stays under Secrets.</span>
                   <button class="button-ink button-small danger" type="submit">Remove</button>
                   <p class="marginalia warn-note" data-error hidden role="alert"></p>
                 </form>
@@ -229,9 +229,9 @@ tools = ["search"]</pre>
               <dt>File</dt><dd class="mono">{{ o.file }}</dd>
             </dl>
             {% if o.keyed && !o.also_in_mixtape %}
-            <p class="drawer-note">Its key moves to the hub's keystore, and its entry leaves {{ o.file }}.</p>
+            <p class="drawer-note">Its key moves to the hub's Secrets, and its entry leaves {{ o.file }}.</p>
             <div class="row-actions">
-              <a class="button-ink button-small" href="/mcp/bring-in/key?agent={{ o.agent.id }}&amp;file={{ o.file|urlencode }}&amp;name={{ o.name|urlencode }}">Bring in with its key</a>
+              <a class="button-ink button-small" href="/mcp/bring-in/key?agent={{ o.agent.id }}&amp;file={{ o.file|urlencode }}&amp;name={{ o.name|urlencode }}" aria-label="Import {{ o.name }} with its key">Import</a>
             </div>
             {% else if !o.stays.is_empty() %}
             <p class="drawer-note">{{ o.stays }}</p>
@@ -243,7 +243,7 @@ tools = ["search"]</pre>
               <form class="inline-form" method="post" action="/mcp/bring-in" data-send-on-save>
                 <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="base" value="{{ v.base }}">
                 <input type="hidden" name="agent" value="{{ o.agent.id }}"><input type="hidden" name="file" value="{{ o.file }}"><input type="hidden" name="name" value="{{ o.name }}">
-                <button class="button-ink button-small" type="submit">Bring in</button>
+                <button class="button-ink button-small" type="submit" aria-label="Import {{ o.name }}">Import</button>
               </form>
             </div>
             {% endif %}

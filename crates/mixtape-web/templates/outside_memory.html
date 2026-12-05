@@ -9,7 +9,7 @@
     <form class="head-action" method="post" action="/import/notes" data-send-on-save>
       <input type="hidden" name="csrf" value="{{ page.csrf }}">
       <input type="hidden" name="scope" value="{{ outside.project }}">
-      <button class="button-plain button-small" type="submit">Bring all in</button>
+      <button class="button-plain button-small" type="submit" aria-label="Import all notes">Import all</button>
     </form>
     {% endif %}
     <details class="info"><summary aria-label="About these notes">i</summary><p>Claude Code keeps these notes beside each project. Once Mixtape has every one, Claude Code's new notes go straight into Mixtape.</p></details>
@@ -32,7 +32,7 @@
         {% if n.state == "differs" %}<input type="hidden" name="replace" value="1">
         <button class="button-plain button-small" type="submit" aria-label="Use this machine's {{ n.file }}">Use this copy</button>
         {% else %}
-        <button class="button-ink button-small" type="submit" aria-label="Bring {{ n.file }} into Mixtape">Bring in</button>
+        <button class="button-ink button-small" type="submit" aria-label="Import {{ n.file }}">Import</button>
         {% endif %}
       </form>
       <form class="inline-form" method="post" action="/import/keep" data-send-on-save>
@@ -54,7 +54,7 @@
     {% endfor %}
   </ul>
   {% endif %}
-  {% if !page.signed_in && page.can_sign_in && outside.new > 0 %}<p><a class="link-cap" href="/signin?next=/memory">Sign in to bring them in</a></p>{% endif %}
+  {% if !page.signed_in && page.can_sign_in && outside.new > 0 %}<p><a class="link-cap" href="/signin?next=/memory">Sign in to import</a></p>{% endif %}
   </div>
 </section>
 {% endif %}

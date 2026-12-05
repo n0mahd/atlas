@@ -124,7 +124,7 @@ Front page → V Machines. CLI tokens: Settings (top right) → III CLI tokens.
   update after it in one run, with no tap.
 - `e2e/journeys/day-in-the-life/hooks-and-machines-day.spec.mjs`: "hook guard skipped
   here: ~/.claude/hooks/guard.py is not on this machine" as a warning; laptop's Claude Code
-  memory notes Mixtape lacks as a quiet notice (`muted`, not `warn`) with **Bring in on
+  memory notes Mixtape lacks as a quiet notice (`muted`, not `warn`) with **Import on
   Memory** leading to `/memory`; a project skill whose SKILL.md links outside its folder
   as a warning with the fix ("Replace the symlink with a regular file inside the skill
   folder so Mixtape can sync it.").

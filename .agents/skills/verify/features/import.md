@@ -1,4 +1,4 @@
-# Bring into Mixtape and Tidy up
+# Import and Tidy up
 
 Skills, Claude's memory notes and hooks that agents have outside Mixtape come into Mixtape in
 one click each, or all at once. Afterwards the agents point at Mixtape and the outside copy
@@ -19,7 +19,7 @@ is gone (decision 0030, documents/skills.md).
 - `POST /skills/tidy`
 
 ## Sub-features
-- **Bring into Mixtape** per skill, note or hook, and **Bring all in** per kind: the item is
+- **Import** per skill, note or hook, and **Import all** per kind: the item is
   copied into the Knowledge repo (a skill without the links inside it; a note byte for
   byte; a hook as a valid `hook.toml` and executable script) and committed once. mixtaped
   then replaces the outside copy, keeping a copy of anything not byte-identical under
@@ -36,11 +36,11 @@ is gone (decision 0030, documents/skills.md).
   the project's copy), **Keep both** (the default, changes nothing). A choice that would
   drop both copies of one skill is refused.
 - Hooks brought into Mixtape are no longer listed under Outside Mixtape, nor counted for
-  Bring all in.
+  Import all.
 - Refusals: a dirty store, an unknown item, no session. Nothing is changed.
 
 ## How to get to it (owner's view)
-Skills → "Outside Mixtape" → **Bring into Mixtape** / **Bring all in** / **Compare** /
+Skills → "Outside Mixtape" → **Import** / **Import all** / **Compare** /
 **Leave outside**; Memory and Hooks have the same section. Skills → **Tidy up**.
 
 ## Journeys
@@ -58,13 +58,13 @@ Driven by HTTP tests through the router with real git (`crates/mixtape-web/tests
 `e2e/journeys/catalog/import.spec.mjs` (on the hub's machine: Claude Code with a real
 skill folder, a linked one, two hand-made Stop hooks and per-repo memory for shop; Codex
 with a different copy of pdf-tools; Pi with lint-notes; `~/.agents` with scratchpad):
-- Outside Mixtape lists what agents have that Mixtape doesn't; Bring into Mixtape copies one
+- Outside Mixtape lists what agents have that Mixtape doesn't; Import copies one
   into Global
 - Compare shows both copies; Keep Mixtape's changes nothing, Take this machine's replaces it
 - Leave it outside records the item in [keep] and stops offering it
-- Bring all in copies every skill left, a linked folder as real files
+- Import all copies every skill left, a linked folder as real files
 - a note, then all notes, come into memory/projects byte for byte
-- Bring all in on Hooks brings every hand-made hook, through Check before sending
+- Import all on Hooks brings every hand-made hook, through Check before sending
 - bringing one hook in commits it as hook.toml and run.sh and stops at Check before
   sending
 - a hook already brought into Mixtape isn't offered again

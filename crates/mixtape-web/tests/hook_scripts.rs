@@ -397,7 +397,7 @@ async fn home_brings_in_the_script_of_a_hook_brought_in_before() {
         home.contains("no-worktrees-in-projects calls a script outside Mixtape"),
         "{home}"
     );
-    assert!(home.contains("Bring its script in"), "{home}");
+    assert!(home.contains(">Import</button>"), "{home}");
     let hooks = get(&hub, "/hooks").await;
     assert!(
         hooks.contains("outside Mixtape; see To review on Home."),

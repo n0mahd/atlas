@@ -17,8 +17,8 @@ const SANS = (s) => /^"?Inter\b/.test(s.fontFamily) && !/Alfa Slab/.test(s.fontF
 const ALWAYS = [
   { sel: ".rail", check: (s) => parseFloat(s.width) >= 166 && parseFloat(s.width) <= 170, what: "rail is a 168px side column" },
   { sel: ".rail", check: (s) => s.backgroundColor === "rgb(18, 17, 20)", what: "rail is dark (#121114)" },
-  { sel: "body", check: (s) => s.backgroundColor === "rgb(246, 244, 239)", what: "body is the warm ground (#F6F4EF)" },
-  { sel: "body", check: (s) => s.backgroundImage === "none", what: "no grain or pattern on the ground" },
+  { sel: "body", check: (s) => s.backgroundColor === "rgb(245, 242, 235)", what: "body is the warm paper ground (#F5F2EB)" },
+  { sel: "body", check: (s) => /radial-gradient/.test(s.backgroundImage) && !/url\(/.test(s.backgroundImage), what: "the ground's micro-grain is gradients only, no image or data: URL" },
   { sel: "body", check: SANS, what: "the working UI is sans-serif" },
   { sel: ".theme-switch", check: (s) => s.display === "grid", what: "the System / Light / Dark switch is in the rail" },
   { sel: ".nav a", check: (s) => s.display === "flex" && s.textTransform === "none", what: "nav links are sentence-case rows" },
@@ -33,6 +33,9 @@ const WHEN_PRESENT = [
   { sel: ".tile .stripe-bar", check: (s) => s.width === "28px" && s.height === "4px", what: "count tiles wear their stripe bar" },
   { sel: ".title-stripe", check: (s) => s.width === "16px" && s.height === "5px", what: "section titles carry their stripe dash" },
   { sel: ".section", check: (s) => s.borderTopLeftRadius === "8px" && s.borderTopStyle === "solid" && s.borderTopWidth === "1px", what: "sections are 8px rounded sheets with a 1px border" },
+  { sel: ".section", check: (s) => /inset/.test(s.boxShadow), what: "sheets carry a top bevel and depth" },
+  { sel: ".section-head .count", check: (s) => s.backgroundColor === "rgb(234, 229, 218)" && /inset/.test(s.boxShadow), what: "header counts sit in a recessed well" },
+  { sel: ".live-pill", check: (s) => s.display === "flex", what: "the rail shows the Live / Locked LED" },
   { sel: ".section-head .num", check: (s) => s.display === "none", what: "no numerals on section heads" },
   { sel: "h2", check: (s) => SANS(s) && s.textTransform === "none" && s.fontStyle === "normal", what: "section heads are plain sans" },
   { sel: ".button-ink:not(.danger)", check: (s) => s.backgroundColor === "rgb(23, 23, 26)" && s.color === "rgb(255, 244, 220)" && s.borderTopStyle === "solid", what: "primary buttons are solid ink on cream" },
@@ -79,7 +82,7 @@ for (const screen of SCREENS) {
       }
       const style = await el.evaluate((e) => {
         const s = getComputedStyle(e);
-        const keys = ["width", "height", "display", "borderTopStyle", "borderTopWidth", "borderTopLeftRadius", "listStyleType", "backgroundImage", "backgroundColor", "color", "fontFamily", "fontSize", "fontStyle", "textTransform"];
+        const keys = ["width", "height", "display", "borderTopStyle", "borderTopWidth", "borderTopLeftRadius", "listStyleType", "backgroundImage", "backgroundColor", "boxShadow", "color", "fontFamily", "fontSize", "fontStyle", "textTransform"];
         return Object.fromEntries(keys.map((k) => [k, s[k]]));
       });
       expect(probe.check(style), `${probe.what} on ${screen.path}: ${JSON.stringify(style)}`).toBe(true);

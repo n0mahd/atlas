@@ -200,21 +200,21 @@ test("Keys are set on the MCP page behind a tap, and a keyed server is brought i
   await shots(owner, "mcp keys and a remote server");
 
   // Add a key: a write-only field, saved after a passkey tap; never shown again.
-  await keys.locator("summary", { hasText: "Add a key" }).click();
+  await keys.locator("summary", { hasText: "Add secret" }).click();
   const add = keys.locator("form.key-form");
   await add.getByLabel("Name").fill("notes");
-  await add.getByLabel("Key").fill("test-key-not-real-0003");
+  await add.getByLabel("Value").fill("test-key-not-real-0003");
   await shots(owner, "mcp add a key");
   await add.getByRole("button", { name: "Save" }).click();
   await owner.waitForURL(/key=set/);
-  await expect(owner.getByText("Key notes saved. It is never shown again.")).toBeVisible();
+  await expect(owner.getByText("Secret notes saved. It is never shown again.")).toBeVisible();
   expect(await owner.content()).not.toContain("test-key-not-real-0003");
   await shots(owner, "mcp key saved");
 
   // Replace a key.
   const search = keys.locator("#key-search");
   await search.locator("summary", { hasText: "Replace" }).click();
-  await search.getByPlaceholder("New key").fill("test-key-not-real-0004");
+  await search.getByPlaceholder("New value").fill("test-key-not-real-0004");
   await shots(owner, "mcp replace a key");
   await search.getByRole("button", { name: "Save" }).click();
   await owner.waitForURL(/key=replaced/);
@@ -227,7 +227,7 @@ test("Keys are set on the MCP page behind a tap, and a keyed server is brought i
   await owner.goto("/mcp#outside-mixtape");
   const outside = owner.locator("#outside-mixtape li", { hasText: "github" });
   await outside.locator("details.row > summary").click();
-  await outside.getByRole("link", { name: "Bring in with its key" }).click();
+  await outside.getByRole("link", { name: "Import github with its key" }).click();
   await owner.waitForURL(/\/mcp\/bring-in\/key/);
   for (const step of ["Store the key", "Add to mcp.toml", "Remove", "Keep a copy"]) await expect(owner.getByText(step)).toBeVisible();
   expect(await owner.content()).not.toContain(FAKE);

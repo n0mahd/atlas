@@ -2,7 +2,7 @@ MIXTAPE
 Skills, instructions, memory, hooks and MCP servers, kept once and carried to every agent.
 Get started2 of 4
 Add your passkeyAdded
-Bring in what's here5 skills, 3 notes and 1 hook in Mixtape
+Import what's here5 skills, 3 notes and 1 hook in Mixtape
 3
 Add a machineEach one takes every update you send
 Add

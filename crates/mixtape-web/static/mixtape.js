@@ -188,3 +188,81 @@
     });
   });
 })();
+
+// (i) info popovers: a round button beside a setting's name toggles its explanation.
+// One is open at a time; Escape or a click elsewhere closes it, and a popover that would
+// run off the right edge opens leftwards (on a phone it docks to the bottom, in CSS).
+(function () {
+  function setInfo(button, open) {
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+    var wrap = button.closest(".info-wrap");
+    if (!wrap) return;
+    wrap.classList.remove("end");
+    if (!open) return;
+    var pop = wrap.querySelector(".info-pop");
+    if (pop && pop.getBoundingClientRect().right > document.documentElement.clientWidth - 8) wrap.classList.add("end");
+  }
+  function openInfos() {
+    return Array.prototype.slice.call(document.querySelectorAll('.info-btn[aria-expanded="true"]'));
+  }
+  document.addEventListener("click", function (event) {
+    if (event.target.closest(".info-pop")) return;
+    var button = event.target.closest(".info-btn");
+    openInfos().forEach(function (b) { if (b !== button) setInfo(b, false); });
+    if (button) {
+      event.preventDefault();
+      setInfo(button, button.getAttribute("aria-expanded") !== "true");
+    }
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape") return;
+    var open = openInfos();
+    if (open.length === 0) return;
+    open.forEach(function (b) { setInfo(b, false); });
+    var focused = document.activeElement;
+    if (!focused || !focused.closest || !focused.closest(".info-wrap")) open[0].focus();
+    else focused.closest(".info-wrap").querySelector(".info-btn").focus();
+  });
+})();
+
+// Install as an app: the service worker (/sw.js, network-only, caches nothing) makes the
+// hub installable; the Install buttons show only when the browser offers to install it.
+// Only pages that link the manifest (the hub's, not Local Mixtape's) register it.
+(function () {
+  if ("serviceWorker" in navigator && window.isSecureContext && document.querySelector('link[rel="manifest"]')) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(function () { /* not installable here */ });
+    });
+  }
+  var offer = null;
+  function installed() {
+    return (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+  }
+  function show(on) {
+    document.querySelectorAll("[data-install]").forEach(function (b) { b.hidden = !on; });
+  }
+  function note() {
+    if (!installed()) return;
+    document.querySelectorAll("[data-install-state]").forEach(function (el) { el.textContent = "Installed: you are in the app."; });
+  }
+  window.addEventListener("beforeinstallprompt", function (event) {
+    event.preventDefault();
+    offer = event;
+    show(true);
+  });
+  window.addEventListener("appinstalled", function () {
+    offer = null;
+    show(false);
+    note();
+  });
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-install]");
+    if (!button || !offer) return;
+    var pending = offer;
+    offer = null;
+    show(false);
+    // A prompt can be shown once; the browser offers again later if it was dismissed.
+    pending.prompt();
+  });
+  document.addEventListener("DOMContentLoaded", note);
+})();

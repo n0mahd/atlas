@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="/static/logo.png">
 <link rel="manifest" href="/static/manifest.webmanifest">
 <meta name="application-name" content="Mixtape">
-<meta name="theme-color" content="#0A0A0C">
+<meta name="theme-color" content="#121114">
 {% if page.signed_in %}<meta name="mixtape-csrf" content="{{ page.csrf }}">
 {% endif %}<link rel="stylesheet" href="/static/mixtape.css">
 <script src="/static/mixtape.js"></script>
@@ -37,6 +37,10 @@
       {% endfor %}
     </ul>
     <div class="rail-foot">
+      {% if let Some(live) = page.live %}
+      <a class="live-pill" href="/settings#background-sync" data-live="{% if live %}live{% else %}locked{% endif %}" aria-label="Sync mode: {% if live %}Live{% else %}Locked{% endif %}" title="{% if live %}Live: routine changes sync on their own{% else %}Locked: every change waits for a passkey tap{% endif %}"><span class="led {% if live %}live{% else %}locked{% endif %}" aria-hidden="true"></span><span class="label">{% if live %}Live{% else %}Locked{% endif %}</span></a>
+      {% endif %}
+      <button type="button" class="foot-button" data-install hidden title="Install Mixtape as an app" aria-label="Install app"><svg class="nav-icon foot-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg><span class="label">Install app</span></button>
       {% if page.can_sign_in %}
       {% if page.signed_in %}
       <a class="foot-link{% if page.section == "/settings" %} active{% endif %}" href="/settings" title="Settings and passkeys"{% if page.section == "/settings" %} aria-current="page"{% endif %}><svg class="nav-icon foot-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18v3c0 .6.4 1 1 1h4v-3h3v-3h2l1.4-1.4a6.5 6.5 0 1 0-4-4Z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg><span class="label">Settings</span></a>
@@ -53,7 +57,7 @@
       <span class="hub-line" title="The hub this page reads from"><span class="dot{% if page.problems > 0 %} warn-dot{% endif %}" aria-hidden="true"></span><span class="label">{{ page.hub }}</span></span>
     </div>
   </nav>
-  <main id="main">
+  <main id="main"{% if !page.page_stripe().is_empty() %} data-stripe="{{ page.page_stripe() }}"{% endif %}>
     <div class="page-inner">
     {% if page.section != "/" %}
     <header class="masthead">

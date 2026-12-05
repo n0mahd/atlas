@@ -7,7 +7,7 @@
 - `GET /hooks/{scope}/{name}/edit`
 - `POST /hooks/{scope}/{name}/edit`
 - `POST /hooks/{scope}/{name}/delete`
-- `POST /hooks/{scope}/{name}/script` (Home's **Bring its script in**)
+- `POST /hooks/{scope}/{name}/script` (Home's **Import** (its script))
 - `POST /hooks/{scope}/{name}/machine` (Home's **This machine only**)
 
 ## Sub-features
@@ -26,7 +26,7 @@
 - **Hooks carry their scripts**: a drawer shows **Machines** ("<name> only") for a hook
   limited to machines, **Also names** for other local paths its command names, and a red
   "!" with "Calls <path>, outside Mixtape" for a hook whose `run.sh` still calls a script in
-  the home. Home's To Review offers **Bring its script in** for it (the script copied
+  the home. Home's To Review offers **Import** (its script) for it (the script copied
   beside `run.sh`, which calls the copy; one commit), or **This machine only** when the
   script can't be brought in from the hub's machine. A healthy limit isn't listed there.
   Check before sending marks a new or changed hook whose script names paths outside its
@@ -65,7 +65,7 @@ Rail **Hooks** → **New hook**; or expand a Global row → **Edit hook**.
 `e2e/journeys/catalog/hook-scripts.spec.mjs`:
 - a hook brought in before is flagged on Check before sending, skipped by mixtaped where its
   script is missing ("hook legacy skipped here: … is not on this machine"), and repaired
-  from Home with **Bring its script in**; the paired machine then runs it
+  from Home with **Import** (its script); the paired machine then runs it
 - bringing in a hook that calls a script carries it, Check before sending shows the copy,
   and a paired machine without the script runs the hook
 
@@ -85,7 +85,7 @@ Claude Code, Codex and Gemini CLI):
   skipped on laptop (a line in `mixtaped run`, never a red line on Machines: decision
   0089); once the script is deleted from workstation
   the next run takes the managed entry out of every agent's settings there
-- (New hook while background sync is unlocked still asks for the passkey and shows Check
+- (New hook while sync is Live still asks for the passkey and shows Check
   before sending: `multi-machine-day.spec.mjs`)
 
 `e2e/journeys/catalog/folds.spec.mjs`:
@@ -103,7 +103,7 @@ that commit (sent), the flash "Removed from Mixtape…" and "0 in Mixtape".
   beside it) and limits holding no paired machine are driven in
   `crates/mixtape-web/tests/hook_scripts.rs`, not in a browser journey.
 - Project hooks (`.agents/hooks`) and the "Script missing" flag aren't driven (no seeded
-  broken hook). **Bring into Mixtape** and **Bring all in** are driven in
+  broken hook). **Import** and **Import all** are driven in
   `import.md`.
 - What mixtaped installs from a hook is the client area's journey.
 

@@ -110,11 +110,11 @@ test("servers outside Mixtape: one brought in, one with a key left on its machin
   await expect(outside).toContainText("GITHUB_TOKEN");
   expect(await owner.content()).not.toContain(FAKE);
   await outside.locator('[data-key="codex/docs"] > summary').click();
-  await expect(outside.getByRole("button", { name: "Bring in" })).toHaveCount(1);
+  await expect(outside.getByRole("button", { name: "Import" })).toHaveCount(1);
   await shots(owner, "mcp outside mixtape");
 
   manualReview(owner);
-  await outside.getByRole("button", { name: "Bring in" }).click();
+  await outside.getByRole("button", { name: "Import" }).click();
   await owner.waitForURL(/\/send\/review\//);
   await expect(owner.locator('[data-mcp="docs"]')).toContainText('"~/.local/bin/docs-mcp"');
   await owner.locator("section[data-pending] [data-action='send']").click();

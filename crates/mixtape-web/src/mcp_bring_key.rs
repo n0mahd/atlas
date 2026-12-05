@@ -127,7 +127,7 @@ pub(crate) async fn review(
     };
     let plan: Plan = bring_key::plan(kind, rel, &bytes, &q.name).map_err(|e| AppError::Bad(e.0))?;
     let snap = s.snapshot().await?;
-    let title = format!("Bring in {}", q.name);
+    let title = format!("Import {}", q.name);
     let mut page = s.page(&headers, "/mcp", title, &snap, &Scope::Global, false);
     "mcp.toml".clone_into(&mut page.totals);
     let copy_at = copy_path(&s, rel).map_or_else(String::new, |p| s.sources.display(&p));
@@ -260,7 +260,7 @@ pub(crate) async fn confirm(
     };
     if gw.keystore().has(name) {
         return Ok(refuse(&format!(
-            "A key named {name} is already stored. Remove it under Keys first, or rename the server in the agent."
+            "A key named {name} is already stored. Remove it under Secrets first, or rename the server in the agent."
         )));
     }
     let key = match bring_key::take_key(kind, &was, name, &plan) {
@@ -400,7 +400,10 @@ mod tests {
         std::fs::write(&pi, &file).unwrap();
 
         let (_, page) = call(&hub.app, hub.get("/mcp")).await;
-        assert!(page.contains("Bring in with its key"), "{page}");
+        assert!(
+            page.contains("aria-label=\"Import github with its key\""),
+            "{page}"
+        );
         assert!(!page.contains(FAKE));
 
         let (status, review) = call(&hub.app, hub.get(REVIEW)).await;
@@ -489,7 +492,7 @@ mod tests {
         .unwrap();
         let (_, page) = call(&hub.app, hub.get("/mcp")).await;
         assert!(page.contains("Mixtape never edits ~/.claude.json"));
-        assert!(!page.contains("Bring in with its key") && !page.contains(FAKE));
+        assert!(!page.contains("with its key\">Import") && !page.contains(FAKE));
         let (status, _) = call(
             &hub.app,
             hub.get("/mcp/bring-in/key?agent=claude-code&file=~%2F.claude.json&name=github"),

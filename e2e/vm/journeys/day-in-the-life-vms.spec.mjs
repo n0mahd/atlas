@@ -66,8 +66,8 @@ test("one tap unlocks background sync; a skill and the instructions reach both V
   await owner.goto("/");
   const band = owner.locator("section[data-sync]");
   let before = await taps(auth);
-  await band.getByRole("button", { name: "Unlock for 24 hours" }).click();
-  await expect(band).toHaveAttribute("data-sync", "unlocked");
+  await band.getByRole("button", { name: "Go live" }).click();
+  await expect(band).toHaveAttribute("data-sync", "live");
   expect(await taps(auth), "unlocking takes one tap").toBe(before + 1);
   await shot(owner, "home: background sync unlocked");
 

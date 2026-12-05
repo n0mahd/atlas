@@ -170,3 +170,45 @@ test("Settings and sign-out can be reached from every page", async ({ owner }) =
   await expect(owner.getByRole("link", { name: /Settings/ })).toBeVisible();
   await expect(owner.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
 });
+
+test("an (i) opens by keyboard, one at a time, closes on Escape, and stays on screen at 390px", async ({ owner }, info) => {
+  const full = info.project.use.viewport;
+  try {
+    for (const width of [full.width, 390]) {
+      await owner.setViewportSize({ width, height: full.height });
+      await owner.goto("/settings");
+      await settle(owner);
+      const live = owner.getByRole("button", { name: "About Live duration" });
+      const send = owner.getByRole("button", { name: "About Send on save" });
+      await live.focus();
+      await owner.keyboard.press("Enter");
+      await expect(live).toHaveAttribute("aria-expanded", "true");
+      const pop = owner.locator("#info-sync-ttl");
+      await expect(pop).toBeVisible();
+      await expect(pop).toHaveAttribute("role", "tooltip");
+      const box = await pop.boundingBox();
+      expect(box.x, "the popover starts on screen").toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, "the popover ends on screen").toBeLessThanOrEqual(width);
+      expect(await owner.evaluate(() => document.documentElement.scrollWidth), "no sideways scroll").toBeLessThanOrEqual(width);
+      await shot(owner, `settings: Live duration (i) open at ${width}px`);
+      // Opening another closes the first.
+      await send.focus();
+      await owner.keyboard.press("Space");
+      await expect(send).toHaveAttribute("aria-expanded", "true");
+      await expect(live).toHaveAttribute("aria-expanded", "false");
+      await expect(pop).toBeHidden();
+      // Escape closes it and leaves focus on its button.
+      await owner.keyboard.press("Escape");
+      await expect(send).toHaveAttribute("aria-expanded", "false");
+      await expect(owner.locator("#info-send-on-save")).toBeHidden();
+      await expect(send).toBeFocused();
+      // A click elsewhere closes one too.
+      await live.click();
+      await expect(pop).toBeVisible();
+      await owner.locator("h1").click();
+      await expect(pop).toBeHidden();
+    }
+  } finally {
+    await owner.setViewportSize(full);
+  }
+});
