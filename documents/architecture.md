@@ -45,6 +45,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | The hub from the terminal (`mixtaped skills …`, CLI tokens) | `crates/mixtape-web/src/admin_api.rs` (`/api/admin/*`: each route calls the same operation as its page), `crates/mixtape-web/src/change.rs` (`Actor`: who a change is from), `crates/mixtape-web/src/tokens.rs` (`CliAuth`), `crates/mixtape-client/src/cli/mod.rs` (the commands), `crates/mixtape-client/src/cli/io.rs` (hub, files, no-echo prompt) |
 | The built-in `mixtape` skill on machines | `crates/mixtape-client/assets/mixtape-skill/SKILL.md`, `crates/mixtape-client/src/builtin.rs` (written read-only, added to the plan unless the owner has one) |
 | Local Mixtape (`mixtaped ui`) | `documents/local-mixtape.md`, `crates/mixtape-client/src/ui/mod.rs` (server), `crates/mixtape-client/src/ui/gate.rs` (who may reach it), `crates/mixtape-client/templates/ui/` |
+| The desktop app (tray, first-run pairing, machine dashboard) | "Mixtape desktop" below, `desktop/src/app.rs` (commands, tray, close to tray), `desktop/src/status.rs` (what it reads, never the token), `desktop/src/pairing.rs` (the pasted install command), `desktop/tauri.conf.json` (CSP), `desktop/capabilities/default.json`, `desktop/ui/` |
 
 ## Components
 - **mixtape-hub**: runs on whichever machine the user picks. Web UI over Tailscale, git
@@ -54,6 +55,9 @@ when this page and the code disagree about which crates exist or which paths it 
   verifies them, computes a plan, writes each harness's files, reports status.
 - **Local Mixtape**: `mixtaped ui`, a page mixtaped serves for its own login on `127.0.0.1`
   and opens in the system browser. See "Local Mixtape" below and `documents/local-mixtape.md`.
+- **Mixtape desktop**: an optional tray app (Tauri v2, in `desktop/`, outside the Rust
+  workspace) that pairs a machine on first run and shows how it syncs, by running the real
+  mixtaped. See "Mixtape desktop" below.
 
 Clients store the hub's address at pairing time. No hostname appears in the code.
 
@@ -99,7 +103,8 @@ query the store directly instead of going through use cases.
 - `mixtape-core` and `mixtape-harness` do no I/O. The first is enforced by the allowlist
   test; the second is convention (debt register).
 - Production code runs `git` only through `mixtape-git`.
-- Only `mixtape-hub` and `mixtaped` read configuration and the environment.
+- Only `mixtape-hub` and `mixtaped` read configuration and the environment. The desktop
+  app (`desktop/`) reads mixtaped's files read-only and never its token.
 - New write logic goes in a function that takes no axum or `AppState` types, so it can
   move behind a port later; the handler only checks the session and CSRF token, calls
   it and renders. Do not add to the handlers that mix the two.
@@ -368,6 +373,40 @@ Planned:
 - The full signing view in Local Mixtape, showing a pending update from commits this
   machine checked, opening the hub only for the tap, and checking afterwards that the
   stored update is the one shown.
+
+## Mixtape desktop
+Decision "Tauri v2 desktop onboarding and tray app".
+
+Built (Linux; macOS compiles from the same code but is not yet packaged):
+- `desktop/` is its own Cargo workspace with its own `desktop/Cargo.lock`, so the
+  workspace at the root (the hub, mixtaped, musl builds, `cargo deny`) never pulls in GTK,
+  WebKitGTK or AppIndicator. It depends on `mixtape-core` (`ContactError`) and
+  `mixtape-harness` (`layouts()`, the agent markers) by path, so it keeps no second copy of
+  either. Its own checks: `cd desktop && cargo fmt --check && cargo clippy --all-targets
+  -- -D warnings && cargo test`.
+- No Mixtape logic of its own. Everything that changes something runs the real mixtaped
+  (`desktop/src/process.rs`: no shell, fixed arguments, a time limit, the token blanked
+  out and terminal codes dropped from what it prints): `pair`, `run --summary`, `status`,
+  `ui`, `--version`. What it shows it reads from `client.toml`, `state.json` and
+  `last-update.json` (`desktop/src/status.rs`); the `Status` the window gets has no field
+  that could hold the token.
+- The tray: a status line ("Synced · Update 14", "Not paired", "Attention · …"), Open
+  dashboard, Open hub in browser, Open Local Mixtape, Sync now, Quit. It rereads the files
+  every 15 seconds; the window asks for the full status every 15 seconds only while it is
+  visible. Closing the window hides it to the tray.
+- First run (no `client.toml`): pair with an existing hub from the pasted install command
+  or an address and code (`desktop/src/pairing.rs` accepts only an `https` origin and a
+  plain code, and refuses anything else a shell would run), or set up a new hub here: it
+  checks Tailscale, `mixtape-hub` and its service, shows the README's install line, and
+  opens the one-time passkey link from `mixtape-hub setup` straight in the system browser
+  (`desktop/src/setup.rs`); the window never sees the link.
+- The hub, Local Mixtape and every passkey open in the system browser, never in the
+  window (WebKitGTK handles passkeys badly). The window's CSP allows only its own files and
+  Tauri's IPC; its capability (`desktop/capabilities/default.json`) grants only the app's
+  own commands and listening for events: no shell, file system or opener permission.
+
+Planned: CI and release builds for it, a macOS app bundle, starting at login, and one
+instance at a time.
 
 ## Moving the hub
 Restore the git store and the keystore on the new machine, then point clients at it.

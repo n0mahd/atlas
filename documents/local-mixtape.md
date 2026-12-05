@@ -17,7 +17,9 @@ and htmx, the hub's strict CSP. The code is `crates/mixtape-client/src/ui/`.
 
 No second front-end stack and no window wrapper. The system browser does the passkey tap
 well (WebKitGTK, which a Tauri window uses on Linux, does it badly), and the tap happens
-on the hub's page anyway. A wrapper can come later as a thin shell around the same pages.
+on the hub's page anyway. The desktop app (decision "Tauri v2 desktop onboarding and tray
+app") keeps it that way: its tray's "Open Local Mixtape" runs `mixtaped ui`, which opens
+these pages in the system browser, not in its window.
 
 ## Who can reach it
 - It listens on `127.0.0.1`, on a port the OS picks, and nowhere else. Browsers can't open
@@ -148,5 +150,5 @@ Linux, a small app in `~/Applications` on a Mac).
 
 ## Left out on purpose
 - A window wrapper; MCP servers in proposals (with phase 4's `mcp.toml`; their keys never
-  pass through a machine); overrides that turn anything on; a first-run wizard; changing
-  items of other machines.
+  pass through a machine); overrides that turn anything on; changing items of other
+  machines. The first-run wizard lives in the desktop app, not here.
