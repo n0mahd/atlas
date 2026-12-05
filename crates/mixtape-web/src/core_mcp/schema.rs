@@ -355,6 +355,58 @@ pub(super) fn tools() -> Vec<Value> {
                 "additionalProperties": false
             }),
         ),
+        tool(
+            "set_skill_agents",
+            "Turn a skill on or off for one agent (or every agent) in mixtape/placements.toml, as one git commit. Waits for the owner's passkey tap like every write here.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "Skill slug." },
+                    "scope": {
+                        "type": "string",
+                        "description": "\"private\" (default), \"public\", or a registered project name."
+                    },
+                    "agent": {
+                        "type": "string",
+                        "description": "Agent id such as \"claude-code\", \"codex\", \"opencode\", \"pi\", \"antigravity\", \"cursor\", \"gemini-cli\"; omit for every agent."
+                    },
+                    "on": { "type": "boolean", "description": "true turns it on, false off." }
+                },
+                "required": ["name", "on"],
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "add_skill_from_github",
+            "Add skills from a public GitHub repository (owner/repo, a GitHub URL, or a URL to a folder). Every file is checked against its git SHA and scanned; a flagged skill or one with a runnable script is refused (the owner adds those on the hub's Add from GitHub page). Commits to git on the hub and waits for the owner's passkey tap.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "repo": { "type": "string", "description": "owner/repo or a github.com URL." },
+                    "git_ref": { "type": "string", "description": "Branch, tag or commit (default: the repository's default branch)." },
+                    "target": {
+                        "type": "string",
+                        "description": "\"private\" (Global, default) or a registered project name."
+                    },
+                    "names": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Skill names to add; omit to add every skill found."
+                    }
+                },
+                "required": ["repo"],
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "list_proposals",
+            "List what paired machines proposed and is waiting for the owner on the hub (notes, skills, hooks, edits): id, kind, machine, where it goes, scanner flags. Never file contents. The owner brings them in or declines them on the hub.",
+            json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+        ),
     ]
 }
 

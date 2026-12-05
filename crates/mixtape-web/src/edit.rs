@@ -24,7 +24,7 @@ use crate::views::Page;
 use crate::{AppError, AppState};
 
 /// The owner's settings, kept in the hub's state folder.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     /// Push project repos after each saved edit. Knowledge is pushed by sending; the public
     /// skills repo never is.

@@ -79,10 +79,18 @@ impl SkillHomes {
     }
 }
 
+/// Where mixtaped keeps the skills it carries itself (`mixtape-client`'s `builtin`), as
+/// links resolve to it.
+fn builtin_skills(home: &Path) -> std::path::PathBuf {
+    let dir = home.join(".local/share/mixtape/builtin-skills");
+    fs::canonicalize(&dir).unwrap_or(dir)
+}
+
 fn scan_skill_dir(sources: &Sources, homes: &SkillHomes, dir: &Path) -> SkillDir {
     let mut entries = Vec::new();
     let read = fs::read_dir(dir);
     let exists = read.is_ok();
+    let builtin = builtin_skills(&sources.home);
     for entry in read.into_iter().flatten().flatten() {
         let Ok(name) = entry.file_name().into_string() else {
             continue;
@@ -99,6 +107,8 @@ fn scan_skill_dir(sources: &Sources, homes: &SkillHomes, dir: &Path) -> SkillDir
                 fs::read_link(&path).map_or_else(|_| "?".to_owned(), |t| sources.display(&t));
             match fs::canonicalize(&path) {
                 Err(_) => InstalledSkill::Broken { name, target },
+                // mixtaped's built-in `mixtape` skill isn't one of the owner's.
+                Ok(resolved) if resolved.starts_with(&builtin) => continue,
                 Ok(resolved) => match homes.classify(&resolved) {
                     Some((home, slug)) => InstalledSkill::FromMixtape { home, name: slug },
                     None => InstalledSkill::Outside {

@@ -405,6 +405,48 @@ pub fn admin_machines(hub: &str, token: &str) -> Result<MachinesListResponse, St
         .map_err(|e| format!("the hub's answer isn't valid: {e}"))
 }
 
+/// One call to the hub's CLI API (`/api/admin/...`) with the owner's CLI token, answering
+/// its JSON. A refusal says the hub's own sentence. Nothing sent (a key's value, say) is
+/// ever part of an error.
+///
+/// # Errors
+/// The hub is unreachable, refused the token or the request, or answered something that
+/// isn't JSON.
+pub fn admin_call(
+    hub: &str,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Option<&serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
+    let mut req = client()?
+        .request(method, format!("{hub}{path}"))
+        .bearer_auth(token);
+    if let Some(b) = body {
+        req = req.json(b);
+    }
+    let resp = req.send().map_err(|e| e.to_string())?;
+    let status = resp.status();
+    let text = resp.text().unwrap_or_default();
+    let value: Option<serde_json::Value> = serde_json::from_str(&text).ok();
+    if !status.is_success() {
+        let said = value
+            .as_ref()
+            .and_then(|v| v.get("error"))
+            .and_then(serde_json::Value::as_str)
+            .map_or_else(|| text.trim().to_owned(), str::to_owned);
+        return Err(match status {
+            StatusCode::UNAUTHORIZED => format!(
+                "the hub refused the CLI token ({said}). Create one in Settings → CLI tokens and run `mixtaped login <hub-url>`"
+            ),
+            _ if said.is_empty() => format!("the hub answered {status}"),
+            _ => said,
+        });
+    }
+    value.ok_or_else(|| "the hub's answer isn't valid JSON".to_owned())
+}
+
 /// Requests a fresh one-time pairing code and install command from the hub.
 ///
 /// # Errors

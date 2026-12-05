@@ -216,8 +216,10 @@ pub(crate) async fn bulk(State(s): State<AppState>, headers: HeaderMap, body: St
         Action::On | Action::Off => {
             skills_place::set_agents(
                 &s,
-                &headers,
-                &b.csrf,
+                change::Actor::Owner {
+                    headers: &headers,
+                    csrf: &b.csrf,
+                },
                 asked.skills,
                 asked.agent,
                 asked.action == Action::On,
@@ -228,7 +230,17 @@ pub(crate) async fn bulk(State(s): State<AppState>, headers: HeaderMap, body: St
             let to = asked.to.unwrap_or(SkillHome::Private);
             skill_ops::move_skills(&s, &headers, &b.csrf, asked.skills, to).await
         }
-        Action::Delete => skill_ops::delete_skills(&s, &headers, &b.csrf, asked.skills).await,
+        Action::Delete => {
+            skill_ops::delete_skills(
+                &s,
+                change::Actor::Owner {
+                    headers: &headers,
+                    csrf: &b.csrf,
+                },
+                asked.skills,
+            )
+            .await
+        }
     };
     match result {
         Ok(outcome) => respond(&s, &headers, &outcome, &back).await,

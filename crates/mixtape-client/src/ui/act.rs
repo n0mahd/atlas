@@ -266,8 +266,9 @@ pub(crate) async fn off_page(State(ui): State<Ui>, Query(q): Query<Done>) -> Res
     let paths = ui.paths.clone();
     let built = tokio::task::spawn_blocking(move || {
         let sources = bring::local_sources(&paths);
-        let desired =
+        let mut desired =
             crate::desired::read(Some(&sources.knowledge), sources.public_skills.as_deref());
+        crate::builtin::add(&paths.builtin_skills, &mut desired, false, &mut Vec::new());
         let (off, problem) = match overrides::load(&paths.overrides) {
             Ok(o) => (o, None),
             Err(e) => (Overrides::default(), Some(e)),

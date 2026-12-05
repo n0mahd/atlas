@@ -17,6 +17,7 @@ pub(crate) use mixtape_fs::change::{Apply, Outcome, RepoChange, rewrite_placemen
 
 use crate::auth::safe_next;
 use crate::edit::{forbidden, wants_json};
+use crate::tokens::CliAuth;
 use crate::{AppError, AppState};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -90,6 +91,49 @@ pub(crate) fn form_error(headers: &HeaderMap, e: AppError) -> Response {
     (status, Json(ErrorJson { error: msg })).into_response()
 }
 
+/// Who makes a change, and how the hub knows it is them. Every write goes through
+/// [`commit_as`] with one of these; what each may do differs only in the commit's trailer,
+/// whether project repos are pushed, and (afterwards, in the caller) whether background
+/// sync may send it.
+#[derive(Clone, Copy)]
+pub(crate) enum Actor<'a> {
+    /// The owner in the hub's pages: a passkey session and its CSRF token, same origin.
+    Owner {
+        headers: &'a HeaderMap,
+        csrf: &'a str,
+    },
+    /// The owner's CLI (`mixtaped`) with a CLI token `admin_api` checked. A [`CliAuth`]
+    /// comes only from `CliTokens::check`, so this can't be had without the token.
+    /// Commits carry `Mixtape-Change: cli`.
+    Cli(&'a CliAuth),
+    /// An agent on a paired machine, through the built-in MCP server with that machine's
+    /// gateway token. Commits carry `Mixtape-Change: mcp`, are never pushed, and background
+    /// sync never sends them: they wait for a passkey tap.
+    Agent { machine: &'a str },
+}
+
+impl Actor<'_> {
+    /// The owner's session for a page, the token's proof for the CLI, the gateway's check
+    /// for an agent; each needs a hub that can write.
+    pub(crate) fn authorise(self, s: &AppState) -> Result<(), ChangeError> {
+        match self {
+            Self::Owner { headers, csrf } => authorise(s, headers, csrf),
+            Self::Cli(_) | Self::Agent { .. } => {
+                s.writer.as_ref().map(|_| ()).ok_or(ChangeError::ReadOnly)
+            }
+        }
+    }
+
+    /// The commit message this actor's change carries.
+    fn message(self, message: &str) -> String {
+        match self {
+            Self::Owner { .. } => message.to_owned(),
+            Self::Cli(auth) => mixtape_git::with_cli_trailer(message, &auth.id),
+            Self::Agent { machine } => mixtape_git::with_mcp_trailer(message, machine),
+        }
+    }
+}
+
 /// Checks the session, then runs `apply` and commits `repos`, following the rules above.
 pub(crate) async fn commit_change(
     s: &AppState,
@@ -98,9 +142,24 @@ pub(crate) async fn commit_change(
     repos: Vec<RepoChange>,
     apply: Apply,
 ) -> Result<Outcome, ChangeError> {
-    authorise(s, headers, csrf)?;
+    commit_as(s, Actor::Owner { headers, csrf }, repos, apply).await
+}
+
+/// Checks `actor`, then runs `apply` and commits `repos` through the one pipeline
+/// ([`mixtape_fs::change::run`]). The owner's saves (page or CLI) push project repos when
+/// Settings says so; an agent's never do. Nothing here signs or sends an update.
+pub(crate) async fn commit_as(
+    s: &AppState,
+    actor: Actor<'_>,
+    mut repos: Vec<RepoChange>,
+    apply: Apply,
+) -> Result<Outcome, ChangeError> {
+    actor.authorise(s)?;
     let w = Arc::clone(s.writer.as_ref().ok_or(ChangeError::ReadOnly)?);
-    let push = w.settings().push_after_save;
+    let push = !matches!(actor, Actor::Agent { .. }) && w.settings().push_after_save;
+    for r in &mut repos {
+        r.message = actor.message(&r.message);
+    }
     let writer = Arc::clone(&w);
     let outcome = tokio::task::spawn_blocking(move || {
         mixtape_fs::change::run(&writer.git, push, &repos, apply).map_err(ChangeError::Refused)
@@ -112,36 +171,6 @@ pub(crate) async fn commit_change(
         ))
     });
     // Whatever happened, the next page should read the store as it now is.
-    s.invalidate().await;
-    outcome
-}
-
-/// Runs `apply` and commits `repos` for an authenticated built-in MCP tool call.
-///
-/// Always carries the `Mixtape-Change: mcp` trailer, never pushes automatically, and
-/// never signs or stores a release (changes reach machines only after the owner reviews
-/// and taps their passkey on the hub). Callers must have already authenticated the
-/// machine's gateway token.
-pub(crate) async fn commit_mcp(
-    s: &AppState,
-    machine: &str,
-    mut repos: Vec<RepoChange>,
-    apply: Apply,
-) -> Result<Outcome, ChangeError> {
-    let w = Arc::clone(s.writer.as_ref().ok_or(ChangeError::ReadOnly)?);
-    for r in &mut repos {
-        r.message = mixtape_git::with_mcp_trailer(&r.message, machine);
-    }
-    let writer = Arc::clone(&w);
-    let outcome = tokio::task::spawn_blocking(move || {
-        mixtape_fs::change::run(&writer.git, false, &repos, apply).map_err(ChangeError::Refused)
-    })
-    .await
-    .unwrap_or_else(|_| {
-        Err(ChangeError::Refused(
-            "The change stopped unexpectedly.".to_owned(),
-        ))
-    });
     s.invalidate().await;
     outcome
 }
@@ -178,8 +207,7 @@ pub(crate) async fn commit_auto_update(
 /// [`mixtape_fs::change::rewrite_placements`]).
 pub(crate) async fn edit_placements(
     s: &AppState,
-    headers: &HeaderMap,
-    csrf: &str,
+    actor: Actor<'_>,
     message: String,
     edit: impl FnOnce(&mut Placements) -> Result<(), String> + Send + 'static,
 ) -> Result<Outcome, ChangeError> {
@@ -191,7 +219,7 @@ pub(crate) async fn edit_placements(
         message,
     }];
     let apply: Apply = Box::new(move || rewrite_placements(&root, edit));
-    commit_change(s, headers, csrf, repos, apply).await
+    commit_as(s, actor, repos, apply).await
 }
 
 #[derive(Serialize)]

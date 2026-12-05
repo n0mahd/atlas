@@ -590,14 +590,13 @@ fn build_install_plan(
 /// `.skill-lock.json` atomically after the commit succeeds.
 pub(crate) async fn install_selected(
     s: &AppState,
-    headers: &axum::http::HeaderMap,
-    csrf: &str,
+    actor: change::Actor<'_>,
     spec: &GitHubRepoSpec,
     target: &str,
     selected_folders: &[String],
     pins: &BTreeMap<String, String>,
 ) -> Result<change::Outcome, change::ChangeError> {
-    change::authorise(s, headers, csrf)?;
+    actor.authorise(s)?;
     if selected_folders.is_empty() {
         return Err(change::ChangeError::Refused(
             "Select at least one skill to install; nothing changed.".to_owned(),
@@ -655,13 +654,78 @@ pub(crate) async fn install_selected(
     }
 
     let plan = build_install_plan(s, spec, &home, &kind, &root, prefix, &picked);
-    let outcome = change::commit_change(s, headers, csrf, plan.repos, plan.apply).await?;
+    let outcome = change::commit_as(s, actor, plan.repos, plan.apply).await?;
     if let Some((entries, now)) = plan.outside_global
         && matches!(outcome, change::Outcome::Committed { .. })
     {
         s.updates.upsert_global_lock_records(&entries, &now).await;
     }
     Ok(outcome)
+}
+
+/// Finds the skills in a GitHub repository and installs the ones named (every one when
+/// none is), as one commit by `actor`, through the same discovery and pinned install the
+/// Add from GitHub page uses. A skill the content scanner flags, or one with a script
+/// that runs, is refused: the owner reviews those on the page.
+pub(crate) async fn install_named(
+    s: &AppState,
+    actor: change::Actor<'_>,
+    repo: &str,
+    git_ref: Option<&str>,
+    target: &str,
+    names: &[String],
+) -> Result<(change::Outcome, Vec<String>), change::ChangeError> {
+    actor.authorise(s)?;
+    let spec = parse_github_input(repo, git_ref).map_err(change::ChangeError::Refused)?;
+    let (home, ..) = resolve_target(s, target).map_err(|_| {
+        change::ChangeError::Refused(format!(
+            "Unknown destination {target:?}; use private or a registered project."
+        ))
+    })?;
+    let snap = s
+        .snapshot()
+        .await
+        .map_err(|_| change::ChangeError::Refused("Couldn't read the store.".to_owned()))?;
+    let existing = existing_slugs_in(&snap.catalog.skills, &home);
+    let found = discover_skills(&s.updates.github, &spec, &existing)
+        .await
+        .map_err(change::ChangeError::Refused)?;
+    let picked: Vec<&DiscoveredSkill> = found
+        .skills
+        .iter()
+        .filter(|k| names.is_empty() || names.iter().any(|n| n == k.slug.as_str()))
+        .collect();
+    if picked.is_empty() {
+        let seen: Vec<&str> = found.skills.iter().map(|k| k.slug.as_str()).collect();
+        return Err(change::ChangeError::Refused(if seen.is_empty() {
+            "No skill (a folder with SKILL.md) was found there; nothing changed.".to_owned()
+        } else {
+            format!("None of those skills is there; found: {}.", seen.join(", "))
+        }));
+    }
+    for k in &picked {
+        if k.already_exists {
+            return Err(change::ChangeError::Refused(format!(
+                "A skill named {} already exists there; nothing changed.",
+                k.slug
+            )));
+        }
+        if !k.scan.is_strictly_clean() {
+            return Err(change::ChangeError::Refused(format!(
+                "{} needs a look first ({}); add it on the hub's Add from GitHub page.",
+                k.slug,
+                k.scan.reasons().join("; ")
+            )));
+        }
+    }
+    let folders: Vec<String> = picked.iter().map(|k| k.folder.clone()).collect();
+    let pins = picked
+        .iter()
+        .map(|k| (k.folder.clone(), k.tree_sha.clone()))
+        .collect();
+    let files = picked.iter().map(|k| k.slug.to_string()).collect();
+    let outcome = install_selected(s, actor, &spec, target, &folders, &pins).await?;
+    Ok((outcome, files))
 }
 
 #[cfg(test)]

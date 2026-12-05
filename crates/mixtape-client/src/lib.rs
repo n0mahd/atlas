@@ -13,7 +13,9 @@
 
 pub mod apply;
 pub mod bring;
+pub mod builtin;
 pub mod checkout;
+pub mod cli;
 pub mod clock;
 pub mod config;
 pub mod defs;

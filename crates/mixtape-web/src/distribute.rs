@@ -783,8 +783,9 @@ pub(crate) enum AutoReleaseOutcome {
 }
 
 /// Verifies every commit between `prev_src` and `src` was written by the hub UI
-/// (`Mixtape-Change: hub`) or clean skill auto-update (`Mixtape-Change: auto-update`).
-/// Agent MCP commits (`mcp`) and outside git commits must never ride along.
+/// (`Mixtape-Change: hub`), the owner's CLI token (`Mixtape-Change: cli`) or clean skill
+/// auto-update (`Mixtape-Change: auto-update`). Agent MCP commits (`mcp`), proposals and
+/// outside git commits must never ride along.
 fn check_commit_provenance(
     repo: &mixtape_git::Repo,
     prev_src: &mixtape_core::release::Source,
@@ -808,7 +809,10 @@ fn check_commit_provenance(
                 return false;
             }
             let untrusted = commits.iter().any(|(_, trailers)| {
-                trailers.is_empty() || !trailers.iter().all(|t| t == "hub" || t == "auto-update")
+                trailers.is_empty()
+                    || !trailers
+                        .iter()
+                        .all(|t| t == "hub" || t == "cli" || t == "auto-update")
             });
             if untrusted {
                 reasons.push(format!(
@@ -1363,7 +1367,7 @@ fn unauthorised_cli(w: &Writer, headers: &HeaderMap) -> Option<Response> {
     } else {
         Some((
             StatusCode::UNAUTHORIZED,
-            "Invalid or missing CLI token. Create one in Settings → CLI tokens, then run `mixtaped auth`.\n",
+            "Invalid or missing CLI token. Create one in Settings → CLI tokens, then run `mixtaped login <hub-url>`.\n",
         )
             .into_response())
     }

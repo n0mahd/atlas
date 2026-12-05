@@ -156,6 +156,7 @@ pub fn preview(paths: &Paths, config: &Config, manifest: &Manifest) -> Result<Pr
     let dir = |id: &SourceId| dirs.iter().find(|(i, _)| i == id).map(|(_, d)| d.as_path());
     let mut desired = desired::read(dir(&SourceId::Knowledge), dir(&SourceId::PublicSkills));
     let mut problems = desired.problems.clone();
+    crate::builtin::add(&paths.builtin_skills, &mut desired, false, &mut problems);
     match crate::overrides::load(&paths.overrides) {
         Ok(off) => crate::overrides::apply(&off, &mut desired),
         Err(e) => problems.push(format!("{e}; nothing is turned off on this machine")),
@@ -177,6 +178,7 @@ pub fn preview(paths: &Paths, config: &Config, manifest: &Manifest) -> Result<Pr
         paths.preview.clone(),
         paths.sources.clone(),
         paths.sources.join(key(&SourceId::Knowledge)),
+        paths.builtin_skills.clone(),
     ];
     roots.extend(config.adopt_roots(&paths.home));
     let mut notes = Vec::new();

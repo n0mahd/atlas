@@ -30,7 +30,7 @@ use mixtape_fs::library::{self, LibraryError, Tree, TreeFile};
 use mixtape_fs::lock::{self, LockFile, LockKind};
 
 use crate::AppState;
-use crate::change::{Apply, ChangeError, Outcome, RepoChange, authorise, commit_change};
+use crate::change::{Actor, Apply, ChangeError, Outcome, RepoChange, authorise};
 use crate::views::Snapshot;
 
 /// Creates `<home>/<name>/SKILL.md` with a frontmatter `name` and `description`, on for
@@ -88,29 +88,17 @@ pub(crate) async fn create_skill(
 }
 
 /// Deletes skills' folders and their placement entries, as one change (one commit per
-/// repo it touches). mixtaped removes the links on each machine with the next update.
+/// repo it touches), for the owner's page, the owner's CLI or an agent (`actor`).
+/// mixtaped removes the links on each machine with the next update.
 pub(crate) async fn delete_skills(
     s: &AppState,
-    headers: &HeaderMap,
-    csrf: &str,
+    actor: Actor<'_>,
     skills: Vec<(SkillHome, Slug)>,
 ) -> Result<Outcome, ChangeError> {
-    authorise(s, headers, csrf)?;
+    actor.authorise(s)?;
     let st = s.clone();
     let plan = blocking(move || plan_delete(&st, &skills)).await?;
-    plan.commit(s, headers, csrf).await
-}
-
-/// Deletes skills via an authenticated built-in MCP tool call, reusing [`plan_delete`]
-/// and committing with `Mixtape-Change: mcp`.
-pub(crate) async fn delete_skills_mcp(
-    s: &AppState,
-    machine: &str,
-    skills: Vec<(SkillHome, Slug)>,
-) -> Result<Outcome, ChangeError> {
-    let st = s.clone();
-    let plan = blocking(move || plan_delete(&st, &skills)).await?;
-    plan.commit_mcp(s, machine).await
+    plan.commit_as(s, actor).await
 }
 
 /// Moves skills' folders to another home (Global ↔ a project, private ↔ public),
@@ -552,20 +540,10 @@ impl Plan {
         headers: &HeaderMap,
         csrf: &str,
     ) -> Result<Outcome, ChangeError> {
-        if self.repos.is_empty() {
-            return Ok(Outcome::Unchanged);
-        }
-        let writes = self.writes;
-        let apply: Apply = Box::new(move || {
-            for w in writes {
-                w.run()?;
-            }
-            Ok(())
-        });
-        commit_change(s, headers, csrf, self.repos, apply).await
+        self.commit_as(s, Actor::Owner { headers, csrf }).await
     }
 
-    async fn commit_mcp(self, s: &AppState, machine: &str) -> Result<Outcome, ChangeError> {
+    async fn commit_as(self, s: &AppState, actor: Actor<'_>) -> Result<Outcome, ChangeError> {
         if self.repos.is_empty() {
             return Ok(Outcome::Unchanged);
         }
@@ -576,7 +554,7 @@ impl Plan {
             }
             Ok(())
         });
-        crate::change::commit_mcp(s, machine, self.repos, apply).await
+        crate::change::commit_as(s, actor, self.repos, apply).await
     }
 }
 

@@ -914,7 +914,8 @@ fn def_clash(ctx: &Ctx, item: &OutsideDef) -> Option<DefClash> {
 
 /// What one entry of an agent's skills folder is: the grouping key (its real folder, or
 /// the entry itself for a broken link), its origin and its real folder when Mixtape may copy
-/// it. None for Mixtape's own links and for things that aren't skill folders; built-in and
+/// it. None for Mixtape's own links (into the store or Mixtape's copies) and for things that
+/// aren't skill folders; built-in and
 /// plugin skills go to `out.built_in` instead.
 fn classify_entry(
     ctx: &Ctx,
@@ -936,7 +937,13 @@ fn classify_entry(
     let Ok(real) = fs::canonicalize(path) else {
         return link.then(|| (path.to_path_buf(), Origin::Broken { target }, None));
     };
-    if !real.is_dir() || real.parent().is_some_and(|p| store.iter().any(|s| s == p)) {
+    // Mixtape's own copies (`~/.local/share/mixtape`: the sources and its built-in
+    // `mixtape` skill) are never something to bring in.
+    let mixtape_copies = ctx.home.join(".local/share/mixtape");
+    if !real.is_dir()
+        || real.parent().is_some_and(|p| store.iter().any(|s| s == p))
+        || real.starts_with(&mixtape_copies)
+    {
         return None;
     }
     Some(match place_of(&ctx.home, ctx.rules, &real) {

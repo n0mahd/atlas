@@ -68,7 +68,7 @@ const SHOWN_TOTAL: usize = 1024 * 1024;
 /// Home's To review survives a restart).
 #[derive(Debug)]
 pub(crate) struct Updates {
-    github: GitHub,
+    pub(crate) github: GitHub,
     global_lock: PathBuf,
     last: tokio::sync::Mutex<Option<Arc<Check>>>,
     review: tokio::sync::Mutex<BTreeMap<(String, String), batch::AutoReviewItem>>,
@@ -1077,6 +1077,15 @@ pub(crate) async fn check(
             "Your session ended. Sign in again; nothing was checked.\n",
         ));
     }
+    run_check(&s).await?;
+    Ok(Redirect::to("/skills/updates?checked=1").into_response())
+}
+
+/// Lists tracked skills' upstream repositories on GitHub (the oldest listings first, at
+/// most a few per call) and keeps what it found, for the updates page, Update all and the
+/// CLI. The caller has checked who asks: each call spends GitHub's rate limit.
+pub(crate) async fn run_check(s: &AppState) -> Result<(), AppError> {
+    let s = s.clone();
     let locked = locate(&s).await?;
     let mut repos: BTreeMap<String, Vec<Locked>> = BTreeMap::new();
     for l in &locked {
@@ -1146,7 +1155,7 @@ pub(crate) async fn check(
         })
         .collect();
     bounded(jobs).await;
-    Ok(Redirect::to("/skills/updates?checked=1").into_response())
+    Ok(())
 }
 
 async fn find(s: &AppState, home: &str, name: &str) -> Result<Locked, AppError> {
@@ -1679,7 +1688,16 @@ pub(crate) async fn batch_apply(
     Form(fields): Form<Vec<(String, String)>>,
 ) -> Result<Response, AppError> {
     let csrf = field(&fields, "csrf").to_owned();
-    match batch::apply_all(&s, &headers, &csrf, &fields).await {
+    match batch::apply_all(
+        &s,
+        change::Actor::Owner {
+            headers: &headers,
+            csrf: &csrf,
+        },
+        &fields,
+    )
+    .await
+    {
         Ok(done) => {
             tracing::info!(count = done.updated.len(), "batch updated skills");
             Ok(change::respond(&s, &headers, &done.outcome, "/skills/updates").await)
@@ -1736,10 +1754,18 @@ pub(crate) async fn toggle_auto_update(
         } else {
             "Turn auto-update off for all skills".to_owned()
         };
-        let res = change::edit_placements(&s, &headers, &form.csrf, message, move |p| {
-            p.updates.auto_update_all = on;
-            Ok(())
-        })
+        let res = change::edit_placements(
+            &s,
+            change::Actor::Owner {
+                headers: &headers,
+                csrf: &form.csrf,
+            },
+            message,
+            move |p| {
+                p.updates.auto_update_all = on;
+                Ok(())
+            },
+        )
         .await;
         return Ok(match res {
             Ok(outcome) => change::respond(&s, &headers, &outcome, next).await,
@@ -1785,10 +1811,18 @@ pub(crate) async fn toggle_auto_update(
         None => "default",
     };
     let message = format!("Set auto-update for {slug} to {mode_word}");
-    let res = change::edit_placements(&s, &headers, &form.csrf, message, move |p| {
-        p.set_auto_update(&scope, &slug, value);
-        Ok(())
-    })
+    let res = change::edit_placements(
+        &s,
+        change::Actor::Owner {
+            headers: &headers,
+            csrf: &form.csrf,
+        },
+        message,
+        move |p| {
+            p.set_auto_update(&scope, &slug, value);
+            Ok(())
+        },
+    )
     .await;
     Ok(match res {
         Ok(outcome) => change::respond(&s, &headers, &outcome, next).await,
@@ -2074,7 +2108,19 @@ pub(crate) async fn add_github_install(
             pins.insert(folder.to_owned(), sha.to_owned());
         }
     }
-    match discover::install_selected(&s, &headers, &csrf, &spec, target, &selected, &pins).await {
+    match discover::install_selected(
+        &s,
+        change::Actor::Owner {
+            headers: &headers,
+            csrf: &csrf,
+        },
+        &spec,
+        target,
+        &selected,
+        &pins,
+    )
+    .await
+    {
         Ok(outcome) => {
             let next = if target.is_empty() || target == "global" || target == "private" {
                 "/skills".to_owned()

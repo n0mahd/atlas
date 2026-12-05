@@ -22,6 +22,18 @@ pub struct CliToken {
     pub last_used: Option<u64>,
 }
 
+/// Proof that a request carried an active CLI token. Only [`CliTokens::check`] makes one
+/// (the private field keeps every other module from building it), so a change made with
+/// it (`crate::change::Actor::Cli`) can't be had without the owner's token.
+#[derive(Clone, Debug)]
+#[allow(clippy::manual_non_exhaustive)] // `#[non_exhaustive]` wouldn't stop this crate's modules
+pub struct CliAuth {
+    /// The token's id, never the token.
+    pub id: String,
+    pub name: String,
+    _proof: (),
+}
+
 #[derive(Debug)]
 pub struct CliTokens {
     path: PathBuf,
@@ -141,6 +153,16 @@ impl CliTokens {
             return Some(record);
         }
         Some(found.clone())
+    }
+
+    /// [`CliTokens::authenticate`], as the proof a change needs.
+    #[must_use]
+    pub fn check(&self, headers: &HeaderMap) -> Option<CliAuth> {
+        self.authenticate(headers).map(|t| CliAuth {
+            id: t.id,
+            name: t.name,
+            _proof: (),
+        })
     }
 
     /// Revokes a CLI token by id.

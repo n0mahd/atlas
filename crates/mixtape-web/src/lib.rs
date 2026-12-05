@@ -5,6 +5,7 @@
 //! only logins in [`Access`] get in, and only on connections tailscaled made
 //! ([`mixtape_tailscale::Serve`]). Changes also need a passkey session ([`edit`]).
 
+mod admin_api;
 mod auth;
 mod change;
 pub mod clients;
@@ -562,6 +563,7 @@ pub fn router(state: AppState, access: Access) -> Router {
         .route("/settings/tokens", post(edit::create_token))
         .route("/settings/tokens/{id}/remove", post(edit::remove_token))
         .merge(distribute_routes())
+        .merge(admin_api::routes())
         .route(
             "/skills/{home}/{name}/edit",
             get(edit::edit_skill).post(edit::save_skill),

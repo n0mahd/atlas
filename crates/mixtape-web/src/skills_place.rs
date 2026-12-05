@@ -23,7 +23,7 @@ use mixtape_harness::switches::can_switch_off;
 use mixtape_harness::{Layout, layouts};
 use serde::Deserialize;
 
-use crate::change::{self, ChangeError, Outcome};
+use crate::change::{self, Actor, ChangeError, Outcome};
 use crate::edit::wants_json;
 use crate::views::{self, Page, Snapshot, join_names, short};
 use crate::{AppError, AppState, icons, skill_ops};
@@ -35,14 +35,13 @@ use crate::{AppError, AppState, icons, skill_ops};
 /// as they are.
 pub(crate) async fn set_agents(
     s: &AppState,
-    headers: &HeaderMap,
-    csrf: &str,
+    actor: Actor<'_>,
     skills: Vec<(SkillHome, Slug)>,
     agent: Option<HarnessKind>,
     on: bool,
 ) -> Result<Outcome, ChangeError> {
     let message = agents_message(&skills, agent, on);
-    change::edit_placements(s, headers, csrf, message, move |p| {
+    change::edit_placements(s, actor, message, move |p| {
         for (home, name) in &skills {
             let mut placement = p.of(home, name).clone();
             match (agent, on) {
@@ -65,8 +64,7 @@ pub(crate) async fn set_agents(
 /// Uses a global skill everywhere (`None`) or only in `projects`, as one commit.
 pub(crate) async fn set_use(
     s: &AppState,
-    headers: &HeaderMap,
-    csrf: &str,
+    actor: Actor<'_>,
     home: SkillHome,
     name: Slug,
     projects: Option<BTreeSet<Slug>>,
@@ -78,7 +76,7 @@ pub(crate) async fn set_use(
             format!("Use {name} only in {} in Mixtape", and_list(&names))
         }
     };
-    change::edit_placements(s, headers, csrf, message, move |p| {
+    change::edit_placements(s, actor, message, move |p| {
         let mut placement = p.of(&home, &name).clone();
         placement.only_projects = projects;
         p.set(&home, &name, placement);
@@ -790,8 +788,10 @@ async fn agents(
     );
     let result = set_agents(
         s,
-        headers,
-        &f.csrf,
+        Actor::Owner {
+            headers,
+            csrf: &f.csrf,
+        },
         vec![(skill.home.clone(), skill.name.clone())],
         agent,
         on,
@@ -847,7 +847,7 @@ async fn change_use(
             (result, to)
         }
         UseChoice::Global => {
-            let result = set_use(s, headers, csrf, from.clone(), name, None).await;
+            let result = set_use(s, Actor::Owner { headers, csrf }, from.clone(), name, None).await;
             (result, from)
         }
         UseChoice::Only(chosen) if in_project => {
@@ -858,7 +858,14 @@ async fn change_use(
             (result, to)
         }
         UseChoice::Only(chosen) => {
-            let result = set_use(s, headers, csrf, from.clone(), name, Some(chosen)).await;
+            let result = set_use(
+                s,
+                Actor::Owner { headers, csrf },
+                from.clone(),
+                name,
+                Some(chosen),
+            )
+            .await;
             (result, from)
         }
     }

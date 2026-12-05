@@ -369,13 +369,16 @@ async fn initialize_ping_notifications_and_tools_list_follow_mcp_spec() {
         "upsert_hook",
         "upsert_instruction",
         "upsert_memory",
+        "set_skill_agents",
+        "add_skill_from_github",
+        "list_proposals",
     ] {
         assert!(
             names.contains(&expected),
             "missing tool {expected}: {names:?}"
         );
     }
-    assert_eq!(tools.len(), 17);
+    assert_eq!(tools.len(), 20);
 
     // Unknown tool -> JSON-RPC -32602
     let unknown = hub

@@ -9,9 +9,9 @@
 //! sign or store a `VerifiedRelease`: changes reach machines only after the owner reviews
 //! and taps their passkey on the hub.
 
-mod read;
+pub(crate) mod read;
 mod schema;
-mod write;
+pub(crate) mod write;
 
 use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, StatusCode, header};
@@ -25,7 +25,7 @@ use crate::AppState;
 /// Default MCP protocol version when the client doesn't specify one.
 const DEFAULT_PROTOCOL_VERSION: &str = "2025-03-26";
 
-pub(super) enum ToolOutcome {
+pub(crate) enum ToolOutcome {
     Ok(Value),
     Err {
         /// Short static/safe verdict reason recorded in the gateway use log (never arguments!).
@@ -36,11 +36,11 @@ pub(super) enum ToolOutcome {
 }
 
 impl ToolOutcome {
-    pub(super) const fn ok(value: Value) -> Self {
+    pub(crate) const fn ok(value: Value) -> Self {
         Self::Ok(value)
     }
 
-    pub(super) fn err(audit_reason: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn err(audit_reason: &'static str, message: impl Into<String>) -> Self {
         Self::Err {
             audit_reason,
             message: message.into(),
@@ -272,6 +272,7 @@ async fn handle_tool_call(
 }
 
 async fn dispatch_tool(s: &AppState, machine: &str, name: &str, args: Value) -> ToolOutcome {
+    let agent = crate::change::Actor::Agent { machine };
     match name {
         "mixtape_status" => read::mixtape_status(s).await,
         "list_skills" => read::list_skills(s, args).await,
@@ -284,12 +285,24 @@ async fn dispatch_tool(s: &AppState, machine: &str, name: &str, args: Value) -> 
         "read_memory" => read::read_memory(s, args).await,
         "list_mcp_servers" => read::list_mcp_servers(s).await,
         "list_machines" => read::list_machines(s),
-        "upsert_skill" => write::upsert_skill(s, machine, args).await,
-        "delete_skill" => write::delete_skill(s, machine, args).await,
-        "set_skill_placement" => write::set_skill_placement(s, machine, args).await,
-        "upsert_hook" => write::upsert_hook(s, machine, args).await,
-        "upsert_instruction" => write::upsert_instruction(s, machine, args).await,
-        "upsert_memory" => write::upsert_memory(s, machine, args).await,
+        "upsert_skill" => write::into_tool(s, write::upsert_skill(s, agent, args).await),
+        "delete_skill" => write::into_tool(s, write::delete_skill(s, agent, args).await),
+        "set_skill_placement" => {
+            write::into_tool(s, write::set_skill_placement(s, agent, args).await)
+        }
+        "upsert_hook" => write::into_tool(s, write::upsert_hook(s, agent, args).await),
+        "upsert_instruction" => {
+            write::into_tool(s, write::upsert_instruction(s, agent, args).await)
+        }
+        "upsert_memory" => write::into_tool(s, write::upsert_memory(s, agent, args).await),
+        "set_skill_agents" => write::into_tool(s, write::set_skill_agents(s, agent, args).await),
+        "add_skill_from_github" => {
+            write::into_tool(s, write::add_skill_from_github(s, agent, args).await)
+        }
+        "list_proposals" => {
+            let list = crate::proposal_review::listed(s);
+            ToolOutcome::ok(serde_json::json!({ "count": list.len(), "proposals": list }))
+        }
         _ => ToolOutcome::Unknown,
     }
 }

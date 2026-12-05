@@ -411,35 +411,49 @@ fn plan(s: &AppState, stored: &Stored) -> Result<Plan, String> {
     })
 }
 
-/// `POST /proposals/{id}/approve`: brings it into Knowledge as one commit, marks it
-/// brought in (its files dropped), then answers like any save: send it with a tap, or
-/// background sync sent it.
-pub(crate) async fn approve(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Form(f): Form<DecideForm>,
-) -> Response {
-    if let Err(e) = change::authorise(&s, &headers, &f.csrf) {
-        return e.into_response(&headers);
-    }
-    let Some(w) = s.writer.clone() else {
-        return ChangeError::ReadOnly.into_response(&headers);
-    };
-    let Some(stored) = w.proposals.get_waiting(&id) else {
-        return ChangeError::Refused(GONE.to_owned()).into_response(&headers);
-    };
-    let plan = match plan(&s, &stored) {
-        Ok(p) => p,
-        Err(why) => return ChangeError::Refused(why).into_response(&headers),
-    };
+/// The waiting proposals as plain records for the CLI and the MCP server: what, from
+/// where, where it goes and whether it can come in. Never a file's content.
+pub(crate) fn listed(s: &AppState) -> Vec<serde_json::Value> {
+    waiting(s)
+        .iter()
+        .map(|stored| {
+            let r = row(s, stored);
+            serde_json::json!({
+                "id": r.id,
+                "kind": r.kind,
+                "title": r.title,
+                "project": r.project,
+                "machine": r.machine,
+                "goes_to": r.dest,
+                "description": r.description,
+                "flags": r.risk.lines(),
+                "replaces": r.replaces,
+                "same": r.same,
+                "blocked": r.blocked,
+                "needs_passkey": r.needs_tap,
+            })
+        })
+        .collect()
+}
+
+/// Brings waiting proposal `id` into Knowledge as one commit by `actor`, then marks it
+/// brought in (its files dropped).
+pub(crate) async fn approve_as(
+    s: &AppState,
+    actor: change::Actor<'_>,
+    id: &str,
+) -> Result<change::Outcome, ChangeError> {
+    actor.authorise(s)?;
+    let w = s.writer.clone().ok_or(ChangeError::ReadOnly)?;
+    let stored = w
+        .proposals
+        .get_waiting(id)
+        .ok_or_else(|| ChangeError::Refused(GONE.to_owned()))?;
+    let plan = plan(s, &stored).map_err(ChangeError::Refused)?;
     let (repos, apply) = crate::import::to_change(vec![plan]);
-    let outcome = match change::commit_change(&s, &headers, &f.csrf, repos, apply).await {
-        Ok(o) => o,
-        Err(e) => return e.into_response(&headers),
-    };
+    let outcome = change::commit_as(s, actor, repos, apply).await?;
     if let Err(e) = w.proposals.decide(
-        &id,
+        id,
         Stage::Approved,
         "Brought into Mixtape.",
         crate::clients::now(),
@@ -451,8 +465,50 @@ pub(crate) async fn approve(
         stored.proposal.kind.word(),
         stored.machine
     );
-    let next = with_done(&back_to(&f.back), "proposal");
-    change::respond(&s, &headers, &outcome, &next).await
+    Ok(outcome)
+}
+
+/// Marks waiting proposal `id` declined and drops its files; the machine doesn't offer that
+/// content again. The caller has checked who asks.
+pub(crate) fn decline_checked(s: &AppState, id: &str) -> Result<(), ChangeError> {
+    let w = s.writer.clone().ok_or(ChangeError::ReadOnly)?;
+    match w.proposals.decide(
+        id,
+        Stage::Declined,
+        "Declined on the hub.",
+        crate::clients::now(),
+    ) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(ChangeError::Refused(GONE.to_owned())),
+        Err(e) => {
+            tracing::warn!("couldn't decline proposal {id}: {e}");
+            Err(ChangeError::Refused(
+                "The hub couldn't record that. Nothing changed.".to_owned(),
+            ))
+        }
+    }
+}
+
+/// `POST /proposals/{id}/approve`: brings it into Knowledge as one commit, marks it
+/// brought in (its files dropped), then answers like any save: send it with a tap, or
+/// background sync sent it.
+pub(crate) async fn approve(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(f): Form<DecideForm>,
+) -> Response {
+    let actor = change::Actor::Owner {
+        headers: &headers,
+        csrf: &f.csrf,
+    };
+    match approve_as(&s, actor, &id).await {
+        Ok(outcome) => {
+            let next = with_done(&back_to(&f.back), "proposal");
+            change::respond(&s, &headers, &outcome, &next).await
+        }
+        Err(e) => e.into_response(&headers),
+    }
 }
 
 /// `POST /proposals/{id}/decline`: marks it declined and drops its files. The machine
@@ -466,22 +522,9 @@ pub(crate) async fn decline(
     if let Err(e) = change::authorise(&s, &headers, &f.csrf) {
         return e.into_response(&headers);
     }
-    let Some(w) = s.writer.clone() else {
-        return ChangeError::ReadOnly.into_response(&headers);
-    };
-    match w.proposals.decide(
-        &id,
-        Stage::Declined,
-        "Declined on the hub.",
-        crate::clients::now(),
-    ) {
-        Ok(true) => Redirect::to(&with_done(&back_to(&f.back), "declined")).into_response(),
-        Ok(false) => ChangeError::Refused(GONE.to_owned()).into_response(&headers),
-        Err(e) => {
-            tracing::warn!("couldn't decline proposal {id}: {e}");
-            ChangeError::Refused("The hub couldn't record that. Nothing changed.".to_owned())
-                .into_response(&headers)
-        }
+    match decline_checked(&s, &id) {
+        Ok(()) => Redirect::to(&with_done(&back_to(&f.back), "declined")).into_response(),
+        Err(e) => e.into_response(&headers),
     }
 }
 

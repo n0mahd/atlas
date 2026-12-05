@@ -1148,15 +1148,29 @@ pub(crate) async fn claude_option(
     let Some(choice) = ClaudeAgentsMd::from_id(&form.value) else {
         return AppError::Bad("Unknown choice.".to_owned()).into_response();
     };
+    let actor = change::Actor::Owner {
+        headers: &headers,
+        csrf: &form.csrf,
+    };
+    match set_claude_choice(&s, actor, choice).await {
+        Ok(outcome) => change::respond(&s, &headers, &outcome, "/instructions").await,
+        Err(e) => e.into_response(&headers),
+    }
+}
+
+/// Sets when Claude Code reads a project's `AGENTS.md`, for every machine, as one commit
+/// to `mixtape/placements.toml` by `actor`.
+pub(crate) async fn set_claude_choice(
+    s: &AppState,
+    actor: change::Actor<'_>,
+    choice: ClaudeAgentsMd,
+) -> Result<change::Outcome, ChangeError> {
     let message = format!("Claude Code reads AGENTS.md: {}", choice.id());
     let edit = move |p: &mut mixtape_core::catalog::Placements| {
         p.instructions.claude_reads_agents_md = Some(choice);
         Ok(())
     };
-    match change::edit_placements(&s, &headers, &form.csrf, message, edit).await {
-        Ok(outcome) => change::respond(&s, &headers, &outcome, "/instructions").await,
-        Err(e) => e.into_response(&headers),
-    }
+    change::edit_placements(s, actor, message, edit).await
 }
 
 /// Names of the files in a project's top folder that agents read and Mixtape lists:

@@ -44,7 +44,10 @@ usage:
   mixtaped machines [list]                          list machines on the hub
   mixtaped machines add <you@host>                  install and pair mixtaped over SSH from here
   mixtaped machines track <name>                    add an unpaired machine name to the hub
-  mixtaped machines remove <name-or-id>             remove a machine or unpair a client id";
+  mixtaped machines remove <name-or-id>             remove a machine or unpair a client id
+
+The hub, from the terminal (with the CLI token `login` saved; add --json for the hub's answer):
+";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -97,17 +100,34 @@ fn main() -> ExitCode {
             ["sandbox-paths"] => sandbox_paths(&paths),
             ["ui"] => ui(&paths, mixtape_client::ui::Open::Browser),
             ["ui", "--print"] => ui(&paths, mixtape_client::ui::Open::Print),
-            ["auth", hub, token] => auth(&paths, hub, token),
+            ["auth" | "login", hub, token] => auth(&paths, hub, token),
+            ["login", hub] => {
+                use mixtape_client::cli::Io as _;
+                let mut io = mixtape_client::cli::Live {
+                    hub: String::new(),
+                    token: String::new(),
+                };
+                let token = io.read_secret("CLI token (not shown): ")?;
+                auth(&paths, hub, &token)
+            }
+            [noun, rest @ ..] if mixtape_client::cli::NOUNS.contains(noun) => {
+                let cli = CliConfig::load(&paths.cli)?;
+                let mut io = mixtape_client::cli::Live {
+                    hub: cli.hub,
+                    token: cli.token,
+                };
+                mixtape_client::cli::run(&mut io, noun, rest)
+            }
             ["pair-code"] => pair_code(&paths),
             ["machines"] | ["machines", "list"] => machines_list(&paths),
             ["machines", "add", target] => machines_add(&paths, target),
             ["machines", "track", name] => machines_track(&paths, name),
             ["machines", "remove", target] => machines_remove(&paths, target),
             ["-h" | "--help" | "help"] => {
-                println!("{USAGE}");
+                println!("{USAGE}{}", mixtape_client::cli::USAGE);
                 Ok(ExitCode::SUCCESS)
             }
-            _ => Err(USAGE.to_owned()),
+            _ => Err(format!("{USAGE}{}", mixtape_client::cli::USAGE)),
         }
     });
     match result {

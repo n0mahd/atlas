@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use axum::http::HeaderMap;
 use mixtape_core::catalog::edit::RepoKind;
 use mixtape_fs::library::{Tree, TreeFile};
 use mixtape_fs::lock::{self, Baseline, GitHubSource, LockKind};
@@ -503,11 +502,10 @@ fn group_batch_repos(
 /// lock file after the commit succeeds.
 pub(crate) async fn apply_all(
     s: &AppState,
-    headers: &HeaderMap,
-    csrf: &str,
+    actor: change::Actor<'_>,
     fields: &[(String, String)],
 ) -> Result<BatchApplyOutcome, ChangeError> {
-    change::authorise(s, headers, csrf)?;
+    actor.authorise(s)?;
     let requested = parse_batch_requests(fields)?;
     let planned = prepare_batch_skills(s, requested).await?;
     let (repos, repo_locks, outside_global_locks, updated_names) = group_batch_repos(&planned);
@@ -560,7 +558,7 @@ pub(crate) async fn apply_all(
         Ok(())
     });
 
-    let outcome = change::commit_change(s, headers, csrf, repos, apply).await?;
+    let outcome = change::commit_as(s, actor, repos, apply).await?;
     if !outside_global_locks.is_empty() && matches!(outcome, change::Outcome::Committed { .. }) {
         s.updates
             .upsert_global_lock_records(&outside_global_locks, &now)
