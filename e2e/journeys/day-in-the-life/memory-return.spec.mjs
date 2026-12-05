@@ -139,7 +139,7 @@ test("Bring in commits the note and sends it with a tap; Decline drops the other
   const staging = proposalRow(owner, "staging.md");
   await expand(staging);
   const tapped = await taps(auth);
-  await press(owner, staging.getByRole("button", { name: "Bring staging.md from laptop in" }), /\/memory\?.*sent=1/);
+  await press(owner, staging.getByRole("button", { name: "Import staging.md from laptop" }), /\/memory\?.*sent=1/);
   expect(await taps(auth), "one tap sends it").toBe(tapped + 1);
   const commit = lastCommit(world, world.knowledge);
   expect(commit.subject).toBe("Bring Claude Code's note staging.md on shop in from laptop");

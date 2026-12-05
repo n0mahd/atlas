@@ -120,7 +120,7 @@ without the file's text.
   carrying a `skills` CLI record between locks, the Conflict mark, groups other than
   From owner/repo (`updates.md`), and Copy path. Needs attention is driven only for a
   skill machines skip (`security/paths.spec.mjs`). Switches and "Use in…" are in
-  `placements.md`; Bring into Mixtape and Tidy up in `import.md`; Check for updates in
+  `placements.md`; Import and Tidy up in `import.md`; Check for updates in
   `updates.md`.
 - The machine picker can't pick another machine: others are disabled until the hub reads
   them (needs Local Mixtape).

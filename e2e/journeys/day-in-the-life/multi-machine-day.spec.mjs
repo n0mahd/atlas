@@ -109,9 +109,9 @@ test("one tap on Home unlocks background sync for 24 hours", async ({ owner, aut
   const band = owner.locator("section[data-sync]");
   await expect(band).toHaveAttribute("data-sync", "locked");
   const before = await taps(auth);
-  await band.getByRole("button", { name: "Unlock for 24 hours" }).click();
-  await expect(band).toHaveAttribute("data-sync", "unlocked");
-  await expect(band).toContainText(/Background sync unlocked · (23h 59m|24h 0m) left/);
+  await band.getByRole("button", { name: "Go live" }).click();
+  await expect(band).toHaveAttribute("data-sync", "live");
+  await expect(band).toContainText(/Live · (23h 59m|24h 0m) left/);
   expect(await taps(auth), "unlocking takes one tap").toBe(before + 1);
   await noSideScroll(owner);
   await shot(owner, "home: background sync unlocked");
@@ -151,7 +151,7 @@ test("the day's routine work reaches workstation with no tap while laptop is off
   await owner.goto("/memory");
   const outside = owner.locator("section#outside");
   await expect(outside).toContainText("standup-time.md");
-  await press(owner, outside.getByRole("button", { name: "Bring standup-time.md into Mixtape" }), /\/memory.*sent=1/);
+  await press(owner, outside.getByRole("button", { name: "Import standup-time.md" }), /\/memory.*sent=1/);
   await shot(owner, "memory note brought in and synced with no tap");
   n = await expectAutoSent(owner, world, auth, before);
   expect(lastCommit(world, world.knowledge).files).toContain("memory/projects/shop/standup-time.md");
@@ -223,8 +223,8 @@ test("a new hook doesn't sync on its own: Check before sending, then one tap", a
 test("Lock now: the next routine save asks for the passkey and carries the cutoff", async ({ owner, world, auth }) => {
   await owner.goto("/");
   const band = owner.locator("section[data-sync]");
-  await expect(band).toHaveAttribute("data-sync", "unlocked");
-  await band.getByRole("button", { name: "Lock now" }).click();
+  await expect(band).toHaveAttribute("data-sync", "live");
+  await band.getByRole("button", { name: "Lock", exact: true }).click();
   await owner.waitForURL((u) => u.pathname === "/");
   await expect(band).toHaveAttribute("data-sync", "locked");
   await shot(owner, "home: locked again");
@@ -304,8 +304,8 @@ test("laptop comes back, catches up in one run and keeps its own edit", async ({
 test("a machine that missed an owner-signed hook change takes it, then the delegated update after it, in one run", async ({ owner, world, auth }) => {
   await owner.goto("/");
   const band = owner.locator("section[data-sync]");
-  await band.getByRole("button", { name: "Unlock for 24 hours" }).click();
-  await expect(band).toHaveAttribute("data-sync", "unlocked");
+  await band.getByRole("button", { name: "Go live" }).click();
+  await expect(band).toHaveAttribute("data-sync", "live");
 
   // While both machines are off: an owner-signed hook change...
   let before = await taps(auth);

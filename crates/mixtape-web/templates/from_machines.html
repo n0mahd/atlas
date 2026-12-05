@@ -37,16 +37,16 @@
               <dt>Goes to</dt><dd class="mono">{{ crate::views::breakable(r.dest)|safe }}</dd>
               {% if !r.binary.is_empty() %}<dt>Not text</dt><dd class="mono">{% for b in r.binary %}{{ b }}{% if !loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
             </dl>
-            {% if r.replaces %}<p class="drawer-note warn">Mixtape has another {{ r.title }}{% if !r.project.is_empty() %} for {{ r.project }}{% endif %}. Bring in replaces it; git keeps the old one.</p>{% endif %}
+            {% if r.replaces %}<p class="drawer-note warn">Mixtape has another {{ r.title }}{% if !r.project.is_empty() %} for {{ r.project }}{% endif %}. Import replaces it; git keeps the old one.</p>{% endif %}
             {% if !r.blocked.is_empty() %}<p class="problem-line">{% include "problem_icon.html" %}<span>{{ r.blocked }}</span></p>{% endif %}
-            {% if r.needs_tap %}<p class="drawer-note">Bringing in a {{ r.kind }} from a machine always asks for your passkey.</p>{% endif %}
+            {% if r.needs_tap %}<p class="drawer-note">Importing a {{ r.kind }} from a machine always asks for your passkey.</p>{% endif %}
             {% if page.signed_in %}
             <div class="drawer-foot">
               {% if r.blocked.is_empty() %}
               <form class="inline-form" method="post" action="/proposals/{{ r.id }}/approve" data-send-on-save>
                 <input type="hidden" name="csrf" value="{{ page.csrf }}">
                 <input type="hidden" name="back" value="{{ from.back }}">
-                <button class="button-ink button-small" type="submit" aria-label="Bring {{ r.title }} from {{ r.machine }} in">{% if r.replaces %}Use this copy{% else %}Bring in{% endif %}</button>
+                <button class="button-ink button-small" type="submit" aria-label="{% if r.replaces %}Use this copy of{% else %}Import{% endif %} {{ r.title }} from {{ r.machine }}">{% if r.replaces %}Use this copy{% else %}Import{% endif %}</button>
                 <p class="marginalia warn-note" data-error hidden role="alert"></p>
               </form>
               {% endif %}
@@ -62,7 +62,7 @@
       </li>
       {% endfor %}
     </ul>
-    {% if !page.signed_in && page.can_sign_in %}<p><a class="link-cap" href="/signin?next={% if from.all %}/proposals{% else %}/memory{% endif %}">Sign in to bring them in</a></p>{% endif %}
+    {% if !page.signed_in && page.can_sign_in %}<p><a class="link-cap" href="/signin?next={% if from.all %}/proposals{% else %}/memory{% endif %}">Sign in to import</a></p>{% endif %}
     {% endif %}
   </div>
 </section>

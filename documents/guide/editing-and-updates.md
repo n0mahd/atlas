@@ -113,12 +113,12 @@ machine (Claude Code, Codex, OpenCode, Pi, Antigravity). Open **MCP** in the hub
   machines' last reports (on, skipped because a path is missing, also set up by hand, or
   not for that agent).
 - **Outside Mixtape** lists the servers your agents on the hub's machine already have.
-  **Bring in** copies one into `mcp.toml`; the copy in the agent stays until you remove it.
+  **Import** copies one into `mcp.toml`; the copy in the agent stays until you remove it.
 - Before an update with a new or changed server is signed, the hub shows it to you first,
   as it does hooks.
 
 **Servers that need a key go through the hub.** A key never goes in `mcp.toml` or on a
-machine: it lives in the hub's keystore, set under **MCP → Keys** (the field is write-only,
+machine: it lives in the hub's keystore, set under **MCP → Secrets** (the field is write-only,
 and saving asks for a passkey tap; the key is never shown again). A server that needs one
 is a `hub` server (a command the hub runs, with the key in its environment) or a `remote`
 one (an address the hub forwards to, adding the key). Agents reach both through the hub's
@@ -128,7 +128,7 @@ file, so they don't get these servers. A value that looks like a key anywhere el
 refused: "This looks like a key or token, so it can't go in mcp.toml. Set it as a key on the
 MCP page and name it as {secret:<name>} in a hub or remote server."
 
-**Bring in with its key**: a server an agent on the hub's machine has with one key in its
+**Import** (with its key): a server an agent on the hub's machine has with one key in its
 env or headers (Pi, Antigravity or Codex) can move in one confirmed step. The page lists
 each step: store the key, add the server to `mcp.toml`, remove its entry from the agent's
 file, and keep a copy of that file with the key taken out. Claude Code's `~/.claude.json`
@@ -155,7 +155,7 @@ A server that needs a key:
 [servers.search]
 kind = "remote"
 url = "https://mcp.example.com/mcp"
-key = "search"                  # a name under MCP → Keys
+key = "search"                  # a name under MCP → Secrets
 header = "bearer"               # optional: Authorization: Bearer (default) or a header name
 tools = ["search"]              # optional: only these tools
 machines = ["laptop"]           # optional: only these machines

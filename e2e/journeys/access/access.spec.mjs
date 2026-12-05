@@ -201,13 +201,13 @@ test("Settings adds a passkey and removes others, never the last", async ({ owne
 
 test("the settings switches save and change what Save does", async ({ owner }) => {
   await owner.goto("/settings");
-  const send = owner.getByRole("checkbox", { name: /Send changes to my machines when I save/ });
-  const push = owner.getByRole("checkbox", { name: /Also push project repos after saving/ });
+  const send = owner.getByRole("checkbox", { name: /Send on save/ });
+  const push = owner.getByRole("checkbox", { name: /Push project repos/ });
   await expect(send).toBeChecked();
   await expect(push).not.toBeChecked();
 
-  await owner.locator("label.switch", { hasText: "Send changes to my machines" }).click();
-  await owner.locator("label.switch", { hasText: "Also push project repos" }).click();
+  await owner.locator("label.switch", { hasText: "Send on save" }).click();
+  await owner.locator("label.switch", { hasText: "Push project repos" }).click();
   await expect(send).not.toBeChecked();
   await expect(push).toBeChecked();
   await owner.locator("#updates").getByRole("button", { name: "Save", exact: true }).click();
@@ -226,8 +226,8 @@ test("the settings switches save and change what Save does", async ({ owner }) =
   await shot(owner, "editor without sending");
 
   await owner.goto("/settings");
-  await owner.locator("label.switch", { hasText: "Send changes to my machines" }).click();
-  await owner.locator("label.switch", { hasText: "Also push project repos" }).click();
+  await owner.locator("label.switch", { hasText: "Send on save" }).click();
+  await owner.locator("label.switch", { hasText: "Push project repos" }).click();
   await owner.locator("#updates").getByRole("button", { name: "Save", exact: true }).click();
   await expect(owner.locator(".flash")).toHaveText("Settings saved.");
   await expect(send).toBeChecked();

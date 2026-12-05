@@ -4,16 +4,16 @@ On
 Skipped
 Problem
 Not for this agent
-Keys0
-Add a key
+SecretsiEncrypted on the hub and never committed to git. Store API keys, tokens or sensitive env vars here, then reference one as {secret:name}. Plain non-secret env vars go directly in a server's Env field.0
+Add secret
 Name
-Key
+Value
 Save
-No keys yet.
+No secrets yet.
 IIn Mixtape0
 Add a server
 No MCP servers in Mixtape yetHow to add one
-Add one here, bring one in from below, or write it in mcp.toml in your knowledge repo:
+Add one here, import one from below, or write it in mcp.toml in your knowledge repo:
 mcp.toml
 version = 1
 [servers.browser]
@@ -27,7 +27,7 @@ harnesses = { except = ["antigravity"] } # or { only = [...] }
 [servers.search]
 kind = "remote" # reached through the hub
 url = "https://mcp.example.com/mcp"
-key = "search" # set it under Keys
+key = "search" # set it under Secrets
 tools = ["search"]
 IIOutside Mixtape0
 No agent on verify-hub has servers of its own.

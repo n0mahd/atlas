@@ -9,8 +9,8 @@ import { settle, screensSeed } from "../../lib/screens.mjs";
 
 test.use({ worldOptions: { purpose: "visual", seedWith: screensSeed } });
 
-const STONE = "rgb(246, 244, 239)"; // --ground light, #F6F4EF
-const GRAPHITE = "rgb(15, 14, 17)"; // --ground dark, #0F0E11
+const STONE = "rgb(245, 242, 235)"; // --ground light, #F5F2EB
+const GRAPHITE = "rgb(13, 12, 16)"; // --ground dark, #0D0C10
 
 /** The switch's button that can be pressed here: the rail's, or Settings' on a phone. */
 const pick = (page, mode) => page.locator(`[data-theme-pick="${mode.toLowerCase()}"]:visible`);
@@ -129,7 +129,7 @@ test("Dark picked and a dark device give the same colours", async ({ owner }, in
   const picked = await tokens(owner);
   expect(Object.keys(device).length).toBeGreaterThan(20);
   expect(picked).toEqual(device);
-  expect(device["--ground"]).toBe("#0F0E11");
+  expect(device["--ground"]).toBe("#0D0C10");
   // And Light picked on a dark device is the light theme.
   await owner.emulateMedia({ colorScheme: "light" });
   await pick(owner, "System").click();
@@ -137,6 +137,6 @@ test("Dark picked and a dark device give the same colours", async ({ owner }, in
   await owner.emulateMedia({ colorScheme: "dark" });
   await pick(owner, "Light").click();
   expect(await tokens(owner)).toEqual(light);
-  expect(light["--ground"]).toBe("#F6F4EF");
+  expect(light["--ground"]).toBe("#F5F2EB");
   await pick(owner, "System").click();
 });

@@ -2,76 +2,55 @@
 {% block content %}
 {% if !flash.is_empty() %}<div class="marginalia flash" role="status">{{ flash }}{% if let Some(o) = page.flash_more %}<details class="others"><summary>{{ o.line }}</summary><ul class="list-plain mono">{% for n in o.names %}<li>{{ n }}</li>{% endfor %}</ul></details>{% endif %}</div>{% endif %}
 <div class="sections">
-  <section class="section phone-only" id="appearance">
-    <div class="section-head"><h2>Appearance</h2></div>
-    <div class="setting-row">
+  <section class="section" id="appearance">
+    <div class="section-head"><h2>App</h2></div>
+    <div class="setting-row phone-only">
+      <span class="row-main"><span class="row-name">Appearance</span></span>
       <div class="segmented" role="group" aria-label="Appearance">
         <button type="button" data-theme-pick="system" aria-pressed="true">System</button>
         <button type="button" data-theme-pick="light" aria-pressed="false">Light</button>
         <button type="button" data-theme-pick="dark" aria-pressed="false">Dark</button>
       </div>
     </div>
+    <div class="setting-row" id="install">
+      <span class="row-main"><span class="row-name">Install app<span class="info-wrap"><button type="button" class="info-btn" aria-label="About installing Mixtape" aria-expanded="false" aria-controls="info-install">i</button><span class="info-pop" role="tooltip" id="info-install">Opens Mixtape in its own window, from your dock or home screen. In Chrome, Edge or Brave, press Install. In Safari on a Mac, choose <strong>File → Add to Dock</strong>; on an iPhone or iPad, <strong>Share → Add to Home Screen</strong>. Nothing is stored offline: the app always reads your hub live.</span></span></span><span class="row-desc install-state" data-install-state>Your own window for this hub.</span></span>
+      <button type="button" class="button-plain" data-install hidden>Install</button>
+    </div>
   </section>
   {% if let Some(sy) = sync %}
-  <section class="section" id="background-sync" data-sync="{% if sy.active %}unlocked{% else %}locked{% endif %}">
-    <div class="section-head"><span class="num" aria-hidden="true">I</span><h2>Background sync</h2><span class="count">{% if sy.active %}unlocked{% else %}locked{% endif %}</span></div>
+  <section class="section" id="background-sync" data-sync="{% if sy.active %}live{% else %}locked{% endif %}">
+    <div class="section-head"><span class="num" aria-hidden="true">I</span><h2>Sync mode</h2><span class="count sync-pill"><span class="led {% if sy.active %}live{% else %}locked{% endif %}" aria-hidden="true"></span>{% if sy.active %}Live{% else %}Locked{% endif %}</span></div>
     {% if sy.active %}
     <form method="post" action="/delegation/revoke" class="setting-row">
       <input type="hidden" name="csrf" value="{{ page.csrf }}">
       <input type="hidden" name="next" value="/settings#background-sync">
-      <span class="sync-dot" aria-hidden="true"></span>
-      {% if sy.never %}
-      <span class="row-main"><span class="row-name">Background sync unlocked <span class="sync-left">· no expiry</span></span><span class="row-desc">Lasts until you lock it</span></span>
-      {% else %}
-      <span class="row-main"><span class="row-name">Unlocked until <span class="mono">{{ sy.until }}</span></span><span class="row-desc"><span data-expires-at="{{ sy.expires_at }}">{{ sy.left }}</span> left · ends on its own</span></span>
-      {% endif %}
-      <button class="button-plain" type="submit">Lock now</button>
+      <span class="led live" aria-hidden="true"></span>
+      <span class="row-main"><span class="row-name">Live sync{% include "info_live_sync.html" %}</span>{% if sy.never %}<span class="row-desc">Live · no expiry</span>{% else %}<span class="row-desc">Live until <span class="mono">{{ sy.until }}</span> · <span data-expires-at="{{ sy.expires_at }}">{{ sy.left }}</span> left</span>{% endif %}</span>
+      <button class="button-plain" type="submit">Lock</button>
     </form>
     {% else %}
     <div class="setting-row"{% if !sy.first %} data-delegation{% endif %}>
-      <span class="sync-dot off" aria-hidden="true"></span>
-      <span class="row-main"><span class="row-name">Locked</span><span class="row-desc">{% if sy.first %}Send your first update with a passkey tap. Your machines learn your passkey from it, and then one tap can unlock routine syncing {{ sy.for_how_long() }}.{% else %}Every change waits for a passkey tap. One tap unlocks routine syncing {{ sy.for_how_long() }}.{% endif %}</span></span>
-      {% if !sy.first %}<button class="button-ink" type="button" data-delegation-unlock data-delegation-ttl="{{ sy.ttl() }}">{{ sy.unlock_label() }}</button>{% endif %}
+      <span class="led locked" aria-hidden="true"></span>
+      <span class="row-main"><span class="row-name">Live sync{% include "info_live_sync.html" %}</span><span class="row-desc">{% if sy.first %}Locked. Send your first update with a passkey tap, then you can go live.{% else %}Locked. Every change waits for a passkey tap. Go live {{ sy.for_how_long() }}.{% endif %}</span></span>
+      {% if !sy.first %}<button class="button-ink" type="button" data-delegation-unlock data-delegation-ttl="{{ sy.ttl() }}">Go live</button>{% endif %}
       <p class="marginalia warn-note sync-error" data-error hidden role="alert"></p>
     </div>
     {% endif %}
     <form method="post" action="/settings/sync-lifetime" class="setting-row" id="sync-lifetime" data-optimistic="autosave">
       <input type="hidden" name="csrf" value="{{ page.csrf }}">
-      <label class="row-main" for="sync-ttl"><span class="row-name">Key lifetime</span><span class="row-desc">How long one tap keeps routine syncing unlocked{% if sy.active %}, from the next unlock{% endif %}. Lock now stops it at once, and your next passkey-signed update retires the key on every machine.</span></label>
+      <span class="row-main"><span class="row-name"><label for="sync-ttl">Live duration</label><span class="info-wrap"><button type="button" class="info-btn" aria-label="About Live duration" aria-expanded="false" aria-controls="info-sync-ttl">i</button><span class="info-pop" role="tooltip" id="info-sync-ttl">How long one passkey tap keeps sync Live{% if sy.active %}, from the next time you go live{% endif %}. Lock stops it at once, and your next passkey-signed update retires the key on every machine.</span></span></span></span>
       <select id="sync-ttl" class="select" name="ttl" data-delegation-ttl-pick>
         {% for (key, label, chosen) in sy.lifetimes() %}<option value="{{ key }}"{% if chosen %} selected{% endif %}>{{ label }}</option>{% endfor %}
       </select>
       <button class="button-plain" type="submit">Save</button>
     </form>
     {% if !sy.older.is_empty() %}<p class="marginalia sync-older" role="note" data-older-clients{% if sy.never %} data-always{% endif %}{% if !sy.warns_older() %} hidden{% endif %}>{{ sy.older_note() }}</p>{% endif %}
-    <div class="rule-cols">
-      <div class="rule-col">
-        <h3>Synced automatically while unlocked</h3>
-        <ul class="rule-list auto">
-          <li><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg><span>Edits to skills, instructions and memory</span></li>
-          <li><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg><span>Turning a plain-text skill on or off for an agent, or choosing its projects</span></li>
-          <li><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg><span>Clean skill updates from GitHub: no local edits, no scripts, nothing flagged</span></li>
-        </ul>
-      </div>
-      <div class="rule-col">
-        <h3>Always asks for your passkey</h3>
-        <ul class="rule-list asks">
-          <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Hooks and MCP servers</span></li>
-          <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Turning a project skill, command or subagent back on</span></li>
-          <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Passkeys, CLI tokens and projects</span></li>
-          <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Scripts, executable files and anything the scanner flags</span></li>
-          <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Changes an agent makes through Mixtape's MCP server</span></li>
-          <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Locking out a lost passkey on every machine, with your next tap</span></li>
-        </ul>
-      </div>
-    </div>
     <form method="post" action="/skills/updates/auto" class="setting-row"{% if send_on_save %} data-send-on-save{% endif %} id="auto-update-all" data-optimistic>
       <input type="hidden" name="csrf" value="{{ page.csrf }}">
       <input type="hidden" name="scope" value="all">
       <input type="hidden" name="mode" value="{% if auto_update_all %}off{% else %}on{% endif %}" data-flip>
       <input type="hidden" name="next" value="/settings#background-sync">
-      <button type="submit" class="toggle" role="switch" aria-checked="{{ auto_update_all }}" aria-describedby="auto-update-why"><span class="switch-track" aria-hidden="true"></span><span class="toggle-label">Auto-update tracked skills</span><span class="toggle-state" data-on-text="On" data-off-text="Off">{% if auto_update_all %}On{% else %}Off{% endif %}</span></button>
-      <p class="toggle-why" id="auto-update-why">Checks GitHub every 6 hours and commits only clean, unedited, unflagged updates. Edited, flagged and script updates wait in Home's To review. Each skill can opt out.</p>
+      <span class="toggle-line"><button type="submit" class="toggle" role="switch" aria-checked="{{ auto_update_all }}" aria-describedby="auto-update-why"><span class="switch-track" aria-hidden="true"></span><span class="toggle-label">Auto-update tracked skills</span><span class="toggle-state" data-on-text="On" data-off-text="Off">{% if auto_update_all %}On{% else %}Off{% endif %}</span></button><span class="info-wrap"><button type="button" class="info-btn" aria-label="About Auto-update tracked skills" aria-expanded="false" aria-controls="auto-update-why">i</button><span class="info-pop" role="tooltip" id="auto-update-why">Checks GitHub every 6 hours and commits only clean, unedited, unflagged updates. Edited, flagged and script updates wait in Home's To review. Each skill can opt out.</span></span></span>
       <p class="marginalia warn-note" data-error hidden role="alert"></p>
     </form>
   </section>
@@ -80,8 +59,8 @@
     <div class="section-head"><span class="num" aria-hidden="true">{% if sync.is_some() %}II{% else %}I{% endif %}</span><h2>Updates</h2><span class="count">{{ updates.len() }}</span></div>
     <form method="post" action="/settings" class="setting-row" data-optimistic="autosave">
       <input type="hidden" name="csrf" value="{{ page.csrf }}">
-      <label class="switch"><input type="checkbox" name="send_on_save" value="1"{% if send_on_save %} checked{% endif %}><span class="switch-track" aria-hidden="true"></span><span class="row-main"><span class="row-name">Send changes to my machines when I save</span><span class="row-desc">One passkey tap saves and sends. Machines update within a minute.</span></span></label>
-      <label class="switch"><input type="checkbox" name="push_after_save" value="1"{% if push_after_save %} checked{% endif %}><span class="switch-track" aria-hidden="true"></span><span class="row-main"><span class="row-name">Also push project repos after saving</span><span class="row-desc">Pushing main may deploy the project.</span></span></label>
+      <span class="switch-line"><label class="switch"><input type="checkbox" name="send_on_save" value="1"{% if send_on_save %} checked{% endif %} aria-describedby="info-send-on-save"><span class="switch-track" aria-hidden="true"></span><span class="row-main"><span class="row-name">Send on save</span></span></label><span class="info-wrap"><button type="button" class="info-btn" aria-label="About Send on save" aria-expanded="false" aria-controls="info-send-on-save">i</button><span class="info-pop" role="tooltip" id="info-send-on-save">Saving also sends the change to your machines, with one passkey tap (none while sync is Live and the change is routine). Machines update within a minute.</span></span></span>
+      <span class="switch-line"><label class="switch"><input type="checkbox" name="push_after_save" value="1"{% if push_after_save %} checked{% endif %} aria-describedby="info-push"><span class="switch-track" aria-hidden="true"></span><span class="row-main"><span class="row-name">Push project repos</span></span></label><span class="info-wrap"><button type="button" class="info-btn" aria-label="About Push project repos" aria-expanded="false" aria-controls="info-push">i</button><span class="info-pop" role="tooltip" id="info-push">After saving a project's skills or instructions, also push that project repo's main branch to its remote. Pushing main may deploy the project.</span></span></span>
       <button class="button-plain" type="submit">Save</button>
     </form>
     <form method="post" action="/send/review" class="setting-row">
@@ -121,7 +100,7 @@
     <p class="marginalia warn-note" data-error hidden role="alert"></p>
     <form method="post" action="/settings/signout-everywhere" class="setting-row">
       <input type="hidden" name="csrf" value="{{ page.csrf }}">
-      <span class="row-main"><span class="row-name">Sign out everywhere</span><span class="row-desc">Ends every passkey session, this one too. Each browser signs in again with a passkey.</span></span>
+      <span class="row-main"><span class="row-name">Sign out everywhere<span class="info-wrap"><button type="button" class="info-btn" aria-label="About Sign out everywhere" aria-expanded="false" aria-controls="info-signout">i</button><span class="info-pop" role="tooltip" id="info-signout">Ends every passkey session, this one too. Each browser signs in again with a passkey.</span></span></span></span>
       <button class="button-plain" type="submit">Sign out all</button>
     </form>
   </section>
@@ -149,7 +128,7 @@
     {% endif %}
     <form method="post" action="/settings/tokens" class="setting-row" data-confirm="create_token">
       <input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="grant" value="">
-      <span class="row-main"><span class="row-name">Create a CLI token</span><span class="row-desc">Lets another computer add and remove machines from its terminal.</span></span>
+      <span class="row-main"><span class="row-name">Create a CLI token<span class="info-wrap"><button type="button" class="info-btn" aria-label="About CLI tokens" aria-expanded="false" aria-controls="info-cli-token">i</button><span class="info-pop" role="tooltip" id="info-cli-token">Lets another computer add and remove machines from its terminal. The token is shown once; revoke it here when that computer no longer needs it.</span></span></span></span>
       <label class="field grow"><span class="sr">Name the CLI token</span><input class="search" name="name" placeholder="Name this workstation" required maxlength="60" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <button class="button-plain" type="submit">Create token</button>
       <p class="marginalia warn-note" data-error hidden role="alert"></p>

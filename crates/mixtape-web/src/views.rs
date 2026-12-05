@@ -153,6 +153,10 @@ pub struct Page {
     pub flash_action: Option<&'static str>,
     /// After sending: what else the update changed, as one line with an expand.
     pub flash_more: Option<OthersView>,
+    /// Background sync for the rail's Live / Locked LED: `Some(true)` while Live. Only a
+    /// signed-in owner on a hub that can sign gets one, so a visitor can't tell whether the
+    /// hub holds a live delegation.
+    pub live: Option<bool>,
 }
 
 /// "3 notes and 1 skill changed outside Mixtape", and what they are.
@@ -364,6 +368,13 @@ impl AgentState {
 }
 
 impl Page {
+    /// The stripe of the section this page belongs to, sub-pages included: an open row
+    /// wears it as its left edge.
+    #[must_use]
+    pub fn page_stripe(&self) -> &'static str {
+        self.nav.iter().find(|n| n.active).map_or("", |n| n.stripe)
+    }
+
     /// The stripe before the title: only on a section's own page, not its sub-pages.
     #[must_use]
     pub fn title_stripe(&self) -> &'static str {
@@ -593,7 +604,7 @@ fn notes_notice(machine: &str, notes: usize, projects: usize) -> Option<Notice> 
     Some(Notice {
         text,
         href: "/memory#outside".to_owned(),
-        action: "Bring in",
+        action: "Import",
     })
 }
 
@@ -2754,7 +2765,7 @@ mod tests {
             [(
                 "3 notes across 2 projects on laptop aren't in Mixtape yet",
                 "/memory#outside",
-                "Bring in"
+                "Import"
             )],
             "the hub's own notes come from its own look, not its report"
         );

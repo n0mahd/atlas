@@ -8,7 +8,7 @@
 - `GET /subagents/{name}/edit`
 - `POST /subagents/{name}/edit`
 - `POST /subagents/{name}/delete`
-- `POST /import/subagent` (Bring into Mixtape; with `theirs=1`, Take this machine's after Compare)
+- `POST /import/subagent` (Import; with `theirs=1`, Take this machine's after Compare)
 - `POST /import/subagent/keep` (Leave it outside)
 - `GET /import/subagent/compare`
 
@@ -35,7 +35,7 @@
   Skills (back button, no stripe; the rail keeps its five stripes). **In Mixtape** lists
   each definition with its description, or its problem with the red "!"; **Outside Mixtape**
   lists regular `*.md` files in agents' folders on the hub's machine (New, Same, Differs,
-  Blocked), with Bring into Mixtape, Compare, and Leave it outside.
+  Blocked), with Import, Compare, and Leave it outside.
 - **Detail, New, Edit, Delete**: rendered sanitised prompt + facts panel; New creates a
   starter file; Edit checks frontmatter (`name` + `description`, <= 256 KB, UTF-8) and
   refuses stale saves (409); every change is one Knowledge commit through `mixtape-web::change`.

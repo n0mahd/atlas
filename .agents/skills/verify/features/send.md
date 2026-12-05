@@ -23,7 +23,7 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
   first update, a To review row with **Send** after it; see `home.md`), and **Send now**
   in Settings → Updates; one passkey tap signs update N.
 - Send pushes Knowledge first when it has unpushed commits; public skills are never pushed.
-- Save sends: with "Send changes to my machines when I save" on, Save on an edit page saves
+- Save sends: with "Send on save" on, Save on an edit page saves
   and sends with the same tap (the flash says "Saved"; a send on its own says "Sent").
 - Nothing new: no tap, no new update; Settings says "Your machines have every saved change".
   Nothing is new only when the newest update carries the owner's signature: after an
@@ -52,24 +52,26 @@ Saved changes become a numbered update that the owner's passkey signs (decisions
   case needs a look. Rust: `distribute::tests` `inline_code_is_left_to_the_owner`,
   `removing_a_case_variant_mcp_toml_needs_a_look`.
 - Settings → Updates lists "Update N · date · passkey name", newest first (delegated updates show "(delegated)").
-- Background sync delegation (`POST /delegation/start` with optional `{ "ttl": "24h" | "1w" | "3m" | "1y" | "never" }`, `POST /delegation/finish`, `POST /delegation/revoke`, `GET /delegation/status` with `never_expires`; Key lifetime saved by `POST /settings/sync-lifetime`): one passkey tap unlocks routine background syncing for the chosen lifetime (24 hours by default, or until Lock now); routine UI saves (with `send_on_save` on) auto-release without another tap, while agent writes via `/gateway/mixtape` (`Mixtape-Change: mcp`) and all non-routine changes (hooks, MCP servers, key changes, project/source remote changes, non-allow-listed paths, executable/code/binary/shebang/hook-referenced files, symlinks, disallowed frontmatter/YAML features, non-restrictive `placements.toml` edits, `runs_by_itself` commands/subagents, and content-scanner-flagged files) stay queued for a passkey tap and are refused cryptographically by every client machine (`crates/mixtape-client/tests/delegation.rs`, `crates/mixtape-web/src/delegation.rs`).
+- Background sync delegation (`POST /delegation/start` with optional `{ "ttl": "24h" | "1w" | "3m" | "1y" | "never" }`, `POST /delegation/finish`, `POST /delegation/revoke`, `GET /delegation/status` with `never_expires`; Live duration saved by `POST /settings/sync-lifetime`): one passkey tap unlocks routine background syncing for the chosen lifetime (24 hours by default, or until Lock); routine UI saves (with `send_on_save` on) auto-release without another tap, while agent writes via `/gateway/mixtape` (`Mixtape-Change: mcp`) and all non-routine changes (hooks, MCP servers, key changes, project/source remote changes, non-allow-listed paths, executable/code/binary/shebang/hook-referenced files, symlinks, disallowed frontmatter/YAML features, non-restrictive `placements.toml` edits, `runs_by_itself` commands/subagents, and content-scanner-flagged files) stay queued for a passkey tap and are refused cryptographically by every client machine (`crates/mixtape-client/tests/delegation.rs`, `crates/mixtape-web/src/delegation.rs`).
 - `/releases` redirects to Settings → Updates.
 - The check page also opens when the update carries a new or changed file the content
   scanner flags, or that is too large to check ("Not scanned: too large"), in a
   **Flagged** section: each file with the red `!`, its path and a few words; its lines
   (where, what, why; never the secret) behind the row's expand. Send still works.
 
-- **Background sync** on Home (signed-in owner, once the first update is signed) and in
-  Settings (`#background-sync`, which explains the first tap before then): a teal dot and
-  "Background sync unlocked · Xh Ym left" (or "6d 23h"; counted down by `passkey.js`), or
-  "· no expiry" with no countdown for Never expire, with **Lock now**
-  (`POST /delegation/revoke`, back to its `next`), or a hollow dot and **Unlock for 24 hours**
-  (named for the saved Key lifetime: "Unlock for 1 week", "Unlock until locked";
+- **Sync mode** on Home (signed-in owner, once the first update is signed) and in
+  Settings (`#background-sync`, which explains the first tap before then), with
+  `data-sync="live"|"locked"`: an emerald LED and "Live · Xh Ym left" (Settings: "Live
+  until 09:40 UTC · Xh Ym left"; or "6d 23h"; counted down by `passkey.js`), or
+  "Live · no expiry" with no countdown for Never expire, with **Lock**
+  (`POST /delegation/revoke`, back to its `next`), or an amber LED, "Locked" and **Go live**
+  (the row's sentence names the saved Live duration: "for 1 week", "until you lock it";
   `[data-delegation-unlock][data-delegation-ttl]`: `/delegation/start` → passkey →
-  `/delegation/finish`, then reload). Settings lists what syncs automatically and what
-  always asks for a passkey, and has the **Key lifetime** picker (`#sync-ttl`; Unlock uses
-  its live value, before Save).
-  Signed-out visitors see none of it.
+  `/delegation/finish`, then reload). Settings' Live sync **(i)** lists what syncs on its
+  own and what always asks for a passkey, and the **Live duration** picker (`#sync-ttl`; Go
+  live uses its value, before Save) has its own (i).
+  The rail footer shows the same LED with Live or Locked (`a.live-pill[data-live]`, to
+  Settings) on every page. Signed-out visitors see none of it.
 
 ## How to get to it (owner's view)
 Home → Get started's step 4, or To review → Send. Or Settings → Updates → Send now. Or any Knowledge edit page
@@ -98,14 +100,14 @@ Also used by every other distribute journey (`sendNow` in `e2e/lib/distribute.mj
   `update N signed and sent`.
 
 `e2e/journeys/distribute/background-sync.spec.mjs`:
-- one tap on Home's **Unlock for 24 hours** unlocks background sync (Home and Settings show
-  it unlocked with the time left); a routine memory save then becomes the next update with
-  no second tap (the virtual passkey's sign count doesn't move); **Lock now** on Home
+- one tap on Home's **Go live** makes sync Live for 24 hours (Home and Settings show
+  Live with the time left; Live sync's (i) opens and Escape closes it); a routine memory save then becomes the next update with
+  no second tap (the virtual passkey's sign count doesn't move); **Lock** on Home
   returns to Home, locked
 - a closed passkey prompt leaves it locked and says so in place
-- Key lifetime: picking 1 week renames Unlock at once and unlocking without Save keeps it;
-  Never expire unlocks with "no expiry" and no countdown, a routine save still sends with no
-  tap, and Lock now locks it
+- Live duration: picking 1 week counts at once and going live without Save keeps it;
+  Never expire goes Live with "no expiry" and no countdown, a routine save still sends with no
+  tap, and Lock locks it
 
 `e2e/journeys/day-in-the-life/multi-machine-day.spec.mjs` (two paired machines, real
 mixtaped, sign counts checked at every step):
@@ -115,7 +117,7 @@ mixtaped, sign counts checked at every step):
   update with no tap and apply on workstation while laptop stays off
 - a new hook (Hook editor) doesn't sync on its own: Check before sending, nothing pushed
   before the tap, then one tap and an owner-signed update
-- Lock now: the next routine save asks for the passkey, and that update carries
+- Lock: the next routine save asks for the passkey, and that update carries
   `delegations_not_before`, which workstation and later laptop keep
 - laptop comes back six updates behind, catches up in one run and keeps its hand edit to
   Mixtape's copy in `~/.local/state/mixtape-client/replaced` ("Kept 1 local edit")

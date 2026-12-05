@@ -2479,3 +2479,54 @@ background, and under background sync a clean skill turns on and off without a t
   `live_sync_turns_a_clean_skill_back_on_but_not_one_with_a_script`
   (`crates/mixtape-web/src/delegation.rs`), and
   `e2e/journeys/day-in-the-life/optimistic-ui.spec.mjs`.
+
+## 0097 · 2026-12-04 · Tactile Studio visual refresh, crisp labels, info popovers, and PWA install
+
+- **Look: "Tactile Studio".** The working app keeps its quiet layout but gains texture in
+  both themes, all in CSS gradients and shadows (no images, no `data:` URLs, no inline
+  styles, so the CSP stays `style-src 'self'`):
+  - a 3px five-stripe cassette trim fixed along the top edge of every page;
+  - a 4px micro-dot grain on the ground (anodized `#0D0C10` in dark, warm paper `#F5F2EB`
+    in light) under a faint overhead wash;
+  - raised sheets with a 1px top bevel and soft depth, sheet headers a step lighter;
+  - recessed wells (`--well`) for switch tracks, segmented controls, tabs and the mono
+    count pills on sheet headers;
+  - beveled keys: buttons have a lit top rim, a 2px bottom edge and a 1px press;
+  - switches have a grip notch on the thumb and a 140 ms spring;
+  - an open row wears its page's stripe as a 3px left bar (`main[data-stripe]`);
+  - a Live / Locked LED (emerald / amber, always beside the word) in the rail footer and
+    on Home's and Settings' sync rows.
+  `prefers-reduced-motion: reduce` drops transitions and the press. Tokens are in
+  `documents/design.md`.
+- **Words.** Background sync is now **Sync mode**, with two states, **Live** and
+  **Locked**: the buttons are **Go live** and **Lock** (the lifetime moved out of the
+  button into the row's sentence), the setting is **Live duration**, and pages say
+  `Live · no expiry`, `Live until 09:40 UTC` or `Locked`. Sections carry
+  `data-sync="live"|"locked"`. The MCP page's Keys are **Secrets** (Add secret, No secrets
+  yet; routes stay `/mcp/keys`), since what they hold is any sensitive env value named as
+  `{secret:name}`. Every way of bringing something in (Bring in, Bring into Mixtape, Bring
+  in with its key, Bring its script in) is one button, **Import** (and **Import all**),
+  with the item named in its accessible name. Commit subjects keep their wording.
+- **Settings declutter.** The two-column "synced automatically / always asks" wall and the
+  sentences under each setting moved behind round **(i)** buttons beside the setting's
+  name: Live sync, Live duration, Auto-update tracked skills, Send on save, Push project
+  repos, Sign out everywhere, Create a CLI token, and Secrets on MCP. Each is a real
+  `<button aria-expanded>` controlling a `role="tooltip"` popover (`mixtape.js`): one open
+  at a time, closed by Escape or a click elsewhere, flipped leftwards near the right edge
+  and docked to the bottom of the screen at phone widths so it never widens the page.
+  The older `<details class="info">` tips stay where they are.
+- **Installable.** `/static/manifest.webmanifest` (theme `#121114`, background `#0D0C10`,
+  the existing 192 and 512 px icons) and a service worker served at `/sw.js` so its scope
+  is the whole hub. The worker has no fetch handler and caches nothing: every request
+  goes to the hub over the network, nothing signed-in lands in CacheStorage, and on
+  activation it deletes any cache that exists. It loads under the existing CSP (workers
+  fall back to `script-src 'self'`). An **Install app** button shows in the rail footer and
+  on Settings only when the browser fires `beforeinstallprompt`; Settings' (i) explains
+  Safari's File → Add to Dock and iOS's Add to Home Screen.
+- **Who sees the LED.** Only a signed-in owner on a hub with a passkey that can sign
+  (`Page::live`, set in `edit::decorate`), the same rule as Home's and Settings' sync rows,
+  so a visitor can't tell whether the hub holds a live delegation.
+- Tests: `home_and_settings_show_background_sync_to_the_owner_only` and the other
+  delegation page tests in `crates/mixtape-web/src/delegation.rs`,
+  `e2e/journeys/distribute/background-sync.spec.mjs` (opens Live sync's (i)),
+  `e2e/journeys/a11y/` and the visual baselines.

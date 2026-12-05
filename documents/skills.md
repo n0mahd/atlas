@@ -138,8 +138,8 @@ such a checkout keeps Claude's notes in Claude's own folder until the hub import
 
 ## Bringing things in (one click each)
 
-The Skills, Memory and Hooks screens each have an **Outside Mixtape** part with **Bring into
-Mixtape** per row, **Bring all in** and **Leave it outside**; Instructions works through **Use
+The Skills, Memory and Hooks screens each have an **Outside Mixtape** part with **Import**
+per row, **Import all** and **Leave it outside**; Instructions works through **Use
 Global instead** (below). The Skills page also has **Tidy up** (`/skills/tidy`), offered by a
 note at the top of the page and by Home's notice when there is something to do. The owner's
 rule: after an import the original is gone and agents read Mixtape's copy.
@@ -239,7 +239,7 @@ outside the home, other local paths, or a line Mixtape can't read for sure), the
 `machines = ["<hub>"]` (the paired machine named like the hub; Mixtape refuses when none
 is) and runs on the hub's machine only; the row says so before it comes in. mixtaped leaves out a hook limited to other machines, and skips one whose wrapped script
 isn't on the machine ("hook <name> skipped here: …"). Hooks brought in before this get
-**Bring its script in** (or **This machine only**) on Home's To Review
+**Import** (or **This machine only**) on Home's To Review
 (`mixtape-web::hook_repair`). The
 page shows the command with secrets masked first, and refuses a command that looks like it
 holds a secret (it would go in git). Where mixtaped writes the hook (Claude Code, Codex), the

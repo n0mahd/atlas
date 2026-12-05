@@ -51,7 +51,7 @@
             <form method="post" action="{{ page.base }}bring" class="inline-form">
               <input type="hidden" name="csrf" value="{{ page.csrf }}">
               <input type="hidden" name="key" value="{{ f.key }}">
-              <button class="button-plain button-sm" type="submit">Bring into Mixtape</button>
+              <button class="button-plain button-sm" type="submit" aria-label="Import {{ f.name }}">Import</button>
             </form>{% endif %}
           </div>
         </div>

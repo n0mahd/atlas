@@ -130,8 +130,8 @@ test("a Save reaches a listening machine within five seconds, by passkey and by 
   // 2. A routine save background sync signs, with no tap.
   await owner.goto("/");
   const band = owner.locator("section[data-sync]");
-  await band.getByRole("button", { name: "Unlock for 24 hours" }).click();
-  await expect(band).toHaveAttribute("data-sync", "unlocked");
+  await band.getByRole("button", { name: "Go live" }).click();
+  await expect(band).toHaveAttribute("data-sync", "live");
   const unlocked = await taps(auth);
   const three = await saveAndConverge(owner, "Use qpdf. Woken again, with no tap.");
   expect(three).toBe(two + 1);

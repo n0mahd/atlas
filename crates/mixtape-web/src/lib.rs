@@ -575,6 +575,7 @@ pub fn router(state: AppState, access: Access) -> Router {
             get(edit::edit_instructions).post(edit::save_instructions),
         )
         .route("/static/{*path}", get(static_file))
+        .route("/sw.js", get(service_worker))
         .fallback(not_found)
         .with_state(state)
         .layer(middleware::from_fn_with_state(access, require_login))
@@ -1383,6 +1384,17 @@ const STATIC: &[(&str, &str, &[u8])] = &[
         include_bytes!("../static/fonts/ibm-plex-mono-500.woff2"),
     ),
 ];
+
+/// The service worker, at the root so its scope is the whole hub (decision "Tactile Studio
+/// visual refresh, crisp labels, info popovers, and PWA install"). It has no fetch handler
+/// and caches nothing: it exists only so the hub installs as an app.
+async fn service_worker() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_bytes!("../static/sw.js").as_slice(),
+    )
+        .into_response()
+}
 
 async fn static_file(Path(path): Path<String>) -> Result<Response, AppError> {
     let (_, mime, bytes) = STATIC

@@ -59,6 +59,7 @@ until the product changes.
 - `GET /instructions/{scope}/{file}/edit`
 - `POST /instructions/{scope}/{file}/edit`
 - `GET /static/{*path}`
+- `GET /sw.js` (the installable app's service worker: no fetch handler, caches nothing)
 
 ## Sub-features
 Threat table rows and the tests that prove them (all under `e2e/journeys/security/`):
@@ -75,6 +76,7 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 | Replay of an old release | `updates.spec.mjs`: update 1 after update 2 refused (no rollbacks); update 1 relabelled as 3 refused |
 | Tampering in transit, at the hub's tree endpoint or at GitHub | `updates.spec.mjs`: force-pushed main ignored (the hub serves the pinned tree; with its tree endpoint down, the remote's pinned commit is used); with the tree endpoint down, pinned commit pruned from the remote refused and another commit stored under the pinned id refused. A hub serving a wrong or unsafe tree is covered by `crates/mixtape-client/tests/run.rs` (`a_tree_the_hub_changed_is_refused`, `a_hub_tree_with_an_escaping_symlink_is_refused`) and `crates/mixtape-web/src/distribute.rs` (`the_hub_refuses_what_no_update_pins_and_wrong_auth`, `the_hub_refuses_unverified_releases_unsafe_trees_and_excess_concurrency`) |
 | Strict CSP, CSRF tokens, SameSite=Strict cookies | `headers.spec.mjs`; `sessions.spec.mjs` |
+| Signed-in pages kept in the browser by the installable app | `headers.spec.mjs`: `/sw.js` carries the headers, registers at scope `/`, serves no response itself (`fromServiceWorker()` false) and leaves CacheStorage empty after browsing signed in |
 | Sessions last 12 hours; passkey ceremonies 5 minutes; an unsigned Send 10 minutes | `expiry.spec.mjs`: a session survives a hub restart at 11 h 50 and writes, then is refused (403, pages signed out) after 12 h and stays refused after another restart; a sign-in and an added passkey finished after 5 minutes are refused with a clear message, a Send signed after 10 minutes is refused and stores nothing; each has a just-inside-the-window control that works |
 | Install script checks the download | `install.spec.mjs`: a tampered mixtaped download is refused: non-zero exit, nothing installed, no pairing, no units, the binary never runs, and the same pairing code still works with the genuine build; a hub with only another architecture's build says so and spends nothing |
 | One-time pairing codes, 15 minutes | `pairing.spec.mjs`: single use, wrong codes, wrong hub address doesn't spend a code, expiry (with a 14-minute control) |
@@ -87,7 +89,7 @@ Threat table rows and the tests that prove them (all under `e2e/journeys/securit
 
 ## How to get to it (owner's view)
 - Send: Settings → Updates → **Send now** (one passkey tap), or save an edit with
-  "Send changes to my machines when I save" on.
+  "Send on save" on.
 - Pair: Machines → **Pair** shows `curl … | sh -s -- <code>`; the journeys run
   `mixtaped pair <hub> <code>` with that code.
 - CLI token: Settings → CLI tokens → name → **Create token**; revoke with the bin icon.

@@ -172,7 +172,7 @@ fn passkey(f: &Facts) -> Step {
 }
 
 fn bring_in(f: &Facts) -> Step {
-    const TITLE: &str = "Bring in what's here";
+    const TITLE: &str = "Import what's here";
     if !f.held.is_empty() {
         return step(2, TITLE, format!("{} in Mixtape", f.held), true);
     }
@@ -180,7 +180,7 @@ fn bring_in(f: &Facts) -> Step {
     if found.total() > 0 {
         let words = counted(found.skills, found.notes, found.hooks);
         return Step {
-            offer: Offer::Link("Bring in", found.href().to_owned()),
+            offer: Offer::Link("Import", found.href().to_owned()),
             ..step(2, TITLE, format!("{words} on this machine"), false)
         };
     }
@@ -342,7 +342,7 @@ mod tests {
         assert_eq!(g.steps[1].detail, "2 notes and 1 hook on this machine");
         assert_eq!(
             g.steps[1].offer,
-            Offer::Link("Bring in", "/memory#outside".to_owned())
+            Offer::Link("Import", "/memory#outside".to_owned())
         );
         assert!(g.steps[1].primary);
         f.found.skills = 3;
@@ -353,7 +353,7 @@ mod tests {
         );
         assert_eq!(
             g.steps[1].offer,
-            Offer::Link("Bring in", "/skills/tidy".to_owned())
+            Offer::Link("Import", "/skills/tidy".to_owned())
         );
         f.held = "3 skills".to_owned();
         let g = get_started(&f).unwrap();

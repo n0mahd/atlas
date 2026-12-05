@@ -14,7 +14,7 @@
     </div>
     <div class="section-body">
     {% if v.stored.is_empty() %}
-    <p class="empty">No subagents in Mixtape yet.{% if page.signed_in %} Start one with New subagent, or bring one in below.{% endif %}</p>
+    <p class="empty">No subagents in Mixtape yet.{% if page.signed_in %} Start one with New subagent, or import one below.{% endif %}</p>
     {% else %}
     <ul class="rows">
       {% for d in v.stored %}
@@ -53,14 +53,14 @@
           <div class="drawer">
             {% if o.state == "blocked" %}<p class="problem-line">{% include "problem_icon.html" %}<span>{{ o.note }}</span></p>
             {% else if !o.note.is_empty() %}<p class="drawer-note">{{ o.note }}</p>
-            {% else %}<p class="drawer-note">Brought in, Mixtape keeps a copy byte for byte; mixtaped then puts Mixtape's link in this file's place.</p>{% endif %}
+            {% else %}<p class="drawer-note">Imported, Mixtape keeps a copy byte for byte; mixtaped then puts Mixtape's link in this file's place.</p>{% endif %}
             {% if page.signed_in && o.state != "same" %}
             <div class="row-actions">
               {% if o.state == "new" %}
               <form class="inline-form" method="post" action="/import/subagent" data-send-on-save>
                 <input type="hidden" name="csrf" value="{{ page.csrf }}">
                 <input type="hidden" name="key" value="{{ o.key }}">
-                <button class="button-ink button-small" type="submit">Bring into Mixtape</button>
+                <button class="button-ink button-small" type="submit" aria-label="Import {{ o.name }}">Import</button>
               </form>
               {% else if o.state == "differs" %}
               <a class="button-ink button-small" href="/import/subagent/compare?key={{ o.key|urlencode }}">Compare</a>
@@ -72,7 +72,7 @@
               </form>
             </div>
             {% else if !page.signed_in && page.can_sign_in && o.state == "new" %}
-            <a class="link-cap" href="/signin?next=/subagents">Sign in to bring it in</a>
+            <a class="link-cap" href="/signin?next=/subagents">Sign in to import</a>
             {% endif %}
           </div>
         </details>

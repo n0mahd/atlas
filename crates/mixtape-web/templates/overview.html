@@ -37,19 +37,18 @@
 {% endif %}
 
 {% if let Some(sy) = sync %}
-<section class="section sync-sheet" aria-labelledby="sync-home" data-sync="{% if sy.active %}unlocked{% else %}locked{% endif %}">
+<section class="section sync-sheet" aria-labelledby="sync-home" data-sync="{% if sy.active %}live{% else %}locked{% endif %}">
   {% if sy.active %}
   <div class="sync-line">
-    <span class="sync-dot" aria-hidden="true"></span>
-    <span class="row-main"><span class="row-name plain" id="sync-home">Background sync unlocked <span class="sync-left">· {% if sy.never %}no expiry{% else %}<span data-expires-at="{{ sy.expires_at }}">{{ sy.left }}</span> left{% endif %}</span></span></span>
-    <form class="inline-form" method="post" action="/delegation/revoke"><input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="next" value="/"><button class="button-plain button-small" type="submit">Lock now</button></form>
+    <span class="led live" aria-hidden="true"></span>
+    <span class="row-main"><span class="row-name plain" id="sync-home">Live <span class="sync-left">· {% if sy.never %}no expiry{% else %}<span data-expires-at="{{ sy.expires_at }}">{{ sy.left }}</span> left{% endif %}</span></span><span class="row-desc wrap">Routine edits and clean skill updates sync on their own. Hooks, MCP servers, secrets, scripts and flagged files still ask for your passkey.</span></span>
+    <form class="inline-form" method="post" action="/delegation/revoke"><input type="hidden" name="csrf" value="{{ page.csrf }}"><input type="hidden" name="next" value="/"><button class="button-plain button-small" type="submit">Lock</button></form>
   </div>
-  <p class="sync-note">Routine edits and clean skill updates sync on their own. Hooks, MCP servers, keys, scripts and flagged files still ask for your passkey.</p>
   {% else %}
   <div class="sync-line" data-delegation>
-    <span class="sync-dot off" aria-hidden="true"></span>
-    <span class="row-main"><span class="row-name plain" id="sync-home">Background sync locked</span><span class="row-desc wrap">Every change waits for a passkey tap. Unlock to let routine edits and clean skill updates go through on their own {{ sy.for_how_long() }}.</span></span>
-    <button class="button-ink button-small" type="button" data-delegation-unlock data-delegation-ttl="{{ sy.ttl() }}">{{ sy.unlock_label() }}</button>
+    <span class="led locked" aria-hidden="true"></span>
+    <span class="row-main"><span class="row-name plain" id="sync-home">Locked</span><span class="row-desc wrap">Every change waits for a passkey tap. Go live to let routine edits and clean skill updates sync on their own {{ sy.for_how_long() }}.</span></span>
+    <button class="button-ink button-small" type="button" data-delegation-unlock data-delegation-ttl="{{ sy.ttl() }}">Go live</button>
   </div>
   <p class="marginalia warn-note sync-error" data-error hidden role="alert"></p>
   {% endif %}
@@ -71,7 +70,7 @@
     <li><a class="row" href="{{ h.href }}" data-held="{{ h.name }}">{% if h.flags.is_empty() %}{% include "problem_icon.html" %}{% else %}{% include "flag_icon.html" %}{% endif %}<span class="row-main"><span class="row-name plain">Skill update {{ h.name }} waits for you</span><span class="row-desc">{{ h.reason }} · not synced on its own · <span class="mono">{{ h.source }}</span></span></span><span class="link-cap">Review</span></a></li>
     {% endfor %}
     {% for r in v.repairs %}
-    <li>{% if page.signed_in && r.action != "pair" %}<form class="row static" method="post" action="/hooks/global/{{ r.name }}/{{ r.action }}" data-send-on-save data-repair="{{ r.name }}"><input type="hidden" name="csrf" value="{{ page.csrf }}">{% else %}<div class="row static" data-repair="{{ r.name }}">{% endif %}{% include "problem_icon.html" %}<span class="row-main"><span class="row-name plain">{% if r.action == "script" %}{{ r.name }} calls a script outside Mixtape{% else %}{{ r.name }} needs a file outside Mixtape{% endif %}</span><span class="row-desc{% if r.action != "pair" %} mono{% endif %}">{% if r.why.is_empty() %}{{ crate::views::breakable(r.script)|safe }}{% else %}{{ crate::views::breakable(r.why)|safe }}{% endif %}</span></span>{% if page.signed_in && r.action != "pair" %}{% if r.action == "script" %}<button class="button-ink button-small" type="submit">Bring its script in</button>{% else %}<button class="button-plain button-small" type="submit">This machine only</button>{% endif %}<p class="marginalia warn-note" data-error hidden role="alert"></p></form>{% else %}</div>{% endif %}</li>
+    <li>{% if page.signed_in && r.action != "pair" %}<form class="row static" method="post" action="/hooks/global/{{ r.name }}/{{ r.action }}" data-send-on-save data-repair="{{ r.name }}"><input type="hidden" name="csrf" value="{{ page.csrf }}">{% else %}<div class="row static" data-repair="{{ r.name }}">{% endif %}{% include "problem_icon.html" %}<span class="row-main"><span class="row-name plain">{% if r.action == "script" %}{{ r.name }} calls a script outside Mixtape{% else %}{{ r.name }} needs a file outside Mixtape{% endif %}</span><span class="row-desc{% if r.action != "pair" %} mono{% endif %}">{% if r.why.is_empty() %}{{ crate::views::breakable(r.script)|safe }}{% else %}{{ crate::views::breakable(r.why)|safe }}{% endif %}</span></span>{% if page.signed_in && r.action != "pair" %}{% if r.action == "script" %}<button class="button-ink button-small" type="submit" aria-label="Import the script {{ r.name }} calls">Import</button>{% else %}<button class="button-plain button-small" type="submit">This machine only</button>{% endif %}<p class="marginalia warn-note" data-error hidden role="alert"></p></form>{% else %}</div>{% endif %}</li>
     {% endfor %}
     {% for n in v.notices %}
     <li><a class="row" href="{{ n.href }}"><span class="row-main"><span class="row-name plain">{{ n.text }}</span></span><span class="link-cap">{{ n.action }}</span></a></li>

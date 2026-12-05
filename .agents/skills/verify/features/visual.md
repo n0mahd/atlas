@@ -68,8 +68,9 @@ at the top of the rail; `/signin` signed out; the setup link the hub prints.
 - Words: each screen's text in light (`<screen>.txt`, port and dates normalised, masked parts
   as `[masked]`), so any wording change fails with the exact line in the diff.
 Baselines in `e2e/baselines/{desktop,phone}/journeys/visual/screens.spec.mjs/*.png`
-(88 images: 46 desktop, 42 phone; re-recorded for the owner's redesign on 28 November
-2026 and looked at one by one). A failing comparison attaches expected, actual and diff to the report.
+(re-recorded for the owner's redesign on 28 November 2026 and for the Tactile Studio refresh
+on 4 December 2026: grain, bevels, wells, the cassette trim and the Live / Locked LED; looked
+at one by one). A failing comparison attaches expected, actual and diff to the report.
 
 ## Gaps
 - Real devices and Safari/Firefox rendering: Chromium only.

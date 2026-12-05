@@ -81,7 +81,7 @@ const shop = (world) => path.join(world.projectsDir, "shop");
 /** Signed updates the hub has stored for machines. */
 const signed = (world) => fs.readdirSync(path.join(world.state, "releases")).length;
 
-test("Outside Mixtape lists what agents have that Mixtape doesn't; Bring into Mixtape copies one into Global", async ({ owner, world }) => {
+test("Outside Mixtape lists what agents have that Mixtape doesn't; Import copies one into Global", async ({ owner, world }) => {
   await owner.goto("/skills");
   const names = await owner.locator("section#outside .row-name").allInnerTexts();
   for (const n of ["pr-review", "shell-style", "pdf-tools", "lint-notes", "scratchpad"]) expect(names, n).toContain(n);
@@ -91,7 +91,7 @@ test("Outside Mixtape lists what agents have that Mixtape doesn't; Bring into Mi
   await row.locator("summary").click();
   await expect(row.locator(".drawer-desc")).toContainText("~/.claude/skills");
   await shot(owner, "pr-review row open");
-  await press(owner, row.getByRole("button", { name: "Bring into Mixtape" }), /\/skills/);
+  await press(owner, row.getByRole("button", { name: "Import" }), /\/skills/);
   await shot(owner, "pr-review brought in");
 
   const commit = lastCommit(world, world.knowledge);
@@ -148,10 +148,10 @@ test("Leave it outside records the item in [keep] and stops offering it", async 
   expect(fs.existsSync(path.join(world.home, ".agents/skills/scratchpad/SKILL.md"))).toBe(true);
 });
 
-test("Bring all in copies every skill left, a linked folder as real files", async ({ owner, world }) => {
+test("Import all copies every skill left, a linked folder as real files", async ({ owner, world }) => {
   const before = lastCommit(world, world.knowledge).sha;
   await owner.goto("/skills");
-  await press(owner, owner.locator("section#outside").getByRole("button", { name: "Bring all in" }), /\/skills/);
+  await press(owner, owner.locator("section#outside").getByRole("button", { name: "Import all" }), /\/skills/);
   await shot(owner, "everything brought in");
   expect(commitsSince(world, world.knowledge, before).length, "one commit").toBe(1);
   expect(atHead(world, world.knowledge, "skills/shell-style/SKILL.md")).toBe(SHELL_STYLE.trimEnd());
@@ -167,23 +167,23 @@ test("a note, then all notes, come into memory/projects byte for byte", async ({
   const outside = owner.locator("section#outside");
   await expect(outside).toContainText("coupon-bug.md");
   await shot(owner, "memory outside Mixtape");
-  await press(owner, outside.getByRole("button", { name: "Bring coupon-bug.md into Mixtape" }), /\/memory/);
+  await press(owner, outside.getByRole("button", { name: "Import coupon-bug.md" }), /\/memory/);
   await shot(owner, "coupon-bug brought in");
   let commit = lastCommit(world, world.knowledge);
   expect(commit.files.sort()).toEqual(["memory/projects/shop/coupon-bug.md", "memory/projects/shop/index.md"]);
   expect(read(path.join(store, "coupon-bug.md")), "byte for byte").toBe(COUPON);
   expect(read(path.join(store, "index.md"))).toContain("[coupon-bug.md](coupon-bug.md) · from verify-hub");
 
-  await press(owner, owner.locator("section#outside").getByRole("button", { name: "Bring all in" }), /\/memory/);
+  await press(owner, owner.locator("section#outside").getByRole("button", { name: "Import all" }), /\/memory/);
   await shot(owner, "all notes brought in");
   commit = lastCommit(world, world.knowledge);
   expect(read(path.join(store, "test-cards.md"))).toBe(CARDS);
   expect(read(path.join(store, "MEMORY.md"))).toBe(read(path.join(world.claudeMemory, "MEMORY.md")));
   expect(remoteHead(world, "Knowledge")).toBe(commit.sha);
-  await expect(owner.locator("section#outside").getByRole("button", { name: /^Bring .* into Mixtape$/ })).toHaveCount(0);
+  await expect(owner.locator("section#outside").getByRole("button", { name: /^Import (?!all)/ })).toHaveCount(0);
 });
 
-test("Bring all in on Hooks brings every hand-made hook, through Check before sending", async ({ owner, world }) => {
+test("Import all on Hooks brings every hand-made hook, through Check before sending", async ({ owner, world }) => {
   const before = lastCommit(world, world.knowledge).sha;
   const updates = signed(world);
   await owner.goto("/hooks");
@@ -193,7 +193,7 @@ test("Bring all in on Hooks brings every hand-made hook, through Check before se
   await shot(owner, "hooks outside Mixtape");
   manualReview(owner);
   try {
-    await press(owner, outside.getByRole("button", { name: "Bring all in" }), /\/send\/review\//);
+    await press(owner, outside.getByRole("button", { name: "Import all" }), /\/send\/review\//);
     await expect(owner.locator("li.hook-check")).toHaveCount(2);
     await shot(owner, "check before sending both hooks");
     expect(commitsSince(world, world.knowledge, before).length, "one commit").toBe(1);
@@ -228,7 +228,7 @@ test("bringing one hook in commits it as hook.toml and run.sh and stops at Check
   await shot(owner, "hook outside Mixtape");
   manualReview(owner);
   try {
-    await press(owner, row.getByRole("button", { name: "Bring into Mixtape" }), /\/send\/review\//);
+    await press(owner, row.getByRole("button", { name: "Import" }), /\/send\/review\//);
     await expect(owner.locator("li.hook-check")).toHaveCount(1);
     await expect(owner.locator("li.hook-check")).toContainText("fmt");
     await expect(owner.locator("li.hook-check")).toContainText(HOOK_CMD);
@@ -263,8 +263,8 @@ test("a hook already brought into Mixtape isn't offered again", async ({ owner, 
   const outside = owner.locator("section#outside");
   await shot(owner, "hooks after bringing every one in");
   // Every hand-made hook is now in Mixtape, so none is offered to bring in.
-  await expect(outside.getByRole("button", { name: "Bring into Mixtape" })).toHaveCount(0, { timeout: 2000 });
-  await expect(outside.getByRole("button", { name: "Bring all in" })).toHaveCount(0, { timeout: 2000 });
+  await expect(outside.getByRole("button", { name: "Import" })).toHaveCount(0, { timeout: 2000 });
+  await expect(outside.getByRole("button", { name: "Import all" })).toHaveCount(0, { timeout: 2000 });
 });
 
 test("Tidy up plans each change, compares copies, and runs as one commit per repo", async ({ owner, world }) => {
@@ -280,7 +280,7 @@ test("Tidy up plans each change, compares copies, and runs as one commit per rep
   await owner.locator(".tidy-offer").getByRole("link", { name: "Tidy up" }).click();
   await expect(owner).toHaveURL(/\/skills\/tidy$/);
   const outside = owner.locator("fieldset.choice-row", { hasText: "late-skill" });
-  await expect(outside.getByLabel("Bring in")).toBeChecked();
+  await expect(outside.getByLabel("Import")).toBeChecked();
   const dup = owner.locator("fieldset.choice-row", { hasText: "review" });
   const share = owner.getByRole("checkbox", { name: /Move test-data to \.agents\/skills/ });
   await expect(dup.getByLabel("Keep both")).toBeChecked();

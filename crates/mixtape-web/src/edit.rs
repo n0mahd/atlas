@@ -239,6 +239,9 @@ pub(crate) fn decorate(page: &mut Page, state: &AppState, headers: &HeaderMap) {
             page.signed_in = true;
             page.csrf = s.csrf;
             page.notice = w.auth.take_notice(headers).unwrap_or_default();
+            if !w.signer.owner_keys().is_empty() {
+                page.live = Some(w.delegation.is_active(crate::clients::now()));
+            }
         }
     }
 }

@@ -49,7 +49,7 @@ test("a big store stays quick to read, save, send and apply", async ({ owner, wo
 
   // Save alone: switch off "send when I save" first, so Send is timed on its own.
   await owner.goto("/settings");
-  const sendOnSave = owner.getByRole("checkbox", { name: /Send changes to my machines when I save/ });
+  const sendOnSave = owner.getByRole("checkbox", { name: /Send on save/ });
   if (await sendOnSave.isChecked()) await sendOnSave.uncheck({ force: true });
   await owner.locator("form.setting-row", { has: sendOnSave }).getByRole("button", { name: "Save" }).click();
   await expect(sendOnSave).not.toBeChecked();

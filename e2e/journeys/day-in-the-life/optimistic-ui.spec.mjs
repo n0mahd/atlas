@@ -78,8 +78,8 @@ test("a machine pairs, takes update 1 with a tap, and one more tap unlocks backg
   await owner.goto("/");
   const band = owner.locator("section[data-sync]");
   const before = await taps(auth);
-  await band.getByRole("button", { name: "Unlock for 24 hours" }).click();
-  await expect(band).toHaveAttribute("data-sync", "unlocked");
+  await band.getByRole("button", { name: "Go live" }).click();
+  await expect(band).toHaveAttribute("data-sync", "live");
   expect(await taps(auth), "unlocking takes one tap").toBe(before + 1);
 });
 
@@ -202,17 +202,17 @@ test("a refused change goes back and says why", async ({ owner, world }) => {
   await shot(owner, "refused switch put back");
 });
 
-test("Settings switches and Key lifetime save as they change, with no reload", async ({ owner }) => {
+test("Settings switches and Live duration save as they change, with no reload", async ({ owner }) => {
   await owner.goto("/settings");
   await owner.evaluate(() => { window.__noReload = true; });
-  const send = owner.getByRole("checkbox", { name: /Send changes to my machines when I save/ });
+  const send = owner.getByRole("checkbox", { name: /Send on save/ });
   await expect(send).toBeChecked();
-  await owner.locator("label.switch", { hasText: "Send changes to my machines" }).click();
+  await owner.locator("label.switch", { hasText: "Send on save" }).click();
   await expect(send).not.toBeChecked();
   await settled(owner);
   await expect(savedStatus(owner)).toContainText("Saved");
 
-  const lifetime = owner.locator("#background-sync").getByLabel("Key lifetime");
+  const lifetime = owner.locator("#background-sync").getByLabel("Live duration", { exact: true });
   await lifetime.selectOption("1w");
   await settled(owner);
 
@@ -229,10 +229,10 @@ test("Settings switches and Key lifetime save as they change, with no reload", a
   // What was saved is what the page shows after a reload.
   await owner.reload();
   await expect(send).not.toBeChecked();
-  await expect(owner.locator("#background-sync").getByLabel("Key lifetime")).toHaveValue("1w");
+  await expect(owner.locator("#background-sync").getByLabel("Live duration", { exact: true })).toHaveValue("1w");
   await expect(owner.getByRole("switch", { name: "Auto-update tracked skills" })).toHaveAttribute("aria-checked", was === "true" ? "false" : "true");
   // Put sending back for the rest of the day.
-  await owner.locator("label.switch", { hasText: "Send changes to my machines" }).click();
+  await owner.locator("label.switch", { hasText: "Send on save" }).click();
   await settled(owner);
   await owner.reload();
   await expect(send).toBeChecked();

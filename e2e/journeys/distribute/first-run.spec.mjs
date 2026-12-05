@@ -17,7 +17,7 @@ test("Get started leads a new hub through its steps and is gone once it is set u
   await expect(start.getByRole("heading", { name: "Get started" })).toBeVisible();
   await expect(start.locator(".section-head .count")).toHaveText("1 of 4");
   // The seed store holds things already, so bringing in is done; the passkey leads.
-  await expect(step(owner, "Bring in what's here").getByRole("img", { name: "Done" })).toBeVisible();
+  await expect(step(owner, "Import what's here").getByRole("img", { name: "Done" })).toBeVisible();
   const passkey = step(owner, "Add your passkey").getByRole("link", { name: "Create passkey" });
   await expect(passkey).toHaveClass(/button-ink/);
   await expect(start.locator(".button-ink"), "one solid button").toHaveCount(1);

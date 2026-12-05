@@ -68,7 +68,7 @@ pub(crate) async fn set(
     let value = take_value(&mut form);
     let w = crate::edit::writer(&s)?;
     let Some(session) = session(&s, &headers, field(&form, "csrf")) else {
-        return Ok(crate::edit::forbidden("Sign in again to set a key.\n"));
+        return Ok(crate::edit::forbidden("Sign in again to set a secret.\n"));
     };
     let name = field(&form, "name").trim().to_owned();
     if !w
@@ -115,7 +115,9 @@ pub(crate) async fn remove(
 ) -> Result<Response, AppError> {
     let w = crate::edit::writer(&s)?;
     let Some(session) = session(&s, &headers, field(&form, "csrf")) else {
-        return Ok(crate::edit::forbidden("Sign in again to remove a key.\n"));
+        return Ok(crate::edit::forbidden(
+            "Sign in again to remove a secret.\n",
+        ));
     };
     if !w
         .auth
@@ -147,16 +149,16 @@ pub(crate) fn flash(key: &str, name: &str) -> String {
         ""
     };
     match key {
-        "set" => format!("Key {name} saved. It is never shown again."),
-        "replaced" => format!("Key {name} replaced. It is never shown again."),
-        "removed" => "Key removed.".to_owned(),
+        "set" => format!("Secret {name} saved. It is never shown again."),
+        "replaced" => format!("Secret {name} replaced. It is never shown again."),
+        "removed" => "Secret removed.".to_owned(),
         "unconfirmed" => "Confirm with your passkey to do that.".to_owned(),
-        "bad_name" => "Name the key with lowercase letters, digits, `.`, `-` or `_`.".to_owned(),
-        "bad_value" => "A key is one line of text, up to 16 KiB.".to_owned(),
+        "bad_name" => "Name the secret with lowercase letters, digits, `.`, `-` or `_`.".to_owned(),
+        "bad_value" => "A secret is one line of text, up to 16 KiB.".to_owned(),
         "name_like_key" => {
-            "That name looks like a key. Name the key after what it is for.".to_owned()
+            "That name looks like a key itself. Name the secret after what it is for.".to_owned()
         }
-        "failed" => "The key couldn't be saved. Try again.".to_owned(),
+        "failed" => "The secret couldn't be saved. Try again.".to_owned(),
         _ => String::new(),
     }
 }
@@ -253,7 +255,7 @@ mod tests {
         assert_eq!(stored(&hub, "search").as_deref(), Some(KEY));
 
         let (_, page) = call(&hub.app, hub.get("/mcp?key=set&name=search")).await;
-        assert!(page.contains("Key search saved. It is never shown again."));
+        assert!(page.contains("Secret search saved. It is never shown again."));
         assert!(page.contains("id=\"key-search\""));
         assert!(!page.contains(KEY), "the key is never on the page");
         for input in page.split("<input").skip(1) {

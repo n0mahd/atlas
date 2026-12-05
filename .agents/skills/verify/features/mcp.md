@@ -31,7 +31,7 @@
   (`~/.claude.json` user scope, read only; Codex, OpenCode `.jsonc` and `.json`, Pi,
   Antigravity, Amp, Muse, Grok Build), without the ones Mixtape wrote. One that holds a key
   or token shows env names only and "Stays on this machine: it needs a key, and Mixtape does
-  not hold keys yet"; a remote one stays too. Others get **Bring in**, which re-reads the
+  not hold keys yet"; a remote one stays too. Others get **Import**, which re-reads the
   server from the agent's file (never from the form), turns home paths into `~/…`, and
   adds it to `mcp.toml`. "Also in Mixtape" marks a name already there.
 - The check before sending lists new or changed servers (see `send.md`).
@@ -40,7 +40,7 @@
 ## How to get to it (owner's view)
 Rail **MCP** (also in the phone top bar). Signed in: **Add a server** in the In Mixtape
 header, or open a row for **Edit** / **Remove** (then **Remove** in its confirm), or open an
-Outside Mixtape row for **Bring in**. The form's agents choice is one segmented control
+Outside Mixtape row for **Import**. The form's agents choice is one segmented control
 (Every agent / Only / All except) over the agent checkboxes.
 
 ## Journeys
