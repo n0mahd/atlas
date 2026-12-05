@@ -80,10 +80,9 @@ only for the wordmark and the tagline.
   4. `04` **Syncs every machine:** `Laptops, desktops, and servers pull updates automatically — and keep working offline.`
   5. `05` **Holds your MCPs:** `Runs shared MCP servers on the hub and keeps their API keys locked away, never in git.`
 
-## 5. Hub core, status and footer
+## 5. Hub core and footer
 
 - **Brand sign-off:** cassette mark, `MIXTAPE`, `RECORD ONCE · PLAY EVERYWHERE`,
   `One tape loop keeps every machine current while keys never leave the hub.`
 - **Rotating hub core:** `mixtape-hub` · `commit · sign · sync`
-- **Status:** `Early software by one developer. It works day to day; expect changes between versions.`
 - **Footer:** `Open source under the MIT licence · Source on GitHub`
