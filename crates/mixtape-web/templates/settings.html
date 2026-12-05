@@ -35,7 +35,7 @@
       <p class="marginalia warn-note sync-error" data-error hidden role="alert"></p>
     </div>
     {% endif %}
-    <form method="post" action="/settings/sync-lifetime" class="setting-row" id="sync-lifetime">
+    <form method="post" action="/settings/sync-lifetime" class="setting-row" id="sync-lifetime" data-optimistic="autosave">
       <input type="hidden" name="csrf" value="{{ page.csrf }}">
       <label class="row-main" for="sync-ttl"><span class="row-name">Key lifetime</span><span class="row-desc">How long one tap keeps routine syncing unlocked{% if sy.active %}, from the next unlock{% endif %}. Lock now stops it at once, and your next passkey-signed update retires the key on every machine.</span></label>
       <select id="sync-ttl" class="select" name="ttl" data-delegation-ttl-pick>
@@ -49,7 +49,7 @@
         <h3>Synced automatically while unlocked</h3>
         <ul class="rule-list auto">
           <li><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg><span>Edits to skills, instructions and memory</span></li>
-          <li><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg><span>Turning a skill off for an agent</span></li>
+          <li><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg><span>Turning a plain-text skill on or off for an agent, or choosing its projects</span></li>
           <li><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg><span>Clean skill updates from GitHub: no local edits, no scripts, nothing flagged</span></li>
         </ul>
       </div>
@@ -57,7 +57,7 @@
         <h3>Always asks for your passkey</h3>
         <ul class="rule-list asks">
           <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Hooks and MCP servers</span></li>
-          <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Turning a skill back on, or changing which projects it goes to</span></li>
+          <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Turning a project skill, command or subagent back on</span></li>
           <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Passkeys, CLI tokens and projects</span></li>
           <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Scripts, executable files and anything the scanner flags</span></li>
           <li><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Changes an agent makes through Mixtape's MCP server</span></li>
@@ -65,12 +65,12 @@
         </ul>
       </div>
     </div>
-    <form method="post" action="/skills/updates/auto" class="setting-row"{% if send_on_save %} data-send-on-save{% endif %}>
+    <form method="post" action="/skills/updates/auto" class="setting-row"{% if send_on_save %} data-send-on-save{% endif %} id="auto-update-all" data-optimistic>
       <input type="hidden" name="csrf" value="{{ page.csrf }}">
       <input type="hidden" name="scope" value="all">
-      <input type="hidden" name="mode" value="{% if auto_update_all %}off{% else %}on{% endif %}">
+      <input type="hidden" name="mode" value="{% if auto_update_all %}off{% else %}on{% endif %}" data-flip>
       <input type="hidden" name="next" value="/settings#background-sync">
-      <button type="submit" class="toggle" role="switch" aria-checked="{{ auto_update_all }}" aria-describedby="auto-update-why"><span class="switch-track" aria-hidden="true"></span><span class="toggle-label">Auto-update tracked skills</span><span class="toggle-state">{% if auto_update_all %}On{% else %}Off{% endif %}</span></button>
+      <button type="submit" class="toggle" role="switch" aria-checked="{{ auto_update_all }}" aria-describedby="auto-update-why"><span class="switch-track" aria-hidden="true"></span><span class="toggle-label">Auto-update tracked skills</span><span class="toggle-state" data-on-text="On" data-off-text="Off">{% if auto_update_all %}On{% else %}Off{% endif %}</span></button>
       <p class="toggle-why" id="auto-update-why">Checks GitHub every 6 hours and commits only clean, unedited, unflagged updates. Edited, flagged and script updates wait in Home's To review. Each skill can opt out.</p>
       <p class="marginalia warn-note" data-error hidden role="alert"></p>
     </form>
@@ -78,7 +78,7 @@
   {% endif %}
   <section class="section" id="updates" data-passkey data-next="/settings?flash=sent#updates" data-back="/settings#updates">
     <div class="section-head"><span class="num" aria-hidden="true">{% if sync.is_some() %}II{% else %}I{% endif %}</span><h2>Updates</h2><span class="count">{{ updates.len() }}</span></div>
-    <form method="post" action="/settings" class="setting-row">
+    <form method="post" action="/settings" class="setting-row" data-optimistic="autosave">
       <input type="hidden" name="csrf" value="{{ page.csrf }}">
       <label class="switch"><input type="checkbox" name="send_on_save" value="1"{% if send_on_save %} checked{% endif %}><span class="switch-track" aria-hidden="true"></span><span class="row-main"><span class="row-name">Send changes to my machines when I save</span><span class="row-desc">One passkey tap saves and sends. Machines update within a minute.</span></span></label>
       <label class="switch"><input type="checkbox" name="push_after_save" value="1"{% if push_after_save %} checked{% endif %}><span class="switch-track" aria-hidden="true"></span><span class="row-main"><span class="row-name">Also push project repos after saving</span><span class="row-desc">Pushing main may deploy the project.</span></span></label>

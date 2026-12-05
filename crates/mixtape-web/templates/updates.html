@@ -2,11 +2,11 @@
 {% block content %}
 <div class="updates-bar">
   <span class="row-main"><span class="row-name plain">{% if updatable == 0 %}No updates to take{% else if updatable == 1 %}1 skill has an update{% else %}{{ updatable }} skills have updates{% endif %}</span><span class="row-desc">Auto-update checks GitHub every 6 hours.</span></span>
-  <form class="inline-form" method="post" action="/skills/updates/auto"{% if send_on_save %} data-send-on-save{% endif %}>
+  <form class="inline-form" method="post" action="/skills/updates/auto"{% if send_on_save %} data-send-on-save{% endif %} id="auto-update-all" data-optimistic data-refresh="auto-update-all from-github">
     <input type="hidden" name="csrf" value="{{ page.csrf }}">
     <input type="hidden" name="scope" value="all">
-    <input type="hidden" name="mode" value="{% if auto_update_all %}off{% else %}on{% endif %}">
-    <button type="submit" class="toggle" role="switch" aria-checked="{{ auto_update_all }}" aria-label="Auto-update all tracked skills"><span class="switch-track" aria-hidden="true"></span><span class="toggle-label">Auto-update</span><span class="toggle-state">{% if auto_update_all %}On{% else %}Off{% endif %}</span></button>
+    <input type="hidden" name="mode" value="{% if auto_update_all %}off{% else %}on{% endif %}" data-flip>
+    <button type="submit" class="toggle" role="switch" aria-checked="{{ auto_update_all }}" aria-label="Auto-update all tracked skills"><span class="switch-track" aria-hidden="true"></span><span class="toggle-label">Auto-update</span><span class="toggle-state" data-on-text="On" data-off-text="Off">{% if auto_update_all %}On{% else %}Off{% endif %}</span></button>
     <span class="warn-note" data-error hidden role="alert"></span>
   </form>
   {% include "updates_button.html" %}
@@ -25,11 +25,11 @@
       <li><div class="row static up-row">
         <span class="row-main"><span class="row-name">{{ r.name }}</span><span class="row-desc update-state{% if r.problem %} warn{% endif %}">{{ r.state }} · <span class="mono">{{ r.source }}</span></span></span>
         <span class="up-actions">
-          <form class="inline-form" method="post" action="/skills/updates/auto"{% if send_on_save %} data-send-on-save{% endif %}>
+          <form class="inline-form" method="post" action="/skills/updates/auto"{% if send_on_save %} data-send-on-save{% endif %} id="auto-{{ r.home_key }}--{{ r.name }}" data-optimistic data-refresh="auto-{{ r.home_key }}--{{ r.name }}">
             <input type="hidden" name="csrf" value="{{ page.csrf }}">
             <input type="hidden" name="scope" value="{{ r.home_key }}">
             <input type="hidden" name="name" value="{{ r.name }}">
-            <input type="hidden" name="mode" value="{% if r.auto_updates %}off{% else %}on{% endif %}">
+            <input type="hidden" name="mode" value="{% if r.auto_updates %}off{% else %}on{% endif %}" data-flip>
             <button class="toggle" type="submit" role="switch" aria-checked="{{ r.auto_updates }}" aria-label="Auto-update {{ r.name }}" title="{% if r.auto_override == "default" %}Follows the default{% else %}Its own setting{% endif %}" data-auto-override="{{ r.auto_override }}"><span class="switch-track" aria-hidden="true"></span><span class="toggle-label">Auto</span></button>
             <span class="warn-note" data-error hidden role="alert"></span>
           </form>

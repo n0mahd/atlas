@@ -10,11 +10,11 @@ Key lifetimeHow long one tap keeps routine syncing unlocked. Lock now stops it a
 Save
 Synced automatically while unlocked
 Edits to skills, instructions and memory
-Turning a skill off for an agent
+Turning a plain-text skill on or off for an agent, or choosing its projects
 Clean skill updates from GitHub: no local edits, no scripts, nothing flagged
 Always asks for your passkey
 Hooks and MCP servers
-Turning a skill back on, or changing which projects it goes to
+Turning a project skill, command or subagent back on
 Passkeys, CLI tokens and projects
 Scripts, executable files and anything the scanner flags
 Changes an agent makes through Mixtape's MCP server

@@ -1,6 +1,8 @@
 // Who gets a skill (documents/skills.md, "Where each skill goes"): the per-agent switches
 // and "Use in…" on a skill's page. Each change is one commit of mixtape/placements.toml in
 // Knowledge (sent with a passkey tap), except "This project only", which moves the folder.
+// Switches and "Use in…" change the page at once and save in the background, with no page
+// load (static/optimistic.js); moving a skill goes to its new page.
 // What mixtaped does with the file is distribute/placements.spec.mjs.
 //
 // Seed: Claude Code, Codex and Pi set up on the hub's machine (switches show only for
@@ -10,7 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, expect, shot } from "../../lib/owner.mjs";
 import { lastCommit } from "../../lib/catalog.mjs";
-import { addProject, agentsOnHub, filesOf, flash, placements, press, remoteHead, tomlTable } from "../../lib/library.mjs";
+import { addProject, agentsOnHub, filesOf, flash, flip, placements, press, remoteHead, tomlTable } from "../../lib/library.mjs";
 
 test.use({
   worldOptions: {
@@ -32,8 +34,10 @@ test("a per-agent switch turns a skill off and back on for that agent, one commi
   await expect(all(owner, "pdf-tools")).toHaveAttribute("aria-checked", "true");
   await shot(owner, "every agent has pdf-tools");
 
-  await press(owner, sw(owner, "Codex", "pdf-tools"), /\/skills\/private\/pdf-tools\?.*turned=off.*agent=codex/);
-  await expect(flash(owner)).toContainText("Turned off for Codex");
+  // Sync is locked and this is the first update, so the tap comes after Check before
+  // sending, which comes back to the skill.
+  await flip(owner, sw(owner, "Codex", "pdf-tools"));
+  await owner.waitForURL(/\/skills\/private\/pdf-tools/);
   await expect(sw(owner, "Codex", "pdf-tools")).toHaveAttribute("aria-checked", "false");
   await expect(sw(owner, "Claude", "pdf-tools")).toHaveAttribute("aria-checked", "true");
   await shot(owner, "Codex switched off");
@@ -44,8 +48,7 @@ test("a per-agent switch turns a skill off and back on for that agent, one commi
   expect(tomlTable(placements(world), "global.pdf-tools")).toMatch(/^off = \["codex"\]$/m);
   expect(remoteHead(world, "Knowledge"), "the change was sent").toBe(commit.sha);
 
-  await press(owner, sw(owner, "Codex", "pdf-tools"), /turned=on.*agent=codex/);
-  await expect(flash(owner)).toContainText("Turned on for Codex");
+  await flip(owner, sw(owner, "Codex", "pdf-tools"));
   await expect(sw(owner, "Codex", "pdf-tools")).toHaveAttribute("aria-checked", "true");
   commit = lastCommit(world, world.knowledge);
   expect(commit.subject).toBe("Turn pdf-tools on for Codex in Mixtape");
@@ -54,8 +57,7 @@ test("a per-agent switch turns a skill off and back on for that agent, one commi
 
 test("turning every agent off toggles directly without another page", async ({ owner, world }) => {
   await owner.goto("/skills/private/deploy");
-  await press(owner, all(owner, "deploy"), /\/skills\/private\/deploy\?.*turned=off.*agent=all/);
-  await expect(flash(owner)).toContainText("Turned off for every agent");
+  await flip(owner, all(owner, "deploy"));
   for (const agent of ["Claude", "Codex", "Pi"]) await expect(sw(owner, agent, "deploy")).toHaveAttribute("aria-checked", "false");
   await shot(owner, "deploy off for every agent");
   const commit = lastCommit(world, world.knowledge);
@@ -65,7 +67,7 @@ test("turning every agent off toggles directly without another page", async ({ o
   for (const id of ["claude-code", "codex", "pi"]) expect(off).toContain(`"${id}"`);
 
   // Back on for every agent toggles straight back.
-  await press(owner, all(owner, "deploy"), /turned=on.*agent=all/);
+  await flip(owner, all(owner, "deploy"));
   await expect(all(owner, "deploy")).toHaveAttribute("aria-checked", "true");
   expect(lastCommit(world, world.knowledge).subject).toBe("Turn deploy on for every agent in Mixtape");
   expect(tomlTable(placements(world), "global.deploy")).toBe("");
@@ -77,7 +79,7 @@ test("on the Skills list, a row's switch toggles in place: no confirm page, one 
   await expect(rowSwitch("pdf-tools")).toHaveAttribute("aria-checked", "true");
   const before = lastCommit(world, world.knowledge).sha;
 
-  await press(owner, rowSwitch("pdf-tools"), /\/skills\?.*turned=off.*agent=all/);
+  await flip(owner, rowSwitch("pdf-tools"));
   // Back on the list itself, not a "Turn pdf-tools off?" step.
   expect(new URL(owner.url()).pathname).toBe("/skills");
   await expect(owner.locator("header.masthead h1")).toHaveText("Skills");
@@ -92,7 +94,7 @@ test("on the Skills list, a row's switch toggles in place: no confirm page, one 
   for (const id of ["claude-code", "codex", "pi"]) expect(tomlTable(placements(world), "global.pdf-tools")).toContain(`"${id}"`);
   expect(remoteHead(world, "Knowledge"), "the change was sent").toBe(commit.sha);
 
-  await press(owner, rowSwitch("pdf-tools"), /\/skills\?.*turned=on.*agent=all/);
+  await flip(owner, rowSwitch("pdf-tools"));
   await expect(rowSwitch("pdf-tools")).toHaveAttribute("aria-checked", "true");
   commit = lastCommit(world, world.knowledge);
   expect(commit.subject).toBe("Turn pdf-tools on for every agent in Mixtape");
@@ -103,7 +105,7 @@ test("a per-agent switch in a Skills row's drawer toggles in place and keeps the
   await owner.goto("/skills");
   const row = owner.locator("#results details.row", { hasText: "deploy" });
   await row.locator(":scope > summary").click();
-  await press(owner, sw(owner, "Codex", "deploy"), /\/skills\?.*open=private(%2F|\/)deploy.*turned=off.*agent=codex/);
+  await flip(owner, sw(owner, "Codex", "deploy"));
   expect(new URL(owner.url()).pathname).toBe("/skills");
   await expect(owner.locator("#results details.row[open]", { hasText: "deploy" })).toHaveCount(1);
   await expect(sw(owner, "Codex", "deploy")).toHaveAttribute("aria-checked", "false");
@@ -112,7 +114,7 @@ test("a per-agent switch in a Skills row's drawer toggles in place and keeps the
   expect(lastCommit(world, world.knowledge).subject).toBe("Turn deploy off for Codex in Mixtape");
   expect(tomlTable(placements(world), "global.deploy")).toMatch(/^off = \["codex"\]$/m);
 
-  await press(owner, sw(owner, "Codex", "deploy"), /turned=on.*agent=codex/);
+  await flip(owner, sw(owner, "Codex", "deploy"));
   await expect(sw(owner, "Codex", "deploy")).toHaveAttribute("aria-checked", "true");
   expect(tomlTable(placements(world), "global.deploy")).toBe("");
 });
@@ -124,8 +126,8 @@ test("Use in… only these projects records them; Globally takes it back", async
   await form.getByLabel("Only these projects").check();
   await form.getByRole("checkbox", { name: "notes" }).check();
   await shot(owner, "use in: only notes");
-  await press(owner, form.getByRole("button", { name: "Apply" }), /\/skills\/private\/deploy\?.*used=only/);
-  await expect(flash(owner)).toContainText("Now used only in the projects you chose");
+  await flip(owner, form.getByRole("button", { name: "Apply" }));
+  expect(new URL(owner.url()).pathname, "no page load").toBe("/skills/private/deploy");
   await shot(owner, "deploy only in notes");
   let commit = lastCommit(world, world.knowledge);
   expect(commit.subject).toBe("Use deploy only in notes in Mixtape");
@@ -135,8 +137,7 @@ test("Use in… only these projects records them; Globally takes it back", async
   await owner.getByText("Use in…").click();
   await expect(form.getByLabel("Only these projects")).toBeChecked();
   await form.getByLabel("Globally").check();
-  await press(owner, form.getByRole("button", { name: "Apply" }), /used=global/);
-  await expect(flash(owner)).toContainText("Now used globally");
+  await flip(owner, form.getByRole("button", { name: "Apply" }));
   commit = lastCommit(world, world.knowledge);
   expect(commit.subject).toBe("Use deploy globally in Mixtape");
   expect(tomlTable(placements(world), "global.deploy")).toBe("");

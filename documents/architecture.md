@@ -12,7 +12,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | A page or form in the hub | `crates/mixtape-web/src/lib.rs` (routes), then the handler's module and `crates/mixtape-web/templates/` |
 | Saving an edit as a commit | `crates/mixtape-web/src/edit.rs`, `crates/mixtape-fs/src/change.rs`, `crates/mixtape-git/src/lib.rs` |
 | Sign-in, sessions, passkeys | `crates/mixtape-web/src/auth.rs`, `crates/mixtape-signer/src/lib.rs`; who a request is from: `crates/mixtape-tailscale/src/lib.rs` |
-| Sending an update | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/delegation.rs` (routine delegation for the owner's chosen key lifetime), `crates/mixtape-web/src/release.rs`, `crates/mixtape-core/src/release.rs`, `crates/mixtape-fs/src/review.rs` (what an update changes, for the check before sending, routine delegation scope, and Local Mixtape) |
+| Sending an update | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/delegation.rs` (routine delegation for the owner's chosen key lifetime), `crates/mixtape-web/src/release.rs`, `crates/mixtape-core/src/release.rs`, `crates/mixtape-fs/src/review.rs` (what an update changes, for the check before sending, routine delegation scope, and Local Mixtape), `crates/mixtape-fs/src/review/turn_on.rs` (when background sync may turn a skill on) |
 | Pairing and installing on a machine | `crates/mixtape-web/src/distribute.rs`, `crates/mixtape-web/src/clients.rs` (who a paired machine is), `crates/mixtape-web/src/install.rs`, `crates/mixtape-client/src/ssh.rs` (`mixtaped machines add`) |
 | What mixtaped does on a machine | `crates/mixtape-client/src/pass.rs` (one run), `crates/mixtape-client/src/self_update.rs` (swapping in the mixtaped build the owner signed, with rollback), `crates/mixtape-client/src/scope.rs` (delegated routine-only enforcement), `crates/mixtape-client/src/clock.rs` (whether the clock can judge a delegation's expiry), `crates/mixtape-client/src/plan.rs`, `crates/mixtape-client/src/apply.rs` |
 | How a machine hears of a new update at once | `crates/mixtape-web/src/events.rs` (`GET /api/events`: the newest number only), `crates/mixtape-client/src/wake.rs` (`mixtaped wake`, which starts a pass with a fixed command), `deploy/mixtaped-wake.service` |
@@ -30,6 +30,7 @@ when this page and the code disagree about which crates exist or which paths it 
 | Deleting memory notes and hooks | `crates/mixtape-web/src/memory_ops.rs`, `crates/mixtape-web/src/import.rs` (`delete_hook`) |
 | Editing, adding, renaming a skill's files | `crates/mixtape-fs/src/skill_files.rs`, `crates/mixtape-web/src/skill_files.rs` |
 | The look: design system, theme switch, folding | `documents/design.md`, `crates/mixtape-web/static/mixtape.css`, `crates/mixtape-web/static/mixtape.js`, `crates/mixtape-web/templates/base.html` |
+| Switches that change at once and save in the background | `crates/mixtape-web/static/optimistic.js` (the `data-optimistic` forms, the queue, the status pill), `crates/mixtape-web/src/change.rs` (`Done`, the JSON answer) |
 | Home: Get started, tiles, To review | `crates/mixtape-web/src/home.rs` (Get started), `crates/mixtape-web/src/views.rs` (`overview`), `crates/mixtape-web/templates/overview.html` |
 | What a machine reports: Machines faults vs Home's To review | `crates/mixtape-core/src/distribution.rs` (`Report`, `ProblemKind`, `PROTOCOL_VERSION`), `crates/mixtape-web/src/views.rs` (`reported_lines`, then `classify_client_message` for older builds; `paired`, `machine_notes`; decision 0089), `crates/mixtape-web/src/clients.rs` (each machine's build and protocol), `crates/mixtape-web/templates/machines_list.html` |
 | How mixtaped reaches the hub, and says when it can't | `crates/mixtape-client/src/http.rs` (`net_error_kind`, `Unreachable`), `crates/mixtape-client/src/pass.rs` (`said`, the contact state in `State`), `crates/mixtape-client/src/main.rs` (clearing a reported outage) |
@@ -184,7 +185,9 @@ cross-machine memory return"). A machine never commits.
   24 hours by default, up to a year, or no expiry, signed into the delegation; stored at
   `<state>/delegation.json` mode `0600` with an OS-CSPRNG zeroized ephemeral Ed25519 key),
   the hub may auto-release strictly routine UI updates (skills, instructions, memory,
-  restrictive-only `placements.toml` changes, read-only subagents and plain commands; agent
+  `placements.toml` changes that only switch things off, or that turn a plain-text global
+  skill the machines already have on or change its projects (decision "Optimistic background
+  updates and live skill placement toggles"), read-only subagents and plain commands; agent
   writes via `/gateway/mixtape` never auto-release and always wait for a passkey tap). Every
   client machine (`crates/mixtape-client/src/scope.rs`) cryptographically verifies the
   delegation (enforcing any signed expiry on its local clock and any owner-signed revocation

@@ -89,6 +89,23 @@ export async function press(page, button, url) {
   await Promise.all([page.waitForNavigation({ url, waitUntil: "load", timeout: 30000 }), button.click()]);
 }
 
+/**
+ * Waits until a page that saves in the background (static/optimistic.js) has nothing on its
+ * way: every save answered, the touched parts read again and any passkey prompt over.
+ */
+export async function settled(page) {
+  await expect(page.locator("html")).not.toHaveAttribute("data-saving", { timeout: 30000 });
+}
+
+/** Clicks a switch that saves in the background and waits until it has settled. */
+export async function flip(page, button) {
+  await button.click();
+  await settled(page);
+}
+
+/** The status pill of background saves. */
+export const savedStatus = (page) => page.locator("[data-optimistic-status]");
+
 /** The flash line on the page that follows a change. */
 export const flash = (page) => page.locator(".flash");
 

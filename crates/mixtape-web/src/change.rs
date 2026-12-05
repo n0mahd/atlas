@@ -194,14 +194,49 @@ pub(crate) async fn edit_placements(
     commit_change(s, headers, csrf, repos, apply).await
 }
 
+/// The JSON answer to a change the page script posted (`Accept: application/json`).
+/// A wire format read by two page scripts, so its flags stay plain booleans.
 #[derive(Serialize)]
-struct Done {
-    next: String,
-    send: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    sent: bool,
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct Done {
+    /// Always true: a refusal answers `{error}` with a failing status instead.
+    pub ok: bool,
+    /// Where a page without the background script goes next.
+    pub next: String,
+    /// The page should ask for the passkey tap that sends it (older pages read this).
+    pub send: bool,
+    /// The same as `send`, by its name for the background script.
+    pub needs_passkey: bool,
+    /// Background sync sent it to the machines already.
+    pub sent: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    update: Option<u64>,
+    pub update: Option<u64>,
+    /// One line for the page's status pill.
+    pub message: String,
+}
+
+impl Done {
+    /// A save that sends nothing by itself (settings, or a change with Send on save off).
+    pub(crate) fn saved(next: String) -> Self {
+        Self::of(next, false, false, None)
+    }
+
+    fn of(next: String, needs_passkey: bool, sent: bool, update: Option<u64>) -> Self {
+        let message = match (sent, needs_passkey) {
+            (true, _) => "Synced to your machines".to_owned(),
+            (false, true) => "Saved · tap your passkey to send".to_owned(),
+            (false, false) => "Saved".to_owned(),
+        };
+        Self {
+            ok: true,
+            next,
+            send: needs_passkey,
+            needs_passkey,
+            sent,
+            update,
+            message,
+        }
+    }
 }
 
 fn append_sent_param(next: &str) -> String {
@@ -238,9 +273,9 @@ fn with_flash(next: &str, outcome: &Outcome) -> String {
     format!("{path}{sep}{params}{fragment}")
 }
 
-/// The answer to a change: JSON `{next, send}` for the page script (which then asks for
-/// the passkey tap that sends it), or `{next, send: false, sent: true, update}` when an
-/// active timed delegation auto-released a routine change, or a redirect without script.
+/// The answer to a change: JSON [`Done`] for the page script (`send`/`needs_passkey` when
+/// it should ask for the passkey tap that sends it, `sent` and `update` when an active
+/// timed delegation auto-released a routine change), or a redirect without script.
 pub(crate) async fn respond(
     s: &AppState,
     headers: &HeaderMap,
@@ -263,13 +298,7 @@ pub(crate) async fn respond(
         (false, false, None)
     };
     if wants_json(headers) {
-        Json(Done {
-            next,
-            send,
-            sent: auto_sent,
-            update,
-        })
-        .into_response()
+        Json(Done::of(next, send, auto_sent, update)).into_response()
     } else {
         Redirect::to(&next).into_response()
     }

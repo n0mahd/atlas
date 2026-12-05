@@ -347,10 +347,19 @@ async fn the_page_script_gets_json_and_plain_forms_get_a_redirect() {
         .insert(header::ACCEPT, "application/json".parse().unwrap());
     let (status, _, body) = send(&hub, req).await;
     assert_eq!(status, StatusCode::OK);
+    let done: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert!(
-        body.starts_with(
-            r#"{"next":"/skills?scope=shop&open=private/pdf-tools&turned=off&agent=claude-code&saved="#
-        ) && body.ends_with(r#"","send":true}"#),
+        done["next"].as_str().unwrap().starts_with(
+            "/skills?scope=shop&open=private/pdf-tools&turned=off&agent=claude-code&saved="
+        ),
+        "{body}"
+    );
+    assert_eq!(done["ok"], true, "{body}");
+    assert_eq!(done["send"], true, "{body}");
+    assert_eq!(done["needs_passkey"], true, "{body}");
+    assert_eq!(done["sent"], false, "{body}");
+    assert_eq!(
+        done["message"], "Saved · tap your passkey to send",
         "{body}"
     );
     // Without script: a redirect to the list with the row open and the flash.

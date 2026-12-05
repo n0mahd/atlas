@@ -50,7 +50,7 @@
   {% if let Some(c) = v.claude %}
   <section class="section">
     <div class="section-head"><span class="num" aria-hidden="true">{{ c.num }}</span><h2>More settings</h2></div>
-    <form method="post" action="/instructions/claude-agents-md" class="setting-row"{% if page.signed_in %} data-send-on-save{% endif %}>
+    <form method="post" action="/instructions/claude-agents-md" class="setting-row"{% if page.signed_in %} data-send-on-save data-optimistic="autosave"{% endif %}>
       <input type="hidden" name="csrf" value="{{ page.csrf }}">
       <label class="row-main" for="claude-agents-md"><span class="row-name">Claude Code reads a project's AGENTS.md</span></label>
       <select id="claude-agents-md" class="select instr-select" name="value">

@@ -23,7 +23,7 @@ import { test, expect, shot, manualReview } from "../../lib/owner.mjs";
 import { git, machine } from "../../lib/world.mjs";
 import { atHead, lastCommit, openEditor, saveText } from "../../lib/catalog.mjs";
 import { copy, installHarnesses, mixtaped, pairMachine, sendNow, updateCount } from "../../lib/distribute.mjs";
-import { agentsOnHub, press, remoteHead, skillMd, write } from "../../lib/library.mjs";
+import { agentsOnHub, flip, press, remoteHead, savedStatus, skillMd, write } from "../../lib/library.mjs";
 import { clientRow, filesUnder, ledgerOf, makeWritable, noSideScroll, served, taps } from "../../lib/day.mjs";
 
 /** Claude Code's folder name for a repo's memory: every non-alphanumeric becomes '-'. */
@@ -161,8 +161,9 @@ test("the day's routine work reaches workstation with no tap while laptop is off
   // 4. A skill turned off for one agent (a restrictive placements change).
   before = await state();
   await owner.goto("/skills/private/pdf-tools");
-  await press(owner, owner.getByRole("switch", { name: "Claude uses pdf-tools" }), /turned=off.*sent=1|sent=1.*turned=off/);
+  await flip(owner, owner.getByRole("switch", { name: "Claude uses pdf-tools" }));
   await expect(owner.getByRole("switch", { name: "Claude uses pdf-tools" })).toHaveAttribute("aria-checked", "false");
+  await expect(savedStatus(owner)).toContainText("Synced to your machines");
   await shot(owner, "pdf-tools off for Claude, synced with no tap");
   n = await expectAutoSent(owner, world, auth, before);
   expect(lastCommit(world, world.knowledge).files).toEqual(["mixtape/placements.toml"]);

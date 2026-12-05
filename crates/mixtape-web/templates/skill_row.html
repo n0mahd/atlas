@@ -7,7 +7,7 @@
         <span class="row-name">{{ r.name }}</span>
       </span>
       {% if !r.risk.is_empty() %}<span class="row-flag risk-flag" title="{{ r.risk.summary }}">{% include "flag_icon.html" %}<span class="risk-text">{{ r.risk.summary }}</span></span>{% else if r.conflict %}<span class="row-flag-icon" role="img" aria-label="Conflict" title="Conflict"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>{% else if !r.flag.is_empty() %}<span class="row-flag">{{ r.flag }}</span>{% else if !r.reasons.is_empty() %}<span class="row-flag-icon" role="img" aria-label="To review" title="To review"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>{% endif %}
-      <span class="marks{% if r.all %} all{% endif %}">{% for m in r.marks %}<span class="mark" role="img" aria-label="{{ m.label }}" title="{{ m.label }}">{{ m.icon|safe }}</span>{% endfor %}</span>
+      <span class="marks{% if r.all %} all{% endif %}"{% if let Some(p) = place_row %} id="marks-{{ p.dom }}"{% endif %}>{% for m in r.marks %}<span class="mark" role="img" aria-label="{{ m.label }}" title="{{ m.label }}">{{ m.icon|safe }}</span>{% endfor %}</span>
       <span class="row-switch-slot" aria-hidden="true"></span>
       <span class="chev" aria-hidden="true"></span>
     </summary>
@@ -23,18 +23,18 @@
       </ul>
       {% endif %}
       {% if let Some(au) = auto.row(r.key().as_str()) %}
-      <form class="inherit-line" method="post" action="/skills/updates/auto"{% if auto.send %} data-send-on-save{% endif %}>
+      <form class="inherit-line" method="post" action="/skills/updates/auto"{% if auto.send %} data-send-on-save{% endif %} id="auto-{{ r.key() }}" data-optimistic data-refresh="auto-{{ r.key() }}">
         <input type="hidden" name="csrf" value="{{ page.csrf }}">
         <input type="hidden" name="scope" value="{{ au.scope }}">
         <input type="hidden" name="name" value="{{ r.name }}">
         <input type="hidden" name="next" value="/skills?scope={{ page.scope }}&amp;open={{ r.key() }}">
-        <button type="submit" class="toggle" name="mode" value="{% if au.on %}off{% else %}on{% endif %}" role="switch" aria-checked="{{ au.on }}" aria-label="Auto-update {{ r.name }}: {{ au.state() }}"><span class="switch-track" aria-hidden="true"></span><span class="toggle-label">Auto-update</span><span class="toggle-state">{{ au.state() }}</span></button>
+        <button type="submit" class="toggle" name="mode" value="{% if au.on %}off{% else %}on{% endif %}" data-flip role="switch" aria-checked="{{ au.on }}" aria-label="Auto-update {{ r.name }}: {{ au.state() }}"><span class="switch-track" aria-hidden="true"></span><span class="toggle-label">Auto-update</span><span class="toggle-state">{{ au.state() }}</span></button>
         {% if au.overridden %}<button type="submit" class="link-cap link-button" name="mode" value="default">Use the default</button>{% endif %}
         <span class="warn-note" data-error hidden role="alert"></span>
       </form>
       <p class="toggle-why">When on, clean updates from <span class="mono">{{ r.source.as_deref().unwrap_or("GitHub") }}</span> come in on their own. It stops and asks if you edit the skill or an update adds a script.</p>
       {% endif %}
-      <div class="drawer-foot">
+      <div class="drawer-foot"{% if let Some(p) = place_row %} id="foot-{{ p.dom }}"{% endif %}>
         <span class="mono muted">{% if !r.path.is_empty() %}{{ crate::views::breakable(r.path)|safe }}{% if r.files == 1 %} · 1 more file{% else if r.files > 1 %} · {{ r.files }} more files{% endif %}{% endif %}{% if r.also_global %} · also global{% endif %}{% if let Some(p) = place_row %}{% if let Some(b) = p.badge %} · used in {{ b|lower }}{% endif %}{% endif %}</span>
         <span class="drawer-links">
           {% if let Some(href) = r.href %}<a class="link-cap" href="{{ href }}">Read the skill</a>{% endif %}
@@ -45,10 +45,10 @@
   </details>
   {% if let Some(p) = place_row %}{% if !p.switches.is_empty() %}
   {# B1, owner choice: one all-agents switch on the collapsed row (per-agent switches stay in the drawer). Revert: drop this form, the row-switch-slot span above, `has-switch`, and show the drawer's "All agents" switch on the list again (skill_place.html). #}
-  <form method="post" action="{{ p.action }}/agents" class="row-switch place-form"{% if p.send %} data-send-on-save{% endif %}>
+  <form method="post" action="{{ p.action }}/agents" class="row-switch place-form"{% if p.send %} data-send-on-save{% endif %} id="row-switch-{{ p.dom }}" data-optimistic data-optimistic-group="{{ p.dom }}" data-optimistic-all data-refresh="place-{{ p.dom }} row-switch-{{ p.dom }} marks-{{ p.dom }}">
     <input type="hidden" name="csrf" value="{{ page.csrf }}">
     <input type="hidden" name="agent" value="all">
-    <input type="hidden" name="on" value="{% if p.all_on %}0{% else %}1{% endif %}">
+    <input type="hidden" name="on" value="{% if p.all_on %}0{% else %}1{% endif %}" data-flip>
     <input type="hidden" name="back" value="{{ p.back }}">
     <input type="hidden" name="scope" value="{{ p.scope }}">
     <button type="submit" class="toggle toggle-row" role="switch" aria-checked="{{ p.all_on }}" aria-label="Every agent uses {{ p.name }}" title="{{ p.summary }}"{% if !p.can_change() %} disabled{% endif %}{% if p.focus %} autofocus{% endif %}><span class="switch-track" aria-hidden="true"></span></button>

@@ -143,6 +143,9 @@
     });
   }
 
+  // Background saves (optimistic.js) ask for the tap through this when the hub needs one.
+  window.mixtapePasskeySend = send;
+
   // Background sync (decision 0081): one tap signs a routine-only delegation that lets the
   // hub send routine updates on its own for the chosen lifetime (24 hours by default, or
   // until locked). Resolves once the hub holds it.

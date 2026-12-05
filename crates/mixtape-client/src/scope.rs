@@ -17,12 +17,16 @@
 //!    (strict path allow-list, no case collisions, mode `100644` only, NUL-free UTF-8 `<= 1 MiB`,
 //!    no shebangs or executable/code extensions, strict frontmatter key allow-lists and YAML
 //!    differential protection, strict `mixtape/placements.toml` policy, no files referenced by
-//!    existing hooks, and zero content-scanner flags).
+//!    existing hooks, and zero content-scanner flags). `placements.toml` may turn a global
+//!    skill on for an agent, or change its projects, only when the skill was already in the
+//!    applied tree and is plain text in Knowledge and in the public skills repo alike, which
+//!    is why the public repo's trees are passed along ([`public_trees`]).
 //!
 //! If any check fails, the entire release is refused without modifying any harness, copy,
 //! or client state.
 
 use mixtape_core::release::{Manifest, Source, SourceId};
+use mixtape_fs::review::PublicSkillsTrees;
 use mixtape_git::Repo;
 
 use crate::config::State;
@@ -94,13 +98,38 @@ pub fn check_manifest(manifest: &Manifest, state: &State) -> Result<(), String> 
     Ok(())
 }
 
+/// The public skills repo's trees for [`check_source_tree`]: `copy` is its fetched copy
+/// with the tree last applied there. With the repo in the update but no copy to read, no
+/// global skill may be turned on.
+#[must_use]
+pub fn public_trees<'a>(
+    manifest: &'a Manifest,
+    copy: Option<(&'a Repo, &'a str)>,
+) -> PublicSkillsTrees<'a> {
+    match (manifest.source(&SourceId::PublicSkills), copy) {
+        (None, _) => PublicSkillsTrees::NotInUpdate,
+        (Some(source), Some((repo, old_tree))) => PublicSkillsTrees::Trees {
+            repo,
+            old_tree,
+            new_tree: source.tree.as_str(),
+        },
+        (Some(_), None) => PublicSkillsTrees::Unknown,
+    }
+}
+
 /// Compares a newly fetched, tree-hash-verified source tree against its previously applied
 /// tree (`refs/mixtape/applied^{tree}`) and refuses any change outside routine scope.
+/// `public` is the public skills repo's trees, for a `placements.toml` change that turns a
+/// global skill on (see [`public_trees`]).
 ///
 /// # Errors
 /// Plain-English explanation listing every non-routine change that requires an owner
 /// passkey tap.
-pub fn check_source_tree(repo: &Repo, source: &Source) -> Result<(), String> {
+pub fn check_source_tree(
+    repo: &Repo,
+    source: &Source,
+    public: PublicSkillsTrees<'_>,
+) -> Result<(), String> {
     let old_tree = repo
         .applied_tree()
         .map_err(|e| {
@@ -116,14 +145,19 @@ pub fn check_source_tree(repo: &Repo, source: &Source) -> Result<(), String> {
             )
         })?;
 
-    let reasons =
-        mixtape_fs::review::routine_diff_reasons(repo, &source.id, &old_tree, source.tree.as_str())
-            .map_err(|e| {
-                format!(
-                    "couldn't verify routine scope for {}: {e}",
-                    source_label(&source.id)
-                )
-            })?;
+    let reasons = mixtape_fs::review::routine_diff_reasons(
+        repo,
+        &source.id,
+        &old_tree,
+        source.tree.as_str(),
+        public,
+    )
+    .map_err(|e| {
+        format!(
+            "couldn't verify routine scope for {}: {e}",
+            source_label(&source.id)
+        )
+    })?;
 
     if !reasons.is_empty() {
         return Err(format!(
