@@ -63,9 +63,8 @@ only for the wordmark and the tagline.
 - **Eyebrow:** `five capabilities · three machines`
 - **Heading:** `Copies drift. One source doesn't.`
 - **Lede:** `Skills, instructions, memory, hooks and MCP servers across three machines.`
-- **Toggle:** `Without Mixtape` / `With Mixtape` (plus scroll-linked scanner sweep)
 - **5×3 matrix** (rows: Skills `SKILL.md`, Instructions `AGENTS.md`, Memory `memory/`, Hooks `hooks/`,
-  MCP servers `mcp.toml`; columns: `Laptop`, `Desktop`, `Server`):
+  MCP servers `mcp.toml`; columns: `Laptop`, `Desktop`, `Server`; sweeps from drifted to synced on scroll):
   - **Without:** mixed versions, stale/edited files, split/empty memory, missing hooks, raw keys on disk · caption `Drifting copies, missing scripts and raw keys on disk.`
   - **With:** `v4`, `synced`, `active`, `gateway` across all 15 cells · caption `One source, current everywhere. Keys stay in the hub keystore.`
 
