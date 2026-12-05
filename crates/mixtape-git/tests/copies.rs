@@ -102,3 +102,31 @@ fn remote_helpers_beyond_gits_own_are_refused() {
     let err = Repo::clone_or_open("fd::0", &tmp.path().join("copy")).unwrap_err();
     assert!(err.to_string().contains("not allowed"), "{err}");
 }
+
+#[test]
+fn local_changes_does_not_refresh_the_git_index() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    fs::create_dir_all(&src).unwrap();
+    let head = source(&src, "one\n");
+    let copy = tmp.path().join("copy");
+    let repo = Repo::clone_or_open(src.to_str().unwrap(), &copy).unwrap();
+    repo.fetch_commit(&head).unwrap();
+    repo.checkout_detached(&head, |_| Ok(())).unwrap();
+    // Advance ctime past the index's cached stat timestamp (as happens across a second
+    // boundary on APFS/ext4 when checkout_detached seals files read-only).
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    fs::set_permissions(copy.join("a.md"), fs::Permissions::from_mode(0o444)).unwrap();
+
+    let index = copy.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    let changes = repo.local_changes(Some(&head)).unwrap();
+    assert!(changes.is_empty(), "{changes:?}");
+    assert_eq!(
+        fs::read(&index).unwrap(),
+        before,
+        "local_changes must be strictly read-only and never rewrite .git/index"
+    );
+}

@@ -13,6 +13,16 @@ use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(30);
+const RAW_DIFF: &[&str] = &[
+    "--no-optional-locks",
+    "-c",
+    "diff.autoRefreshIndex=false",
+    "diff",
+    "--raw",
+    "-z",
+    "--no-renames",
+    "--no-abbrev",
+];
 
 /// The git trailer key that marks a commit the hub made.
 pub const MIXTAPE_TRAILER_KEY: &str = "Mixtape-Change";
@@ -1105,12 +1115,10 @@ impl Repo {
         let Some(base) = self.base(target)? else {
             return Ok(Vec::new());
         };
-        let q = "--no-optional-locks";
-        let raw = ["diff", "--raw", "-z", "--no-renames", "--no-abbrev"];
         let mut changes = Vec::new();
         let mut on_disk = std::collections::BTreeSet::new();
         let worktree = self.git(
-            &[&[q][..], &raw, &["--ignore-submodules=none", &base]].concat(),
+            &[RAW_DIFF, &["--ignore-submodules=none", &base]].concat(),
             LOCAL_TIMEOUT,
         )?;
         for r in parse_raw(&worktree.stdout) {
@@ -1144,7 +1152,10 @@ impl Repo {
                 path,
             });
         }
-        let others = self.git(&[q, "ls-files", "-z", "--others"], LOCAL_TIMEOUT)?;
+        let others = self.git(
+            &["--no-optional-locks", "ls-files", "-z", "--others"],
+            LOCAL_TIMEOUT,
+        )?;
         for path in others.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()) {
             let path = PathBuf::from(OsStr::from_bytes(path));
             if on_disk.insert(path.clone()) {
@@ -1155,10 +1166,7 @@ impl Repo {
             }
         }
         let mut in_git = Vec::new();
-        let staged = self.git(
-            &[&[q][..], &raw, &["--cached", &base]].concat(),
-            LOCAL_TIMEOUT,
-        )?;
+        let staged = self.git(&[RAW_DIFF, &["--cached", &base]].concat(), LOCAL_TIMEOUT)?;
         in_git.extend(
             parse_raw(&staged.stdout)
                 .into_iter()
@@ -1166,7 +1174,7 @@ impl Repo {
         );
         let head = self.head()?.0;
         if head != base {
-            let committed = self.git(&[&[q][..], &raw, &[&base, &head]].concat(), LOCAL_TIMEOUT)?;
+            let committed = self.git(&[RAW_DIFF, &[&base, &head]].concat(), LOCAL_TIMEOUT)?;
             in_git.extend(
                 parse_raw(&committed.stdout)
                     .into_iter()
