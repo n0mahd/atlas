@@ -13,9 +13,11 @@
 <meta name="theme-color" content="#0A0A0C">
 {% if page.signed_in %}<meta name="mixtape-csrf" content="{{ page.csrf }}">
 {% endif %}<link rel="stylesheet" href="/static/mixtape.css">
+<link rel="stylesheet" href="/static/optimistic.css">
 <script src="/static/mixtape.js"></script>
 <script src="/static/htmx.min.js" defer></script>
 {% if page.signed_in %}<script src="/static/passkey.js" defer></script>
+<script src="/static/optimistic.js" defer></script>
 {% endif %}
 </head>
 <body>

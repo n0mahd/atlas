@@ -1300,6 +1300,108 @@ mod tests {
         assert_eq!(placed["update"], 4, "{placed}");
     }
 
+    /// One agent's switch for a Global skill, as the page script posts it.
+    async fn switch(hub: &SendHub, skill: &str, agent: &str, on: bool) -> (StatusCode, Value) {
+        let body = form_urlencoded::Serializer::new(String::new())
+            .append_pair("csrf", &hub.csrf)
+            .append_pair("agent", agent)
+            .append_pair("on", if on { "1" } else { "0" })
+            .finish();
+        let mut req = form(hub, &format!("/skills/private/{skill}/agents"), body);
+        req.headers_mut()
+            .insert(header::ACCEPT, "application/json".parse().unwrap());
+        let (st, body) = call(&hub.app, req).await;
+        (st, serde_json::from_str(&body).unwrap_or(Value::Null))
+    }
+
+    /// With background sync unlocked, a clean skill already sent turns off and back on for
+    /// an agent with no tap; one carrying a script stays waiting for the passkey.
+    #[tokio::test]
+    async fn live_sync_turns_a_clean_skill_back_on_but_not_one_with_a_script() {
+        let hub = SendHub::new();
+        seed_owner_v1(&hub).await;
+        let tooling = hub.knowledge.join("skills/tooling");
+        std::fs::create_dir_all(&tooling).unwrap();
+        std::fs::write(
+            tooling.join("SKILL.md"),
+            "---\nname: tooling\n---\nRun it.\n",
+        )
+        .unwrap();
+        std::fs::write(tooling.join("run.sh"), "#!/bin/sh\necho hi\n").unwrap();
+        std::fs::set_permissions(
+            tooling.join("run.sh"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        std::fs::create_dir_all(hub.knowledge.join("mixtape")).unwrap();
+        std::fs::write(
+            hub.knowledge.join("mixtape/placements.toml"),
+            "[global.tooling]\noff = [\"claude-code\"]\n",
+        )
+        .unwrap();
+        git(&hub.knowledge, &["add", "-A"]);
+        git(&hub.knowledge, &["commit", "-q", "-m", "tooling"]);
+        hub.send_all().await;
+        assert_eq!(hub.writer().releases.numbers(), vec![1, 2]);
+        unlock(&hub).await;
+
+        // Off, then back on: each is sent at once, and the page needn't ask for a tap.
+        for (on, update) in [(false, 3), (true, 4)] {
+            let (st, done) = switch(&hub, "notes", "claude-code", on).await;
+            assert_eq!(st, StatusCode::OK, "{done}");
+            assert_eq!(done["ok"], true, "{done}");
+            assert_eq!(done["sent"], true, "{done}");
+            assert_eq!(done["needs_passkey"], false, "{done}");
+            assert_eq!(done["send"], false, "{done}");
+            assert_eq!(done["update"], update, "{done}");
+            assert_eq!(done["message"], "Synced to your machines", "{done}");
+            assert!(
+                hub.writer()
+                    .releases
+                    .get(update)
+                    .unwrap()
+                    .delegated
+                    .is_some()
+            );
+        }
+
+        // A skill with a script is saved, but sending it waits for the owner's passkey.
+        let (st, done) = switch(&hub, "tooling", "claude-code", true).await;
+        assert_eq!(st, StatusCode::OK, "{done}");
+        assert_eq!(done["ok"], true, "{done}");
+        assert_eq!(done["sent"], false, "{done}");
+        assert_eq!(done["needs_passkey"], true, "{done}");
+        assert_eq!(
+            done["message"], "Saved · tap your passkey to send",
+            "{done}"
+        );
+        assert_eq!(hub.writer().releases.numbers(), vec![1, 2, 3, 4]);
+
+        // Settings switches answer the page script in JSON too, without a page.
+        let body = form_urlencoded::Serializer::new(String::new())
+            .append_pair("csrf", &hub.csrf)
+            .append_pair("send_on_save", "1")
+            .finish();
+        let mut req = form(&hub, "/settings", body);
+        req.headers_mut()
+            .insert(header::ACCEPT, "application/json".parse().unwrap());
+        let (st, body) = call(&hub.app, req).await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+        let saved: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(saved["ok"], true, "{saved}");
+        assert_eq!(saved["needs_passkey"], false, "{saved}");
+        let body = form_urlencoded::Serializer::new(String::new())
+            .append_pair("csrf", &hub.csrf)
+            .append_pair("ttl", "forever")
+            .finish();
+        let mut req = form(&hub, "/settings/sync-lifetime", body);
+        req.headers_mut()
+            .insert(header::ACCEPT, "application/json".parse().unwrap());
+        let (st, body) = call(&hub.app, req).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.contains("\"error\""), "{body}");
+    }
+
     async fn mint_mcp_tokens(hub: &SendHub) -> (String, String) {
         let crate::clients::Paired {
             token: client_token,

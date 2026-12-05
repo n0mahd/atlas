@@ -1318,6 +1318,16 @@ const STATIC: &[(&str, &str, &[u8])] = &[
         include_bytes!("../static/passkey.js"),
     ),
     (
+        "optimistic.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../static/optimistic.js"),
+    ),
+    (
+        "optimistic.css",
+        "text/css; charset=utf-8",
+        include_bytes!("../static/optimistic.css"),
+    ),
+    (
         "mark.svg",
         "image/svg+xml",
         include_bytes!("../static/mark.svg"),

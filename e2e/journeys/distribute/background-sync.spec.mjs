@@ -17,6 +17,7 @@ import { test, expect, shot } from "../../lib/owner.mjs";
 import { git, sandboxEnv } from "../../lib/world.mjs";
 import { lastCommit } from "../../lib/catalog.mjs";
 import { remoteHead, updateCount } from "../../lib/distribute.mjs";
+import { flip } from "../../lib/library.mjs";
 import { githubEnv, serveGitHub } from "../../lib/github.mjs";
 
 const md = (name, lines) => `---\nname: ${name}\ndescription: ${name} from acme\n---\n${lines.join("\n")}\n`;
@@ -250,8 +251,7 @@ test("Auto-update: the default on Settings and one skill's own setting on Skills
   await owner.goto("/settings");
   const all = owner.getByRole("switch", { name: "Auto-update tracked skills" });
   await expect(all).toHaveAttribute("aria-checked", "false");
-  await all.click();
-  await owner.waitForURL(/\/settings\?/);
+  await flip(owner, all);
   await expect(owner.getByRole("switch", { name: "Auto-update tracked skills" })).toHaveAttribute("aria-checked", "true");
   expect(placements(world)).toMatch(/auto-update-all = true/);
   await shot(owner, "settings: auto-update on");
@@ -265,15 +265,13 @@ test("Auto-update: the default on Settings and one skill's own setting on Skills
   await expect(tone).toHaveAttribute("aria-checked", "true");
   await expect(tone).toContainText("On · follows the default");
   await shot(owner, "skills: tone follows the default");
-  await tone.click();
-  await owner.waitForURL(/open=private(%2F|\/)tone.*saved=/);
+  await flip(owner, tone);
   await expect(tone).toHaveAttribute("aria-checked", "false");
   await expect(tone).toContainText("Off (override)");
   expect(placements(world)).toMatch(/auto-update = false/);
   await shot(owner, "skills: tone opted out");
 
-  await owner.getByRole("button", { name: "Use the default" }).click();
-  await owner.waitForURL(/open=private(%2F|\/)tone.*saved=/);
+  await flip(owner, owner.getByRole("button", { name: "Use the default" }));
   await expect(tone).toContainText("On · follows the default");
   expect(placements(world)).not.toMatch(/auto-update = false/);
   // A project's Skills keeps the project for Add from GitHub.

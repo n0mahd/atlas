@@ -2419,3 +2419,63 @@ routine and never falls inside a background-sync delegation.
   (`mixtape-fs`), `a_new_mixtaped_build_is_named_shown_before_the_tap_and_signed` and
   `background_sync_never_sends_a_new_mixtaped_build` (`mixtape-web`), and
   `e2e/journeys/distribute/self-update.spec.mjs`.
+
+## 0096 · 2026-12-04 · Optimistic background updates and live skill placement toggles
+The owner flips a skill's agent switches and the page waited for a commit, a release and a
+page load, and asked for the passkey even with background sync unlocked: turning a skill
+back on was never routine (decision 0081). Now a change shows at once and saves in the
+background, and under background sync a clean skill turns on and off without a tap.
+- **Every switch changes the page at once** (`crates/mixtape-web/static/optimistic.js`,
+  loaded from `base.html` for a signed-in owner, styled by `static/optimistic.css`). A form
+  marked `data-optimistic` flips its `role="switch"` (and the form fields that say what
+  the next click posts, `data-flip`) when clicked, then posts with
+  `Accept: application/json` in the background. Posts queue per form action and go one at
+  a time, so quick clicks never race and none is dropped; the hub's git lock orders the
+  rest. A skill's switches (`data-optimistic-group`) keep its "every agent" switch true to
+  the agent switches; "All on"/"All off" on Skills flip every row it covers. Once nothing
+  is on its way, the parts of the page each form names (`data-refresh`) are read again
+  from the hub and swapped in place, keeping open drawers and focus, so summaries, marks
+  and "used in" badges agree with what was saved. `<html data-saving>` is set until then.
+- **Settings save as they change**: Send on save, Push project repos, Key lifetime and
+  Claude Code's AGENTS.md choice are `data-optimistic="autosave"` forms. Their Save buttons
+  still post the plain way, after any background save before them is in.
+- **What the owner sees**: a fixed status pill (it never moves the page) says Saving…,
+  then Synced to your machines (background sync sent it) or Saved, and fades. When the hub
+  answers that the change needs a passkey (sync locked, or a change that isn't routine),
+  the page asks for one tap for everything saved; a closed prompt keeps the change saved
+  and the pill offers Send. A refused change puts every queued change on that form back,
+  in order, and shows the hub's reason beside the switch and in the pill. A change the hub
+  answers with a page first (a confirmation, or "Use in…" moving the skill) goes there.
+  Without JavaScript every form posts and reloads as before.
+- **Answers**: `change::respond` (every switch, "Use in…", bulk on/off, auto-update) answers
+  JSON `{ok, next, send, needs_passkey, sent, update?, message}` (`change::Done`);
+  `POST /settings` and `POST /settings/sync-lifetime` answer `{ok, …}` too and a refusal
+  `{error}`. The release under background sync still runs inside the request, under the
+  git lock: one commit, one update, in click order, so nothing can interleave; the page no
+  longer waits on it.
+- **Live placements** (`mixtape_fs::review::turn_on`, used by the hub's routine check and by
+  `mixtaped`'s own `scope::check_source_tree` alike): a delegated `placements.toml` change
+  may turn a global skill on for an agent or change its `only-projects` when the last
+  applied tree already held the skill and every file of it, in Knowledge's
+  `skills/<name>/` and in the public skills repo's `<name>/` (they share
+  `[global.<name>]`), would pass as a routine change by itself: mode `100644`, no code or
+  executable extension, no shebang, strict frontmatter with no hooks, no file an agent
+  starts by itself, nothing an existing hook names, zero scanner flags. A skill removed
+  from every home turns nothing on. mixtaped reads the public repo's applied and fetched
+  trees for this (`scope::public_trees`); where it can't (a dry run's first fetch), nothing
+  global turns on under delegation. Still a tap, always: a skill new in this update, one
+  with scripts, hooks or flags, a name no applied skill has, project skills, slash
+  commands and subagents turned back on, `claude-reads-agents-md` (it changes what Claude
+  reads in every project), `[keep]`, deleting `placements.toml`, hooks, MCP servers,
+  passkeys, CLI tokens, `client_builds`, sources and projects, and anything an agent writes
+  through Mixtape's MCP server.
+- **What this costs**: a refused background save is reported after the page already showed
+  it (then put back), and a switch shows on before a machine has it (the pill says when it
+  is sent). The pill's words are general ("Synced", "Saved"), not the old page's flash.
+- Tests: `a_clean_skill_already_applied_turns_back_on_and_changes_projects_under_delegation`,
+  `a_skill_with_scripts_flags_or_hooks_stays_off_under_delegation` and
+  `m2_placements_policy_enforces_restrictive_only_changes`
+  (`crates/mixtape-client/tests/delegation.rs`),
+  `live_sync_turns_a_clean_skill_back_on_but_not_one_with_a_script`
+  (`crates/mixtape-web/src/delegation.rs`), and
+  `e2e/journeys/day-in-the-life/optimistic-ui.spec.mjs`.

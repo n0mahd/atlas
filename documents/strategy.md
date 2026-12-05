@@ -43,7 +43,10 @@ Each with what enforces it today. "Convention" means nothing fails when it is br
   `crates/mixtape-client/tests/run.rs` and `nothing_lost.rs`.
 - An update is applied only if the owner's passkey signed it — or an active, unexpired
   (or explicitly never-expiring) and unrevoked owner-signed delegation signed it and mixtaped independently verified that every
-  changed path stays within routine scope (`crates/mixtape-client/src/scope.rs`) — its
+  changed path stays within routine scope (`crates/mixtape-client/src/scope.rs`; for
+  `placements.toml` that is switching a global skill on or off, or choosing its projects,
+  only when the skill was in the last applied update and is plain, clean text in it —
+  `crates/mixtape-fs/src/review/turn_on.rs`) — its
   number is higher than the last one applied and its content matches the signed tree hash,
   whether it came from the hub or a remote. Enforced by the tests in
   `crates/mixtape-verify/tests/` and `crates/mixtape-client/tests/`, and by the type
@@ -182,6 +185,14 @@ Then the standing items:
   ones. Where nothing answers (macOS, containers without systemd) the clock is trusted as
   before; `MIXTAPE_SKIP_CLOCK_SYNC_CHECK` turns the check off for a machine that keeps time
   some way the kernel doesn't report.
+- Switches change at once and save in the background (`static/optimistic.js`, decision
+  "Optimistic background updates and live skill placement toggles"). After each round it
+  re-fetches the whole page to redraw the named regions, and the status pill shows a
+  generic message rather than each save's own words. A cancelled passkey tap keeps the
+  saved commit and offers Send rather than undoing it. The release still runs inside the
+  request under the git lock, so a slow sign holds the queue; the page doesn't wait on it,
+  but the next save does. Turning a project skill, command or subagent back on still asks
+  for a passkey under background sync, because project repos aren't pinned in the update.
 - mixtaped's Linux service runs with `ProtectSystem=strict`: only the home stays writable.
   A `project_roots` or `memory_store` folder outside the home gets a `ReadWritePaths=` line
   when the install script writes the unit (`mixtaped sandbox-paths`); one added to

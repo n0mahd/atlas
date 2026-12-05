@@ -11,7 +11,7 @@ import path from "node:path";
 import { test, expect, shot } from "../../lib/owner.mjs";
 import { machine, sandboxEnv } from "../../lib/world.mjs";
 import { mixtaped, commitFiles, copy, installHarnesses, pairMachine, put, sendNow } from "../../lib/distribute.mjs";
-import { agentsOnHub, flash, press } from "../../lib/library.mjs";
+import { agentsOnHub, flip } from "../../lib/library.mjs";
 
 test.use({
   // Switches show on a skill's page only for agents set up on the hub's own machine.
@@ -95,12 +95,10 @@ test("a switch flipped on the skill page reaches the machine's agent settings, a
   const sw = (agent, skill) => owner.getByRole("switch", { name: `${agent} uses ${skill}` });
   await owner.goto("/skills/private/pdf-tools");
   await expect(sw("Codex", "pdf-tools")).toHaveAttribute("aria-checked", "true");
-  await press(owner, sw("Codex", "pdf-tools"), /turned=off.*agent=codex/);
-  await expect(flash(owner)).toContainText("Turned off for Codex");
+  await flip(owner, sw("Codex", "pdf-tools"));
   await owner.goto("/skills/private/deploy");
   await expect(sw("Codex", "deploy")).toHaveAttribute("aria-checked", "true");
-  await press(owner, sw("Codex", "deploy"), /turned=off.*agent=codex/);
-  await expect(flash(owner)).toContainText("Turned off for Codex");
+  await flip(owner, sw("Codex", "deploy"));
   await shot(owner, "deploy switched off for Codex");
   // The switches commit and send; Send now finds nothing left, or sends what is.
   await sendNow(owner);
@@ -115,8 +113,7 @@ test("a switch flipped on the skill page reaches the machine's agent settings, a
   expect(m.read(".codex/config.toml").startsWith(codexText), "Codex keeps the owner's lines").toBe(true);
 
   await owner.goto("/skills/private/pdf-tools");
-  await press(owner, sw("Codex", "pdf-tools"), /turned=on.*agent=codex/);
-  await expect(flash(owner)).toContainText("Turned on for Codex");
+  await flip(owner, sw("Codex", "pdf-tools"));
   await sendNow(owner);
   run = await mixtaped(m, ["run"]);
   expect(run.code, run.out).toBe(0);

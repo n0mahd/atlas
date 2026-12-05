@@ -49,7 +49,7 @@
         <span class="num" aria-hidden="true">{{ s.num }}</span><h2>{{ s.title }}</h2><span class="count">{{ s.shown() }}</span>
       </button>
       {% if page.signed_in && s.in_mixtape() && s.shown() > 0 && s.groups.is_empty() %}
-      <form class="switches" method="post" action="/skills/bulk" data-send-on-save>
+      <form class="switches" method="post" action="/skills/bulk" data-send-on-save data-optimistic data-optimistic-scope="{{ s.id }}" data-refresh="{{ s.id }}">
         <input type="hidden" name="csrf" value="{{ page.csrf }}">
         <input type="hidden" name="back" value="{{ v.back }}">
         {% for r in s.all_rows() %}<input type="hidden" name="s" value="{{ r.key() }}">{% endfor %}
@@ -75,7 +75,7 @@
       <div class="group-head">
         <span class="group-name">From {{ g.source }}</span><span class="count">{{ g.rows.len() }}</span>
         {% if page.signed_in && s.in_mixtape() %}
-        <form class="switches" method="post" action="/skills/bulk" data-send-on-save>
+        <form class="switches" method="post" action="/skills/bulk" data-send-on-save data-optimistic data-optimistic-scope="{{ g.id }}" data-refresh="{{ g.id }}">
           <input type="hidden" name="csrf" value="{{ page.csrf }}">
           <input type="hidden" name="back" value="{{ v.back }}">
           {% for r in g.rows %}<input type="hidden" name="s" value="{{ r.key() }}">{% endfor %}

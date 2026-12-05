@@ -1031,13 +1031,23 @@ pub(crate) async fn settings_save(
     if !w.authorised(&headers, &f.csrf) {
         return Ok(forbidden("Sign in again to change settings.\n"));
     }
-    w.save_settings(Settings {
+    if let Err(e) = w.save_settings(Settings {
         push_after_save: f.push_after_save.is_some(),
         send_on_save: f.send_on_save.is_some(),
         ..w.settings()
-    })
-    .map_err(AppError::Bad)?;
-    Ok(Redirect::to("/settings?flash=saved").into_response())
+    }) {
+        return Ok(crate::change::form_error(&headers, AppError::Bad(e)));
+    }
+    Ok(settings_saved(&headers, "/settings?flash=saved"))
+}
+
+/// The answer to a saved setting: JSON for the page script, which saves each switch in the
+/// background as it changes, or the settings page again.
+fn settings_saved(headers: &HeaderMap, next: &str) -> Response {
+    if wants_json(headers) {
+        return axum::Json(crate::change::Done::saved(next.to_owned())).into_response();
+    }
+    Redirect::to(next).into_response()
 }
 
 #[derive(Deserialize)]
@@ -1060,16 +1070,21 @@ pub(crate) async fn sync_lifetime_save(
         return Ok(forbidden("Sign in again to change settings.\n"));
     }
     let Some(lifetime) = DelegationLifetime::from_key(&f.ttl) else {
-        return Err(AppError::Bad(
-            "Choose 24 hours, 1 week, 3 months, 1 year or Never expire.".into(),
+        return Ok(crate::change::form_error(
+            &headers,
+            AppError::Bad("Choose 24 hours, 1 week, 3 months, 1 year or Never expire.".into()),
         ));
     };
-    w.save_settings(Settings {
+    if let Err(e) = w.save_settings(Settings {
         delegation_ttl: lifetime,
         ..w.settings()
-    })
-    .map_err(AppError::Bad)?;
-    Ok(Redirect::to("/settings?flash=saved#background-sync").into_response())
+    }) {
+        return Ok(crate::change::form_error(&headers, AppError::Bad(e)));
+    }
+    Ok(settings_saved(
+        &headers,
+        "/settings?flash=saved#background-sync",
+    ))
 }
 
 #[derive(Deserialize)]

@@ -422,8 +422,14 @@ pub fn sync(
     // Cryptographic routine-only scope enforcement BEFORE touching any working tree,
     // sealing any copy, or updating refs/mixtape/applied.
     if matches!(release.trust_level(), TrustLevel::Delegated { .. }) {
+        let public_copy = ready
+            .iter()
+            .find(|(s, ..)| s.id == SourceId::PublicSkills)
+            .map(|(_, r, ..)| r);
+        let applied = public_copy.and_then(|r| r.applied_tree().ok().flatten());
+        let public = crate::scope::public_trees(manifest, public_copy.zip(applied.as_deref()));
         for (source, repo, _, _, _) in &ready {
-            if let Err(reason) = crate::scope::check_source_tree(repo, source) {
+            if let Err(reason) = crate::scope::check_source_tree(repo, source, public) {
                 for (_, r, _, _, pack) in &ready {
                     if let Some(p) = pack {
                         let _ = r.drop_pack(p);
@@ -499,7 +505,13 @@ pub fn existing(
         }
         let fetched = fetch_and_check(source, &dir, hub).and_then(|(repo, commit, pack)| {
             if matches!(release.trust_level(), TrustLevel::Delegated { .. })
-                && let Err(reason) = crate::scope::check_source_tree(&repo, source)
+                // A dry run fetches one copy at a time, so the public skills repo can't be
+                // read alongside: no global skill may be turned on through this one.
+                && let Err(reason) = crate::scope::check_source_tree(
+                    &repo,
+                    source,
+                    mixtape_fs::review::PublicSkillsTrees::Unknown,
+                )
             {
                 if let Some(p) = pack {
                     let _ = repo.drop_pack(&p);

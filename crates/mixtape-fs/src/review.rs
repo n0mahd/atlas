@@ -15,8 +15,11 @@ use mixtape_core::release::{Manifest, OwnerKey, SourceId};
 use mixtape_git::Repo;
 
 pub mod mcp;
+mod turn_on;
 
 pub use mcp::{McpChange, escaped, quoted};
+pub use turn_on::PublicSkillsTrees;
+use turn_on::TurnedOn;
 
 /// Largest file shown on the page.
 const SHOW_MAX: u64 = 256 * 1024;
@@ -1215,6 +1218,13 @@ fn parse_diff(text: &str, dir: &str) -> Vec<DiffLine> {
 /// frontmatter/YAML and `mixtape/placements.toml` rules, touches no file referenced by
 /// existing hooks, introduces no case collisions, and triggers zero content-scanner flags.
 ///
+/// A change to `mixtape/placements.toml` that turns a global skill on for an agent, or
+/// changes the projects it is used in, is routine only for a skill the last applied tree
+/// already held that is plain text in every home it has (Knowledge's `skills/<name>/` and,
+/// through `public`, the public skills repo's `<name>/`): each of its files would pass as
+/// a routine change by itself (no scripts, executable files, frontmatter hooks, files an
+/// agent starts by itself, or scanner flags).
+///
 /// # Errors
 /// When the trees or a changed blob cannot be read from git (fail-closed).
 pub fn routine_diff_reasons(
@@ -1222,6 +1232,7 @@ pub fn routine_diff_reasons(
     source: &SourceId,
     old_tree: &str,
     new_tree: &str,
+    public: PublicSkillsTrees<'_>,
 ) -> Result<Vec<String>, String> {
     use std::collections::BTreeMap;
 
@@ -1265,6 +1276,7 @@ pub fn routine_diff_reasons(
         all_paths.insert(p.as_str());
     }
 
+    let mut turned_on = Vec::new();
     for path in all_paths {
         let old_entry = old_map.get(path);
         let new_entry = new_map.get(path);
@@ -1279,7 +1291,26 @@ pub fn routine_diff_reasons(
             new_entry,
             &hook_refs,
             &mut reasons,
+            &mut turned_on,
         )?;
+    }
+
+    let knowledge = turn_on::Home {
+        repo,
+        source,
+        old_map: &old_map,
+        new_map: &new_map,
+        hook_refs: &hook_refs,
+    };
+    for t in &turned_on {
+        if let Some(why) = turn_on::judge(&knowledge, public, &t.slug)? {
+            reasons.push(format!(
+                "{} {} for global.{}: {why} (requires a passkey tap)",
+                mixtape_core::catalog::PLACEMENTS_FILE,
+                t.what,
+                t.slug
+            ));
+        }
     }
 
     Ok(reasons)
@@ -1714,6 +1745,7 @@ fn check_routine_deletion(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_routine_path(
     repo: &Repo,
     source: &SourceId,
@@ -1722,6 +1754,7 @@ fn check_routine_path(
     new_entry: Option<&(String, String)>,
     hook_refs: &HookReferences,
     reasons: &mut Vec<String>,
+    turned_on: &mut Vec<TurnedOn>,
 ) -> Result<(), String> {
     let parts: Vec<&str> = path.split('/').collect();
     let first = parts.first().copied().unwrap_or("");
@@ -1827,7 +1860,7 @@ fn check_routine_path(
         return Ok(());
     }
 
-    check_routine_blob(repo, path, kind, old_map, new_oid, reasons)
+    check_routine_blob(repo, path, kind, old_map, new_oid, reasons, turned_on)
 }
 
 /// Checks raw YAML frontmatter text BEFORE parsing for YAML features that cause parser
@@ -2159,6 +2192,7 @@ fn check_placements_policy(
     old_map: &std::collections::BTreeMap<String, (String, String)>,
     new_text: &str,
     reasons: &mut Vec<String>,
+    turned_on: &mut Vec<TurnedOn>,
 ) -> Result<(), String> {
     use mixtape_core::catalog::{Placement, Placements};
     use mixtape_core::kernel::Slug;
@@ -2207,33 +2241,40 @@ fn check_placements_policy(
         ));
     }
 
-    let check_map = |section: &str,
-                     old_items: &std::collections::BTreeMap<Slug, Placement>,
-                     new_items: &std::collections::BTreeMap<Slug, Placement>,
-                     reasons: &mut Vec<String>| {
+    // Each widening change: (slug, what it does). Global skills are judged afterwards
+    // against their files (`turn_on::judge`); anything else needs a tap.
+    let widened = |old_items: &std::collections::BTreeMap<Slug, Placement>,
+                   new_items: &std::collections::BTreeMap<Slug, Placement>| {
         let default_p = Placement::default();
         let mut slugs: BTreeSet<&Slug> = BTreeSet::new();
         slugs.extend(old_items.keys());
         slugs.extend(new_items.keys());
+        let mut out: Vec<(Slug, &'static str)> = Vec::new();
         for slug in slugs {
             let old_item = old_items.get(slug).unwrap_or(&default_p);
             let new_item = new_items.get(slug).unwrap_or(&default_p);
             if new_item.only_projects != old_item.only_projects {
-                reasons.push(format!(
-                    "{path} changes only-projects for {section}.{slug} (requires a passkey tap)"
-                ));
+                out.push((slug.clone(), "changes only-projects"));
             }
             if !old_item.off.is_subset(&new_item.off) {
-                reasons.push(format!(
-                    "{path} re-enables a switched-off agent for {section}.{slug} (requires a passkey tap)"
-                ));
+                out.push((slug.clone(), "re-enables a switched-off agent"));
             }
+        }
+        out
+    };
+    let refuse = |section: &str, found: Vec<(Slug, &'static str)>, reasons: &mut Vec<String>| {
+        for (slug, what) in found {
+            reasons.push(format!(
+                "{path} {what} for {section}.{slug} (requires a passkey tap)"
+            ));
         }
     };
 
-    check_map("global", &old_p.global, &new_p.global, reasons);
-    check_map("command", &old_p.command, &new_p.command, reasons);
-    check_map("agent", &old_p.agent, &new_p.agent, reasons);
+    for (slug, what) in widened(&old_p.global, &new_p.global) {
+        turned_on.push(TurnedOn { slug, what });
+    }
+    refuse("command", widened(&old_p.command, &new_p.command), reasons);
+    refuse("agent", widened(&old_p.agent, &new_p.agent), reasons);
 
     let empty_project = std::collections::BTreeMap::new();
     let mut projects: BTreeSet<&Slug> = BTreeSet::new();
@@ -2242,7 +2283,11 @@ fn check_placements_policy(
     for proj in projects {
         let old_items = old_p.project.get(proj).unwrap_or(&empty_project);
         let new_items = new_p.project.get(proj).unwrap_or(&empty_project);
-        check_map(&format!("project.{proj}"), old_items, new_items, reasons);
+        refuse(
+            &format!("project.{proj}"),
+            widened(old_items, new_items),
+            reasons,
+        );
     }
 
     Ok(())
@@ -2334,6 +2379,7 @@ fn check_routine_blob(
     old_map: &std::collections::BTreeMap<String, (String, String)>,
     new_oid: &str,
     reasons: &mut Vec<String>,
+    turned_on: &mut Vec<TurnedOn>,
 ) -> Result<(), String> {
     use mixtape_core::scan::{Format, MAX_SCAN_BYTES, scan};
     use mixtape_git::GitError;
@@ -2378,7 +2424,7 @@ fn check_routine_blob(
 
     match kind {
         RoutineKind::Placements => {
-            check_placements_policy(repo, path, old_map, text, reasons)?;
+            check_placements_policy(repo, path, old_map, text, reasons, turned_on)?;
         }
         RoutineKind::ProjectLock => {
             check_project_lock_policy(repo, path, old_map, text, reasons)?;
@@ -2417,6 +2463,12 @@ fn check_routine_blob(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Why a delegated update from `old` to `new` needs a tap, with no public skills repo
+    /// to read.
+    fn diff(repo: &Repo, source: &SourceId, old: &str, new: &str) -> Vec<String> {
+        routine_diff_reasons(repo, source, old, new, PublicSkillsTrees::Unknown).unwrap()
+    }
 
     /// A new mixtaped build is a binary every machine of that kind runs: the owner always
     /// looks first. The first update names what machines were installed from: no change.
@@ -2745,20 +2797,14 @@ mod tests {
             "skills/docs/SKILL.md",
             "---\nname: docs\ndescription: Docs\n---\nHello.\n",
         );
-        assert_eq!(
-            routine_diff_reasons(&repo, &proj, &base, &good).unwrap(),
-            Vec::<String>::new()
-        );
+        assert_eq!(diff(&repo, &proj, &base, &good), Vec::<String>::new());
 
         // Refused on Project: code file outside allow-list (`src/lib.rs`) and `.claude/settings.json`.
         let bad_code = write_commit("src/lib.rs", "pub fn x() {}\n");
-        assert_ne!(
-            routine_diff_reasons(&repo, &proj, &good, &bad_code).unwrap(),
-            Vec::<String>::new()
-        );
+        assert_ne!(diff(&repo, &proj, &good, &bad_code), Vec::<String>::new());
         let bad_dot = write_commit(".claude/settings.json", "{}\n");
         assert_ne!(
-            routine_diff_reasons(&repo, &proj, &bad_code, &bad_dot).unwrap(),
+            diff(&repo, &proj, &bad_code, &bad_dot),
             Vec::<String>::new()
         );
 
@@ -2769,12 +2815,12 @@ mod tests {
             "---\nname: notes\ndescription: Notes\n---\nClean.\n",
         );
         assert_eq!(
-            routine_diff_reasons(&repo, &SourceId::PublicSkills, &pub_base, &pub_good).unwrap(),
+            diff(&repo, &SourceId::PublicSkills, &pub_base, &pub_good),
             Vec::<String>::new()
         );
         let pub_bad = write_commit(".github/workflows/ci.yml", "name: ci\n");
         assert_ne!(
-            routine_diff_reasons(&repo, &SourceId::PublicSkills, &pub_good, &pub_bad).unwrap(),
+            diff(&repo, &SourceId::PublicSkills, &pub_good, &pub_bad),
             Vec::<String>::new()
         );
     }
@@ -2816,7 +2862,7 @@ mod tests {
             "---\nname: tutor\ndescription: Tutor\n---\nAsk questions.\n",
         );
         assert_eq!(
-            routine_diff_reasons(&repo, &proj, &proj_lock_base, &proj_skill_ok).unwrap(),
+            diff(&repo, &proj, &proj_lock_base, &proj_skill_ok),
             Vec::<String>::new()
         );
         let lock_v2 = format!(
@@ -2825,7 +2871,7 @@ mod tests {
         );
         let proj_lock_ok = write_commit("skills-lock.json", &lock_v2);
         assert_eq!(
-            routine_diff_reasons(&repo, &proj, &proj_skill_ok, &proj_lock_ok).unwrap(),
+            diff(&repo, &proj, &proj_skill_ok, &proj_lock_ok),
             Vec::<String>::new()
         );
         let lock_hijack = format!(
@@ -2834,17 +2880,17 @@ mod tests {
         );
         let proj_lock_bad = write_commit("skills-lock.json", &lock_hijack);
         assert_ne!(
-            routine_diff_reasons(&repo, &proj, &proj_lock_ok, &proj_lock_bad).unwrap(),
+            diff(&repo, &proj, &proj_lock_ok, &proj_lock_bad),
             Vec::<String>::new()
         );
         let proj_mcp_bad = write_commit(".agents/skills/tutor/.mcp.json", "{}\n");
         assert_ne!(
-            routine_diff_reasons(&repo, &proj, &proj_lock_bad, &proj_mcp_bad).unwrap(),
+            diff(&repo, &proj, &proj_lock_bad, &proj_mcp_bad),
             Vec::<String>::new()
         );
         let proj_dot_bad = write_commit(".agents/other.md", "nope\n");
         assert_ne!(
-            routine_diff_reasons(&repo, &proj, &proj_mcp_bad, &proj_dot_bad).unwrap(),
+            diff(&repo, &proj, &proj_mcp_bad, &proj_dot_bad),
             Vec::<String>::new()
         );
 
@@ -2854,7 +2900,7 @@ mod tests {
             "---\nname: reader\ndescription: Reads\ntools: Read, Grep, Glob\n---\nReview.\n",
         );
         assert_eq!(
-            routine_diff_reasons(&repo, &SourceId::Knowledge, &k_base, &agent_ok).unwrap(),
+            diff(&repo, &SourceId::Knowledge, &k_base, &agent_ok),
             Vec::<String>::new()
         );
         for bad_tool in ["Write", "Edit", "WebFetch", "Agent"] {
@@ -2865,7 +2911,7 @@ mod tests {
                 ),
             );
             assert_ne!(
-                routine_diff_reasons(&repo, &SourceId::Knowledge, &agent_ok, &agent_bad).unwrap(),
+                diff(&repo, &SourceId::Knowledge, &agent_ok, &agent_bad),
                 Vec::<String>::new(),
                 "tool {bad_tool} must be refused under delegation"
             );

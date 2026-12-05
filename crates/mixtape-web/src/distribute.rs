@@ -829,6 +829,24 @@ fn auto_release_reasons(
     candidate: &Manifest,
 ) -> Result<Vec<String>, String> {
     let mut reasons = Vec::new();
+    // The public skills repo's trees, for a placements change that turns a global skill on.
+    let public_repo = sources
+        .public_skills
+        .as_deref()
+        .and_then(|root| mixtape_git::Repo::open(root).ok());
+    let public = match (
+        previous.source(&SourceId::PublicSkills),
+        candidate.source(&SourceId::PublicSkills),
+        public_repo.as_ref(),
+    ) {
+        (_, None, _) => mixtape_fs::review::PublicSkillsTrees::NotInUpdate,
+        (Some(old), Some(new), Some(repo)) => mixtape_fs::review::PublicSkillsTrees::Trees {
+            repo,
+            old_tree: old.tree.as_str(),
+            new_tree: new.tree.as_str(),
+        },
+        _ => mixtape_fs::review::PublicSkillsTrees::Unknown,
+    };
     if candidate.owner_keys != previous.owner_keys {
         reasons.push("trusted owner passkeys changed (requires a passkey tap)".to_owned());
     }
@@ -886,6 +904,7 @@ fn auto_release_reasons(
             &src.id,
             prev_src.tree.as_str(),
             src.tree.as_str(),
+            public,
         )?);
     }
 
